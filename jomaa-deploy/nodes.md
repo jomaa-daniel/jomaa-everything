@@ -65,6 +65,23 @@ range headers and use the route’s configured response limit. Nodes
 authorize using route metadata and their own allowlists before any page,
 device report or handler runs. Owner routes stay on the gateway.
 
+Each node's deployment points its own hostnames at its own tunnel. Each gateway
+deployment then retires node DNS: in the zones of its hostnames and of every
+catalog node hostname, it deletes CNAME records that carry the deployment
+comment and point at a tunnel run by neither the gateway nor an enabled node.
+The tunnel behind an enabled node is read from its hostname's record, and
+records named after the gateway's hostnames or an enabled node's hostname are
+never deleted. Disabling a node, or removing its entry, therefore removes its
+DNS records on the same push. Remove a node in another zone by disabling it
+first, so its zone is still searched. A failed lookup deletes nothing and marks
+the deployment partial; the ingress result lists each retired record under
+`retired`. The tunnel itself stays in the Cloudflare account.
+
+The gateway deployment also lists each enabled node in the health Worker's
+inventory with the first health check of its selected services whose path is
+one of its `publicRoutes`. The health page requests it through the node's
+hostname and tunnel, and reports a node without such a route as degraded.
+
 Each installation has its own state, tunnel, receiver and receiver secret.
 The deployment receiver accepts only signed verified main-branch releases;
 it runs independently of hub user traffic. Module selection bounds services,

@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 DNS_COMMENT = "Managed by jomaa-deploy"
+TUNNEL_SUFFIX = ".cfargotunnel.com"
 
 
 def tunnel_id(config: Path) -> str:
@@ -91,3 +92,39 @@ class DNS:
         for record in owned:
             self.cf.call("DELETE", f"{base}/{record['id']}")
         return "deleted" if owned else "unmanaged"
+
+    def retire(self, zone_hosts: set[str], protected: set[str], enabled: set[str], page_size: int) -> dict[str, str]:
+        """Delete managed tunnel records in the zones of zone_hosts whose tunnel no enabled installation runs.
+
+        Records pointing at this tunnel, or at the tunnel behind an enabled node's hostname, stay, as does every
+        record named in protected. A lookup error raises before anything is deleted.
+        """
+        zones = sorted({self.cf.find_zone(host)["id"] for host in zone_hosts})
+        running = {self.target}
+        for host in sorted(enabled):
+            zone = self.cf.find_zone(host)["id"]
+            running.update(r["content"] for r in self.cf.call("GET", f"/zones/{zone}/dns_records", query={"name": host})
+                           if r["type"] == "CNAME" and r["content"].endswith(TUNNEL_SUFFIX))
+        stale = [(zone, record) for zone in zones for record in self.managed(zone, page_size)
+                 if record["content"] not in running and record["name"] not in protected | enabled]
+        statuses = {}
+        for zone, record in stale:
+            try:
+                self.cf.call("DELETE", f"/zones/{zone}/dns_records/{record['id']}")
+                statuses[record["name"]] = "deleted"
+            except Exception as error:
+                print(f"DNS for retired {record['name']} failed: {error}", file=sys.stderr, flush=True)
+                statuses[record["name"]] = "failed"
+        return statuses
+
+    def managed(self, zone: str, page_size: int) -> list[dict]:
+        """Every tunnel CNAME in the zone carrying this repository's comment."""
+        records, page = [], 1
+        while True:
+            batch = self.cf.call("GET", f"/zones/{zone}/dns_records",
+                                 query={"type": "CNAME", "comment.exact": DNS_COMMENT, "page": page, "per_page": page_size})
+            records.extend(r for r in batch if r.get("comment") == DNS_COMMENT and r["type"] == "CNAME"
+                           and r["content"].endswith(TUNNEL_SUFFIX))
+            if len(batch) < page_size:
+                return records
+            page += 1

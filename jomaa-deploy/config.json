@@ -29,7 +29,8 @@
   "cloudflare": {
     "api": "https://api.cloudflare.com/client/v4",
     "env": "jomaa-home-hub/.env",
-    "timeoutSeconds": 30
+    "timeoutSeconds": 30,
+    "pageSize": 100
   },
   "github": {
     "api": "https://api.github.com",

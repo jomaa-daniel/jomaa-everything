@@ -44,6 +44,7 @@ GitHub Actions secret `JOMAA_DEPLOY_SECRET` holds the same value.
 | `cloudflare.api` | URL | Cloudflare API base URL. |
 | `cloudflare.env` | path | Checkout environment file holding `CLOUDFLARE_API_TOKEN`. |
 | `cloudflare.timeoutSeconds` | seconds | Deadline of each Cloudflare API request, cut short by the ingress phase's `moduleTimeoutSeconds` budget. |
+| `cloudflare.pageSize` | count | DNS records requested per page when the gateway lists a zone's managed tunnel records to retire those of disabled or removed nodes. |
 | `github` | object | GitHub access. |
 | `github.api` | URL | GitHub API base URL, for workflow runs, their jobs and cloudflared releases. |
 | `github.remote` | URL | Base URL the receiver fetches `main` from, followed by `/OWNER/REPOSITORY.git`. |

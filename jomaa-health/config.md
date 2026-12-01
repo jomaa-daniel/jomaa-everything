@@ -14,6 +14,8 @@ before it deploys the Worker. They are not repeated here:
 | `services.<name>.health.url`, `services.<name>.health.json` | Health path requested through a service's whole-host route, and the JSON fields its answer must contain. |
 | `webhook` | Hostname whose deployment receiver must reject unsigned requests. |
 | Hub path route and hub whole-host route | Sign-in and API reads go through the path route; Matter nodes through the whole-host route. |
+| `nodes[].id`, `nodes[].name`, `nodes[].hostname` | Each enabled node from the shared node catalog, checked through its own hostname. |
+| `nodes[].health.url`, `nodes[].health.json` | Health path requested on the node's hostname, a public route of the node, and the JSON fields its answer must contain. Null when the node publishes no public health route. |
 
 Secrets are not configuration. The hub password is the Worker secret
 `HUB_PASSWORD`, uploaded by `scripts/deploy.mjs` from the file named by

@@ -306,7 +306,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.dns_fault(host):
             return
         with state.lock:
-            if method == "GET" and record_id is None:
+            if method == "GET" and record_id is None and "name" not in query:
+                listed = [public(r) for r in state.records.values() if r.get("zone_id", zone) == zone
+                          and r.get("type") == query.get("type", r.get("type"))
+                          and r.get("comment") == query.get("comment.exact", r.get("comment"))]
+                size = int(query.get("per_page", 100))
+                start = (int(query.get("page", 1)) - 1) * size
+                self.cloudflare_reply(listed[start:start + size])
+            elif method == "GET" and record_id is None:
                 found = [public(r) for r in state.records.values()
                          if r.get("zone_id", zone) == zone and r.get("name") == host]
                 self.cloudflare_reply(found)

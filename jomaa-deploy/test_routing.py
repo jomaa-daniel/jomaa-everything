@@ -47,6 +47,63 @@ class DNSTest(unittest.TestCase):
         self.assertEqual(cf.records["1"]["content"], TARGET)
 
 
+class RetireTest(unittest.TestCase):
+    NODE = "5c14a51f-22bc-49d7-a399-5d5ead3dd016.cfargotunnel.com"
+    GONE = "6d25b620-33cd-4ae8-b4aa-6e6fbe4ee127.cfargotunnel.com"
+
+    def records(self):
+        return [cname("hub.jomaa.org"),
+                cname("second.jomaa.org", content=self.NODE),
+                cname("lights.second.jomaa.org", content=self.NODE),
+                cname("old.jomaa.org", content=self.GONE),
+                cname("older.jomaa.org", content=self.GONE),
+                cname("handmade.jomaa.org", content=self.GONE, comment="another owner"),
+                cname("moved.jomaa.org", content=self.GONE),
+                {"type": "A", "name": "a.jomaa.org", "content": "192.0.2.1", "comment": routing.DNS_COMMENT}]
+
+    def test_deletes_only_managed_records_of_tunnels_no_enabled_installation_runs(self):
+        for page_size in (1, 100):
+            with self.subTest(page_size=page_size):
+                cf = FakeCloudflare(self.records())
+                statuses = routing.DNS(cf, TUNNEL_ID).retire({"hub.jomaa.org"}, {"hub.jomaa.org", "moved.jomaa.org"},
+                                                             {"second.jomaa.org"}, page_size)
+                self.assertEqual(statuses, {"old.jomaa.org": "deleted", "older.jomaa.org": "deleted"})
+                self.assertEqual(cf.hosts(), {"hub.jomaa.org", "second.jomaa.org", "lights.second.jomaa.org",
+                                              "handmade.jomaa.org", "moved.jomaa.org", "a.jomaa.org"})
+                self.assertEqual({m[0] for m in cf.mutations}, {"DELETE"})
+
+    def test_a_disabled_node_loses_every_record_of_its_tunnel(self):
+        cf = FakeCloudflare(self.records())
+        statuses = routing.DNS(cf, TUNNEL_ID).retire({"hub.jomaa.org", "second.jomaa.org"}, {"hub.jomaa.org"},
+                                                     set(), 100)
+        self.assertEqual(set(statuses), {"second.jomaa.org", "lights.second.jomaa.org", "old.jomaa.org",
+                                         "older.jomaa.org", "moved.jomaa.org"})
+        self.assertIn("hub.jomaa.org", cf.hosts())
+
+    def test_a_lookup_error_deletes_nothing(self):
+        cf = FakeCloudflare(self.records())
+        cf.broken = {"second.jomaa.org"}
+        with self.assertRaises(OSError):
+            routing.DNS(cf, TUNNEL_ID).retire({"hub.jomaa.org"}, {"hub.jomaa.org"}, {"second.jomaa.org"}, 100)
+        self.assertEqual(cf.mutations, [])
+
+    def test_a_failed_deletion_is_reported_for_its_host(self):
+        cf = FakeCloudflare(self.records())
+        original = cf.call
+
+        def call(method, path, body=None, query=None):
+            if method == "DELETE" and cf.records[path.rsplit("/", 1)[1]]["name"] == "old.jomaa.org":
+                raise OSError("delete failed")
+            return original(method, path, body, query)
+
+        cf.call = call
+        with mock.patch("sys.stderr"):
+            statuses = routing.DNS(cf, TUNNEL_ID).retire({"hub.jomaa.org"}, {"hub.jomaa.org"},
+                                                         {"second.jomaa.org"}, 100)
+        self.assertEqual(statuses, {"old.jomaa.org": "failed", "older.jomaa.org": "deleted",
+                                    "moved.jomaa.org": "deleted"})
+
+
 class IngressTest(unittest.TestCase):
     RULES = [{"hostname": "hub.jomaa.org", "path": "^/deploy$", "service": "http://127.0.0.1:8091"},
              {"hostname": "hub.jomaa.org", "service": "http://127.0.0.1:8080"},
