@@ -23,12 +23,18 @@ body.tui-page {
   --gutter: 2ch;
   --ink: #eceff4;
   --surface: var(--tui-surface);
+  --status-placement: footer;
   color-scheme: dark;
   color: var(--ink);
   background: var(--surface);
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 14px;
   line-height: 1.5;
+}
+.tui-page .hub-menu,
+.tui-page .page-status:empty,
+.tui-page .page-status:has(#notice:empty) {
+  display: none;
 }
 body.tui-page {
   margin: 0;
@@ -493,18 +499,76 @@ body.tui-page {
   color: var(--error);
 }
 @media (max-width: 700px) {
+  body.tui-page {
+    --status-placement: inline;
+    font-size: 15px;
+  }
   .tui-page > header {
-    gap: 0.5lh 1ch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+  .tui-page > header > a {
+    font-size: 14px;
+  }
+  .tui-page .hub-menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .tui-page .hub-nav {
-    gap: 4px;
+    display: none;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: 8px;
+  }
+  .tui-page .hub-nav.is-open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tui-page > header > #logout {
+    grid-column: 3;
+    grid-row: 1;
   }
   .tui-page .hub-nav a {
-    font-size: 11px;
-    padding: 4px 5px;
+    display: flex;
+    align-items: center;
+    font-size: 15px;
+    padding: 10px 12px;
+    min-height: 44px;
   }
   .tui-page main {
     margin-top: 20px;
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  .tui-page button {
+    min-height: 44px;
+  }
+  .tui-page input:not([type="checkbox"], [type="radio"]),
+  .tui-page select,
+  .tui-page textarea {
+    font-size: 16px;
+    min-height: 44px;
+    min-width: 0;
+  }
+  .tui-page h1 {
+    font-size: 22px;
+  }
+  .tui-page h2 {
+    font-size: 18px;
+  }
+  .tui-page h3 {
+    font-size: 16px;
+  }
+  .tui-page .command-bar {
+    display: none;
+  }
+  .tui-page .page-status #notice:not(:empty) {
+    margin-block: 12px;
+    font-size: 15px;
+    padding: 12px;
+    border: 1px solid var(--border-quiet);
+    background: var(--field);
   }
 }
 @media (max-width: 700px) {

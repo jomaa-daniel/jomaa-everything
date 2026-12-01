@@ -142,6 +142,7 @@ async function refresh() {
         $("history-camera").append(option);
       }
       $("history-section").hidden = !inventory.monitoring?.enabled;
+      $("history-jump").hidden = $("history-section").hidden;
       if (inventory.monitoring) {
         $("recording-length").max = inventory.monitoring.maxClipSeconds;
         $("recording-length").value = inventory.monitoring.maxClipSeconds;
@@ -235,15 +236,20 @@ function renderHistory() {
     }
     const info = element("div", undefined, "activity-info");
     info.append(element("h3", item.label));
-    const date = element("time", new Date(item.start * 1000).toLocaleString());
-    date.dateTime = new Date(item.start * 1000).toISOString();
+    const timestamp = new Date(item.start * 1000);
+    const fullTime = timestamp.toLocaleString();
+    const date = element("time");
+    date.dateTime = timestamp.toISOString();
+    date.title = fullTime;
+    date.append(element("span", timestamp.toLocaleDateString()), element("span", timestamp.toLocaleTimeString()));
     info.append(date);
     if (item.end === null) info.append(element("p", "In progress", "muted"));
     const actions = element("div", undefined, "activity-actions");
     if (item.clip) {
-      const button = element("button", `Play ${Math.ceil(item.clipSeconds)}s clip`);
+      const button = element("button", `Play ${Math.ceil(item.clipSeconds)}s`);
       button.type = "button";
-      button.addEventListener("click", () => playRecording(item.clip, `${item.label} · ${date.textContent}`));
+      button.setAttribute("aria-label", `Play ${Math.ceil(item.clipSeconds)}s ${item.label} recording`);
+      button.addEventListener("click", () => playRecording(item.clip, `${item.label} · ${fullTime}`));
       actions.append(button);
     }
     if (item.snapshot) {

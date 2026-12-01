@@ -293,8 +293,8 @@ test("live streams, activity filters and recorded video work with revocable came
   const reconnect = page.getByRole("button", { name: "Reconnect Camera 2", exact: true });
   await reconnect.focus();
   const buttonBox = await reconnect.boundingBox();
-  const footerBox = await page.locator(".command-bar").boundingBox();
-  assert.ok(buttonBox && footerBox && buttonBox.y + buttonBox.height < footerBox.y);
+  assert.ok(buttonBox && buttonBox.y >= 0 && buttonBox.y + buttonBox.height <= 844);
+  assert.ok(await page.locator(".command-bar").isHidden());
   await reconnect.click();
   await page.locator(".camera-status.live").nth(1).waitFor();
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -340,6 +340,84 @@ test("live streams, activity filters and recorded video work with revocable came
   assert.ok(await page.locator("#content").isHidden());
   assert.ok(await page.locator("#history-player").isHidden());
   assert.equal(await page.locator(".activity-item").count(), 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("phone camera screens keep media controls, menu and recording actions within the viewport", async () => {
+  accounts.setGrants("viewer", [{ node: catalog.defaultNode, scopes: ["cameras"] }]);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/cameras");
+  await page.locator("#username").fill("viewer");
+  await page.locator("#password").fill(password);
+  await page.locator("#login-form button").click();
+  await page.locator(".activity-item").nth(1).waitFor();
+  await waitForVideo(page, "#live-section video.vjs-tech", 2, true);
+  const screenshot = async (name: string) => {
+    const output = process.env["JOMAA_UI_SCREENSHOTS"];
+    if (output) await page.screenshot({ path: join(output, `ui-cameras-phone-${name}.png`) });
+  };
+  const fits = async () => {
+    const dimensions = await page.locator("html").evaluate((element) => {
+      const root = element as unknown as { scrollWidth: number; clientWidth: number };
+      return { scroll: root.scrollWidth, client: root.clientWidth };
+    });
+    assert.ok(dimensions.scroll <= dimensions.client, "phone layout must not scroll horizontally");
+  };
+  await screenshot("live");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits();
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    assert.ok(await page.locator(".hub-nav").isHidden());
+    await menu.click();
+    assert.equal(await menu.getAttribute("aria-expanded"), "true");
+    await page.getByRole("link", { name: "Cameras", exact: true }).waitFor();
+    await fits();
+    if (width === 390) await screenshot("menu");
+    await menu.click();
+    await page.locator("#history-jump").click();
+    await fits();
+    const controls = page.locator(".activity-actions > *");
+    for (const control of await controls.all()) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44);
+    }
+    if (width === 390) await screenshot("activity");
+    await page.locator(".activity-item button").first().click();
+    await waitForVideo(page, "#history-player video", 2, true);
+    await fits();
+    for (const control of await page.locator("#history-player .vjs-control-bar .vjs-button:visible").all()) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44);
+    }
+    if (width === 390) await screenshot("recording");
+    if (width === 390) {
+      const fullscreen = page.locator("#history-player .vjs-fullscreen-control");
+      await fullscreen.click();
+      await page.locator("#history-player .vjs-fullscreen").waitFor();
+      const bar = await page.locator("#history-player .vjs-control-bar").boundingBox();
+      assert.ok(bar && bar.y >= 0 && bar.y + bar.height <= 844);
+      await fullscreen.click();
+    }
+    await page.locator("#close-recording").click();
+  }
+  await page.locator(".recording-range summary").click();
+  await page.locator("#recording-start").scrollIntoViewIfNeeded();
+  await fits();
+  const font = await page.locator("#recording-start").evaluate((element) => {
+    const node = element as unknown as {
+      ownerDocument: { defaultView: { getComputedStyle: (node: unknown) => { fontSize: string } } };
+    };
+    return node.ownerDocument.defaultView.getComputedStyle(element).fontSize;
+  });
+  assert.equal(font, "16px");
+  await screenshot("time");
+  await page.locator("#logout").click();
+  await page.locator(".page-status #notice").waitFor();
+  assert.ok(await page.locator(".command-bar").isHidden());
   assert.deepEqual(errors, []);
   await page.close();
 });

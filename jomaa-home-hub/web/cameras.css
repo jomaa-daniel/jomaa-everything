@@ -125,6 +125,9 @@
 .activity-info h3 {
   text-transform: capitalize;
 }
+.activity-info time span {
+  display: block;
+}
 .activity-actions {
   display: flex;
   flex-wrap: wrap;
@@ -146,6 +149,155 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .history-controls label {
+    width: 100%;
+  }
+}
+.camera-jumps {
+  display: none;
+}
+@media (max-width: 700px) {
+  .camera-jumps {
+    display: flex;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding-block: 8px;
+    background: var(--surface);
+  }
+  .camera-jumps a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-height: 44px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    background: var(--field);
+    text-decoration: none;
+  }
+  #live-section,
+  #history-section {
+    scroll-margin-top: 76px;
+  }
+  .camera-video {
+    --controls-height: 88px;
+    aspect-ratio: auto;
+    padding-bottom: var(--controls-height);
+  }
+  .camera-video:has(.vjs-live) {
+    --controls-height: 44px;
+  }
+  .camera-video .video-js {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .cameras-page .camera-video .video-js .vjs-control-bar {
+    display: flex;
+    flex-wrap: wrap;
+    height: var(--controls-height);
+    bottom: calc(-1 * var(--controls-height));
+    background: var(--field);
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    transition: none;
+  }
+  .camera-video .video-js .vjs-control-bar .vjs-button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    flex: 0 0 44px;
+  }
+  .camera-video .video-js .vjs-control-bar .vjs-icon-placeholder::before {
+    line-height: 44px;
+    font-size: 20px;
+  }
+  .camera-video .video-js .vjs-volume-panel {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+  }
+  .camera-video .video-js .vjs-volume-panel.vjs-volume-panel-horizontal {
+    width: 44px;
+  }
+  .camera-video .video-js .vjs-volume-control {
+    display: none;
+  }
+  .cameras-page .camera-video .video-js.vjs-fullscreen .vjs-control-bar {
+    bottom: 0;
+  }
+  .camera-video .video-js.vjs-fullscreen .vjs-tech {
+    height: calc(100% - var(--controls-height));
+  }
+  .camera-video .video-js:not(.vjs-live) .vjs-progress-control {
+    order: -1;
+    flex: 1 0 100%;
+    height: 44px;
+  }
+  .camera-video .video-js .vjs-live-control,
+  .camera-video .video-js .vjs-remaining-time {
+    height: 44px;
+    line-height: 44px;
+  }
+  .history-controls input,
+  .history-controls select,
+  .recording-range input[type="number"] {
+    width: 100%;
+  }
+  .history-playback-heading {
+    align-items: stretch;
+  }
+  .history-playback-heading h3 {
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .history-playback-heading button {
+    width: 100%;
+  }
+  .activity-item {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+  }
+  .activity-image {
+    width: 100%;
+  }
+  .activity-info {
+    min-width: 0;
+  }
+  .activity-info h3,
+  .activity-info time {
+    overflow-wrap: anywhere;
+  }
+  .activity-item:not(:has(.activity-image:not([hidden]))) .activity-info {
+    grid-column: 1 / -1;
+  }
+  .activity-actions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .activity-actions > * {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: 7px 10px;
+    text-align: center;
+    text-decoration: none;
+    border: 1px solid var(--border);
+    background: var(--field);
+  }
+  .activity-actions > :only-child {
+    grid-column: 1 / -1;
+  }
+  #history-older,
+  #history-latest,
+  #recording-form button {
     width: 100%;
   }
 }

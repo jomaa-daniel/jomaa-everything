@@ -30,12 +30,18 @@
           </button>
         </form>
       </section>
-      <section id="content" aria-label="Live camera feeds" hidden>
-        <div id="camera-grid" class="camera-grid"></div>
-        <p class="muted">Feeds start muted. Use each player’s controls for sound, pause, and fullscreen.</p>
-        <p id="setup-help" class="muted" hidden>
-          Configure camera sources in the hub’s private environment. <a href="/secrets">Open Secrets</a>
-        </p>
+      <section id="content" aria-label="Cameras" hidden>
+        <nav class="camera-jumps" aria-label="Camera sections" data-tui-nav="horizontal">
+          <a href="#live-section">Live feeds</a>
+          <a id="history-jump" href="#history-section" hidden>Activity</a>
+        </nav>
+        <section id="live-section" aria-label="Live camera feeds">
+          <div id="camera-grid" class="camera-grid"></div>
+          <p class="muted">Feeds start muted. Use each player’s controls for sound, pause, and fullscreen.</p>
+          <p id="setup-help" class="muted" hidden>
+            Configure camera sources in the hub’s private environment. <a href="/secrets">Open Secrets</a>
+          </p>
+        </section>
         <section id="history-section" aria-labelledby="history-heading" hidden>
           <h2 id="history-heading">Activity &amp; recordings</h2>
           <div class="history-controls">
