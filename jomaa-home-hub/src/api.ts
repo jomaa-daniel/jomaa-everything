@@ -561,6 +561,7 @@ export class Api {
   #nodes({ res, principal }: RequestContext): Promise<void> {
     if (principal === null || principal.kind === "delegated") throw new HttpError(401, "sign in first");
     writeJSON(res, 200, {
+      owner: principal.kind === "owner",
       nodes: this.federation.available(principal.kind === "owner" ? null : principal.account.grants),
       routing: this.federation.config.routing,
     });

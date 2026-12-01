@@ -8,7 +8,7 @@ entry template; add a configured entry to `nodes.json.nodes` to use it.
 | --- | --- |
 | `defaultNode` | ID of the enabled gateway; local development uses it when no installation identity exists. |
 | `identityFile` | File inside `deployDirectory` containing the installation's node ID. Installation writes it; changing an installed identity requires a separate installation. |
-| `routing` | Routing policy for each capability. `account` uses one node assigned in account management and rejects request-level node overrides; `request` permits choosing a granted node per request. The owner uses `defaultNode` for account-routed capabilities. |
+| `routing` | Routing policy for each capability. `account` uses one node assigned in account management and rejects an account's request-level node overrides; `request` permits choosing a granted node per request. For account-routed capabilities the owner may choose any enabled node allowing the capability and otherwise uses `defaultNode`. |
 | `routing.lights` | Determines how lighting requests select their installation. |
 | `routing.devices` | Determines how device-health requests select their installation. |
 | `routing.cameras` | Determines how camera viewing selects its installation. |
@@ -46,11 +46,14 @@ grants capabilities on one enabled node. Invitations carry these grants so
 the recipient can control the selected home immediately after registration.
 Accounts without grants cannot control a node. Changing or deleting a grant
 affects the next request. The `routing` policy determines each capability's
-selection source. Account-routed capabilities have one assigned node and reject
-request-level overrides. The account manager presents a single node choice for
-these capabilities; removing it removes access. Request-routed capabilities
+selection source. Account-routed capabilities give each account one assigned
+node and reject its request-level overrides. The account manager presents a
+single home choice for these capabilities; removing it removes access. The
+owner selects among all enabled nodes allowing the capability with the `node`
+query parameter and uses `defaultNode` without it. Request-routed capabilities
 accept a granted `node` query parameter and otherwise select the first granted
-node. Clients can list their nodes and routing policies at `/api/nodes`.
+node. Clients can list their nodes, the routing policies and whether they are
+the owner at `/api/nodes`.
 
 Cloudflare DNS selects a tunnel by hostname. The gateway authenticates the
 profile, authorizes the selected capability and sends a signed request through
@@ -67,6 +70,14 @@ The deployment receiver accepts only signed verified main-branch releases;
 it runs independently of hub user traffic. Module selection bounds services,
 static sites and commands on a node. The example selects only the hub, so it
 does not install the gateway's SSH, static sites, Worker or tailnet commands.
+
+A node accepts no sign-ins, so `scripts/onboard_lights.py` cannot register
+lights on it. Pairing and room assignment run from the gateway's `/manage`
+page with the node selected, which requires `devices` (pairing and room
+assignment) and `manage` (device types and groups) in the node's `scopes`.
+A lights-only node lists only `lights`; add those capabilities to pair its
+lights and remove them afterwards. Each change deploys like any other catalog
+change.
 
 To install an entry on its own Linux machine, provision its hub `.env` and
 local device layout, then run `python3 jomaa-deploy/deploy.py install --node ID`

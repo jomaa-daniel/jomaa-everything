@@ -142,9 +142,9 @@ test("the room name wraps instead of being cut off beside a long row of dots", a
   await page.close();
 });
 
-test("the phone lighting panel has no node switcher and keeps its controls usable", async () => {
+test("the single-home phone lighting panel has no home switcher and keeps its controls usable", async () => {
   const page = await openPanel();
-  assert.equal(await page.locator("#node-picker").count(), 0);
+  assert.equal(await page.locator("#node-picker").textContent(), "");
   const status = await page.locator(".status-row").boundingBox();
   const brightness = await page.locator("#brightness").boundingBox();
   const temperature = await page.locator("#temperature").boundingBox();

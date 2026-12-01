@@ -458,18 +458,22 @@ the login cookie. The owner can use every route. Accounts need the route's
 scope (`lights` for targets, `devices` for Matter and `/api/devices`, `manage`
 for `/api/manage`) on the selected node and get 403 without it. Invite, account
 and Secrets routes are owner-only. The shared catalog's `routing` policy
-determines the source of each capability's target. Lighting requests use the
-account's one assigned node and reject `node` query overrides. Request-routed
-capabilities accept a granted `node` query parameter and otherwise use the first
-enabled node granting that scope. `/api/nodes` lists the caller's installations
-and routing policies.
+determines the source of each capability's target. Lighting requests from an
+account use its one assigned node and reject `node` query overrides; the owner
+may select any enabled node allowing the capability with `node` and otherwise
+uses the gateway. Request-routed capabilities accept a granted `node` query
+parameter and otherwise use the first enabled node granting that scope.
+`/api/nodes` lists the caller's installations, routing policies and whether
+the caller is the owner.
 
 The shared [node catalog](../jomaa-deploy/nodes.md) defines installations,
 capability policies, Cloudflare destinations, and deployment modules. The
 Accounts page sets grants per home and includes selected grants in each
-invitation. Lighting access is a single node choice in account and unused-link
-Details. The light panel opens the account's assigned installation directly;
-device pages offer a home selector for request-routed capabilities. Restricted nodes
+invitation. Lighting access is a single home choice in account and unused-link
+Details. The light panel opens an account's assigned installation directly and
+names that home; the owner's light panel offers a home selector when more than
+one home allows lighting. Device pages offer a home selector for request-routed
+capabilities. Restricted nodes
 accept only signed gateway requests for their configured capabilities and
 the exact public routes in their policy. Their deployment receivers use a
 separate signing secret.
@@ -489,7 +493,7 @@ separate signing secret.
 | DELETE | `/api/invites/{id}`           |                                                                           | revokes an invite                                                                                                         |
 | GET    | `/api/accounts`               |                                                                           | accounts, retained links, the scope list and available nodes                                                              |
 | PUT    | `/api/accounts/{user}/grants` | `{"grants":[{"node","scopes"}]}`                                          | replaces an account's grants                                                                                              |
-| GET    | `/api/nodes`                  |                                                                           | installations and scopes available to the caller                                                                          |
+| GET    | `/api/nodes`                  |                                                                           | installations, routing policies and owner status for the caller                                                           |
 | DELETE | `/api/accounts/{user}`        |                                                                           | deletes an account and its sessions                                                                                       |
 | GET    | `/api/secrets`                |                                                                           | each env file's keys in file order with masked values, and whether redeploy is available                                  |
 | PUT    | `/api/secrets`                | `{"file","changes","password"}`                                           | applies `changes`: `{"key","value"}` sets or adds, `{"key","delete":true}` deletes                                        |

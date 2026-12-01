@@ -96,7 +96,7 @@ test("unified rows navigate without granting access and permissions edit in Deta
   assert.deepEqual(accounts.account("alpha")?.grants[0]?.scopes, ["devices"]);
   assert.deepEqual(accounts.account("beta")?.grants, []);
   await page.keyboard.press("Enter");
-  const first = page.getByLabel("alpha Lights node");
+  const first = page.getByLabel("alpha Lights home");
   await first.waitFor();
   await first.focus();
   await page.keyboard.press("Alt+ArrowDown");

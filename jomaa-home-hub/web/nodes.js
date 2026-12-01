@@ -7,7 +7,12 @@ export function nodeURL(path) {
   return url.pathname + url.search;
 }
 
-/** Lists installations granting any of the page's capabilities. Selection reloads the page. */
+/**
+ * Shows the installation serving the page's capabilities. Accounts whose
+ * capabilities are assigned see the assigned home's name; the owner chooses
+ * among several homes, and request-routed capabilities offer every granted
+ * home. Selection reloads the page.
+ */
 export async function refreshNodePicker(scopes) {
   const container = document.getElementById("node-picker");
   if (!container) return;
@@ -16,13 +21,26 @@ export async function refreshNodePicker(scopes) {
     container.replaceChildren();
     return;
   }
-  const { nodes, routing } = await response.json();
-  if (scopes.every((scope) => routing[scope] === "account")) {
-    container.replaceChildren();
+  const { owner, nodes, routing } = await response.json();
+  const available = nodes.filter((node) => scopes.some((scope) => node.scopes.includes(scope)));
+  const assigned = scopes.every((scope) => routing[scope] === "account");
+  const url = new URL(location.href);
+  const selected = url.searchParams.get("node");
+  if (assigned && !owner) {
+    if (selected !== null) {
+      url.searchParams.delete("node");
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    if (available.length !== 1) {
+      container.replaceChildren();
+      return;
+    }
+    const home = document.createElement("p");
+    home.textContent = `Home: ${available[0].name}`;
+    container.replaceChildren(home);
     return;
   }
-  const available = nodes.filter((node) => scopes.some((scope) => node.scopes.includes(scope)));
-  if (available.length === 0) {
+  if (available.length === 0 || (assigned && available.length < 2)) {
     container.replaceChildren();
     return;
   }
@@ -36,7 +54,6 @@ export async function refreshNodePicker(scopes) {
     option.textContent = node.name;
     select.append(option);
   }
-  const selected = new URL(location.href).searchParams.get("node");
   if (selected !== null && !available.some((node) => node.id === selected)) {
     const unavailable = document.createElement("option");
     unavailable.value = "";
@@ -45,15 +62,14 @@ export async function refreshNodePicker(scopes) {
     unavailable.selected = true;
     select.prepend(unavailable);
   } else if (selected !== null) select.value = selected;
-  else if (available.length) {
-    const url = new URL(location.href);
+  else {
     url.searchParams.set("node", available[0].id);
     history.replaceState(null, "", url.pathname + url.search + url.hash);
   }
   select.addEventListener("change", () => {
-    const url = new URL(location.href);
-    url.searchParams.set("node", select.value);
-    location.assign(url.pathname + url.search + url.hash);
+    const next = new URL(location.href);
+    next.searchParams.set("node", select.value);
+    location.assign(next.pathname + next.search + next.hash);
   });
   label.append(select);
   container.replaceChildren(label);

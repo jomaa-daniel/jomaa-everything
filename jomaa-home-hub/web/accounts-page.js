@@ -217,7 +217,7 @@ function renderGrants(container, grants, prefix, entry, kind) {
       const select = element("select");
       select.dataset.scope = scope.id;
       const identity = kind === "account" ? entry.account.username : `Link ${entry.invite.id}`;
-      select.setAttribute("aria-label", `${identity} ${scope.name} node`);
+      select.setAttribute("aria-label", `${identity} ${scope.name} home`);
       const choices = [{ id: "", name: "No access" }, ...options.map(({ node }) => node)];
       for (const node of choices) {
         const option = element("option", node.name);
@@ -227,14 +227,14 @@ function renderGrants(container, grants, prefix, entry, kind) {
       const assigned = grants.filter((grant) => grant.scopes.includes(scope.id));
       if (assigned.length === 1) select.value = assigned[0].node;
       else if (assigned.length > 1) {
-        const option = element("option", "Choose one node");
+        const option = element("option", "Choose one home");
         option.value = "";
         option.disabled = true;
         option.selected = true;
         select.prepend(option);
       }
       const label = element("label");
-      label.append(element("span", `${scope.name} node`), select);
+      label.append(element("span", `${scope.name} home`), select);
       container.append(label);
       controls.push(select);
     } else {

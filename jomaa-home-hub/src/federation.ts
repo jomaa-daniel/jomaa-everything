@@ -75,14 +75,18 @@ export class Federation {
   target(grants: Grant[] | null, scope: Scope, requested: string | null): NodeConfig {
     let id: string | undefined;
     if (this.config.routing[scope] === "account") {
-      if (requested !== null) throw new NodeError(400, "This capability uses the account's assigned node");
-      const assigned = this.available(grants, scope);
-      if (grants !== null && assigned.length !== 1)
-        throw new NodeError(
-          403,
-          "This account needs one assigned node for this capability. Ask the hub owner to set it.",
-        );
-      id = grants === null ? this.config.defaultNode : assigned[0]?.id;
+      if (grants === null) {
+        id = requested ?? this.config.defaultNode;
+      } else {
+        if (requested !== null) throw new NodeError(400, "This capability uses the account's assigned home");
+        const assigned = this.available(grants, scope);
+        if (assigned.length !== 1)
+          throw new NodeError(
+            403,
+            "This account needs one assigned home for this capability. Ask the hub owner to set it.",
+          );
+        id = assigned[0]?.id;
+      }
     } else {
       id = requested ?? this.available(grants, scope)[0]?.id;
     }

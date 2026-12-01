@@ -142,7 +142,7 @@ async function openAccountDetails(page: Page, name: string): Promise<void> {
     .locator(`#entries tr[data-account="${name}"]`)
     .getByRole("button", { name: /^Inspect/ })
     .click();
-  await page.getByLabel(`${name} Lights node`).waitFor();
+  await page.getByLabel(`${name} Lights home`).waitFor();
 }
 
 let inviteLink = "";
@@ -240,11 +240,11 @@ await test("the owner inspects the created account and daily link opens after jo
 await test("the owner grants Lights and the account controls the room", async () => {
   const permissions = await open(owner, "/accounts");
   await openAccountDetails(permissions, "sarah");
-  await permissions.getByLabel("sarah Lights node").selectOption(config.defaultNode);
+  await permissions.getByLabel("sarah Lights home").selectOption(config.defaultNode);
   await permissions.locator("#notice", { hasText: "Saved sarah" }).waitFor();
   await permissions.reload();
   assert.ok(
-    (await permissions.getByLabel("sarah Lights node").inputValue()) === config.defaultNode,
+    (await permissions.getByLabel("sarah Lights home").inputValue()) === config.defaultNode,
     "the grant was saved",
   );
   assert.ok(!(await permissions.getByLabel("sarah can open Device health at Home").isChecked()));
@@ -264,7 +264,7 @@ await test("the owner grants Lights and the account controls the room", async ()
 
   const revoke = await open(owner, "/accounts");
   await openAccountDetails(revoke, "sarah");
-  await revoke.getByLabel("sarah Lights node").selectOption("");
+  await revoke.getByLabel("sarah Lights home").selectOption("");
   await revoke.locator("#notice", { hasText: "Saved sarah" }).waitFor();
   await revoke.close();
 
@@ -321,7 +321,9 @@ await test("a shared link assigns one lighting node and account management can r
   await join.close();
   const lights = await open(guest, "/lights?node=home");
   await lights.locator("#controller").waitFor();
-  assert.equal(await lights.locator("#node-picker").count(), 0);
+  await lights.locator("#node-picker p", { hasText: "Home: Remote" }).waitFor();
+  assert.equal(await lights.locator("#node-picker select").count(), 0, "an assigned account cannot switch homes");
+  assert.equal(new URL(lights.url()).searchParams.get("node"), null, "a stale home selection is dropped");
   await lights.locator("#target-title", { hasText: "Remote room" }).waitFor();
   const localOn = lamp.current.on;
   await lights.locator("#power-toggle").click();
@@ -330,12 +332,13 @@ await test("a shared link assigns one lighting node and account management can r
   assert.equal(lamp.current.on, localOn);
   await captureReviewScreenshots(lights, "lights-remote");
   await permissions.reload();
-  assert.equal(await permissions.getByLabel("robin Lights node").inputValue(), "remote");
+  assert.equal(await permissions.getByLabel("robin Lights home").inputValue(), "remote");
   assert.ok(!(await permissions.getByLabel("robin can open Device health at Home").isChecked()));
-  await permissions.getByLabel("robin Lights node").selectOption(config.defaultNode);
+  await permissions.getByLabel("robin Lights home").selectOption(config.defaultNode);
   await permissions.locator("#notice", { hasText: "Saved robin" }).waitFor();
   await lights.reload();
   await lights.locator("#target-title", { hasText: "Living room" }).waitFor();
+  await lights.locator("#node-picker p", { hasText: `Home: ${catalog.nodes[0]?.name ?? ""}` }).waitFor();
   await lights.locator("#power-toggle").click();
   await lights.locator('#power-toggle[aria-checked="false"]').waitFor();
   assert.equal(lamp.current.on, false, "the account assignment routes commands to the selected installation");
@@ -343,6 +346,27 @@ await test("a shared link assigns one lighting node and account management can r
   await captureReviewScreenshots(permissions, "account-grants");
   await lights.close();
   await permissions.close();
+});
+
+await test("the owner chooses which home the lighting panel controls", async () => {
+  const lights = await open(owner, "/lights");
+  await lights.locator("#controller").waitFor();
+  const picker = lights.locator("#node-picker select");
+  await picker.waitFor();
+  assert.deepEqual(await picker.locator("option").allTextContents(), [catalog.nodes[0]?.name, "Remote"]);
+  assert.equal(new URL(lights.url()).searchParams.get("node"), config.defaultNode);
+  await lights.locator("#target-title", { hasText: "Living room" }).waitFor();
+  await picker.selectOption("remote");
+  await lights.waitForURL((url) => url.searchParams.get("node") === "remote");
+  await lights.locator("#target-title", { hasText: "Remote room" }).waitFor();
+  const localOn = lamp.current.on;
+  const remoteOn = remoteLamp.current.on;
+  await lights.locator("#power-toggle").click();
+  await lights.locator(`#power-toggle[aria-checked="${String(!remoteOn)}"]`).waitFor();
+  assert.equal(remoteLamp.current.on, !remoteOn, "the owner's command reached the selected home");
+  assert.equal(lamp.current.on, localOn, "the gateway's lights are unchanged");
+  await captureReviewScreenshots(lights, "lights-owner-home-picker");
+  await lights.close();
 });
 
 await test("an unused link's expiration saves, expires the link, and can renew it", async (t) => {
@@ -419,10 +443,10 @@ await test("accounts without a link stay in the unified table and show account a
   assert.equal(await row.count(), 1);
   assert.equal(await row.getAttribute("data-invite-id"), null);
   await row.getByRole("button", { name: "Inspect account standalone" }).click();
-  await page.getByLabel("standalone Lights node").waitFor();
+  await page.getByLabel("standalone Lights home").waitFor();
   assert.ok(await page.locator("#link-access").isHidden());
   assert.ok(await page.locator("#link-details").isHidden());
-  await page.getByLabel("standalone Lights node").selectOption(config.defaultNode);
+  await page.getByLabel("standalone Lights home").selectOption(config.defaultNode);
   await page.locator("#notice", { hasText: "Saved standalone" }).waitFor();
   assert.deepEqual(apiAccounts.account("standalone")?.grants, [{ node: config.defaultNode, scopes: ["lights"] }]);
   await page.close();

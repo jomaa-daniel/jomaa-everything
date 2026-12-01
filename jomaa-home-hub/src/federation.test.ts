@@ -267,9 +267,31 @@ test("the same router forwards a different capability and rejects grants exceedi
     assert.equal((await env.call("/api/invites", owner, "POST", { grants })).status, 400);
   assert.equal(
     (await env.call("/api/targets?node=remote", owner)).status,
-    400,
-    "owner cannot override account routing",
+    403,
+    "the owner cannot select a node outside its capability allowlist",
   );
+});
+
+test("the owner selects any home for account-routed lights and defaults to the gateway", async () => {
+  const env = await setup();
+  const owner = sessionToken(ownerPassword);
+  const command = "/api/targets/lamp/command";
+  assert.equal((await env.call(command, owner, "POST", { brightness: 15 })).status, 200);
+  assert.equal(env.localLamp.current.brightness, 15);
+  assert.equal(env.remoteLamp.current.brightness, 50);
+  assert.equal((await env.call(command + "?node=remote", owner, "POST", { brightness: 25 })).status, 200);
+  assert.equal(env.remoteLamp.current.brightness, 25);
+  assert.equal(env.localLamp.current.brightness, 15);
+  assert.equal((await env.call("/api/manage?node=remote", owner)).status, 403, "remote allows lights only");
+  assert.equal((await env.call(command + "?node=missing", owner, "POST", { on: true })).status, 403);
+  const listing = (await (await env.call("/api/nodes", owner)).json()) as { owner: boolean; nodes: { id: string }[] };
+  assert.equal(listing.owner, true);
+  assert.deepEqual(
+    listing.nodes.map((node) => node.id),
+    ["gateway", "remote"],
+  );
+  const bob = await env.guest("bob", [{ node: "remote", scopes: ["lights"] }]);
+  assert.equal(((await (await env.call("/api/nodes", bob)).json()) as { owner: boolean }).owner, false);
 });
 
 test("different capabilities can use different assigned and request-selected nodes", async () => {
