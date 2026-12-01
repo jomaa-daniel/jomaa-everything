@@ -551,24 +551,21 @@ body.tui-page {
     min-height: 44px;
     min-width: 0;
   }
-  .tui-page h1 {
-    font-size: 22px;
-  }
-  .tui-page h2 {
-    font-size: 18px;
-  }
-  .tui-page h3 {
-    font-size: 16px;
-  }
   .tui-page .command-bar {
     display: none;
   }
   .tui-page .page-status #notice:not(:empty) {
-    margin-block: 12px;
+    margin-block: 8px;
     font-size: 15px;
+  }
+  .tui-page .page-status #notice:is(.error, .success):not(:empty) {
     padding: 12px;
     border: 1px solid var(--border-quiet);
     background: var(--field);
+  }
+  .tui-page .heading .page-status #notice:not(.error, .success) {
+    margin: 0;
+    font-size: 12px;
   }
 }
 @media (max-width: 700px) {

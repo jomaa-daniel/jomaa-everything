@@ -263,6 +263,7 @@ test("tabs expose rename and delete; Escape restores a rename draft; edits persi
 test("mobile shows the inventory first, opens one device, and returns without overflow", async () => {
   const page = await openManage();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".page-status #notice").waitFor();
   assert.ok(await page.locator("#device-editor").isHidden());
   const inventory = await page.locator("#assignment-table-wrap").boundingBox();
   assert.ok(inventory && inventory.y < 350);

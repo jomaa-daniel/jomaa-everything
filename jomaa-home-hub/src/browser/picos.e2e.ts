@@ -149,6 +149,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.match((await page.locator("#pico-checks").textContent()) ?? "", /24.5/);
     await page.screenshot({ path: "/tmp/jomaa-picos-desktop.png", fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".page-status #notice").waitFor();
     const mobileBox = await panel.boundingBox();
     const mobileListBox = await page.locator(".pico-card").boundingBox();
     assert.ok(mobileBox && mobileListBox && mobileBox.x >= 0 && mobileBox.x + mobileBox.width <= 390);

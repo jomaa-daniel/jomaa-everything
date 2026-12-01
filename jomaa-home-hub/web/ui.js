@@ -270,7 +270,7 @@ let notice = document.getElementById("notice");
 const pageStatus = document.createElement("div");
 pageStatus.className = "page-status";
 if (notice && !notice.closest(".command-bar")) notice.before(pageStatus);
-else document.querySelector("body > main")?.prepend(pageStatus);
+else document.querySelector("body > main h1")?.after(pageStatus);
 let footer = document.querySelector(".command-bar");
 if (!footer) {
   footer = document.createElement("footer");
