@@ -195,6 +195,7 @@ document.addEventListener("focusin", (event) => {
   const bar = document.querySelector(".command-bar");
   if (
     bar &&
+    bar.getClientRects().length > 0 &&
     getComputedStyle(bar).position === "fixed" &&
     !bar.contains(event.target) &&
     event.target.getBoundingClientRect().bottom > bar.getBoundingClientRect().top
