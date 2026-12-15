@@ -33,6 +33,7 @@
     "rtmp": false,
     "srt": false,
     "webrtc": false,
+    "moq": false,
     "api": false,
     "playback": false,
     "metrics": true,
@@ -47,6 +48,7 @@
     "authInternalUsers": [
       {
         "user": "any",
+        "ips": ["127.0.0.1/32", "::1/128"],
         "permissions": [
           {
             "action": "read"
