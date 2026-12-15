@@ -64,7 +64,7 @@ Run `node --env-file=.env dist/main.js --no-matter --config /path/to/dev-config.
 | `HUB_TLS_KEY`           | unset                | Private key PEM for direct HTTPS. Set both TLS paths together.             |
 
 The existing local Cloudflare tunnel can provide HTTPS at `https://hub.jomaa.org`. It forwards to the hub's HTTP listener.
-The hub trusts `X-Forwarded-Proto: https` only on loopback connections, matching the existing tunnel configuration.
+The hub takes the visitor's scheme from Cloudflare's `CF-Visitor` header, trusted only on loopback connections, where cloudflared runs.
 Keep the HTTP listener protected from untrusted processes on the hub machine. For direct LAN access, configure
 the TLS certificate/key instead; forwarding headers from another LAN machine do not authorize plaintext reports.
 

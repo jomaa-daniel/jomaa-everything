@@ -258,7 +258,11 @@ test("owner sessions are random, end at sign-out, and end when the hub password 
 });
 
 test("plain HTTP through the tunnel is redirected or refused, and HTTPS gets HSTS", async () => {
-  const tunnel = (proto: string) => ({ "CF-Connecting-IP": "203.0.113.5", "X-Forwarded-Proto": proto });
+  const tunnel = (scheme: string) => ({
+    "CF-Connecting-IP": "203.0.113.5",
+    "CF-Visitor": JSON.stringify({ scheme }),
+    "X-Forwarded-Proto": "https",
+  });
   const page = await fetch(e.url + "/manage?x=1", { headers: tunnel("http"), redirect: "manual" });
   assert.equal(page.status, 308);
   assert.equal(page.headers.get("location"), `https://${new URL(e.url).host}/manage?x=1`);
@@ -275,7 +279,7 @@ test("plain HTTP through the tunnel is redirected or refused, and HTTPS gets HST
 });
 
 test("the Secrets API refuses requests through the tunnel", async () => {
-  const tunnel = { "CF-Connecting-IP": "203.0.113.5", "X-Forwarded-Proto": "https" };
+  const tunnel = { "CF-Connecting-IP": "203.0.113.5", "CF-Visitor": '{"scheme":"https"}' };
   for (const [method, path] of [
     ["GET", "/api/secrets"],
     ["PUT", "/api/secrets"],
@@ -528,7 +532,7 @@ test("tunnel clients are limited separately", async () => {
     (
       await call({ url: fresh.url, token: "" }, "POST", "/api/login", JSON.stringify({ password }), {
         "CF-Connecting-IP": ip,
-        "X-Forwarded-Proto": "https",
+        "CF-Visitor": '{"scheme":"https"}',
       })
     ).status;
   for (let i = 0; i < 5; i++) {

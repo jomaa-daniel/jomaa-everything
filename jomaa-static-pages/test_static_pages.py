@@ -10,8 +10,8 @@ from pathlib import Path
 
 import serve
 
-TUNNEL_HTTP = {"Cf-Connecting-Ip": "203.0.113.7", "X-Forwarded-Proto": "http"}
-TUNNEL_HTTPS = {"Cf-Connecting-Ip": "203.0.113.7", "X-Forwarded-Proto": "https"}
+TUNNEL_HTTP = {"Cf-Connecting-Ip": "203.0.113.7", "Cf-Visitor": '{"scheme":"http"}', "X-Forwarded-Proto": "https"}
+TUNNEL_HTTPS = {"Cf-Connecting-Ip": "203.0.113.7", "Cf-Visitor": '{"scheme":"https"}', "X-Forwarded-Proto": "https"}
 
 # The hostname directories of this folder, as the deployment maps them.
 SITES = {p.name: p for p in sorted(serve.ROOT.iterdir())
@@ -56,8 +56,8 @@ class ServeTest(unittest.TestCase):
             self.assertEqual(response.status, 308, method)
             self.assertEqual(response.getheader("Location"), f"https://{host}/images/a.png?x=1&y=2")
             self.assertIsNone(response.getheader("Strict-Transport-Security"))
-        response = self.request("GET", host, "/", {"Cf-Connecting-Ip": "203.0.113.7"})
-        self.assertEqual((response.status, response.getheader("Location")), (308, f"https://{host}/"))
+        response = self.request("GET", host, "/", {"Cf-Connecting-Ip": "203.0.113.7", "Cf-Visitor": "not json"})
+        self.assertEqual((response.status, response.getheader("Strict-Transport-Security")), (200, None))
 
     def test_plain_http_through_the_tunnel_refuses_other_methods_and_bad_hosts(self):
         host = next(iter(SITES))
@@ -77,7 +77,7 @@ class ServeTest(unittest.TestCase):
     def test_direct_loopback_requests_are_neither_redirected_nor_sent_hsts(self):
         host = next(iter(SITES))
         for h, path in ((host, "/"), ("127.0.0.1", "/healthz")):
-            response = self.request("GET", h, path, {"X-Forwarded-Proto": "http"})
+            response = self.request("GET", h, path, {"Cf-Visitor": '{"scheme":"http"}'})
             self.assertEqual(response.status, 200, (h, path))
             self.assertIsNone(response.getheader("Strict-Transport-Security"))
 

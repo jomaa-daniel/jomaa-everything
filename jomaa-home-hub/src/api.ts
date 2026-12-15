@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { InvalidCommandError, noChange, RGB, type Command } from "./device.js";
 import { NotFoundError, type Desired, type Hub } from "./hub.js";
 import { Fields, JsonShapeError, parseJson } from "./json.js";
-import { clientIP, isHTTPS, LoginLimiter, throughTunnel } from "./limiter.js";
+import { clientIP, isHTTPS, LoginLimiter, throughTunnel, visitorScheme } from "./limiter.js";
 import type { Log } from "./log.js";
 import { HealthHttp } from "./health/http.js";
 import { HealthError, type HealthStore } from "./health/store.js";
@@ -261,13 +261,12 @@ export class Api {
 
   /** Handles one request; pass it to http.createServer. Everything under /api/ except login needs auth. */
   readonly handle = (req: IncomingMessage, res: ServerResponse): void => {
-    if (throughTunnel(req)) {
-      if (!isHTTPS(req)) {
-        refuseCleartext(req, res);
-        return;
-      }
-      res.setHeader("Strict-Transport-Security", `max-age=${deploySettings.hstsMaxAgeSeconds}`);
+    const scheme = visitorScheme(req);
+    if (scheme === "http") {
+      refuseCleartext(req, res);
+      return;
     }
+    if (scheme === "https") res.setHeader("Strict-Transport-Security", `max-age=${deploySettings.hstsMaxAgeSeconds}`);
     const gone = new AbortController();
     res.on("close", () => {
       if (!res.writableFinished) {
