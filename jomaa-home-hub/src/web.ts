@@ -35,6 +35,7 @@ const assetFiles: Record<string, [string, string]> = {
   "/home/accounts.js": ["accounts.js", js],
   "/home/nodes.js": ["nodes.js", js],
   "/home/prefetch.js": ["prefetch.js", js],
+  "/home/host.js": ["host.js", js],
   "/accounts/app.js": ["accounts-page.js", js],
   "/join/app.js": ["join.js", js],
   "/secrets/app.js": ["secrets.js", js],

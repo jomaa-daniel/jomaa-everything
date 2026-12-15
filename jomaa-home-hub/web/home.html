@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/home/ui.css" />
     <script type="module" src="/home/ui.js"></script>
     <script type="module" src="/home/prefetch.js"></script>
+    <script type="module" src="/home/host.js"></script>
   </head>
   <body class="tui-page home-page">
     <header><a href="/home">Jomaa Home</a></header>
@@ -69,6 +70,11 @@
           </li>
         </ul>
       </nav>
+      <section id="host" class="home-host" aria-labelledby="host-title" hidden>
+        <h2 id="host-title">Server</h2>
+        <p id="host-name"></p>
+        <ul id="host-addresses"></ul>
+      </section>
     </main>
   </body>
 </html>
