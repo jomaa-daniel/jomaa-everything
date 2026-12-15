@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 import { test } from "node:test";
-import { clientIP, isHTTPS, LoginLimiter } from "./limiter.js";
+import { clientIP, isHTTPS, LoginLimiter, visitorScheme } from "./limiter.js";
 
 test("a client is blocked after five failures", () => {
   const l = new LoginLimiter();
@@ -60,7 +60,7 @@ function request(remoteAddress: string, headers: Record<string, string>, tls = f
 }
 
 test("forwarded headers are only trusted from the local proxy", () => {
-  const forwarded = { "cf-connecting-ip": "203.0.113.9", "x-forwarded-proto": "https" };
+  const forwarded = { "cf-connecting-ip": "203.0.113.9", "cf-visitor": '{"scheme":"https"}' };
   const local = request("127.0.0.1", forwarded);
   assert.equal(clientIP(local), "203.0.113.9");
   assert.ok(isHTTPS(local), "tunnel request not seen as HTTPS");
@@ -68,8 +68,17 @@ test("forwarded headers are only trusted from the local proxy", () => {
 
   const remote = request("192.168.1.50", forwarded);
   assert.equal(clientIP(remote), "192.168.1.50", "forged header trusted");
-  assert.equal(isHTTPS(remote), false, "forged X-Forwarded-Proto trusted");
+  assert.equal(isHTTPS(remote), false, "forged CF-Visitor trusted");
 
   assert.ok(isHTTPS(request("192.168.1.50", {}, true)), "direct TLS not seen as HTTPS");
   assert.equal(clientIP(request("127.0.0.1", { "cf-connecting-ip": "not an ip" })), "127.0.0.1");
+  const visitor = (header: string) => visitorScheme(request("127.0.0.1", { "cf-visitor": header }));
+  assert.equal(visitor('{"scheme":"http"}'), "http");
+  assert.equal(visitor("not json"), null);
+  assert.equal(visitor('{"scheme":"ftp"}'), null);
+  assert.equal(
+    isHTTPS(request("127.0.0.1", { "cf-visitor": '{"scheme":"http"}', "x-forwarded-proto": "https" })),
+    false,
+    "the tunnel's own HTTPS leg counted as the visitor's",
+  );
 });

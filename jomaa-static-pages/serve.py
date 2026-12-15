@@ -34,7 +34,7 @@ HEADERS = {
     "Cache-Control": "public, max-age=300",
 }
 TUNNEL_CLIENT_HEADER = "Cf-Connecting-Ip"
-FORWARDED_PROTO_HEADER = "X-Forwarded-Proto"
+VISITOR_HEADER = "Cf-Visitor"
 REDIRECT_METHODS = ("GET", "HEAD")
 HOST_PATTERN = re.compile(r"[A-Za-z0-9.-]+(:[0-9]+)?")
 HSTS = f"max-age={int(settings.CONFIG['hstsMaxAgeSeconds'])}"
@@ -77,14 +77,21 @@ class Handler(SimpleHTTPRequestHandler):
         return (headers is not None and headers.get(TUNNEL_CLIENT_HEADER) is not None
                 and ipaddress.ip_address(self.client_address[0]).is_loopback)
 
-    def over_https(self) -> bool:
-        return (self.headers.get(FORWARDED_PROTO_HEADER) or "").strip().lower() == "https"
+    def visitor_scheme(self) -> str | None:
+        """The scheme the visitor used to reach Cloudflare, from a tunnel request's Cf-Visitor header."""
+        if not self.through_tunnel():
+            return None
+        try:
+            scheme = json.loads(self.headers.get(VISITOR_HEADER) or "").get("scheme")
+        except (ValueError, AttributeError):
+            return None
+        return scheme if scheme in ("http", "https") else None
 
     def parse_request(self) -> bool:
         """Parse the request, and answer plain HTTP tunnel requests without dispatching them."""
         if not super().parse_request():
             return False
-        if not self.through_tunnel() or self.over_https():
+        if self.visitor_scheme() != "http":
             return True
         host = self.headers.get("Host") or ""
         if self.command not in REDIRECT_METHODS:
@@ -129,7 +136,7 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         for name, value in HEADERS.items():
             self.send_header(name, value)
-        if self.through_tunnel() and self.over_https():
+        if self.visitor_scheme() == "https":
             self.send_header("Strict-Transport-Security", HSTS)
         super().end_headers()
 

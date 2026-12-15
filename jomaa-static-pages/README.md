@@ -75,8 +75,8 @@ the deployment replaces it, without a restart. It listens on the port of the
 `siteMap` in `../jomaa-deploy/config.json` (see
 [`../jomaa-deploy/config.md`](../jomaa-deploy/config.md)).
 `/healthz` returns the server's health independently of the site hostname.
-Requests from cloudflared carry `Cf-Connecting-Ip`. When such a request
-arrived over plain HTTP, `serve.py` answers GET and HEAD with a 308 redirect
+Requests from cloudflared carry `Cf-Connecting-Ip`, and `Cf-Visitor` names the
+scheme the visitor used. When such a request arrived over plain HTTP, `serve.py` answers GET and HEAD with a 308 redirect
 to the same URL over HTTPS and refuses other methods with 403. Responses to
 HTTPS tunnel requests carry `Strict-Transport-Security` with the `max-age` set
 by `hstsMaxAgeSeconds` in `../jomaa-deploy/config.json`. Direct loopback
