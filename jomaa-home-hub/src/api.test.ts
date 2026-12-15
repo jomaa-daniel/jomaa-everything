@@ -867,6 +867,24 @@ test("only the owner edits unused link grants, and details identify the current 
   assert.equal((await call(env, "PUT", `/api/invites/${revoked.invite.id}/grants`, body)).status, 409);
 });
 
+test("only the owner reads the server's IPv4 addresses", async () => {
+  const fresh = await setup();
+  const host = await call(fresh, "GET", "/api/host");
+  assert.equal(host.status, 200);
+  assert.equal(host.res.headers.get("cache-control"), "no-store");
+  assert.equal(typeof host.body["hostname"], "string");
+  const addresses = host.body["addresses"] as { interface: string; address: string }[];
+  assert.ok(Array.isArray(addresses));
+  for (const entry of addresses) {
+    assert.match(entry.address, /^\d{1,3}(\.\d{1,3}){3}$/);
+    assert.notEqual(entry.address, "127.0.0.1");
+    assert.equal(typeof entry.interface, "string");
+  }
+  const guest = await joinAs(fresh, "visitor");
+  assert.equal((await call({ url: fresh.url, token: guest }, "GET", "/api/host")).status, 403);
+  assert.equal((await call({ url: fresh.url, token: "" }, "GET", "/api/host")).status, 401);
+});
+
 test("the owner session reports every scope", async () => {
   const body = (await call(e, "GET", "/api/session")).body;
   assert.deepEqual(body, { owner: true, username: null, scopes: ["lights", "devices", "manage", "cameras"] });
@@ -923,6 +941,7 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     "/home/ui.css",
     "/home/ui.js",
     "/home/prefetch.js",
+    "/home/host.js",
   ]);
   assert.deepEqual(assets("/accounts"), [
     "/home/base.css",

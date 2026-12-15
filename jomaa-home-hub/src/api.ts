@@ -2,6 +2,7 @@
 // scripts) uses the same endpoints regardless of device brand.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { hostname, networkInterfaces } from "node:os";
 import { InvalidCommandError, noChange, RGB, type Command } from "./device.js";
 import { NotFoundError, type Desired, type Hub } from "./hub.js";
 import { Fields, JsonShapeError, parseJson } from "./json.js";
@@ -222,6 +223,7 @@ export class Api {
         this.cameras?.monitoring?.config.history.maxMediaBytes,
       ),
       route("GET", "/api/nodes", null, this.#nodes),
+      route("GET", "/api/host", "owner", this.#host),
       route("GET", "/api/picos", "devices", this.#picoInventory),
       route("GET", "/api/picos/catalog", "devices", this.#picoCatalog),
       route("GET", "/api/picos/{targetId}/state", "devices", this.#picoState),
@@ -566,6 +568,12 @@ export class Api {
         ? { owner: true, username: null, scopes: effective }
         : { owner: false, username: principal.account.username, scopes: effective },
     );
+    return Promise.resolve();
+  }
+
+  #host({ res }: RequestContext): Promise<void> {
+    res.setHeader("Cache-Control", "no-store");
+    writeJSON(res, 200, { hostname: hostname(), addresses: ipv4Addresses() });
     return Promise.resolve();
   }
 
@@ -1246,6 +1254,15 @@ function writeJSON(res: ServerResponse, status: number, v: unknown): void {
   }
   res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(v) + "\n");
+}
+
+/** The server's IPv4 addresses other than loopback, with the interface each belongs to. */
+function ipv4Addresses(): { interface: string; address: string }[] {
+  return Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
+    (entries ?? [])
+      .filter((entry) => entry.family === "IPv4" && !entry.internal)
+      .map((entry) => ({ interface: name, address: entry.address })),
+  );
 }
 
 function writeError(res: ServerResponse, status: number, msg: string): void {
