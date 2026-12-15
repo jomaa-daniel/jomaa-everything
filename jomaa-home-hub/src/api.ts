@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { InvalidCommandError, noChange, RGB, type Command } from "./device.js";
 import { NotFoundError, type Desired, type Hub } from "./hub.js";
 import { Fields, JsonShapeError, parseJson } from "./json.js";
-import { clientIP, isHTTPS, LoginLimiter } from "./limiter.js";
+import { clientIP, isHTTPS, LoginLimiter, throughTunnel } from "./limiter.js";
 import type { Log } from "./log.js";
 import { HealthHttp } from "./health/http.js";
 import { HealthError, type HealthStore } from "./health/store.js";
@@ -17,7 +17,7 @@ import { OrganizationError, type Organization } from "./organization.js";
 import type { EnvChange } from "./envfile.js";
 import { SecretsError, type EnvFiles } from "./secrets.js";
 import type { DeployWorkflow, GitHubCli } from "./redeploy.js";
-import { settings } from "./settings.js";
+import { deploySettings, settings } from "./settings.js";
 import { Cameras, CameraError } from "./cameras.js";
 import { Federation, NodeError, delegationHeader, nodeQuery } from "./federation.js";
 import { BodyLimitError, requestBody } from "./request-body.js";
@@ -52,12 +52,15 @@ class HttpError extends Error {
 }
 
 /**
- * The session token is derived from the password, so the password itself is
- * never stored in a cookie and changing it signs everyone out.
+ * Identifies the hub password without storing it. Owner sessions are bound to
+ * it, so changing the password ends every owner session.
  */
-export function sessionToken(password: string): string {
-  return createHmac("sha256", password).update("jomaa-home-hub session v1").digest("hex");
+export function ownerPasswordTag(password: string): string {
+  return createHmac("sha256", password).update("jomaa-home-hub owner password v1").digest("hex");
 }
+
+/** API paths served only to requests that did not come through the tunnel. */
+const localOnlyPrefix = "/api/secrets";
 
 function sameSecret(a: string, b: string): boolean {
   const x = Buffer.from(a);
@@ -130,7 +133,7 @@ function requireAccess(principal: Principal | null, requires: Requirement): void
 
 /** Serves the hub API. */
 export class Api {
-  readonly #token: string;
+  readonly #passwordTag: string;
   /** Counts failed owner and account sign-ins separately. */
   readonly #ownerLimiter = new LoginLimiter();
   readonly #accountLimiter = new LoginLimiter();
@@ -165,7 +168,7 @@ export class Api {
     this.secrets = services.secrets;
     this.picos = services.picos;
     this.cameras = services.cameras ?? null;
-    this.#token = sessionToken(password);
+    this.#passwordTag = ownerPasswordTag(password);
     this.#healthHttp = services.health
       ? new HealthHttp(services.health, log.with({ component: "device-health" }), matter, hub, services.organization)
       : null;
@@ -258,6 +261,13 @@ export class Api {
 
   /** Handles one request; pass it to http.createServer. Everything under /api/ except login needs auth. */
   readonly handle = (req: IncomingMessage, res: ServerResponse): void => {
+    if (throughTunnel(req)) {
+      if (!isHTTPS(req)) {
+        refuseCleartext(req, res);
+        return;
+      }
+      res.setHeader("Strict-Transport-Security", `max-age=${deploySettings.hstsMaxAgeSeconds}`);
+    }
     const gone = new AbortController();
     res.on("close", () => {
       if (!res.writableFinished) {
@@ -287,7 +297,7 @@ export class Api {
         return;
       }
       this.log.error("request failed", { method: req.method, path: req.url, err });
-      writeError(res, 500, err instanceof Error ? err.message : String(err));
+      writeError(res, 500, "internal error");
     });
   };
 
@@ -296,6 +306,8 @@ export class Api {
     const path = url.pathname;
     const local = this.federation.local;
     if (!local.enabled) throw new NodeError(403, "This node is disabled");
+    if ((path === localOnlyPrefix || path.startsWith(`${localOnlyPrefix}/`)) && throughTunnel(req))
+      throw new HttpError(403, "Secrets are available only from the home network or the tailnet");
     const route = this.#authed.find((candidate) => candidate.method === req.method && candidate.pattern.test(path));
     const capability = route?.requires ?? HealthHttp.capability(req);
     let principal: Principal | null;
@@ -388,7 +400,7 @@ export class Api {
   #principal(req: IncomingMessage): Principal | null {
     const token = requestToken(req);
     if (token === "") return null;
-    if (sameSecret(token, this.#token)) return { kind: "owner" };
+    if (this.accounts.isOwnerSession(token, this.#passwordTag)) return { kind: "owner" };
     const account = this.accounts.session(token);
     return account
       ? {
@@ -503,40 +515,40 @@ export class Api {
     const password = body.string("password") ?? "";
     const client = clientIP(req);
     const limiter = username === null ? this.#ownerLimiter : this.#accountLimiter;
-    const { ok, waitMs } = limiter.allow(client);
-    if (!ok) {
-      res.setHeader("Retry-After", String(Math.trunc(waitMs / 1000) + 1));
+    const attempt = limiter.begin(client);
+    if (!attempt.ok) {
+      res.setHeader("Retry-After", String(Math.trunc(attempt.waitMs / 1000) + 1));
       throw new HttpError(429, "too many failed sign-ins; try again later");
     }
     let token: string | null = null;
     if (username === null) {
-      if (sameSecret(sessionToken(password), this.#token)) token = this.#token;
+      if (sameSecret(ownerPasswordTag(password), this.#passwordTag))
+        token = this.accounts.createOwnerSession(this.#passwordTag);
     } else {
       const account = await this.accounts.verify(username, password);
       if (account) token = this.accounts.createSession(account.username);
     }
+    attempt.finish(token !== null);
     if (token === null) {
-      limiter.fail(client);
       this.log.warn("failed sign-in", { client, account: username !== null });
       throw new HttpError(401, username === null ? "wrong password" : "wrong username or password");
     }
-    limiter.succeed(client);
-    this.#endAccountSession(req);
+    this.#endSession(req);
     signIn(req, res, token);
     writeJSON(res, 200, { token });
   }
 
   async #logout({ req, res }: RequestContext): Promise<void> {
     requireSameOrigin(req);
-    this.#endAccountSession(req);
+    this.#endSession(req);
     res.setHeader("Set-Cookie", cookie("", 0, isHTTPS(req)));
     writeJSON(res, 200, { ok: true });
     return Promise.resolve();
   }
 
-  #endAccountSession(req: IncomingMessage): void {
+  #endSession(req: IncomingMessage): void {
     const token = requestToken(req);
-    if (token !== "" && !sameSecret(token, this.#token)) this.accounts.endSession(token);
+    if (token !== "") this.accounts.endSession(token);
   }
 
   #session({ req, res, principal }: RequestContext): Promise<void> {
@@ -733,17 +745,17 @@ export class Api {
    */
   #confirmOwner(req: IncomingMessage, res: ServerResponse, password: string): void {
     const client = clientIP(req);
-    const { ok, waitMs } = this.#ownerLimiter.allow(client);
-    if (!ok) {
-      res.setHeader("Retry-After", String(Math.trunc(waitMs / 1000) + 1));
+    const attempt = this.#ownerLimiter.begin(client);
+    if (!attempt.ok) {
+      res.setHeader("Retry-After", String(Math.trunc(attempt.waitMs / 1000) + 1));
       throw new HttpError(429, "too many wrong passwords; try again later");
     }
-    if (!sameSecret(sessionToken(password), this.#token)) {
-      this.#ownerLimiter.fail(client);
+    const passed = sameSecret(ownerPasswordTag(password), this.#passwordTag);
+    attempt.finish(passed);
+    if (!passed) {
       this.log.warn("wrong hub password on the Secrets page", { client });
       throw new HttpError(403, "wrong password");
     }
-    this.#ownerLimiter.succeed(client);
   }
 
   async #secretsList({ res }: RequestContext): Promise<void> {
@@ -1233,10 +1245,25 @@ function writeJSON(res: ServerResponse, status: number, v: unknown): void {
   if (res.headersSent) {
     return;
   }
-  res.writeHead(status, { "Content-Type": "application/json" });
+  res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(v) + "\n");
 }
 
 function writeError(res: ServerResponse, status: number, msg: string): void {
   writeJSON(res, status, { error: msg });
+}
+
+/**
+ * Answers a plain HTTP request that came through the tunnel: a page or asset
+ * request is redirected to the same URL over HTTPS, anything else is refused
+ * before its body or credentials are used.
+ */
+function refuseCleartext(req: IncomingMessage, res: ServerResponse): void {
+  const host = req.headers.host ?? "";
+  if ((req.method === "GET" || req.method === "HEAD") && /^[a-z0-9.-]+(:\d+)?$/i.test(host)) {
+    res.writeHead(308, { Location: `https://${host}${req.url ?? "/"}`, "Cache-Control": "no-store" });
+    res.end();
+    return;
+  }
+  writeError(res, 403, "use HTTPS");
 }

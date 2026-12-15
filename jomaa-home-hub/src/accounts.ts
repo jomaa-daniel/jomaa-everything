@@ -130,6 +130,7 @@ export class Accounts {
       CREATE TABLE IF NOT EXISTS account_grants (username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, node TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY(username, node, scope));
       CREATE TABLE IF NOT EXISTS invite_grants (id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE, node TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY(id, node, scope));
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS owner_sessions (token_hash TEXT PRIMARY KEY, password_tag TEXT NOT NULL, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS invite_outcomes (id TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE, username TEXT, joined_at INTEGER, revoked_at INTEGER);
       CREATE TABLE IF NOT EXISTS invite_access (id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE, day TEXT NOT NULL, count INTEGER NOT NULL, last_access_at INTEGER NOT NULL, PRIMARY KEY(id, day));`);
@@ -358,14 +359,45 @@ export class Accounts {
     return row ? this.account(String(row["username"])) : null;
   }
 
+  /**
+   * Starts an owner session bound to passwordTag and returns its token; only
+   * the token's hash is stored. The owner keeps its newest
+   * accounts.sessionsPerAccount sessions.
+   */
+  createOwnerSession(passwordTag: string): string {
+    const token = newToken();
+    this.#db
+      .prepare("INSERT INTO owner_sessions VALUES (?, ?, ?)")
+      .run(digest(token), passwordTag, this.now() + sessionLifetimeMs);
+    this.#db
+      .prepare(
+        `DELETE FROM owner_sessions WHERE token_hash NOT IN
+          (SELECT token_hash FROM owner_sessions ORDER BY expires_at DESC, rowid DESC LIMIT ?)`,
+      )
+      .run(settings.accounts.sessionsPerAccount);
+    return token;
+  }
+
+  /** Whether token is an unexpired owner session started under passwordTag. */
+  isOwnerSession(token: string, passwordTag: string): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM owner_sessions WHERE token_hash=? AND password_tag=? AND expires_at > ?")
+        .get(digest(token), passwordTag, this.now()) !== undefined
+    );
+  }
+
+  /** Ends the owner or account session of token. */
   endSession(token: string): void {
     this.#db.prepare("DELETE FROM sessions WHERE token_hash=?").run(digest(token));
+    this.#db.prepare("DELETE FROM owner_sessions WHERE token_hash=?").run(digest(token));
   }
 
   /** Removes expired sessions. Invite history remains available for inspection. */
   prune(): void {
     const now = this.now();
     this.#db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
+    this.#db.prepare("DELETE FROM owner_sessions WHERE expires_at <= ?").run(now);
   }
 
   #invite(row: Record<string, SQLOutputValue>): Invite {

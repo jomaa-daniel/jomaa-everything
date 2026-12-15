@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Api, sessionToken } from "./api.js";
+import { Api } from "./api.js";
 import { Accounts, type Grant } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "./device.js";
@@ -11,7 +11,7 @@ import { MatterNotReadyError, type MatterAdmin } from "./matter/nodes.js";
 import { catalog, type NodeCatalog } from "./nodes.js";
 import { HealthStore } from "./health/store.js";
 import { Organization } from "./organization.js";
-import { serve } from "./testing.js";
+import { ownerSession, serve } from "./testing.js";
 
 const ownerPassword = "fixture owner password";
 const guestPassword = "fixture guest password";
@@ -120,7 +120,7 @@ async function setup(data: NodeCatalog = structuredClone(config)) {
     });
   const destinations = new Map<string, { href: string; name: string }[]>();
   const guest = async (name: string, grants: Grant[]) => {
-    const invite = await call("/api/invites", sessionToken(ownerPassword), "POST", { grants });
+    const invite = await call("/api/invites", ownerSession(accounts, ownerPassword), "POST", { grants });
     assert.equal(invite.status, 201);
     const { token } = (await invite.json()) as { token: string };
     const response = await call("/api/join", "", "POST", { token, username: name, password: guestPassword });
@@ -191,7 +191,7 @@ test("direct node requests cannot bypass its capability gate, including pages an
   ] as const) {
     const response = await fetch(env.remoteURL + path, {
       method,
-      headers: { Authorization: `Bearer ${sessionToken(ownerPassword)}` },
+      headers: { Authorization: `Bearer ${ownerSession(env.accounts, ownerPassword)}` },
     });
     assert.equal(response.status, 403, `${method} ${path}`);
   }
@@ -255,7 +255,7 @@ test("the same router forwards a different capability and rejects grants exceedi
   assert.deepEqual(env.destinations.get("bob"), [{ href: "/manage?node=remote", name: "Devices · Remote" }]);
   assert.equal((await env.call("/api/manage", bob)).status, 200);
   assert.ok(env.forwarded[0]?.url.endsWith("/api/manage"));
-  const owner = sessionToken(ownerPassword);
+  const owner = ownerSession(env.accounts, ownerPassword);
   for (const grants of [
     [{ node: "remote", scopes: ["lights"] }],
     [{ node: "missing", scopes: ["lights"] }],
@@ -274,7 +274,7 @@ test("the same router forwards a different capability and rejects grants exceedi
 
 test("the owner selects any home for account-routed lights and defaults to the gateway", async () => {
   const env = await setup();
-  const owner = sessionToken(ownerPassword);
+  const owner = ownerSession(env.accounts, ownerPassword);
   const command = "/api/targets/lamp/command";
   assert.equal((await env.call(command, owner, "POST", { brightness: 15 })).status, 200);
   assert.equal(env.localLamp.current.brightness, 15);
@@ -310,7 +310,7 @@ test("different capabilities can use different assigned and request-selected nod
 
 test("account lighting assignments reject multiple targets and change routing without a new session", async () => {
   const env = await setup();
-  const owner = sessionToken(ownerPassword);
+  const owner = ownerSession(env.accounts, ownerPassword);
   const multiple = [
     { node: "gateway", scopes: ["lights"] },
     { node: "remote", scopes: ["lights"] },

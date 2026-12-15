@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.danieljomaa.devicepanel.data.ColorPreset
+import com.danieljomaa.devicepanel.data.EXAMPLE_SERVER_URL
 import com.danieljomaa.devicepanel.data.Target
 import com.danieljomaa.devicepanel.domain.MatterUiState
 import com.danieljomaa.devicepanel.domain.AuthenticationPhase
@@ -181,7 +182,7 @@ private fun SignInScreen(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
                 label = { Text("Hub address") },
-                placeholder = { Text("http://192.168.1.10:8080") },
+                placeholder = { Text(EXAMPLE_SERVER_URL) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("serverUrlField"),
             )

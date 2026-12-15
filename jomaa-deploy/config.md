@@ -32,6 +32,7 @@ GitHub Actions secret `JOMAA_DEPLOY_SECRET` holds the same value.
 | `healthRequestTimeoutSeconds` | seconds | Deadline of each health check request. |
 | `selfCheckTimeoutSeconds` | seconds | Deadline of the new release's `deploy.py self-check`, run before the `current` pointer moves to it. |
 | `hubPasswordMinLength` | characters | Minimum length of the hub's `HUB_PASSWORD`, checked by the installer. |
+| `hstsMaxAgeSeconds` | seconds | `max-age` of the `Strict-Transport-Security` header that the hub and the static server send on HTTPS responses through the tunnel. Tunnel requests over plain HTTP are redirected to HTTPS. |
 | `tunnel` | object | The locally managed Cloudflare tunnel. |
 | `tunnel.name` | string | Tunnel created or selected by the installer, unless `--tunnel-name` names another. |
 | `tunnel.unit` | unit name | systemd user unit that runs cloudflared. Services cannot use it. |

@@ -1,7 +1,7 @@
 import Foundation
 
-/// The hub's session token. It stays valid until the hub password changes;
-/// the password itself is never stored.
+/// The hub's session token. It lasts until sign-out, its expiry, or a hub
+/// password change; the password itself is never stored.
 public struct Session: Codable, Equatable, Sendable {
     public let token: String
 

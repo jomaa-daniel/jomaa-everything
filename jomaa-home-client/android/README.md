@@ -3,9 +3,10 @@
 Kotlin, Jetpack Compose, OkHttp, Android Keystore and Jetpack Glance. Android 8
 (API 26) and later.
 
-Sign in with the hub's address (for example `http://192.168.1.10:8080`) and
-password. Plain http is only allowed for addresses on the home network; use
-https anywhere else. The session token is encrypted with Android Keystore.
+Sign in with the hub's address and password. Release builds accept only https
+addresses and do not allow cleartext traffic. Debug builds also accept plain
+http for addresses on the home network (for example `http://192.168.1.10:8080`).
+The session token is encrypted with Android Keystore.
 
 The home-screen widget controls the last room you opened in the app.
 

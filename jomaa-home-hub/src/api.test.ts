@@ -224,16 +224,81 @@ test("the login cookie works", async () => {
   const fresh = await setup();
   const login = await call({ url: fresh.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}');
   const cookie = login.res.headers.get("set-cookie") ?? "";
-  assert.match(cookie, /^hub_auth=[0-9a-f]{64}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax$/);
+  assert.match(cookie, /^hub_auth=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax$/);
   const got = await call({ url: fresh.url, token: "" }, "GET", "/api/targets", undefined, {
     Cookie: cookie.split(";")[0] ?? "",
   });
   assert.equal(got.status, 200);
 });
 
-test("the token is derived from the password", async () => {
-  const { body } = await call({ url: e.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}');
-  assert.equal(body["token"], "2c21a219a581f92d5b4355f1c4a02542d0655fedca18b08c5f21bfdb3e94a50f");
+test("owner sessions are random, end at sign-out, and end when the hub password changes", async () => {
+  const fresh = await setup();
+  const signIn = async () =>
+    (await call({ url: fresh.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}')).body["token"] as string;
+  const phone = await signIn();
+  const laptop = await signIn();
+  assert.notEqual(phone, laptop, "owner sessions share a token");
+  assert.equal((await call({ url: fresh.url, token: phone }, "POST", "/api/logout")).status, 200);
+  assert.equal((await call({ url: fresh.url, token: phone }, "GET", "/api/targets")).status, 401, "sign-out kept it");
+  assert.equal((await call({ url: fresh.url, token: laptop }, "GET", "/api/targets")).status, 200);
+  const changed = await serve(
+    new Api(new Hub(), fresh.matter, "a new password", fresh.accounts, new Clicks(":memory:"), silentLog, {
+      health: null,
+      layoutPath: null,
+      organization: null,
+      secrets: null,
+      picos: null,
+    }).handle,
+  );
+  assert.equal(
+    (await call({ url: changed, token: laptop }, "GET", "/api/session")).status,
+    401,
+    "old password's session",
+  );
+});
+
+test("plain HTTP through the tunnel is redirected or refused, and HTTPS gets HSTS", async () => {
+  const tunnel = (proto: string) => ({ "CF-Connecting-IP": "203.0.113.5", "X-Forwarded-Proto": proto });
+  const page = await fetch(e.url + "/manage?x=1", { headers: tunnel("http"), redirect: "manual" });
+  assert.equal(page.status, 308);
+  assert.equal(page.headers.get("location"), `https://${new URL(e.url).host}/manage?x=1`);
+  const login = await call({ url: e.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}', tunnel("http"));
+  assert.equal(login.status, 403, "password accepted over plain HTTP");
+  assert.equal(login.res.headers.get("set-cookie"), null);
+  const secure = await call(e, "GET", "/api/targets", undefined, tunnel("https"));
+  assert.equal(secure.status, 200);
+  assert.match(secure.res.headers.get("strict-transport-security") ?? "", /^max-age=\d+$/);
+  const direct = await call(e, "GET", "/api/targets");
+  assert.equal(direct.status, 200, "direct plain HTTP refused");
+  assert.equal(direct.res.headers.get("strict-transport-security"), null);
+  assert.equal(direct.res.headers.get("x-content-type-options"), "nosniff");
+});
+
+test("the Secrets API refuses requests through the tunnel", async () => {
+  const tunnel = { "CF-Connecting-IP": "203.0.113.5", "X-Forwarded-Proto": "https" };
+  for (const [method, path] of [
+    ["GET", "/api/secrets"],
+    ["PUT", "/api/secrets"],
+    ["POST", "/api/secrets/reveal"],
+    ["POST", "/api/secrets/redeploy"],
+    ["GET", "/api/secrets/redeploy/1"],
+  ] as const) {
+    const through = await call(e, method, path, method === "GET" ? undefined : "{}", tunnel);
+    assert.equal(through.status, 403, `${method} ${path}`);
+  }
+  assert.equal((await call(e, "GET", "/api/secrets")).status, 503, "home network refused");
+});
+
+test("concurrent sign-in attempts share the limit", async () => {
+  const fresh = await setup();
+  const attempts = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      call({ url: fresh.url, token: "" }, "POST", "/api/login", JSON.stringify({ username: "nobody", password: "x" })),
+    ),
+  );
+  const statuses = attempts.map((attempt) => attempt.status);
+  assert.equal(statuses.filter((status) => status === 401).length, 5, statuses.join(","));
+  assert.equal(statuses.filter((status) => status === 429).length, 7, statuses.join(","));
 });
 
 test("a command fans out to the room", async () => {
@@ -463,6 +528,7 @@ test("tunnel clients are limited separately", async () => {
     (
       await call({ url: fresh.url, token: "" }, "POST", "/api/login", JSON.stringify({ password }), {
         "CF-Connecting-IP": ip,
+        "X-Forwarded-Proto": "https",
       })
     ).status;
   for (let i = 0; i < 5; i++) {

@@ -8,7 +8,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api, sessionToken } from "../api.js";
+import { Api } from "../api.js";
+import { ownerSession } from "../testing.js";
 import { Hub } from "../hub.js";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
@@ -157,7 +158,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     const homeHead = await fetch(origin + "/home", { method: "HEAD" });
     assert.equal(homeHead.status, 200);
     assert.equal(await homeHead.text(), "");
-    const admin = sessionToken("test-hub-password");
+    const admin = ownerSession(accounts, "test-hub-password");
     assert.equal((await call("/api/devices")).status, 401);
     await accounts.join(accounts.createInvite().token, "guest", "a long enough password");
     const guest = accounts.createSession("guest");
@@ -354,21 +355,20 @@ await test("device inventory includes registered Matter nodes without issuing Pi
     },
   };
   const store = new HealthStore(":memory:");
+  const accounts = new Accounts(":memory:");
   const server = httpServer(
-    new Api(
-      new Hub(),
-      controller,
-      "inventory-test-password",
-      new Accounts(":memory:"),
-      new Clicks(":memory:"),
-      silentLog,
-      { health: store, layoutPath: null, organization: null, secrets: null, picos: null },
-    ).handle,
+    new Api(new Hub(), controller, "inventory-test-password", accounts, new Clicks(":memory:"), silentLog, {
+      health: store,
+      layoutPath: null,
+      organization: null,
+      secrets: null,
+      picos: null,
+    }).handle,
   );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const headers = {
-    Authorization: `Bearer ${sessionToken("inventory-test-password")}`,
+    Authorization: `Bearer ${ownerSession(accounts, "inventory-test-password")}`,
     "Content-Type": "application/json",
   };
   try {

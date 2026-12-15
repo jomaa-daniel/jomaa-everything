@@ -35,7 +35,7 @@
     },
     {
       "hostname": "jomaa.org",
-      "path": "^/(home(/.*)?|cameras(/.*)?|manage(/.*)?|lights(/.*)?|accounts(/.*)?|join(/.*)?|secrets(/.*)?|api/(login|logout|session|nodes|cameras(/.*)?|join|prefetch|clicks|invites(/.*)?|accounts(/.*)?|secrets(/.*)?|manage|targets(/.*)?|devices(/.*)?|picos(/.*)?|matter/(discover|register|nodes/[1-9][0-9]*/(name|group))))?$",
+      "path": "^/(home(/.*)?|cameras(/.*)?|manage(/.*)?|lights(/.*)?|accounts(/.*)?|join(/.*)?|api/(login|logout|session|nodes|cameras(/.*)?|join|prefetch|clicks|invites(/.*)?|accounts(/.*)?|manage|targets(/.*)?|devices(/.*)?|picos(/.*)?|matter/(discover|register|nodes/[1-9][0-9]*/(name|group))))?$",
       "probes": [
         "/",
         "/home",
@@ -67,13 +67,6 @@
         "/api/invites/link/grants",
         "/api/accounts",
         "/api/accounts/someone/grants",
-        "/secrets",
-        "/secrets/app.js",
-        "/secrets/style.css",
-        "/api/secrets",
-        "/api/secrets/reveal",
-        "/api/secrets/redeploy",
-        "/api/secrets/redeploy/1",
         "/home/ui.css",
         "/home/ui.js",
         "/manage/health.js",

@@ -100,6 +100,7 @@ test("the hub reads its deployment settings from the deployment's config.json", 
     githubApi: github.string("api"),
     githubTimeoutSeconds: github.int("timeoutSeconds"),
     hubPasswordMinLength: deploy.int("hubPasswordMinLength"),
+    hstsMaxAgeSeconds: deploy.int("hstsMaxAgeSeconds"),
   });
   assert.throws(() => parseDeploySettings(text.replace(/"workflow": "[^"]*"/, '"workflow": ""')), /github\.workflow/);
   assert.throws(() => parseDeploySettings(text.replace(/"repo": "[^"]*"/, '"repo": "no-owner"')), /repo/);

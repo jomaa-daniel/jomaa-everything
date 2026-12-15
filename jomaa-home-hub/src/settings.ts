@@ -88,6 +88,7 @@ export interface DeploySettings {
   githubApi: string;
   githubTimeoutSeconds: number;
   hubPasswordMinLength: number;
+  hstsMaxAgeSeconds: number;
 }
 
 /** The hub's settings file, next to package.json. */
@@ -149,6 +150,7 @@ export function parseDeploySettings(text: string): DeploySettings {
     "repo",
     "github",
     "hubPasswordMinLength",
+    "hstsMaxAgeSeconds",
     "nodesFile",
   );
   const github = new Fields(config.value("github"), "deployment config.json github").required(
@@ -170,6 +172,7 @@ export function parseDeploySettings(text: string): DeploySettings {
     githubApi: nonEmpty(github, "api", "github.api"),
     githubTimeoutSeconds: positive(github, "timeoutSeconds", "github"),
     hubPasswordMinLength: positive(config, "hubPasswordMinLength", "deployment config.json"),
+    hstsMaxAgeSeconds: positive(config, "hstsMaxAgeSeconds", "deployment config.json"),
   };
 }
 

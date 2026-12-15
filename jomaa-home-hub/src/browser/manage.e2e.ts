@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { chromium, type Browser } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api, sessionToken } from "../api.js";
+import { Api } from "../api.js";
 import { parseConfig } from "../config.js";
 import { GoveeClient } from "../govee.js";
 import { HealthError, HealthStore } from "../health/store.js";
@@ -16,7 +16,7 @@ import { Hub } from "../hub.js";
 import { silentLog } from "../log.js";
 import type { MatterAdmin, MatterNodes, NodeSummary } from "../matter/nodes.js";
 import { Organization } from "../organization.js";
-import { serve } from "../testing.js";
+import { ownerSession, serve } from "../testing.js";
 import { settings } from "../settings.js";
 import { captureReviewScreenshots } from "./dom.js";
 
@@ -102,8 +102,9 @@ const cloud = await serve((req, res) => {
   );
 });
 const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", cloud), matter);
+const accounts = new Accounts(":memory:");
 const origin = await serve(
-  new Api(hub, matter, password, new Accounts(":memory:"), new Clicks(":memory:"), silentLog, {
+  new Api(hub, matter, password, accounts, new Clicks(":memory:"), silentLog, {
     health,
     layoutPath: path,
     organization,
@@ -111,7 +112,10 @@ const origin = await serve(
     picos: null,
   }).handle,
 );
-const setupHeaders = { Authorization: `Bearer ${sessionToken(password)}`, "Content-Type": "application/json" };
+const setupHeaders = {
+  Authorization: `Bearer ${ownerSession(accounts, password)}`,
+  "Content-Type": "application/json",
+};
 for (const body of [
   { action: "type.create", name: "Light strips" },
   { action: "group.create", name: "Office" },

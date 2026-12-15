@@ -295,7 +295,9 @@ await test("a shared link assigns one lighting node and account management can r
   await permissions.locator("#notice", { hasText: "Link access saved" }).waitFor();
   await permissions.locator('#invite-grants select[data-scope="lights"]:not(:disabled)').waitFor();
   const link = await permissions.locator("#link").inputValue();
-  await guest.addCookies(await owner.cookies());
+  const ownerTab = await open(guest, "/accounts");
+  await signInAsOwner(ownerTab);
+  await ownerTab.close();
   const join = await open(guest, link.slice(origin.length));
   await join.locator("#join-form").waitFor();
   await join.locator("#username").fill("robin");

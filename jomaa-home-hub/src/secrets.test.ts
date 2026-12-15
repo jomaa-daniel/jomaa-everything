@@ -408,7 +408,7 @@ test("redeploy is unavailable when the GitHub CLI is missing, fails or prints no
   }
 });
 
-test("the page is public and the jomaa.org route and its probes cover the page and the API", async () => {
+test("the page is public on the hub and the jomaa.org route leaves out the page and the API", async () => {
   const env = await setup();
   const declaration = readFileSync(new URL("../deploy.json", import.meta.url), "utf8");
   const apex = new Fields(parseJson(declaration), "deploy.json")
@@ -428,8 +428,8 @@ test("the page is public and the jomaa.org route and its probes cover the page a
     ["GET", "/api/secrets/redeploy/1"],
   ] as const;
   for (const [method, path] of paths) {
-    assert.match(path, pattern, `the route regex covers ${path}`);
-    assert.ok(probes.includes(path), `the probes include ${path}`);
+    assert.doesNotMatch(path, pattern, `the route regex covers ${path}`);
+    assert.ok(!probes.includes(path), `the probes include ${path}`);
     const api = path.startsWith("/api/");
     const response = await fetch(env.url + path, {
       method,
@@ -437,6 +437,4 @@ test("the page is public and the jomaa.org route and its probes cover the page a
     });
     assert.equal(response.status, api ? 403 : 200, `${method} ${path}: pages are public, the API is owner-only`);
   }
-  assert.doesNotMatch("/secrets-other", pattern);
-  assert.doesNotMatch("/api/secrets-other", pattern);
 });

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Cameras, parseCameraConfig } from "./cameras.js";
-import { Api, sessionToken } from "./api.js";
+import { Api } from "./api.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { Hub } from "./hub.js";
 import { silentLog } from "./log.js";
 import { catalog } from "./nodes.js";
 import { releaseRoot, settings } from "./settings.js";
-import { serve } from "./testing.js";
+import { ownerSession, serve } from "./testing.js";
 import type { MatterAdmin } from "./matter/nodes.js";
 
 const noMatter: MatterAdmin = {
@@ -111,7 +111,8 @@ test("camera playlists and segments require camera access and proxy bounded loca
   accounts.setGrants("viewer", []);
   assert.equal((await fetch(origin + path, { headers })).status, 403);
   assert.equal(
-    (await fetch(origin + "/api/cameras", { headers: { Authorization: `Bearer ${sessionToken(password)}` } })).status,
+    (await fetch(origin + "/api/cameras", { headers: { Authorization: `Bearer ${ownerSession(accounts, password)}` } }))
+      .status,
     200,
   );
   accounts.close();

@@ -18,7 +18,7 @@ class IntentCommandService(
 ) {
     suspend fun apply(changes: RoomChanges): CachedTarget {
         val session = sessionStore.load() ?: throw DevicePanelException.AuthenticationRequired
-        val url = stateStore.serverUrl()?.let(::validateServerUrl) ?: throw DevicePanelException.InvalidServerUrl
+        val url = stateStore.serverUrl()?.let { validateServerUrl(it) } ?: throw DevicePanelException.InvalidServerUrl
         val target = stateStore.selectedTarget() ?: throw DevicePanelException.InvalidResponse
         val current = target.state?.let(RoomState::from)
             ?: api.state(url, session.token, target.id).state?.let(RoomState::from)

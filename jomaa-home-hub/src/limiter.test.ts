@@ -19,12 +19,30 @@ test("a client is blocked after five failures", () => {
   assert.ok(l.allow("1.2.3.4").ok, "still blocked after the window passed");
 });
 
-test("failures are capped across all clients", () => {
+test("once the global budget is used, clients that failed wait and new clients get one try", () => {
   const l = new LoginLimiter();
   for (let i = 0; i < 50; i++) {
     l.fail(`client-${i}`);
   }
-  assert.equal(l.allow("fresh-client").ok, false, "global budget not enforced");
+  assert.equal(l.allow("client-3").ok, false, "global budget not enforced");
+  assert.ok(l.allow("fresh-client").ok, "a client without failures was locked out");
+  l.fail("fresh-client");
+  assert.equal(l.allow("fresh-client").ok, false, "a new client got more than one try");
+});
+
+test("an attempt counts before its password is checked", () => {
+  const l = new LoginLimiter();
+  const pending = Array.from({ length: 7 }, () => l.begin("burst"));
+  assert.equal(pending.filter((attempt) => attempt.ok).length, 5, "concurrent attempts all passed");
+  const passed = l.begin("other");
+  assert.ok(passed.ok);
+  passed.finish(true);
+  for (let i = 0; i < 5; i++) {
+    const attempt = l.begin("other");
+    assert.ok(attempt.ok, `a correct password used up attempt ${i}`);
+    attempt.finish(false);
+  }
+  assert.equal(l.begin("other").ok, false);
 });
 
 test("success clears a client's failures", () => {
