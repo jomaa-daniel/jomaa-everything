@@ -26,6 +26,10 @@ class CameraTest(unittest.TestCase):
             self.assertIn(f"`{key}`", doc, f"undocumented camera setting: {key}")
         self.assertTrue(config["server"]["metrics"])
         self.assertTrue(config["server"]["hls"])
+        for listener in ("rtsp", "rtmp", "srt", "webrtc", "moq", "api", "playback"):
+            self.assertIs(config["server"][listener], False, listener)
+        for user in config["server"]["authInternalUsers"]:
+            self.assertEqual(user["ips"], ["127.0.0.1/32", "::1/128"], user["user"])
         self.assertEqual(len(config["cameras"]), 2)
 
     def test_missing_sources_are_not_opened_and_secrets_are_runtime_only(self):

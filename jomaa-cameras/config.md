@@ -31,6 +31,7 @@ URLs or inventory responses.
 | `server.rtmp` | Enables inbound RTMP. |
 | `server.srt` | Enables inbound SRT. |
 | `server.webrtc` | Enables the WebRTC server. |
+| `server.moq` | Enables the Media over QUIC server and its web client, which listen on every interface when on. |
 | `server.api` | Enables the MediaMTX management API. |
 | `server.playback` | Enables recorded-media playback. |
 | `server.metrics` | Enables the service's health endpoint; must remain enabled. Its address is read from `deploy.json.origin`. |
@@ -44,6 +45,7 @@ URLs or inventory responses.
 | `server.hlsMuxerCloseAfter` | Idle time before an HLS muxer closes. |
 | `server.authInternalUsers` | Internal MediaMTX access rules for its private listeners. |
 | `server.authInternalUsers[].user` | Internal user selector. |
+| `server.authInternalUsers[].ips` | Client addresses the rule applies to. Keep it to loopback, where the hub and the health check connect from. |
 | `server.authInternalUsers[].permissions` | Native allowed operations. |
 | `server.authInternalUsers[].permissions[].action` | Native operation name. |
 | `server.pathDefaults` | Defaults applied to configured camera paths. |
