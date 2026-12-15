@@ -163,3 +163,63 @@ test("failed devices retain their previous state and others receive commands", a
   );
   assert.equal(vm.runInContext("app.failed.plug", context), "offline");
 });
+
+test("each device's status settles when its own answer arrives", async () => {
+  const { context } = panel();
+  vm.runInContext(
+    `answers = {};
+    api = (path) => new Promise((resolve) => {
+      answers[path.split("/")[3]] = () => resolve({ failed: path.includes("plug") ? { plug: "offline" } : {} });
+    });`,
+    context,
+  );
+  const sent = vm.runInContext("send({ on: false })", context);
+  const status = () =>
+    vm.runInContext(
+      `JSON.stringify(["bulb", "plug", "white"].map(deviceStatus))`,
+      context,
+    );
+  assert.equal(status(), JSON.stringify(["pending", "pending", "pending"]));
+  vm.runInContext("answers.plug()", context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(status(), JSON.stringify(["pending", "offline", "pending"]));
+  vm.runInContext("answers.white()", context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(status(), JSON.stringify(["pending", "offline", "off"]));
+  vm.runInContext("answers.bulb()", context);
+  await sent;
+  assert.equal(status(), JSON.stringify(["off", "offline", "off"]));
+});
+
+const power = (setup) => {
+  const { context } = panel();
+  vm.runInContext(setup, context);
+  return vm.runInContext("powerCommand().on", context);
+};
+
+test("power turns everything on while any device is off", () => {
+  assert.equal(power("app.observation.devices.plug.on = false;"), true);
+  assert.equal(
+    power(
+      "app.observation.devices.plug.on = false; app.observation.devices.bulb.on = false; app.observation.devices.white.on = false;",
+    ),
+    true,
+  );
+});
+
+test("power turns everything off once every device is on", () => {
+  assert.equal(power(""), false);
+});
+
+test("power ignores devices that aren't answering", () => {
+  assert.equal(
+    power(
+      'app.observation.devices.plug.on = false; app.failed.plug = "offline";',
+    ),
+    false,
+  );
+});
+
+test("power turns on when no device state is known", () => {
+  assert.equal(power("app.observation = null;"), true);
+});

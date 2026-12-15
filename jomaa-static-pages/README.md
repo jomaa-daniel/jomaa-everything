@@ -23,13 +23,15 @@ The screen fills the viewport from top to bottom:
 
 - The top row shows the room name on the left, wrapping onto more lines
   when it doesn't fit, and a dot for each device in the room on the right:
-  filled for on, hollow for off, yellow while the hub sends a command, and
-  red when the device is not answering or rejected the command. Short notes
+  filled for on, hollow for off, yellow while the hub sends that device a
+  command, and red when the device is not answering or rejected the command.
+  Each dot updates as soon as its own device answers. Short notes
   such as "1 of 2 on" or "last known" sit beside the dots. Tapping the dots
   enlarges them and lists the devices that aren't answering, with the
   reason.
 - A round power button glows with the light's color or white temperature at
-  its brightness.
+  its brightness. Pressing it turns the whole room on while any answering
+  device is off, and turns the room off once every answering device is on.
 - The remaining height is split evenly between a brightness slider, a
   warm-to-cool temperature track, and red (`#ff0000`), orange (`#ff8000`),
   green, pink, and two custom color circles. Each band names its control and shows its current

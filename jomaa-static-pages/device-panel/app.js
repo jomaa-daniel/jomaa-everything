@@ -408,6 +408,19 @@ function summarize() {
   };
 }
 
+/**
+ * Power turns the selection on while any answering device is off, and off
+ * once every answering device is on.
+ */
+function powerCommand() {
+  const answering = Object.entries(app.observation?.devices ?? {}).filter(
+    ([id]) => !(id in app.failed),
+  );
+  return {
+    on: !answering.length || answering.some(([, state]) => !state.on),
+  };
+}
+
 /** @param {LightState} state @param {Changes} changes @param {Features} features */
 function applyChanges(state, changes, features) {
   return {
@@ -708,44 +721,44 @@ async function send(changes) {
   announce("Applying…");
   render();
 
-  try {
-    const results = await Promise.allSettled(
-      commands.map(({ id, command }) =>
-        api(targetPath(id, "command"), "POST", command).then(
-          parseCommandResult,
-        ),
-      ),
-    );
-    if (session !== app.session) return;
-    if (results.some((result) => result.reason instanceof SessionExpired))
-      return;
-    if (view !== app.view) return;
+  let count = 0;
+  /** Sends one device's command and shows its answer as soon as it arrives. */
+  const settle = async ({ id, command }) => {
     /** @type {Record<string, string>} */
-    const failed = {};
-    for (const [index, result] of results.entries()) {
-      Object.assign(
-        failed,
-        result.status === "fulfilled"
-          ? result.value
-          : Object.fromEntries([[commands[index].id, describe(result.reason)]]),
+    let failed;
+    try {
+      failed = parseCommandResult(
+        await api(targetPath(id, "command"), "POST", command),
       );
+    } catch (error) {
+      if (error instanceof SessionExpired) throw error;
+      failed = { [id]: describe(error) };
     }
-    for (const { id } of commands) app.pending.delete(id);
+    if (session !== app.session || view !== app.view) return;
+    app.pending.delete(id);
     Object.assign(app.failed, failed);
     if (app.observation && before)
-      for (const id of Object.keys(failed)) {
-        if (before.devices[id])
-          app.observation.devices[id] = before.devices[id];
-        else delete app.observation.devices[id];
+      for (const failedId of Object.keys(failed)) {
+        if (before.devices[failedId])
+          app.observation.devices[failedId] = before.devices[failedId];
+        else delete app.observation.devices[failedId];
       }
-    if (!Object.keys(failed).length) {
+    count += Object.keys(failed).length;
+    render();
+  };
+
+  try {
+    const results = await Promise.allSettled(commands.map(settle));
+    if (session !== app.session) return;
+    if (results.some((result) => result.status === "rejected")) return;
+    if (view !== app.view) return;
+    if (!count) {
       if (changes.color !== undefined) app.selectedColor = changes.color;
       if (changes.colorTemperaturePct !== undefined) {
         app.selectedColor = null;
         app.selectedSwatch = null;
       }
     }
-    const count = Object.keys(failed).length;
     announce(count ? `Done. ${count} not answering.` : "Done.");
   } finally {
     if (session === app.session) {
@@ -1114,9 +1127,7 @@ document.addEventListener("click", (event) => {
   if (button && !button.disabled) haptic();
 });
 
-$("power-toggle").addEventListener("click", () =>
-  command({ on: summarize().on === 0 }),
-);
+$("power-toggle").addEventListener("click", () => command(powerCommand()));
 
 $("status-toggle").addEventListener("click", () => {
   app.statusOpen = !app.statusOpen;
