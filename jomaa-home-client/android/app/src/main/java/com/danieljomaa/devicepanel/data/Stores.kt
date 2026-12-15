@@ -15,7 +15,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The hub's session token. It stays valid until the hub password changes. */
+/** The hub's session token. It lasts until sign-out, its expiry, or a hub password change. */
 @Serializable
 data class Session(val token: String)
 

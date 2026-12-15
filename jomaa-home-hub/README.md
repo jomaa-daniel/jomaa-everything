@@ -258,19 +258,32 @@ signs it out everywhere. Accounts sign in on `/lights`, `/devices`, and
 `/manage` with their username and password; a page they lack the scope for
 says so and offers sign-in again. Signing in ends the session it replaces.
 Accounts, password hashes (scrypt), scopes, invite history, daily opens, and sessions persist
-in `accounts.databaseFile` beside the health database. Sessions last
-`accounts.sessionLifetimeDays`, each account keeps its newest
-`accounts.sessionsPerAccount`, and only token hashes are stored. These
-settings are in [`settings.json`](settings.json), described in
-[`settings.md`](settings.md). Owner and account sign-in failures
-are rate limited separately; sign-in and sign-out refuse cross-site requests.
+in `accounts.databaseFile` beside the health database. Signing in with the
+hub password starts a random owner session in the same database, bound to the
+current password, so changing `HUB_PASSWORD` ends every owner session. Sessions
+last `accounts.sessionLifetimeDays`, each account and the owner keep their
+newest `accounts.sessionsPerAccount`, sign-out ends the session, and only token
+hashes are stored. These settings are in [`settings.json`](settings.json),
+described in [`settings.md`](settings.md). Owner and account sign-in failures
+are rate limited separately, and each attempt counts before its password is
+checked. Once all clients together reach the global failure budget, clients
+that already failed wait while others still get a first try. Sign-in and
+sign-out refuse cross-site requests.
+
+Requests through the Cloudflare tunnel over plain HTTP are redirected to HTTPS
+when they read a page or asset and refused otherwise, before any password or
+token is used. HTTPS responses through the tunnel carry
+`Strict-Transport-Security` with `hstsMaxAgeSeconds` from
+[`../jomaa-deploy/config.json`](../jomaa-deploy/config.json).
 
 ## Secrets
 
-`https://jomaa.org/secrets` views and edits the environment files listed in
+`/secrets` on the hub views and edits the environment files listed in
 `secrets.envFiles`, resolved from the release the hub runs in, where each is a
 link to the real file in jerry's checkout. Only the owner can open it; there is
-no scope for it. Each file's keys are listed in file order with masked values.
+no scope for it. The Secrets API refuses every request that comes through the
+Cloudflare tunnel, and the jomaa.org route leaves the page out, so it works only
+from the home network or the tailnet, at the hub's own address. Each file's keys are listed in file order with masked values.
 Reveal, Save and Redeploy ask for the hub password again; wrong passwords count
 toward the owner sign-in rate limit.
 

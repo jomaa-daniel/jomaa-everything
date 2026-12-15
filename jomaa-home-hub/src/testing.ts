@@ -1,6 +1,13 @@
 // Helpers shared by the tests.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Accounts } from "./accounts.js";
+import { ownerPasswordTag } from "./api.js";
+
+/** Starts an owner session for the hub password, as signing in does. */
+export function ownerSession(accounts: Accounts, password: string): string {
+  return accounts.createOwnerSession(ownerPasswordTag(password));
+}
 
 /** Starts an HTTP server on a free loopback port. It doesn't keep the test process alive. */
 export async function serve(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<string> {

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api, sessionToken } from "./api.js";
+import { Api } from "./api.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { Hub } from "./hub.js";
@@ -20,7 +20,7 @@ import {
   type PicoImager,
   type PicoTarget,
 } from "./picos.js";
-import { serve } from "./testing.js";
+import { ownerSession, serve } from "./testing.js";
 
 const features: Feature[] = [
   { id: "health", label: "Health check", description: "Heartbeats", requires: ["wifi"], default: false },
@@ -117,7 +117,7 @@ test("Pico APIs require Devices access before discovering or launching, and refu
       (await fetch(origin + "/api/picos/runtime-test/state", { headers: { Authorization: `Bearer ${guest}` } })).status,
       403,
     );
-    const owner = { Authorization: `Bearer ${sessionToken(password)}` };
+    const owner = { Authorization: `Bearer ${ownerSession(accounts, password)}` };
     const state = await fetch(origin + "/api/picos/runtime-test/state", { headers: owner });
     assert.equal(state.status, 200);
     assert.equal(state.headers.get("cache-control"), "no-store");

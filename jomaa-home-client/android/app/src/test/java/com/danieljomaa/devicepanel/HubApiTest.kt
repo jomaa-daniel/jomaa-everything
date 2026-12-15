@@ -177,12 +177,27 @@ class HubApiTest {
     fun serverUrlAllowsHttpOnlyOnTheHomeNetwork() {
         for (ok in listOf("http://192.168.1.10:8080", "http://10.0.0.5", "http://hub.local:8080", "http://hub:8080",
             "http://127.0.0.1:8080", "https://hub.example.com")) {
-            validateServerUrl(ok)
+            validateServerUrl(ok, allowLocalHttp = true)
         }
         for (bad in listOf("http://hub.example.com", "http://8.8.8.8", "ftp://hub", "http://user:pw@hub.local",
             "http://hub.local/api", "http://hub.local?x=1", "http://fdroid.example.com")) {
-            assertThrows(bad, DevicePanelException.InvalidServerUrl::class.java) { validateServerUrl(bad) }
+            assertThrows(bad, DevicePanelException.InvalidServerUrl::class.java) { validateServerUrl(bad, allowLocalHttp = true) }
         }
+    }
+
+    @Test
+    fun serverUrlRequiresHttpsWithoutLocalHttp() {
+        validateServerUrl("https://hub.example.com", allowLocalHttp = false)
+        validateServerUrl("https://192.168.1.10:8443", allowLocalHttp = false)
+        for (bad in listOf("http://192.168.1.10:8080", "http://hub.local:8080", "http://hub:8080", "http://127.0.0.1:8080")) {
+            assertThrows(bad, DevicePanelException.InvalidServerUrl::class.java) { validateServerUrl(bad, allowLocalHttp = false) }
+        }
+    }
+
+    @Test
+    fun debugBuildsAllowLocalHttp() {
+        assertTrue(BuildConfig.ALLOW_LOCAL_HTTP)
+        validateServerUrl("http://192.168.1.10:8080")
     }
 
     @Test

@@ -4,15 +4,19 @@
 The deployment writes a site map from hostname to directory and this server
 re-reads it when it changes. The Cloudflare tunnel keeps the original Host
 header, so one server answers for every site. Site requests for other hosts
-and hidden files get 404.
+and hidden files get 404. Tunnel requests over plain HTTP are redirected to
+HTTPS, and HTTPS tunnel responses carry Strict-Transport-Security.
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import re
 import sys
 import threading
 from functools import partial
+from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -29,6 +33,11 @@ HEADERS = {
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     "Cache-Control": "public, max-age=300",
 }
+TUNNEL_CLIENT_HEADER = "Cf-Connecting-Ip"
+FORWARDED_PROTO_HEADER = "X-Forwarded-Proto"
+REDIRECT_METHODS = ("GET", "HEAD")
+HOST_PATTERN = re.compile(r"[A-Za-z0-9.-]+(:[0-9]+)?")
+HSTS = f"max-age={int(settings.CONFIG['hstsMaxAgeSeconds'])}"
 
 
 class Sites:
@@ -62,6 +71,35 @@ class Handler(SimpleHTTPRequestHandler):
         self.sites = sites
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
 
+    def through_tunnel(self) -> bool:
+        """Whether the request came from cloudflared on this host."""
+        headers = getattr(self, "headers", None)
+        return (headers is not None and headers.get(TUNNEL_CLIENT_HEADER) is not None
+                and ipaddress.ip_address(self.client_address[0]).is_loopback)
+
+    def over_https(self) -> bool:
+        return (self.headers.get(FORWARDED_PROTO_HEADER) or "").strip().lower() == "https"
+
+    def parse_request(self) -> bool:
+        """Parse the request, and answer plain HTTP tunnel requests without dispatching them."""
+        if not super().parse_request():
+            return False
+        if not self.through_tunnel() or self.over_https():
+            return True
+        host = self.headers.get("Host") or ""
+        if self.command not in REDIRECT_METHODS:
+            self.send_error(HTTPStatus.FORBIDDEN)
+        elif not HOST_PATTERN.fullmatch(host):
+            self.send_error(HTTPStatus.BAD_REQUEST)
+        else:
+            target = urlsplit(self.path)
+            path = target.path if target.path.startswith("/") else "/" + target.path
+            self.send_response(HTTPStatus.PERMANENT_REDIRECT)
+            self.send_header("Location", f"https://{host}{path}" + (f"?{target.query}" if target.query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        return False
+
     def do_GET(self) -> None:
         if self.path == "/healthz":
             body = b'{"ok":true}'
@@ -91,6 +129,8 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         for name, value in HEADERS.items():
             self.send_header(name, value)
+        if self.through_tunnel() and self.over_https():
+            self.send_header("Strict-Transport-Security", HSTS)
         super().end_headers()
 
 

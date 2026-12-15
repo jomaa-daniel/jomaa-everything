@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import tempfile
@@ -8,6 +9,9 @@ import urllib.request
 from pathlib import Path
 
 import serve
+
+TUNNEL_HTTP = {"Cf-Connecting-Ip": "203.0.113.7", "X-Forwarded-Proto": "http"}
+TUNNEL_HTTPS = {"Cf-Connecting-Ip": "203.0.113.7", "X-Forwarded-Proto": "https"}
 
 # The hostname directories of this folder, as the deployment maps them.
 SITES = {p.name: p for p in sorted(serve.ROOT.iterdir())
@@ -36,6 +40,46 @@ class ServeTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             with e:
                 return e.code, b"", dict(e.headers)
+
+    def request(self, method: str, host: str, path: str, headers: dict[str, str]) -> http.client.HTTPResponse:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request(method, path, headers={"Host": host, **headers})
+        response = conn.getresponse()
+        response.read()
+        return response
+
+    def test_plain_http_through_the_tunnel_redirects_to_https(self):
+        host = next(iter(SITES))
+        for method in ("GET", "HEAD"):
+            response = self.request(method, host, "/images/a.png?x=1&y=2", TUNNEL_HTTP)
+            self.assertEqual(response.status, 308, method)
+            self.assertEqual(response.getheader("Location"), f"https://{host}/images/a.png?x=1&y=2")
+            self.assertIsNone(response.getheader("Strict-Transport-Security"))
+        response = self.request("GET", host, "/", {"Cf-Connecting-Ip": "203.0.113.7"})
+        self.assertEqual((response.status, response.getheader("Location")), (308, f"https://{host}/"))
+
+    def test_plain_http_through_the_tunnel_refuses_other_methods_and_bad_hosts(self):
+        host = next(iter(SITES))
+        for method in ("POST", "PUT", "DELETE", "OPTIONS"):
+            self.assertEqual(self.request(method, host, "/", TUNNEL_HTTP).status, 403, method)
+        for bad in ("", "evil.example/path", "a b"):
+            self.assertEqual(self.request("GET", bad, "/", TUNNEL_HTTP).status, 400, bad)
+
+    def test_https_through_the_tunnel_sends_hsts(self):
+        hsts = f"max-age={serve.settings.CONFIG['hstsMaxAgeSeconds']}"
+        host = next(iter(SITES))
+        for h, path, status in ((host, "/", 200), ("evil.example", "/", 404), ("127.0.0.1", "/healthz", 200)):
+            response = self.request("GET", h, path, TUNNEL_HTTPS)
+            self.assertEqual(response.status, status, (h, path))
+            self.assertEqual(response.getheader("Strict-Transport-Security"), hsts, (h, path))
+
+    def test_direct_loopback_requests_are_neither_redirected_nor_sent_hsts(self):
+        host = next(iter(SITES))
+        for h, path in ((host, "/"), ("127.0.0.1", "/healthz")):
+            response = self.request("GET", h, path, {"X-Forwarded-Proto": "http"})
+            self.assertEqual(response.status, 200, (h, path))
+            self.assertIsNone(response.getheader("Strict-Transport-Security"))
 
     def test_every_site_serves_its_index_with_security_headers(self):
         for host, folder in SITES.items():

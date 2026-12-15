@@ -1,5 +1,6 @@
 package com.danieljomaa.devicepanel.data
 
+import com.danieljomaa.devicepanel.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -172,14 +173,17 @@ class OkHttpDevicePanelApi(
     }
 }
 
+/** The hub address shown as an example in the sign-in form and its errors. */
+val EXAMPLE_SERVER_URL: String = if (BuildConfig.ALLOW_LOCAL_HTTP) "http://192.168.1.10:8080" else "https://hub.example.com"
+
 /**
- * Accepts https anywhere, and plain http only for addresses on the home
- * network: loopback, private IPv4 ranges, link-local, ".local" names and
- * single-label host names. The hub normally runs on the LAN without TLS.
+ * Accepts https anywhere. With [allowLocalHttp], which debug builds set, it
+ * also accepts plain http for addresses on the home network: loopback, private
+ * IPv4 ranges, link-local, ".local" names and single-label host names.
  */
-fun validateServerUrl(value: String): HttpUrl {
+fun validateServerUrl(value: String, allowLocalHttp: Boolean = BuildConfig.ALLOW_LOCAL_HTTP): HttpUrl {
     val url = value.trim().toHttpUrlOrNull() ?: throw DevicePanelException.InvalidServerUrl
-    if (!url.isHttps && !isLocalHost(url.host)) throw DevicePanelException.InvalidServerUrl
+    if (!url.isHttps && !(allowLocalHttp && isLocalHost(url.host))) throw DevicePanelException.InvalidServerUrl
     if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
         throw DevicePanelException.InvalidServerUrl
     }

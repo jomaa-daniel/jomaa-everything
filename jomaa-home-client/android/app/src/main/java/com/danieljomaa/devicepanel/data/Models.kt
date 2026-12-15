@@ -211,7 +211,7 @@ object MatterSetupCode {
 }
 
 sealed class DevicePanelException(message: String) : Exception(message) {
-    data object InvalidServerUrl : DevicePanelException("Enter a valid hub address, like http://192.168.1.10:8080.")
+    data object InvalidServerUrl : DevicePanelException("Enter a valid hub address, like $EXAMPLE_SERVER_URL.")
     data object InvalidCredentials : DevicePanelException("Incorrect password.")
     data object AuthenticationRequired : DevicePanelException("Your session has ended. Sign in again.")
     data object Offline : DevicePanelException("Can't reach the hub. Check that you're on your home network.")

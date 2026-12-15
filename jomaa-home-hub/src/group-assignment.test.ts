@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api, sessionToken } from "./api.js";
+import { Api } from "./api.js";
 import { parseConfig } from "./config.js";
 import { GoveeClient } from "./govee.js";
 import { Hub } from "./hub.js";
@@ -12,7 +12,7 @@ import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { silentLog } from "./log.js";
 import type { MatterAdmin, MatterNodes, NodeSummary } from "./matter/nodes.js";
-import { serve } from "./testing.js";
+import { ownerSession, serve } from "./testing.js";
 
 test("group edits persist room membership and update the running fan-out", async () => {
   const directory = mkdtempSync(join(tmpdir(), "matter-group-"));
@@ -63,8 +63,9 @@ test("group edits persist room membership and update the running fan-out", async
   };
   const store = new HealthStore(":memory:");
   const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", "http://127.0.0.1:1"), controller);
+  const accounts = new Accounts(":memory:");
   const origin = await serve(
-    new Api(hub, controller, "test-password", new Accounts(":memory:"), new Clicks(":memory:"), silentLog, {
+    new Api(hub, controller, "test-password", accounts, new Clicks(":memory:"), silentLog, {
       health: store,
       layoutPath: path,
       organization: null,
@@ -72,7 +73,10 @@ test("group edits persist room membership and update the running fan-out", async
       picos: null,
     }).handle,
   );
-  const headers = { Authorization: `Bearer ${sessionToken("test-password")}`, "Content-Type": "application/json" };
+  const headers = {
+    Authorization: `Bearer ${ownerSession(accounts, "test-password")}`,
+    "Content-Type": "application/json",
+  };
   const save = (body: unknown) =>
     fetch(origin + "/api/matter/nodes/3/group", { method: "PATCH", headers, body: JSON.stringify(body) });
   try {

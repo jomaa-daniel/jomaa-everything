@@ -17,6 +17,7 @@
   "healthRequestTimeoutSeconds": 2,
   "selfCheckTimeoutSeconds": 60,
   "hubPasswordMinLength": 12,
+  "hstsMaxAgeSeconds": 31536000,
   "tunnel": {
     "name": "jomaa-home-hub",
     "unit": "jomaa-cloudflared",
