@@ -10,6 +10,11 @@ The session token is encrypted with Android Keystore.
 
 The home-screen widget controls the last room you opened in the app.
 
+The power button in the app and the widget turns the room on while any of its
+devices is off, and turns the room off once every device is on. When some
+devices don't take a command, only those devices keep their previous state,
+and the power button leaves them out until the room is loaded again.
+
 ## Build and test
 
 Needs JDK 17 and the Android SDK.

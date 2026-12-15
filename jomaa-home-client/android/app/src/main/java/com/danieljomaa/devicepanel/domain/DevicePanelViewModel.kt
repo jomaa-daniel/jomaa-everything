@@ -97,7 +97,7 @@ class DevicePanelViewModel(
             stateStore.reset()
         }
         stateStore.selectedTarget()?.let { cached ->
-            val room = cached.state?.let(RoomState::from)
+            val room = cached.room()
             confirmedRoom = room
             mutableState.update { it.copy(selected = cached, room = room, connection = ConnectionPhase.STALE) }
         }
@@ -195,11 +195,11 @@ class DevicePanelViewModel(
 
     private suspend fun loadState(url: HttpUrl, token: String, target: Target) {
         val response = api.state(url, token, target.id)
-        val light = response.state ?: throw DevicePanelException.DevicesFailed(response.failed)
+        val loaded = RoomState.from(response) ?: throw DevicePanelException.DevicesFailed(response.failed)
         // Keep the color or white picked here, which the hub doesn't report.
         val previous = mutableState.value.room.takeIf { mutableState.value.selected?.id == target.id }
-        val room = RoomState.from(light).copy(color = previous?.color, white = previous?.white ?: false)
-        val cached = CachedTarget(target.id, target.name, target.features, light)
+        val room = loaded.copy(color = previous?.color, white = previous?.white ?: false)
+        val cached = CachedTarget(target.id, target.name, target.features, room.toLightState(), room.devices)
         confirmedRoom = room
         stateStore.saveSelectedTarget(cached)
         mutableState.update {
@@ -213,9 +213,11 @@ class DevicePanelViewModel(
         }
     }
 
-    fun setPower(on: Boolean) = viewModelScope.launch {
+    /** Sends the power command the room's devices call for; see [RoomState.powerTurnsOn]. */
+    fun pressPower() = viewModelScope.launch {
+        val room = mutableState.value.room ?: return@launch
         mutableState.update { it.copy(powerBusy = true) }
-        apply(RoomChanges(on = on))
+        apply(RoomChanges(on = room.powerTurnsOn))
         mutableState.update { it.copy(powerBusy = false) }
     }
 
@@ -306,13 +308,23 @@ class DevicePanelViewModel(
 
         try {
             api.command(url, token, target.id, CommandRequest.from(changes, stateStore.clientId(), revision))
-            confirmedRoom = optimistic
-            stateStore.saveSelectedTarget(target.copy(state = optimistic.toLightState()))
-            mutableState.update { it.copy(connection = ConnectionPhase.CONNECTED) }
+            val answered = optimistic.copy(unanswering = emptySet())
+            confirmedRoom = answered
+            stateStore.saveSelectedTarget(target.copy(state = answered.toLightState(), devices = answered.devices))
+            mutableState.update { it.copy(room = answered, connection = ConnectionPhase.CONNECTED) }
             startReconciliation(target.id, target.features, revision)
         } catch (error: Exception) {
             lastFailedChanges = changes
-            mutableState.update { it.copy(room = confirmedRoom ?: before, canRetryCommand = true) }
+            val previous = confirmedRoom ?: before
+            val room = if (error is DevicePanelException.DevicesFailed) {
+                optimistic.afterFailure(previous, error.failed.keys).also {
+                    stateStore.saveSelectedTarget(target.copy(state = it.toLightState(), devices = it.devices))
+                }
+            } else {
+                previous
+            }
+            confirmedRoom = room
+            mutableState.update { it.copy(room = room, canRetryCommand = true) }
             handle(error)
         }
     }

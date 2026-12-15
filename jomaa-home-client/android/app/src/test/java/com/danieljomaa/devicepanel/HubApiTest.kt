@@ -234,4 +234,47 @@ class HubApiTest {
         assertTrue(white.applying(RoomChanges(on = false)).white)
         assertFalse(white.applying(RoomChanges(color = ColorPreset.ORANGE)).white)
     }
+
+    @Test
+    fun powerTurnsTheRoomOnWhileAnyDeviceIsOff() {
+        val mixed = RoomState(on = true, brightness = 50, colorTemperaturePct = 30, devices = mapOf("a" to true, "b" to false))
+        assertTrue(mixed.powerTurnsOn)
+        val lit = mixed.applying(RoomChanges(on = true))
+        assertEquals(mapOf("a" to true, "b" to true), lit.devices)
+        assertFalse(lit.powerTurnsOn)
+        val dark = lit.applying(RoomChanges(on = false))
+        assertEquals(mapOf("a" to false, "b" to false), dark.devices)
+        assertTrue(dark.powerTurnsOn)
+    }
+
+    @Test
+    fun powerFollowsTheRoomWithoutDeviceStates() {
+        assertFalse(RoomState(on = true, brightness = 50, colorTemperaturePct = 30).powerTurnsOn)
+        assertTrue(RoomState(on = false, brightness = 50, colorTemperaturePct = 30).powerTurnsOn)
+    }
+
+    @Test
+    fun devicesThatFailACommandKeepTheirStateAndPowerLeavesThemOut() {
+        val before = RoomState(
+            on = true,
+            brightness = 50,
+            colorTemperaturePct = 30,
+            devices = mapOf("a" to true, "b" to false, "kitchen" to false),
+        )
+        val after = before.applying(RoomChanges(on = true)).afterFailure(before, setOf("kitchen"))
+        assertEquals(mapOf("a" to true, "b" to true, "kitchen" to false), after.devices)
+        assertEquals(setOf("kitchen"), after.unanswering)
+        assertFalse(after.powerTurnsOn)
+
+        val off = after.applying(RoomChanges(on = false)).afterFailure(after, setOf("kitchen"))
+        assertFalse(off.on)
+        assertTrue(off.powerTurnsOn)
+    }
+
+    @Test
+    fun aCommandNoDeviceTookLeavesTheRoomAsItWas() {
+        val before = RoomState(on = false, brightness = 50, colorTemperaturePct = 30, devices = mapOf("a" to false))
+        val after = before.applying(RoomChanges(on = true)).afterFailure(before, setOf("a"))
+        assertEquals(before.copy(unanswering = setOf("a")), after)
+    }
 }

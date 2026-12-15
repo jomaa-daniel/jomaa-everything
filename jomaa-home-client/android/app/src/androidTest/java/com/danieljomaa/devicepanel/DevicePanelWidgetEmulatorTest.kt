@@ -28,6 +28,17 @@ class DevicePanelWidgetEmulatorTest {
     }
 
     @Test
+    fun smallWidgetOffersTurnOnWhileAnyDeviceIsOff() = runGlanceAppWidgetUnitTest {
+        setAppWidgetSize(DpSize(170.dp, 170.dp))
+        provideComposable {
+            DevicePanelWidgetContent(target = target(mapOf("lamp-a" to true, "lamp-b" to false)), authenticated = true)
+        }
+
+        onNode(hasText("On · 75%")).assertExists()
+        onNode(hasText("Turn On").and(hasClickAction())).assertExists()
+    }
+
+    @Test
     fun mediumWidgetRendersAllBrightnessActions() = runGlanceAppWidgetUnitTest {
         setAppWidgetSize(DpSize(364.dp, 170.dp))
         provideComposable {
@@ -48,10 +59,11 @@ class DevicePanelWidgetEmulatorTest {
         onNode(hasText("Sign in from the app")).assertExists()
     }
 
-    private fun target() = CachedTarget(
+    private fun target(devices: Map<String, Boolean> = mapOf("lamp-a" to true, "lamp-b" to true)) = CachedTarget(
         id = "living-room",
         name = "Living Room",
         features = Features(brightness = true, colorTemperature = true, color = true),
         state = LightState(on = true, brightness = 75, colorTemperaturePct = 50),
+        devices = devices,
     )
 }
