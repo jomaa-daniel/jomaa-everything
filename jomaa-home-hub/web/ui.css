@@ -307,8 +307,8 @@ body.tui-page {
   background: var(--surface);
   color: var(--ink);
   padding: 2ch;
-  max-height: calc(100dvh - 32px);
-  max-width: calc(100vw - 32px);
+  max-height: calc(100% - 32px);
+  max-width: calc(100% - 32px);
   overflow: auto;
 }
 .tui-page dialog::backdrop {
