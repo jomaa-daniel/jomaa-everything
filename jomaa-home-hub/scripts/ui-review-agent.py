@@ -1,12 +1,14 @@
-"""Run a Copilot visual review over the fixture evidence attached to a pull request."""
+"""Run a local vision agent over the fixture evidence attached to a pull request."""
 
 import argparse
 import json
 import re
 import shutil
-import subprocess
 import tempfile
+from functools import partial
 from pathlib import Path
+
+from ui_review_runtime import model_turn, start_model
 
 CONFIG = Path(__file__).with_suffix(".json")
 FILENAME = re.compile(r"[a-z0-9-]+\.png")
@@ -63,27 +65,42 @@ An empty findings list is valid when you cannot substantiate a problem.
 """
 
 
-def copilot_turn(prompt, images, config, directory):
-    command = [
-        "copilot",
-        "--model", config["model"],
-        "--silent",
-        "--stream=off",
-        "--disable-builtin-mcps",
-        "--available-tools=task_complete",
-        "--prompt", prompt,
-    ]
-    for image in images:
-        command.extend(("--attachment", str(image)))
-    result = subprocess.run(
-        command, cwd=directory, text=True, capture_output=True, timeout=config["turnTimeoutSeconds"], check=False
-    )
-    if result.returncode:
-        raise RuntimeError(f"Copilot exited {result.returncode}: {(result.stderr or result.stdout).strip()}")
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError as error:
-        raise ValueError("Copilot did not return a JSON review action") from error
+def object_schema(properties):
+    return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
+def coverage_met(inspected, config):
+    comparisons = {re.sub(r"-(desktop|mobile)(-dialog)?$", "", key) for key in inspected if key.startswith("compare:")}
+    challenges = sum(key.startswith("challenge:") for key in inspected)
+    return len(comparisons) >= config["minComparisons"] and challenges >= config["minChallenges"]
+
+
+def turn_schema(catalog, inspected, current, config):
+    seen = [*inspected, *current]
+    observations = object_schema({key: {"type": "string"} for key in current})
+    choices = [object_schema({
+        "observations": observations,
+        "inspect": {
+            "type": "array",
+            "items": {"enum": [key for key in catalog if key not in seen]},
+            "minItems": 1,
+            "maxItems": config["maxInspectionsPerTurn"],
+        },
+    })]
+    if coverage_met(seen, config):
+        choices.append(object_schema({
+            "observations": observations,
+            "findings": {
+                "type": "array",
+                "items": object_schema({
+                    "evidence": {"enum": seen},
+                    "severity": {"enum": ["blocking", "suggestion"]},
+                    "issue": {"type": "string"},
+                    "fix": {"type": "string"},
+                }),
+            },
+        }))
+    return {"anyOf": choices} if len(choices) > 1 else choices[0]
 
 
 def read_action(action, current):
@@ -100,9 +117,7 @@ def read_action(action, current):
 
 
 def validate_findings(findings, inspected, config):
-    comparisons = {re.sub(r"-(desktop|mobile)(-dialog)?$", "", key) for key in inspected if key.startswith("compare:")}
-    challenges = sum(key.startswith("challenge:") for key in inspected)
-    if len(comparisons) < config["minComparisons"] or challenges < config["minChallenges"]:
+    if not coverage_met(inspected, config):
         raise ValueError("The agent concluded before inspecting the required evidence")
     if not isinstance(findings, list) or not all(
         isinstance(row, dict)
@@ -119,7 +134,7 @@ def review(catalog, config, directory, turn):
     inspected = {}
     current = []
     trace = []
-    for _ in range(config["maxTurns"]):
+    for index in range(config["maxTurns"]):
         images = []
         for key in current:
             category, name = key.split(":", 1)
@@ -128,7 +143,11 @@ def review(catalog, config, directory, turn):
                 image = directory / f"{label}--{name}.png"
                 shutil.copyfile(source, image)
                 images.append(image)
-        action = turn(request_prompt(config, catalog, inspected, current), images, config, directory)
+        print(f"Review turn {index + 1}. Inspecting {', '.join(current) or 'the evidence catalog'}", flush=True)
+        action = turn(
+            request_prompt(config, catalog, inspected, current), images, config,
+            turn_schema(catalog, inspected, current, config),
+        )
         inspected.update(read_action(action, current))
         trace.append(action)
         if "findings" in action:
@@ -153,12 +172,14 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("challenge", type=Path)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--runtime-cache", type=Path, required=True)
     args = parser.parse_args()
     config = json.loads(CONFIG.read_text())
     try:
-        with tempfile.TemporaryDirectory() as temp:
-            result = review(inspection_catalog(args.evidence, args.challenge), config, Path(temp), copilot_turn)
-    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        catalog = inspection_catalog(args.evidence, args.challenge)
+        with tempfile.TemporaryDirectory() as temp, start_model(args.runtime_cache, Path(temp), config) as origin:
+            result = review(catalog, config, Path(temp), partial(model_turn, origin))
+    except (OSError, RuntimeError, ValueError) as error:
         result = {"verdict": "unavailable", "error": str(error)}
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")

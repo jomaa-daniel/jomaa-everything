@@ -17,14 +17,15 @@ dialogs keep keyboard focus and restore it to the opener on Escape. Its check su
 screenshots and TAP results. Review the captured states for text clipping, meaningful focus indicators,
 readable contrast, and coherent spacing.
 
-The **Agentic UI review** check gives GitHub Copilot the current PR's matched screenshots and its challenged
+The **Agentic UI review** check gives a vision model the current PR's matched screenshots and its challenged
 candidate states. The agent chooses which screenshots to inspect, follows up on suspicious states, and cites
 observed details when it reports clipping, contrast, visual hierarchy, or other usability issues. Each blocking
 finding names its evidence and proposes a fix. The check links the verdict, findings, and inspection trace.
 The agent receives fixture screenshots and has no shell or workspace editing tools.
 
-The agent uses the workflow token's **copilot-requests: write** permission. GitHub bills a personal repository's
-requests to its owner's Copilot seat. Any unavailable model or invalid response fails the agentic check.
+The check runs the pinned Qwen vision model through llama.cpp on the Linux runner. It uses no AI provider
+credentials. Candidate images stay on the runner and are sent to the local inference process over loopback.
+Any unavailable model or invalid response fails the agentic check. [Review settings](../scripts/ui-review-agent.md)
 
 **UI review required** succeeds when planning, every evidence pair, the adversarial checks, and the agent's
 approval succeed.

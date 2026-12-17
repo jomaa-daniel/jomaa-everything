@@ -42,13 +42,13 @@ class VisualReviewTest(unittest.TestCase):
             "fix": "Keep dialog actions within the viewport at increased zoom.",
         }
         requests = [
-            {"observations": {}, "inspect": choices},
-            {"observations": dict.fromkeys(choices, "Visible controls"), "inspect": [challenge]},
-            {"observations": {challenge: "Confirm action clipped"}, "findings": [finding]},
+            {"observations": {}, "inspect": choices[:2]},
+            {"observations": dict.fromkeys(choices[:2], "Visible controls"), "inspect": [choices[2], challenge]},
+            {"observations": {choices[2]: "Password prompt", challenge: "Confirm action clipped"}, "findings": [finding]},
         ]
         images_by_turn = []
 
-        def turn(prompt, images, config, directory):
+        def turn(prompt, images, config, schema):
             images_by_turn.append([(path.name, path.read_text()) for path in images])
             return requests.pop(0)
 
@@ -58,7 +58,7 @@ class VisualReviewTest(unittest.TestCase):
         self.assertEqual(len(result["trace"]), 3)
         self.assertEqual(images_by_turn[0], [])
         self.assertEqual(images_by_turn[1][:2], [("before--lights-mobile.png", "before"), ("after--lights-mobile.png", "after")])
-        self.assertEqual(images_by_turn[2], [("challenge--secrets-zoom-dialog.png", "challenge")])
+        self.assertEqual(images_by_turn[2][-1], ("challenge--secrets-zoom-dialog.png", "challenge"))
 
     def test_cannot_approve_without_inspecting(self):
         with self.assertRaisesRegex(ValueError, "required evidence"):
