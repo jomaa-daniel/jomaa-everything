@@ -20,7 +20,7 @@ export class PicoPanel {
     this.run = null;
     this.hostRun = null;
     this.timer = null;
-    this.loading = false;
+    this.functionalityKnown = false;
     this.savedWifi = null;
     $("pico-use-saved").addEventListener("change", () => this.controls());
     $("pico-refresh").addEventListener("click", () => this.refresh());
@@ -128,7 +128,7 @@ export class PicoPanel {
     this.target = target;
     this.opener = opener;
     this.run = null;
-    this.loading = true;
+    this.functionalityKnown = false;
     this.features = [];
     this.savedWifi = null;
     $("pico-use-saved").checked = false;
@@ -172,19 +172,18 @@ export class PicoPanel {
         if (epoch !== this.panelEpoch) return;
         this.showRun(run);
         if (active(run)) {
+          this.functionalityKnown = true;
           $("pico-panel-status").textContent = "";
           this.poll(epoch);
           return;
         }
       }
-      if (target.mode === "runtime" && target.available) {
-        try {
-          state = await this.api(`/api/picos/${encodeURIComponent(target.id)}/state`);
-        } catch (error) {
-          if (epoch !== this.panelEpoch) return;
-          $("pico-panel-status").textContent = `${error.message}. Enter settings manually or Retry.`;
-          $("pico-retry").hidden = false;
-        }
+      if (!target.available) {
+        $("pico-panel-status").textContent = target.unavailableReason;
+        return;
+      }
+      if (target.mode === "runtime") {
+        state = await this.api(`/api/picos/${encodeURIComponent(target.id)}/state`);
         if (epoch !== this.panelEpoch) return;
       }
       for (const feature of this.features) {
@@ -198,17 +197,15 @@ export class PicoPanel {
         $("pico-saved-summary").textContent =
           `${state.wifi.ssid} · ${state.wifi.transport === "esp8285" ? "External ESP8285" : "Native Pico W"}`;
       }
-      if ($("pico-retry").hidden) $("pico-panel-status").textContent = target.available ? "" : target.unavailableReason;
+      this.functionalityKnown = true;
+      $("pico-panel-status").textContent = "";
     } catch (error) {
       if (epoch === this.panelEpoch) {
         $("pico-panel-status").textContent = error.message;
         $("pico-retry").hidden = false;
       }
     } finally {
-      if (epoch === this.panelEpoch) {
-        this.loading = false;
-        this.controls();
-      }
+      if (epoch === this.panelEpoch) this.controls();
     }
   }
 
@@ -225,10 +222,12 @@ export class PicoPanel {
 
   controls() {
     const busy = active(this.run) || this.submitting;
+    const ready = this.functionalityKnown && this.features.length > 0;
+    $("pico-form").hidden = !ready;
     for (const input of $("pico-features").querySelectorAll("input"))
       input.checked = this.selectedFeatures.has(input.value);
-    $("pico-options").disabled = this.loading || busy;
-    $("pico-wifi").disabled = this.loading || busy;
+    $("pico-options").disabled = !ready || busy;
+    $("pico-wifi").disabled = !ready || busy;
     $("pico-wifi").hidden = !this.selectedFeatures.has("wifi");
     const reuseWifi = this.savedWifi && $("pico-use-saved").checked;
     $("pico-saved-wifi").hidden = !this.savedWifi;
@@ -237,9 +236,8 @@ export class PicoPanel {
     $("pico-ssid").required = this.selectedFeatures.has("wifi") && !reuseWifi;
     $("pico-flash").disabled =
       !this.target?.available ||
-      !this.features.length ||
+      !ready ||
       !this.selectedFeatures.size ||
-      this.loading ||
       busy ||
       (this.hostRun && this.hostRun !== this.run?.id);
   }
@@ -254,7 +252,7 @@ export class PicoPanel {
     if (this.target) this.target.latestRunId = run.id;
     $("pico-results").hidden = false;
     $("pico-run-status").textContent =
-      `${run.status === "passed" ? "Image verified" : run.status === "failed" ? "Image failed verification" : "Imaging in progress"} · ${run.message}`;
+      `${run.status === "passed" ? "Image verified" : run.status === "failed" ? "Imaging failed" : "Imaging in progress"} · ${run.message}`;
     $("pico-run-status").className = run.status === "passed" ? "success" : run.status === "failed" ? "pico-error" : "";
     const checks = $("pico-checks");
     checks.replaceChildren();

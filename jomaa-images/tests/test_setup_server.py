@@ -39,18 +39,22 @@ class SetupTests(unittest.TestCase):
         usb = self.config["discovery"]
         properties = "\n".join(["ID_VENDOR_ID=" + usb["vendorId"], "ID_MODEL_ID=" + usb["bootselProductId"],
                                 "ID_FS_LABEL=" + usb["bootselLabel"]])
+        command = [self.config["setup"]["udevadm"], "info", "--query=property", "--path", usb["blockDirectory"] + "/fixture"]
         script = """const assert = require('node:assert/strict');
 let rule; let properties = %s;
-globalThis.polkit = {addRule: f => {rule=f;}, spawn: () => properties, Result: {YES:'yes'}};
+let commands = [];
+globalThis.polkit = {addRule: f => {rule=f;}, spawn: command => {commands.push(command); return properties;}, Result: {YES:'yes'}};
 %s
 const action={id:%s,lookup:() => %s};
 assert.equal(rule(action,{isInGroup:() => true}),'yes');
 assert.equal(rule(action,{isInGroup:() => false}),undefined);
+assert.equal(rule({...action,lookup:() => action.lookup() + '/../other'},{isInGroup:() => true}),undefined);
+assert.deepEqual(commands,[%s]);
 properties='ID_VENDOR_ID=ffff\\nID_MODEL_ID=0003\\nID_FS_LABEL=OTHER';
 assert.equal(rule(action,{isInGroup:() => true}),undefined);
 assert.equal(rule({...action,id:'unrelated.action'},{isInGroup:() => true}),undefined);
 """ % (json.dumps(properties), text, json.dumps(setup_server.MOUNT_ACTIONS[0]),
-       json.dumps(usb["deviceDirectory"] + "/fixture"))
+       json.dumps(usb["deviceDirectory"] + "/fixture"), json.dumps(command))
         subprocess.run(["node", "-e", script], check=True, capture_output=True)
 
     def test_existing_foreign_policy_is_preserved_before_any_changes(self):

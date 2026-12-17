@@ -9,7 +9,15 @@ import { Hub } from "../hub.js";
 import { Organization } from "../organization.js";
 import { silentLog } from "../log.js";
 import type { MatterAdmin } from "../matter/nodes.js";
-import { ImageCommand, imageSettings, PicoRuns, type PicoImager, type PicoState, type WifiSettings } from "../picos.js";
+import {
+  ImageCommand,
+  imageSettings,
+  PicoError,
+  PicoRuns,
+  type PicoImager,
+  type PicoState,
+  type WifiSettings,
+} from "../picos.js";
 import { serve } from "../testing.js";
 
 const matter: MatterAdmin = {
@@ -45,10 +53,22 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
   let selectedWifi: WifiSettings | null = null;
   let installed: PicoState = { features: [], wifi: null };
   let events: unknown[] = [];
+  let completeInspection!: () => void;
+  const inspection = new Promise<void>((resolve) => {
+    completeInspection = resolve;
+  });
+  let failFirstInspection = true;
   const imager: PicoImager = {
     discover: () => Promise.resolve([target]),
     catalog: () => Promise.resolve(catalog),
-    state: () => Promise.resolve(installed),
+    state: async () => {
+      if (failFirstInspection) {
+        failFirstInspection = false;
+        await inspection;
+        throw new PicoError(503, "Could not read installed settings");
+      }
+      return installed;
+    },
     flash: async (_id, request, emit) => {
       flashes++;
       selected = request.features;
@@ -99,6 +119,14 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.getByRole("button", { name: /Jerry USB Pico/ }).waitFor();
     await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
     const panel = page.locator("#pico-panel");
+    await panel.getByText("Reading installed settings…").waitFor();
+    assert.ok(await page.locator("#pico-form").isHidden());
+    assert.ok(await panel.getByRole("button", { name: "Close imaging panel" }).isVisible());
+    assert.ok(await page.locator("#pico-panel-title:focus").isVisible());
+    completeInspection();
+    await panel.getByText("Could not read installed settings").waitFor();
+    assert.ok(await page.locator("#pico-form").isHidden());
+    await panel.getByRole("button", { name: "Retry" }).click();
     await page.getByRole("checkbox", { name: /Health check/ }).waitFor();
     const listBox = await page.locator(".pico-card").boundingBox();
     const box = await panel.boundingBox();
@@ -106,7 +134,6 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(Math.abs(box.y - listBox.y) < 2 && box.x >= listBox.x + listBox.width);
     assert.ok(box.x + box.width <= 1280);
     assert.equal(await page.locator("dialog[open]").count(), 0);
-    assert.ok(await page.locator("#pico-panel-title:focus").isVisible());
     assert.equal(await page.getByRole("button", { name: /Jerry USB Pico/ }).getAttribute("aria-pressed"), "true");
     assert.ok(await page.locator("#pico-flash").isDisabled());
     await page.getByRole("checkbox", { name: /I²C raw logging/ }).check();

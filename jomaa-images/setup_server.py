@@ -36,9 +36,12 @@ def policies(config):
     polkit = "// " + HEADER + "\n" + """polkit.addRule(function(action, subject) {
     if (%s.indexOf(action.id) < 0 || !subject.isInGroup(%s)) return;
     var device = action.lookup("device");
-    if (!device || device.indexOf(%s) !== 0) return;
+    var deviceDirectory = %s;
+    if (!device || device.indexOf(deviceDirectory) !== 0) return;
+    var name = device.slice(deviceDirectory.length);
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) return;
     try {
-        var properties = polkit.spawn([%s, "info", "--query=property", "--name", device]).split("\\n");
+        var properties = polkit.spawn([%s, "info", "--query=property", "--path", %s + name]).split("\\n");
         var required = %s;
         for (var i = 0; i < required.length; i++) {
             if (properties.indexOf(required[i]) < 0) return;
@@ -47,7 +50,7 @@ def policies(config):
     } catch (error) { return; }
 });
 """ % (json.dumps(MOUNT_ACTIONS), json.dumps(group), json.dumps(usb["deviceDirectory"] + "/"),
-       json.dumps(setup["udevadm"]), json.dumps(required))
+       json.dumps(setup["udevadm"]), json.dumps(usb["blockDirectory"] + "/"), json.dumps(required))
     return {Path(setup["udevRulesFile"]): "# " + HEADER + "\n" + tty + block,
             Path(setup["polkitRulesFile"]): polkit}
 

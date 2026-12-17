@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -142,6 +143,16 @@ class ImagesTests(unittest.TestCase):
             self.assertEqual(images.inspect_state(target["id"], self.config, host), {"features": [], "wifi": None})
             host.bootstrap.assert_not_called()
             host.inspect.assert_not_called()
+
+    def test_mount_failure_reports_bootsel_access_without_exposing_command_output(self):
+        host = images.Host(self.config)
+        command = [*self.config["discovery"]["mountCommand"], "selected-block"]
+        error = subprocess.CalledProcessError(1, command, stderr=b"private mount diagnostics")
+        with patch.object(images.subprocess, "run", side_effect=error) as run:
+            with self.assertRaisesRegex(images.ImageError, "could not mount the selected BOOTSEL volume") as failure:
+                host.mount("selected-block", None)
+        run.assert_called_once_with(command, capture_output=True, check=True, timeout=self.config["commandTimeoutSeconds"])
+        self.assertNotIn("private mount diagnostics", str(failure.exception))
 
     def test_saved_wifi_is_read_before_erasure_and_installed_with_original_password(self):
         installed = self.installed(features=["wifi"])

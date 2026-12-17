@@ -339,8 +339,11 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
 
     def mount(self, device, mounted):
         if not mounted:
-            subprocess.run([*self.config["discovery"]["mountCommand"], device],
-                           capture_output=True, check=True, timeout=self.config["commandTimeoutSeconds"])
+            try:
+                subprocess.run([*self.config["discovery"]["mountCommand"], device],
+                               capture_output=True, check=True, timeout=self.config["commandTimeoutSeconds"])
+            except (OSError, subprocess.SubprocessError):
+                raise ImageError("The hub could not mount the selected BOOTSEL volume. Check the Pico USB access setup on the hub server, then retry") from None
             mounted = next((target["mount"] for target in discover(self.config, private=True)
                             if target["device"] == device), None)
         if not mounted or not os.access(mounted, os.W_OK | os.X_OK):
