@@ -2,224 +2,570 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const vm = require("node:vm");
 
-const source = readFileSync(join(__dirname, "app.js"), "utf8")
-  .replace(/^import[^\n]+\n/, "")
-  .split('$("login-form").addEventListener')[0];
+const controllerModule = import("./controller.mjs");
+const gatewayModule = import("./hub-gateway.mjs");
+const requestsModule = import("../../jomaa-home-hub/web/request-scope.js");
+const clientModule = import("../../jomaa-home-hub/web/json-client.js");
 
-function panel() {
-  const calls = [];
-  const context = vm.createContext({ calls });
-  vm.runInContext(source, context);
-  vm.runInContext(
-    `
-    const bulb = { id: "bulb", kind: "light", features: { brightness: true, color: true, colorTemperature: true } };
-    const plug = { id: "plug", kind: "light", features: { brightness: false, color: false, colorTemperature: false } };
-    const white = { id: "white", kind: "light", features: { brightness: true, color: false, colorTemperature: true } };
-    const nested = { id: "nested", kind: "room", members: ["plug", "white"] };
-    const room = { id: "room", kind: "room", members: ["bulb", "nested"] };
-    app.targets = new Map([bulb, plug, white, nested, room].map(item => [item.id, item]));
-    app.selected = ["room"];
-    app.authenticated = true;
-    app.observation = { devices: Object.fromEntries([bulb, plug, white].map(item => [item.id, { on: true, brightness: 100, colorTemperaturePct: 50 }])), failed: {} };
-    render = () => {};
-    announce = () => {};
-    api = async (path, method, body) => { calls.push({ path, method, body }); return { failed: {} }; };
-  `,
-    context,
-  );
-  return { context, calls };
-}
+const allFeatures = { brightness: true, color: true, colorTemperature: true };
+const whiteFeatures = {
+  brightness: true,
+  color: false,
+  colorTemperature: true,
+};
+const powerOnly = { brightness: false, color: false, colorTemperature: false };
 
-async function send(changes) {
-  const { context, calls } = panel();
-  context.changes = changes;
-  await vm.runInContext("send(changes)", context);
-  return {
-    calls: JSON.parse(JSON.stringify(calls)),
-    states: JSON.parse(
-      vm.runInContext("JSON.stringify(app.observation.devices)", context),
-    ),
-  };
-}
-
-const request = (id, body) => ({
-  path: `/api/targets/${id}/command`,
-  method: "POST",
-  body,
+const device = (id, features) => ({
+  id,
+  name: id,
+  kind: "light",
+  members: [],
+  features,
 });
+const room = (id, members) => ({
+  id,
+  name: id,
+  kind: "room",
+  members,
+  features: allFeatures,
+});
+const targets = [
+  device("bulb", allFeatures),
+  device("plug", powerOnly),
+  device("white", whiteFeatures),
+  room("room", ["bulb", "nested"]),
+  room("nested", ["plug", "white"]),
+];
+const light = (on = true, brightness = 100) => ({
+  on,
+  brightness,
+  colorTemperaturePct: 50,
+});
+const observation = (devices) => ({ devices, failed: {} });
+const defaultObservation = () =>
+  observation({ bulb: light(), plug: light(), white: light() });
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const http = (status, message) => Object.assign(new Error(message), { status });
+const command = (id, changes) => ({ id, changes });
+
+function deferred() {
+  let resolve;
+  let reject;
+  const response = new Promise((success, failure) => {
+    resolve = success;
+    reject = failure;
+  });
+  return { response, resolve, reject };
+}
+
+class LightsGateway {
+  calls = [];
+  inventory = targets;
+  observations = new Map([
+    ["room", defaultObservation()],
+    ["nested", observation({ plug: light(), white: light() })],
+    ["bulb", observation({ bulb: light() })],
+  ]);
+  reads = new Map();
+  commands = new Map();
+  nextTargets = null;
+  login = null;
+  prepared = 0;
+
+  prepare() {
+    this.prepared++;
+  }
+
+  signIn() {
+    return this.login?.response;
+  }
+
+  async targets({ signal }) {
+    if (!this.nextTargets) return this.inventory;
+    const next = this.nextTargets;
+    this.nextTargets = null;
+    next.signal = signal;
+    return next.response;
+  }
+
+  async state(id, { signal }) {
+    const read = this.reads.get(id);
+    if (!read) return this.observations.get(id);
+    this.reads.delete(id);
+    read.signal = signal;
+    return read.response;
+  }
+
+  async command(id, changes) {
+    this.calls.push(command(id, changes));
+    const sent = this.commands.get(id);
+    if (!sent) return {};
+    this.commands.delete(id);
+    return sent.response;
+  }
+
+  holdRead(id) {
+    const read = deferred();
+    this.reads.set(id, read);
+    return read;
+  }
+
+  holdCommand(id) {
+    const sent = deferred();
+    this.commands.set(id, sent);
+    return sent;
+  }
+}
+
+async function panel({ firstObservation, start = true } = {}) {
+  const { LightsController } = await controllerModule;
+  const { RequestScope } = await requestsModule;
+  const gateway = new LightsGateway();
+  if (firstObservation) gateway.observations.set("room", firstObservation);
+  const controller = new LightsController({
+    gateway,
+    requests: new RequestScope(),
+  });
+  if (start) await controller.refresh();
+  return { controller, gateway };
+}
 
 test("unsupported colors turn devices off and the panel shows the result", async () => {
+  const { controller, gateway } = await panel();
   const changes = { on: true, color: "#ff0000" };
-  const { calls, states } = await send(changes);
-  assert.deepEqual(calls, [
-    request("bulb", changes),
-    request("plug", { on: false }),
-    request("white", { on: false }),
+  await controller.command(changes);
+  assert.deepEqual(gateway.calls, [
+    command("bulb", changes),
+    command("plug", { on: false }),
+    command("white", { on: false }),
   ]);
-  assert.equal(states.plug.on, false);
-  assert.equal(states.white.on, false);
+  assert.equal(controller.state.devices.plug.on, false);
+  assert.equal(controller.state.devices.white.on, false);
 });
 
 test("unsupported white temperature turns devices off", async () => {
+  const { controller, gateway } = await panel();
   const changes = { on: true, colorTemperaturePct: 50 };
-  const { calls } = await send(changes);
-  assert.deepEqual(calls, [
-    request("bulb", changes),
-    request("plug", { on: false }),
-    request("white", changes),
+  await controller.command(changes);
+  assert.deepEqual(gateway.calls, [
+    command("bulb", changes),
+    command("plug", { on: false }),
+    command("white", changes),
   ]);
 });
 
 test("non-dimmable devices turn off below 50% and stay unchanged at 50% or above", async () => {
   for (const brightness of [10, 49, 50, 75, 100]) {
+    const { controller, gateway } = await panel();
     const changes = { on: true, brightness };
-    const { calls, states } = await send(changes);
+    await controller.command(changes);
     assert.deepEqual(
-      calls.filter((call) => call.path.includes("plug")),
-      brightness < 50 ? [request("plug", { on: false })] : [],
+      gateway.calls.filter(({ id }) => id === "plug"),
+      brightness < 50 ? [command("plug", { on: false })] : [],
     );
     assert.deepEqual(
-      calls.filter((call) => !call.path.includes("plug")),
-      [request("bulb", changes), request("white", changes)],
+      gateway.calls.filter(({ id }) => id !== "plug"),
+      [command("bulb", changes), command("white", changes)],
     );
-    assert.equal(states.plug.on, brightness >= 50);
+    assert.equal(controller.state.devices.plug.on, brightness >= 50);
   }
 });
 
-test("brightness remains available when only a non-dimmable device is on", () => {
-  const { context } = panel();
-  vm.runInContext(
-    `
-    app.observation.devices.bulb.on = false;
-    app.observation.devices.white.on = false;
-    app.observation.devices.bulb.brightness = 40;
-    app.observation.devices.white.brightness = 40;
-  `,
-    context,
-  );
-  assert.equal(vm.runInContext("summarize().brightness.value", context), 40);
+test("brightness remains available when only a non-dimmable device is on", async () => {
+  const { summarize } = await controllerModule;
+  const { controller } = await panel({
+    firstObservation: observation({
+      bulb: light(false, 40),
+      white: light(false, 40),
+      plug: light(),
+    }),
+  });
+  assert.equal(summarize(controller.state).brightness.value, 40);
 });
 
-test("brightness changes do not turn a non-color light back on after selecting a color", async () => {
-  const { context, calls } = panel();
-  await vm.runInContext('send({ on: true, color: "#ff0000" })', context);
-  calls.length = 0;
-  await vm.runInContext("send({ on: true, brightness: 75 })", context);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
-    request("bulb", { on: true, brightness: 75 }),
+test("brightness changes leave a non-color light off after selecting a color", async () => {
+  const { controller, gateway } = await panel();
+  await controller.command({ on: true, color: "#ff0000" });
+  gateway.calls.length = 0;
+  await controller.command({ on: true, brightness: 75 });
+  assert.deepEqual(gateway.calls, [
+    command("bulb", { on: true, brightness: 75 }),
   ]);
+  assert.equal(controller.state.devices.white.on, false);
+  gateway.calls.length = 0;
+  await controller.command({ on: true, brightness: 10 });
   assert.equal(
-    vm.runInContext("app.observation.devices.white.on", context),
+    gateway.calls.some(({ id }) => id === "white"),
     false,
   );
-  calls.length = 0;
-  await vm.runInContext("send({ on: true, brightness: 10 })", context);
-  assert.equal(
-    calls.some((call) => call.path.includes("white")),
-    false,
-  );
-  await vm.runInContext("send({ on: true, colorTemperaturePct: 50 })", context);
-  assert.equal(
-    vm.runInContext("app.observation.devices.white.on", context),
-    true,
-  );
+  await controller.command({ on: true, colorTemperaturePct: 50 });
+  assert.equal(controller.state.devices.white.on, true);
 });
 
 test("brightness does not turn on a non-color light whose state is unknown", async () => {
-  const { context, calls } = panel();
-  vm.runInContext("delete app.observation.devices.white", context);
-  await vm.runInContext("send({ on: true, brightness: 75 })", context);
+  const { controller, gateway } = await panel({
+    firstObservation: observation({ bulb: light(), plug: light() }),
+  });
+  await controller.command({ on: true, brightness: 75 });
   assert.equal(
-    calls.some((call) => call.path.includes("white")),
+    gateway.calls.some(({ id }) => id === "white"),
     false,
   );
 });
 
 test("power commands reach all devices", async () => {
-  const { calls } = await send({ on: false });
-  assert.deepEqual(calls, [
-    request("bulb", { on: false }),
-    request("plug", { on: false }),
-    request("white", { on: false }),
+  const { controller, gateway } = await panel();
+  await controller.command({ on: false });
+  assert.deepEqual(gateway.calls, [
+    command("bulb", { on: false }),
+    command("plug", { on: false }),
+    command("white", { on: false }),
   ]);
 });
 
 test("failed devices retain their previous state and others receive commands", async () => {
-  const { context, calls } = panel();
-  vm.runInContext(
-    `api = async (path, method, body) => {
-    calls.push({ path, method, body });
-    return { failed: path.includes("plug") ? { plug: "offline" } : {} };
-  };`,
-    context,
-  );
-  await vm.runInContext('send({ on: true, color: "#ff0000" })', context);
-  assert.equal(calls.length, 3);
-  assert.equal(
-    vm.runInContext("app.observation.devices.plug.on", context),
-    true,
-  );
-  assert.equal(vm.runInContext("app.failed.plug", context), "offline");
+  const { controller, gateway } = await panel();
+  const plug = gateway.holdCommand("plug");
+  const sent = controller.command({ on: true, color: "#ff0000" });
+  plug.resolve({ plug: "offline" });
+  await sent;
+  assert.equal(gateway.calls.length, 3);
+  assert.equal(controller.state.devices.plug.on, true);
+  assert.equal(controller.state.failed.plug, "offline");
 });
 
 test("each device's status settles when its own answer arrives", async () => {
-  const { context } = panel();
-  vm.runInContext(
-    `answers = {};
-    api = (path) => new Promise((resolve) => {
-      answers[path.split("/")[3]] = () => resolve({ failed: path.includes("plug") ? { plug: "offline" } : {} });
-    });`,
-    context,
+  const { deviceStatus } = await controllerModule;
+  const { controller, gateway } = await panel();
+  const commands = Object.fromEntries(
+    ["bulb", "plug", "white"].map((id) => [id, gateway.holdCommand(id)]),
   );
-  const sent = vm.runInContext("send({ on: false })", context);
+  const sent = controller.command({ on: false });
   const status = () =>
-    vm.runInContext(
-      `JSON.stringify(["bulb", "plug", "white"].map(deviceStatus))`,
-      context,
-    );
-  assert.equal(status(), JSON.stringify(["pending", "pending", "pending"]));
-  vm.runInContext("answers.plug()", context);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(status(), JSON.stringify(["pending", "offline", "pending"]));
-  vm.runInContext("answers.white()", context);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(status(), JSON.stringify(["pending", "offline", "off"]));
-  vm.runInContext("answers.bulb()", context);
+    ["bulb", "plug", "white"].map((id) => deviceStatus(controller.state, id));
+  assert.deepEqual(status(), ["pending", "pending", "pending"]);
+  commands.plug.resolve({ plug: "offline" });
+  await tick();
+  assert.deepEqual(status(), ["pending", "offline", "pending"]);
+  commands.white.resolve({});
+  await tick();
+  assert.deepEqual(status(), ["pending", "offline", "off"]);
+  commands.bulb.resolve({});
   await sent;
-  assert.equal(status(), JSON.stringify(["off", "offline", "off"]));
+  assert.deepEqual(status(), ["off", "offline", "off"]);
 });
 
-const power = (setup) => {
-  const { context } = panel();
-  vm.runInContext(setup, context);
-  return vm.runInContext("powerCommand().on", context);
-};
+test("power turns everything on while any device is off", async () => {
+  const { powerCommand } = await controllerModule;
+  const { controller } = await panel({
+    firstObservation: observation({
+      bulb: light(),
+      plug: light(false),
+      white: light(),
+    }),
+  });
+  assert.equal(powerCommand(controller.state).on, true);
+});
 
-test("power turns everything on while any device is off", () => {
-  assert.equal(power("app.observation.devices.plug.on = false;"), true);
-  assert.equal(
-    power(
-      "app.observation.devices.plug.on = false; app.observation.devices.bulb.on = false; app.observation.devices.white.on = false;",
-    ),
-    true,
+test("power turns everything off once every device is on", async () => {
+  const { powerCommand } = await controllerModule;
+  const { controller } = await panel();
+  assert.equal(powerCommand(controller.state).on, false);
+});
+
+test("power ignores devices that aren't answering", async () => {
+  const { powerCommand } = await controllerModule;
+  const { controller } = await panel({
+    firstObservation: {
+      devices: { bulb: light(), plug: light(false), white: light() },
+      failed: { plug: "offline" },
+    },
+  });
+  assert.equal(powerCommand(controller.state).on, false);
+});
+
+test("power turns on when no device state is known", async () => {
+  const { powerCommand } = await controllerModule;
+  const { controller } = await panel({ start: false });
+  assert.equal(powerCommand(controller.state).on, true);
+});
+
+test("a quiet refresh that ignores cancellation cannot overwrite an optimistic or confirmed command", async () => {
+  const { controller, gateway } = await panel();
+  const quiet = gateway.holdRead("room");
+  const lamp = gateway.holdCommand("bulb");
+  const refreshed = controller.refresh(true);
+  await tick();
+  assert.equal(quiet.signal.aborted, false);
+  const sent = controller.command({ on: false });
+  assert.equal(quiet.signal.aborted, true);
+  assert.equal(controller.state.devices.bulb.on, false);
+  quiet.resolve(defaultObservation());
+  await refreshed;
+  assert.equal(controller.state.devices.bulb.on, false);
+  assert.equal(controller.state.pending.has("bulb"), true);
+  lamp.resolve({});
+  await sent;
+  assert.equal(controller.state.devices.bulb.on, false);
+  assert.equal(controller.state.pending.size, 0);
+});
+
+test("a superseded inventory response leaves the command's selected devices intact", async () => {
+  const { controller, gateway } = await panel();
+  const inventory = deferred();
+  gateway.nextTargets = inventory;
+  const quiet = controller.refresh(true);
+  await tick();
+  const sent = controller.command({ on: false });
+  assert.equal(inventory.signal.aborted, true);
+  inventory.resolve([device("other", powerOnly)]);
+  await Promise.all([quiet, sent]);
+  assert.deepEqual(controller.state.selected, ["room"]);
+  assert.equal(controller.state.targets.has("other"), false);
+  assert.deepEqual(
+    gateway.calls.map(({ id }) => id),
+    ["bulb", "plug", "white"],
   );
 });
 
-test("power turns everything off once every device is on", () => {
-  assert.equal(power(""), false);
-});
-
-test("power ignores devices that aren't answering", () => {
+test("a foreground refresh waits for earlier commands and does not queue new commands", async () => {
+  const { controller, gateway } = await panel();
+  const lamp = gateway.holdCommand("bulb");
+  const fresh = gateway.holdRead("room");
+  const sent = controller.command({ on: false });
+  const queued = controller.command({ on: true, brightness: 35 });
+  const refreshed = controller.refresh();
+  assert.equal(controller.command({ on: true, brightness: 75 }), undefined);
+  await tick();
+  assert.equal(gateway.prepared, 1);
+  assert.equal(fresh.signal, undefined);
+  assert.equal(controller.state.pending.has("bulb"), true);
+  const queuedLamp = gateway.holdCommand("bulb");
+  lamp.resolve({});
+  await sent;
   assert.equal(
-    power(
-      'app.observation.devices.plug.on = false; app.failed.plug = "offline";',
-    ),
+    await Promise.race([queued.then(() => true), tick().then(() => false)]),
     false,
   );
+  assert.equal(gateway.prepared, 1);
+  assert.equal(fresh.signal, undefined);
+  queuedLamp.resolve({});
+  await queued;
+  await tick();
+  assert.equal(gateway.prepared, 2);
+  assert.equal(fresh.signal.aborted, false);
+  assert.deepEqual(
+    gateway.calls.filter(({ id }) => id === "bulb").at(-1),
+    command("bulb", { on: true, brightness: 35 }),
+  );
+  fresh.resolve(observation({ bulb: light(true, 35) }));
+  await refreshed;
+  assert.equal(controller.state.devices.bulb.brightness, 35);
+  assert.equal(controller.state.pending.size, 0);
+  assert.equal(controller.state.busy, false);
 });
 
-test("power turns on when no device state is known", () => {
-  assert.equal(power("app.observation = null;"), true);
+test("A to B to A waits for the old write and ignores B's obsolete read", async () => {
+  const { controller, gateway } = await panel();
+  const stale = gateway.holdRead("nested");
+  const nested = controller.select(["nested"]);
+  await tick();
+  const firstRoom = controller.select(["room"]);
+  await firstRoom;
+  assert.equal(stale.signal.aborted, true);
+  const lamp = gateway.holdCommand("bulb");
+  const sent = controller.command({ on: false });
+  const newer = gateway.holdRead("room");
+  const middle = controller.select(["nested"]);
+  const last = controller.select(["room"]);
+  await tick();
+  assert.equal(newer.signal, undefined);
+  assert.equal(controller.state.devices, null);
+  stale.reject(new TypeError("old view is offline"));
+  await nested;
+  lamp.resolve({});
+  await Promise.all([sent, middle]);
+  await tick();
+  newer.resolve(observation({ bulb: light(false, 20) }));
+  await last;
+  assert.equal(controller.state.devices.bulb.brightness, 20);
+  assert.deepEqual(controller.state.failed, {});
+  assert.equal(controller.state.announcement, "");
+});
+
+test("refusal ends the session and an old error cannot expire the next session", async () => {
+  const { controller, gateway } = await panel();
+  const oldRead = gateway.holdRead("room");
+  const checking = controller.refresh(true);
+  await tick();
+  const bulb = gateway.holdCommand("bulb");
+  const plug = gateway.holdCommand("plug");
+  const sent = controller.command({ on: false });
+  await tick();
+  bulb.reject(http(403, "Ask the owner for Lights access."));
+  await tick();
+  assert.equal(controller.state.authentication, "signedOut");
+  assert.deepEqual(controller.state.loginMessage, {
+    text: "Ask the owner for Lights access.",
+    error: true,
+  });
+  assert.equal(controller.state.devices, null);
+  assert.equal(await controller.signIn({ password: "test" }), true);
+  const newSession = controller.state.session;
+  plug.reject(http(401, "expired"));
+  oldRead.reject(http(401, "expired"));
+  await Promise.all([sent, checking]);
+  assert.equal(controller.state.authentication, "signedIn");
+  assert.equal(controller.state.session, newSession);
+  assert.deepEqual(controller.state.devices, defaultObservation().devices);
+});
+
+test("valid credentials establish a new session before an access refusal", async () => {
+  const { controller, gateway } = await panel({ start: false });
+  const unsigned = deferred();
+  gateway.nextTargets = unsigned;
+  const initial = controller.refresh();
+  unsigned.reject(http(401, "sign in"));
+  await initial;
+  const login = deferred();
+  gateway.login = login;
+  const access = deferred();
+  gateway.nextTargets = access;
+  const signedIn = controller.signIn({ password: "test" });
+  assert.equal(controller.state.authentication, "signingIn");
+  assert.equal(await controller.signIn({ password: "second" }), false);
+  login.resolve();
+  await tick();
+  assert.equal(controller.state.authentication, "signedIn");
+  access.reject(http(403, "Lights access is required."));
+  assert.equal(await signedIn, false);
+  assert.equal(controller.state.authentication, "signedOut");
+  assert.equal(
+    controller.state.loginMessage.text,
+    "Lights access is required.",
+  );
+});
+
+test("expiry clears a queued action and releases a selection waiting on an unresponsive command", async () => {
+  const { controller, gateway } = await panel();
+  const bulb = gateway.holdCommand("bulb");
+  const plug = gateway.holdCommand("plug");
+  const sent = controller.command({ on: false });
+  const queued = controller.command({ on: true, brightness: 70 });
+  const nextRoom = gateway.holdRead("nested");
+  const selected = controller.select(["nested"]);
+  await queued;
+  await tick();
+  assert.equal(nextRoom.signal, undefined);
+  bulb.reject(http(401, "expired"));
+  assert.equal(
+    await Promise.race([selected.then(() => true), tick().then(() => false)]),
+    true,
+  );
+  assert.equal(controller.state.authentication, "signedOut");
+  assert.equal(controller.state.loading, false);
+  assert.equal(controller.state.busy, false);
+  assert.equal(nextRoom.signal, undefined);
+  assert.equal(gateway.calls.length, 3);
+  assert.equal(await controller.signIn({ password: "test" }), true);
+  plug.resolve({});
+  await sent;
+  assert.equal(controller.state.devices.plug.on, true);
+});
+
+test("queued power off discards a color that has yet to be sent", async () => {
+  const { controller, gateway } = await panel();
+  const lamp = gateway.holdCommand("bulb");
+  const sent = controller.command({ on: true, brightness: 80 });
+  const color = controller.command(
+    { on: true, color: "#ff0000" },
+    { swatch: "color:#ff0000" },
+  );
+  const off = controller.command({ on: false });
+  lamp.resolve({});
+  await Promise.all([sent, color, off]);
+  assert.equal(
+    gateway.calls.some(({ changes }) => "color" in changes),
+    false,
+  );
+  assert.equal(controller.state.color, null);
+  assert.equal(controller.state.swatch, null);
+  assert.ok(Object.values(controller.state.devices).every(({ on }) => !on));
+});
+
+test("the latest queued color mode replaces the earlier mode", async () => {
+  const { controller, gateway } = await panel();
+  const lamp = gateway.holdCommand("bulb");
+  const sent = controller.command({ on: false });
+  controller.command(
+    { on: true, color: "#ff0000" },
+    { swatch: "custom:swatch" },
+  );
+  controller.command({ on: true, colorTemperaturePct: 23 });
+  lamp.resolve({});
+  await sent;
+  await tick();
+  assert.deepEqual(
+    gateway.calls.at(-1),
+    command("white", { on: true, colorTemperaturePct: 23 }),
+  );
+  assert.equal(controller.state.color, null);
+  assert.equal(controller.state.swatch, null);
+});
+
+test("Lights API adapter uses shared transport for routes, payloads, cancellation and response validation", async () => {
+  const { createLightsGateway } = await gatewayModule;
+  const { createJsonClient } = await clientModule;
+  const calls = [];
+  const client = createJsonClient({
+    route: (path) => path + "?node=house",
+    fetch: async (path, options) => {
+      calls.push([path, options]);
+      return Response.json(
+        path.includes("/state")
+          ? { devices: false }
+          : { failed: { "front/left": "offline" } },
+      );
+    },
+  });
+  const gateway = createLightsGateway({
+    client,
+    requestTimeoutSeconds: 10,
+    refreshPicker: () => {},
+  });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await gateway.command("front/left", { on: true }), {
+    "front/left": "offline",
+  });
+  assert.deepEqual(calls[0][0], "/api/targets/front%2Fleft/command?node=house");
+  assert.equal(calls[0][1].method, "POST");
+  assert.equal(calls[0][1].body, '{"on":true}');
+  await assert.rejects(gateway.state("front/left", { signal }), {
+    name: "BadResponse",
+  });
+  assert.equal(calls[1][1].signal.aborted, false);
+  const stopped = new AbortController();
+  stopped.abort();
+  await assert.rejects(
+    gateway.state("front/left", { signal: stopped.signal }),
+    { name: "BadResponse" },
+  );
+  assert.equal(calls[2][1].signal.aborted, true);
+});
+
+test("every Lights browser setting is a documented positive integer", () => {
+  const config = JSON.parse(
+    readFileSync(join(__dirname, "config.json"), "utf8"),
+  );
+  const doc = readFileSync(join(__dirname, "config.md"), "utf8");
+  assert.deepEqual(Object.keys(config).sort(), [
+    "refreshSeconds",
+    "requestTimeoutSeconds",
+  ]);
+  for (const [key, value] of Object.entries(config)) {
+    assert.ok(Number.isSafeInteger(value) && value > 0, key);
+    assert.ok(doc.includes("`" + key + "`"), key);
+  }
 });

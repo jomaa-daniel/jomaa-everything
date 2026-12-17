@@ -13,16 +13,17 @@ export function nodeURL(path) {
  * among several homes, and request-routed capabilities offer every granted
  * home. Selection reloads the page.
  */
-export async function refreshNodePicker(scopes, isCurrent) {
+export async function refreshNodePicker(scopes, { signal } = {}) {
   const container = document.getElementById("node-picker");
   if (!container) return;
-  const response = await fetch("/api/nodes", { credentials: "same-origin", cache: "no-store" });
+  const response = await fetch("/api/nodes", { credentials: "same-origin", cache: "no-store", signal });
+  signal?.throwIfAborted();
   if (!response.ok) {
-    if (isCurrent()) container.replaceChildren();
+    container.replaceChildren();
     return;
   }
   const { owner, nodes, routing } = await response.json();
-  if (!isCurrent()) return;
+  signal?.throwIfAborted();
   const available = nodes.filter((node) => scopes.some((scope) => node.scopes.includes(scope)));
   const assigned = scopes.every((scope) => routing[scope] === "account");
   const url = new URL(location.href);

@@ -29,3 +29,5 @@ at home, because Matter only works on the local network.
   cookie and the phone apps store the token, not the password.
 - **Updates.** Clients poll state; the hub doesn't push.
 - **Govee.** The hub uses Govee's cloud API.
+
+See [Web UI architecture](web-architecture.md) for the browser controllers, gateways, and request lifetimes.

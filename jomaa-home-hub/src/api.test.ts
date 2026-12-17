@@ -952,7 +952,16 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     "/home/prefetch.js",
     "/home/accounts.js",
   ]);
-  assert.deepEqual(assets("/lights"), ["/lights/style.css", "/lights/app.js", "/home/nodes.js"]);
+  assert.deepEqual(assets("/lights"), [
+    "/lights/style.css",
+    "/lights/app.js",
+    "/home/nodes.js",
+    "/home/json-client.js",
+    "/home/request-scope.js",
+    "/lights/config.mjs",
+    "/lights/controller.mjs",
+    "/lights/hub-gateway.mjs",
+  ]);
   for (const page of pages) {
     const bodies = [
       await (await fetch(env.url + page.path)).text(),

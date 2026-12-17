@@ -24,6 +24,8 @@ const pageFiles: Record<string, [string, PageAccess, string]> = {
 /** The pages' scripts and styles by path. */
 const assetFiles: Record<string, [string, string]> = {
   "/cameras/app.js": ["cameras.js", js],
+  "/cameras/controller.js": ["camera-controller.js", js],
+  "/cameras/view.js": ["camera-view.js", js],
   "/cameras/style.css": ["cameras.css", css],
   "/cameras/player.js": ["video.min.js", js],
   "/cameras/player.css": ["video-js.css", css],
@@ -34,6 +36,8 @@ const assetFiles: Record<string, [string, string]> = {
   "/home/accounts.css": ["accounts.css", css],
   "/home/accounts.js": ["accounts.js", js],
   "/home/nodes.js": ["nodes.js", js],
+  "/home/json-client.js": ["json-client.js", js],
+  "/home/request-scope.js": ["request-scope.js", js],
   "/home/prefetch.js": ["prefetch.js", js],
   "/home/host.js": ["host.js", js],
   "/accounts/app.js": ["accounts-page.js", js],
@@ -41,11 +45,17 @@ const assetFiles: Record<string, [string, string]> = {
   "/secrets/app.js": ["secrets.js", js],
   "/secrets/style.css": ["secrets.css", css],
   "/manage/app.js": ["manage.js", js],
+  "/manage/controller.js": ["manage-controller.js", js],
+  "/manage/device-catalog.js": ["device-catalog.js", js],
   "/manage/health.js": ["health.js", js],
   "/manage/picos.js": ["picos.js", js],
+  "/manage/pico-controller.js": ["pico-controller.js", js],
   "/manage/picos.css": ["picos.css", css],
   "/manage/style.css": ["manage.css", css],
   "/lights/app.js": ["lights.js", js],
+  "/lights/config.mjs": ["lights-config.mjs", js],
+  "/lights/controller.mjs": ["lights-controller.mjs", js],
+  "/lights/hub-gateway.mjs": ["lights-hub-gateway.mjs", js],
   "/lights/style.css": ["lights.css", css],
 };
 
