@@ -17,7 +17,17 @@ dialogs keep keyboard focus and restore it to the opener on Escape. Its check su
 screenshots and TAP results. Review the captured states for text clipping, meaningful focus indicators,
 readable contrast, and coherent spacing.
 
-**UI review required** succeeds when planning, every evidence pair, and the adversarial check succeed.
+The **Agentic UI review** check gives GitHub Copilot the current PR's matched screenshots and its challenged
+candidate states. The agent chooses which screenshots to inspect, follows up on suspicious states, and cites
+observed details when it reports clipping, contrast, visual hierarchy, or other usability issues. Each blocking
+finding names its evidence and proposes a fix. The check links the verdict, findings, and inspection trace.
+The agent receives fixture screenshots and has no shell or workspace editing tools.
+
+The agent uses the workflow token's **copilot-requests: write** permission. GitHub bills a personal repository's
+requests to its owner's Copilot seat. Any unavailable model or invalid response fails the agentic check.
+
+**UI review required** succeeds when planning, every evidence pair, the adversarial checks, and the agent's
+approval succeed.
 Only the top pull request of the bootstrap stack contains the workflow. Activate the `main` merge gate
 after that pull request lands. A repository administrator can configure it in GitHub. Repository Write
 access alone cannot change the ruleset.

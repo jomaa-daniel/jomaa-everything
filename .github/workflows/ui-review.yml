@@ -183,19 +183,78 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  agentic:
+    name: Agentic UI review
+    needs: [evidence, adversarial]
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    permissions:
+      actions: read
+      contents: read
+      copilot-requests: write
+    env:
+      PAIR_ID: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || 'merge-group' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: hub-ui-${{ env.PAIR_ID }}-before-after-and-tests
+          path: ${{ runner.temp }}/review-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: hub-adversarial-ui-review
+          path: ${{ runner.temp }}/review-challenge
+      - name: Install the visual review agent
+        working-directory: jomaa-home-hub/scripts
+        run: |
+          package="$(node -p 'require("./ui-review-agent.json").copilotPackage')"
+          npm install --prefix "$RUNNER_TEMP/visual-agent" --no-audit --no-fund "$package"
+          printf '%s/visual-agent/node_modules/.bin\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s . -p test_ui_review_agent.py -q
+      - name: Inspect the fixture screenshots and decide the review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 jomaa-home-hub/scripts/ui-review-agent.py \
+            "$RUNNER_TEMP/review-evidence" "$RUNNER_TEMP/review-challenge" \
+            "$RUNNER_TEMP/review-result/report.json"
+      - name: Attach evidence-cited findings and inspection trace
+        id: agent-report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hub-agentic-ui-review
+          path: ${{ runner.temp }}/review-result/report.json
+          if-no-files-found: error
+      - name: Link the agent review in the PR check
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.agent-report.outputs.artifact-url }}
+        run: |
+          if [[ -n "$ARTIFACT_URL" ]]; then
+            printf '[Download the agent verdict, findings and inspection trace](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   required:
     name: UI review required
     if: always()
-    needs: [plan, evidence, adversarial]
+    needs: [plan, evidence, adversarial, agentic]
     runs-on: ubuntu-latest
     steps:
-      - name: Require evidence and adversarial review
+      - name: Require evidence, adversarial checks and agent approval
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           EVIDENCE_RESULT: ${{ needs.evidence.result }}
           ADVERSARIAL_RESULT: ${{ needs.adversarial.result }}
+          AGENTIC_RESULT: ${{ needs.agentic.result }}
         run: |
-          if [[ "$PLAN_RESULT" != success || "$EVIDENCE_RESULT" != success || "$ADVERSARIAL_RESULT" != success ]]; then
-            printf 'Evidence plan: %s; UI evidence: %s; adversarial review: %s\n' "$PLAN_RESULT" "$EVIDENCE_RESULT" "$ADVERSARIAL_RESULT" >&2
+          if [[ "$PLAN_RESULT" != success || "$EVIDENCE_RESULT" != success || "$ADVERSARIAL_RESULT" != success || "$AGENTIC_RESULT" != success ]]; then
+            printf 'Evidence plan: %s; UI evidence: %s; adversarial checks: %s; agentic review: %s\n' "$PLAN_RESULT" "$EVIDENCE_RESULT" "$ADVERSARIAL_RESULT" "$AGENTIC_RESULT" >&2
             exit 1
           fi

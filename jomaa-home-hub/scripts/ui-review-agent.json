@@ -1,0 +1,9 @@
+{
+  "copilotPackage": "@github/copilot@1.0.128",
+  "model": "gpt-5.4",
+  "turnTimeoutSeconds": 120,
+  "maxTurns": 6,
+  "maxInspectionsPerTurn": 3,
+  "minComparisons": 3,
+  "minChallenges": 1
+}
