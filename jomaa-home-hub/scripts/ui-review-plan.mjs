@@ -11,13 +11,15 @@ function pair(id, base, head) {
   return { id, base, head };
 }
 
-/** Lists the event pair and any open PRs whose heads form its stack. */
-export function evidencePairs(event, openByHead) {
+/** Lists the current PR pair and any open PRs whose heads form its stack. */
+export function evidencePairs(event, openByHead, readPullRequest) {
   if (event.merge_group) {
     return [pair("merge-group", event.merge_group.base_sha, event.merge_group.head_sha)];
   }
-  let current = event.pull_request;
-  assert.ok(current, "The UI evidence plan requires a pull request or merge group");
+  const requested = event.pull_request;
+  assert.ok(requested, "The UI evidence plan requires a pull request or merge group");
+  let current = readPullRequest(requested);
+  assert.equal(current.head.sha, requested.head.sha, `PR #${requested.number} has a newer head`);
   const pairs = [];
   const seen = new Set();
   while (current) {
@@ -35,6 +37,10 @@ export function evidencePairs(event, openByHead) {
     current = ancestor;
   }
   return pairs;
+}
+
+function readPullRequest({ base, number }) {
+  return JSON.parse(execFileSync("gh", ["api", `repos/${base.repo.full_name}/pulls/${number}`], { encoding: "utf8" }));
 }
 
 function openByHead(base) {
@@ -60,5 +66,5 @@ function openByHead(base) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   assert.ok(process.env.GITHUB_EVENT_PATH, "GITHUB_EVENT_PATH is required");
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-  process.stdout.write(JSON.stringify(evidencePairs(event, openByHead)) + "\n");
+  process.stdout.write(JSON.stringify(evidencePairs(event, openByHead, readPullRequest)) + "\n");
 }
