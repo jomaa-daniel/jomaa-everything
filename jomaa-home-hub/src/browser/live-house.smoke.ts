@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
-import { chromium, type Route } from "playwright-core";
+import { test, type TestContext } from "node:test";
+import { chromium, type Page, type Route } from "playwright-core";
 import { serve } from "../testing.js";
 import { serveWeb } from "../web.js";
 
@@ -18,6 +18,13 @@ readPaths.delete(liveApi.login);
 readPaths.delete(liveApi.logout);
 const targetState = /^\/api\/targets\/[^/]+\/state$/;
 const cameraHistory = /^\/api\/cameras\/[^/]+\/history$/;
+const networkTimeoutMs = 30_000;
+
+function routeLabel(path: string): string {
+  if (targetState.test(path)) return "/api/targets/{id}/state";
+  if (cameraHistory.test(path)) return "/api/cameras/{id}/history";
+  return path;
+}
 
 function configuredOrigin(): URL {
   const file = new URL("../../deploy.json", import.meta.url);
@@ -28,7 +35,12 @@ function configuredOrigin(): URL {
 }
 
 function contact(origin: URL, path: string, init: RequestInit = {}) {
-  return fetch(new URL(path, origin), { ...init, redirect: "error", signal: AbortSignal.timeout(30_000) });
+  return fetch(new URL(path, origin), { ...init, redirect: "error", signal: AbortSignal.timeout(networkTimeoutMs) });
+}
+
+function failureCode(error: unknown): string {
+  const details = error instanceof Error ? (error.cause as { code?: string } | undefined) : undefined;
+  return details?.code ?? (error instanceof Error ? error.name : "UnknownError");
 }
 
 async function proxyRead(
@@ -36,7 +48,7 @@ async function proxyRead(
   browserOrigin: string,
   liveOrigin: URL,
   authorization: string,
-  reads: Set<string>,
+  diagnostic: (message: string) => void,
 ): Promise<void> {
   const request = route.request();
   const url = new URL(request.url());
@@ -52,13 +64,43 @@ async function proxyRead(
     !(readPaths.has(url.pathname) || targetState.test(url.pathname) || cameraHistory.test(url.pathname))
   )
     return route.fulfill({ status: 403, json: { error: "Outside the live smoke checks" } });
-  const response = await contact(liveOrigin, url.pathname + url.search, { headers: { Authorization: authorization } });
-  if (response.ok) reads.add(url.pathname);
+  let response: Response;
+  let body: string;
+  try {
+    response = await contact(liveOrigin, url.pathname + url.search, { headers: { Authorization: authorization } });
+    body = await response.text();
+  } catch (error) {
+    const code = failureCode(error);
+    diagnostic(`GET ${routeLabel(url.pathname)} failed (${code})`);
+    return route.fulfill({ status: 502, json: { error: "Live read failed" } });
+  }
   await route.fulfill({
     status: response.status,
     contentType: response.headers.get("content-type") ?? "application/json",
-    body: await response.text(),
+    body,
   });
+}
+
+async function openInventory(
+  test: TestContext,
+  page: Page,
+  origin: string,
+  path: string,
+  readySelector: string,
+  endpoints: readonly (string | RegExp)[],
+): Promise<void> {
+  const reads = endpoints.map(async (endpoint) => {
+    const response = await page.waitForResponse((response) => {
+      if (response.request().method() !== "GET") return false;
+      const path = new URL(response.url()).pathname;
+      return typeof endpoint === "string" ? path === endpoint : endpoint.test(path);
+    });
+    const label = routeLabel(new URL(response.url()).pathname);
+    assert.ok(response.ok(), `GET ${label} returned HTTP ${response.status()}`);
+    test.diagnostic(`GET ${label} returned HTTP ${response.status()}`);
+  });
+  await Promise.all([...reads, page.goto(origin + path)]);
+  await page.locator(readySelector).waitFor();
 }
 
 assert.equal(process.env["JOMAA_LIVE_HUB"], "1", "set JOMAA_LIVE_HUB=1 to opt in to contacting the house");
@@ -75,7 +117,7 @@ const password = process.env["JOMAA_HUB_PASSWORD"];
 test(
   "candidate UI loads real device, camera and light inventory",
   { skip: !password && "Set JOMAA_HUB_PASSWORD to authenticate the live checks", timeout: 120_000 },
-  async () => {
+  async (context) => {
     const login = await contact(origin, liveApi.login, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -89,27 +131,20 @@ test(
       const local = await serve((request, response) => {
         if (!serveWeb(request, response)) response.writeHead(404).end();
       });
-      const reads = new Set<string>();
       const browser = await chromium.launch({ channel: "chrome", headless: true });
       try {
-        const context = await browser.newContext({ serviceWorkers: "block" });
-        await context.route("**/*", (route) => proxyRead(route, local, origin, Authorization, reads));
-        await context.routeWebSocket("**/*", (socket) => socket.close());
-        const page = await context.newPage();
+        const session = await browser.newContext({ serviceWorkers: "block" });
+        session.setDefaultTimeout(networkTimeoutMs * 2);
+        await session.route("**/*", (route) =>
+          proxyRead(route, local, origin, Authorization, context.diagnostic.bind(context)),
+        );
+        await session.routeWebSocket("**/*", (socket) => socket.close());
+        const page = await session.newPage();
         let errors = 0;
         page.on("pageerror", () => errors++);
-        await Promise.all([
-          page.waitForResponse((response) => targetState.test(new URL(response.url()).pathname) && response.ok()),
-          page.goto(local + "/lights"),
-        ]);
-        await page.locator("#controller").waitFor();
-        await page.goto(local + "/manage");
-        await page.locator("#management").waitFor();
-        await page.goto(local + "/cameras");
-        await page.locator("#content").waitFor();
-        for (const path of [liveApi.targets, liveApi.inventory, liveApi.cameras]) {
-          assert.ok(reads.has(path), `candidate rendered after requesting ${path} from the deployed hub`);
-        }
+        await openInventory(context, page, local, "/lights", "#controller", [liveApi.targets, targetState]);
+        await openInventory(context, page, local, "/manage", "#management", [liveApi.inventory]);
+        await openInventory(context, page, local, "/cameras", "#content", [liveApi.cameras]);
         assert.equal(errors, 0, "the candidate pages throw no browser errors");
       } finally {
         await browser.close();
