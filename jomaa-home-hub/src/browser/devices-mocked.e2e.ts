@@ -285,6 +285,11 @@ test("changing homes reloads Devices and routes inventory to the selected instal
           return { json: { devices: [], groups: [], types: [] } };
         },
       },
+      {
+        path: "/api/host",
+        method: "GET",
+        respond: () => ({ json: { hostname: "fixture-home", addresses: [] } }),
+      },
     ],
   };
   const page = await open(t, [...fixtures.modules, homes]);
@@ -296,6 +301,7 @@ test("changing homes reloads Devices and routes inventory to the selected instal
   assert.deepEqual(routed, ["first-fixture", "second-fixture"]);
   await page.getByRole("link", { name: /Jomaa Home/ }).click();
   await page.waitForURL((url) => url.pathname === "/home");
+  await page.locator("#host-name", { hasText: "fixture-home" }).waitFor();
 });
 
 test("USB refresh discovers newly attached boards, and explicit Wi-Fi choices reach the imaging module", async (t) => {
