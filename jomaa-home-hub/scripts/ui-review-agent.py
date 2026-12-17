@@ -47,19 +47,18 @@ def inspection_catalog(evidence, challenge):
     }
 
 
-def request_prompt(config, catalog, inspected, current):
+def request_prompt(config, eligible, inspected, current):
     return f"""{REVIEW_INSTRUCTIONS}
-Available inspection IDs: {", ".join(catalog)}
 Prior inspected IDs and your observations: {json.dumps(inspected, ensure_ascii=False)}
 Attached screenshots for this turn: {", ".join(current) or "none"}
 Files named before-- and after-- form a comparison. Files named challenge-- show the candidate.
-Finish only after inspecting at least {config["minComparisons"]} comparisons and
-{config["minChallenges"]} challenge states. Use distinct surfaces for the comparisons.
+The review covers {config["minComparisons"]} distinct page comparisons and
+{config["minChallenges"]} challenge states.
 For every ID in this turn's attachments, add exactly one observation of a visible UI detail.
-Return exactly one JSON object and no Markdown:
-{{"observations": {{"inspection-id": "visible detail"}}, "inspect": ["new-inspection-id"]}}
-You may ask for up to {config["maxInspectionsPerTurn"]} new inspections at a time.
-When done, replace "inspect" with "findings", a list of objects with "evidence" (inspected ID),
+Return exactly one JSON object and no Markdown.
+{f'Select exactly one "inspect" ID from: {", ".join(eligible)}.' if eligible else 'Finish now with "findings".'}
+The "observations" object maps each attached inspection ID to a visible detail.
+"findings" is a list of objects with "evidence" (inspected ID),
 "severity" ("blocking" or "suggestion"), "issue" (element, location and impact), and "fix".
 An empty findings list is valid when you cannot substantiate a problem.
 """
@@ -69,38 +68,43 @@ def object_schema(properties):
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
-def coverage_met(inspected, config):
-    comparisons = {re.sub(r"-(desktop|mobile)(-dialog)?$", "", key) for key in inspected if key.startswith("compare:")}
+def comparison_surface(key):
+    return re.sub(r"-(desktop|mobile)(-dialog)?$", "", key)
+
+
+def coverage(inspected):
+    comparisons = {comparison_surface(key) for key in inspected if key.startswith("compare:")}
     challenges = sum(key.startswith("challenge:") for key in inspected)
-    return len(comparisons) >= config["minComparisons"] and challenges >= config["minChallenges"]
+    return comparisons, challenges
 
 
-def turn_schema(catalog, inspected, current, config):
-    seen = [*inspected, *current]
+def eligible_inspections(catalog, seen, config):
+    comparisons, challenges = coverage(seen)
+    return [
+        key for key in catalog if key not in seen and (
+            key.startswith("compare:") and len(comparisons) < config["minComparisons"]
+            and comparison_surface(key) not in comparisons
+            or key.startswith("challenge:") and challenges < config["minChallenges"]
+        )
+    ]
+
+
+def turn_schema(eligible, seen, current):
     observations = object_schema({key: {"type": "string"} for key in current})
-    choices = [object_schema({
+    if eligible:
+        return object_schema({"observations": observations, "inspect": {"enum": eligible}})
+    return object_schema({
         "observations": observations,
-        "inspect": {
+        "findings": {
             "type": "array",
-            "items": {"enum": [key for key in catalog if key not in seen]},
-            "minItems": 1,
-            "maxItems": config["maxInspectionsPerTurn"],
+            "items": object_schema({
+                "evidence": {"enum": seen},
+                "severity": {"enum": ["blocking", "suggestion"]},
+                "issue": {"type": "string"},
+                "fix": {"type": "string"},
+            }),
         },
-    })]
-    if coverage_met(seen, config):
-        choices.append(object_schema({
-            "observations": observations,
-            "findings": {
-                "type": "array",
-                "items": object_schema({
-                    "evidence": {"enum": seen},
-                    "severity": {"enum": ["blocking", "suggestion"]},
-                    "issue": {"type": "string"},
-                    "fix": {"type": "string"},
-                }),
-            },
-        }))
-    return {"anyOf": choices} if len(choices) > 1 else choices[0]
+    })
 
 
 def read_action(action, current):
@@ -117,7 +121,8 @@ def read_action(action, current):
 
 
 def validate_findings(findings, inspected, config):
-    if not coverage_met(inspected, config):
+    comparisons, challenges = coverage(inspected)
+    if len(comparisons) < config["minComparisons"] or challenges < config["minChallenges"]:
         raise ValueError("The agent concluded before inspecting the required evidence")
     if not isinstance(findings, list) or not all(
         isinstance(row, dict)
@@ -134,7 +139,8 @@ def review(catalog, config, directory, turn):
     inspected = {}
     current = []
     trace = []
-    for index in range(config["maxTurns"]):
+    turns = config["minComparisons"] + config["minChallenges"] + 1
+    for index in range(turns):
         images = []
         for key in current:
             category, name = key.split(":", 1)
@@ -144,9 +150,11 @@ def review(catalog, config, directory, turn):
                 shutil.copyfile(source, image)
                 images.append(image)
         print(f"Review turn {index + 1}. Inspecting {', '.join(current) or 'the evidence catalog'}", flush=True)
+        seen = [*inspected, *current]
+        eligible = eligible_inspections(catalog, seen, config)
         action = turn(
-            request_prompt(config, catalog, inspected, current), images, config,
-            turn_schema(catalog, inspected, current, config),
+            request_prompt(config, eligible, inspected, current), images, config,
+            turn_schema(eligible, seen, current),
         )
         inspected.update(read_action(action, current))
         trace.append(action)
@@ -156,14 +164,9 @@ def review(catalog, config, directory, turn):
             blocked = any(row["severity"] == "blocking" for row in findings)
             return {"verdict": "changes_requested" if blocked else "approved", "findings": findings, "trace": trace}
         requested = action["inspect"]
-        if (
-            not isinstance(requested, list)
-            or not 1 <= len(requested) <= config["maxInspectionsPerTurn"]
-            or not all(isinstance(key, str) and key in catalog and key not in inspected for key in requested)
-            or len(set(requested)) != len(requested)
-        ):
-            raise ValueError("The agent must request new inspections from the evidence catalog")
-        current = requested
+        if not isinstance(requested, str) or requested not in eligible:
+            raise ValueError("The agent must request an eligible inspection from the evidence catalog")
+        current = [requested]
     raise ValueError("The agent exhausted its review turns without reaching a verdict")
 
 

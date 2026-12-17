@@ -16,10 +16,8 @@
   "startupTimeoutSeconds": 120,
   "turnTimeoutSeconds": 240,
   "contextTokens": 8192,
-  "imageTokens": 512,
+  "imageTokens": 384,
   "responseTokens": 768,
-  "maxTurns": 6,
-  "maxInspectionsPerTurn": 2,
   "minComparisons": 3,
   "minChallenges": 1
 }

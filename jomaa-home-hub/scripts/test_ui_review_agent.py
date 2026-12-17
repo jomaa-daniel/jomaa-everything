@@ -42,23 +42,30 @@ class VisualReviewTest(unittest.TestCase):
             "fix": "Keep dialog actions within the viewport at increased zoom.",
         }
         requests = [
-            {"observations": {}, "inspect": choices[:2]},
-            {"observations": dict.fromkeys(choices[:2], "Visible controls"), "inspect": [choices[2], challenge]},
-            {"observations": {choices[2]: "Password prompt", challenge: "Confirm action clipped"}, "findings": [finding]},
+            {"observations": {}, "inspect": choices[0]},
+            {"observations": {choices[0]: "Switch and slider"}, "inspect": choices[1]},
+            {"observations": {choices[1]: "Device list and tab bar"}, "inspect": choices[2]},
+            {"observations": {choices[2]: "Password prompt"}, "inspect": challenge},
+            {"observations": {challenge: "Confirm action clipped"}, "findings": [finding]},
         ]
         images_by_turn = []
 
         def turn(prompt, images, config, schema):
             images_by_turn.append([(path.name, path.read_text()) for path in images])
-            return requests.pop(0)
+            action = requests.pop(0)
+            self.assertIn("inspect" if requests else "findings", schema["properties"])
+            self.assertNotIn("findings" if requests else "inspect", schema["properties"])
+            return action
 
         result = agent.review(self.catalog, self.config, self.attachments, turn)
         self.assertEqual(result["verdict"], "changes_requested")
         self.assertEqual(result["findings"], [finding])
-        self.assertEqual(len(result["trace"]), 3)
+        self.assertEqual(len(result["trace"]), 5)
         self.assertEqual(images_by_turn[0], [])
-        self.assertEqual(images_by_turn[1][:2], [("before--lights-mobile.png", "before"), ("after--lights-mobile.png", "after")])
-        self.assertEqual(images_by_turn[2][-1], ("challenge--secrets-zoom-dialog.png", "challenge"))
+        self.assertEqual(
+            images_by_turn[1], [("before--lights-mobile.png", "before"), ("after--lights-mobile.png", "after")]
+        )
+        self.assertEqual(images_by_turn[4], [("challenge--secrets-zoom-dialog.png", "challenge")])
 
     def test_cannot_approve_without_inspecting(self):
         with self.assertRaisesRegex(ValueError, "required evidence"):
@@ -69,7 +76,7 @@ class VisualReviewTest(unittest.TestCase):
     def test_cannot_request_files_outside_evidence(self):
         with self.assertRaisesRegex(ValueError, "evidence catalog"):
             agent.review(
-                self.catalog, self.config, self.attachments, lambda *_: {"observations": {}, "inspect": ["../.env"]}
+                self.catalog, self.config, self.attachments, lambda *_: {"observations": {}, "inspect": "../.env"}
             )
 
     def test_checks_same_page_dialogs_do_not_count_as_separate_surfaces(self):

@@ -9,7 +9,5 @@
 - **contextTokens** limits the model's context per request.
 - **imageTokens** limits the model's image tokens per screenshot.
 - **responseTokens** limits the generated tokens per turn.
-- **maxTurns** limits the number of requests in a review.
-- **maxInspectionsPerTurn** limits the number of screenshot inspections the agent can request at once.
 - **minComparisons** sets the minimum number of before-and-after pairs the agent must inspect.
 - **minChallenges** sets the minimum number of narrow or zoomed candidate screenshots the agent must inspect.
