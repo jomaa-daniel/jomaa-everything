@@ -1,15 +1,17 @@
 # Hub UI review
 
-The **Hub UI review** workflow runs on pull requests and merge queue candidates. It builds the exact base and
-candidate revisions and runs one set of browser scenarios against both sets of UI assets, using dedicated
+The **Hub UI review** workflow checks pull requests and merge queue candidates before merge. It builds the exact
+base and candidate revisions and runs one set of browser scenarios against both sets of UI assets, using dedicated
 mock modules with fixture data. The **UI evidence** check links an Actions artifact with paired screenshots,
 the compared commit IDs, and TAP results from the candidate's browser suite. The desktop and mobile pairs
 cover all hub pages and the representative Lights and Secrets dialogs, including zoomed mobile dialogs.
 
 When a pull request is based on another open pull request, the evidence plan follows same-repository
 head refs and verifies each matching commit ID. Each pair of commits has a separate **UI evidence**
-check and an artifact named `hub-ui-pr-<number>-before-after-and-tests`. Each capture uses the active
-pull request's visual scenarios. Each browser suite runs from its own candidate revision.
+check and an artifact named `hub-ui-pr-<number>-before-after-and-tests`. The top pull request also captures
+matched screenshots of the full stack, from the bottom pull request's base to the top candidate's head.
+Each capture uses the active pull request's visual scenarios. Each browser suite runs from its own
+candidate revision.
 
 The **Adversarial UI review** check opens the same scenarios at narrow widths and increased page zoom. It
 asserts that the page fits, its main control is reachable by pointer and keyboard, and representative
@@ -17,9 +19,10 @@ dialogs keep keyboard focus and restore it to the opener on Escape. Its check su
 screenshots and TAP results. Review the captured states for text clipping, meaningful focus indicators,
 readable contrast, and coherent spacing.
 
-The **Agentic UI review** check gives a vision model the current PR's matched screenshots and its challenged
-candidate states. The agent chooses which screenshots to inspect, follows up on suspicious states, and cites
-observed details when it reports clipping, contrast, visual hierarchy, or other usability issues. Each blocking
+The **Final agentic UI review** check runs after the evidence and scripted checks pass. It gives a vision model
+the matched screenshots for the full candidate and its challenged states. The agent chooses which screenshots
+to inspect, follows up on suspicious states, and cites observed details when it reports clipping, contrast,
+visual hierarchy, or other usability issues. Each blocking
 finding names its evidence and proposes a fix. The check links the verdict, findings, and inspection trace.
 The agent receives fixture screenshots and has no shell or workspace editing tools.
 
@@ -27,20 +30,10 @@ The check runs the pinned Qwen vision model through llama.cpp on the Linux runne
 credentials. Candidate images stay on the runner and are sent to the local inference process over loopback.
 Any unavailable model or invalid response fails the agentic check. [Review settings](../scripts/ui-review-agent.md)
 
-**UI review required** succeeds when planning, every evidence pair, the adversarial checks, and the agent's
-approval succeed.
-Only the top pull request of the bootstrap stack contains the workflow. Activate the `main` merge gate
-after that pull request lands. A repository administrator can configure it in GitHub. Repository Write
-access alone cannot change the ruleset.
-
-1. Open **Settings** → **Rules** → **Rulesets** → **New ruleset** → **New branch ruleset**.
-2. Set **Enforcement status** to **Active** and add `main` as the target branch.
-3. Enable **Require a pull request before merging** and **Require status checks to pass**.
-4. Under **Add checks**, select **UI review required** from GitHub Actions.
-5. Leave the bypass list empty to enforce the pull request and UI review requirements for every push to
-   `main`. Save the ruleset.
-
-Set **Required approvals** in the pull request rule to require human sign-off on the captured evidence.
+Before merging, verify **UI review required** passed for the current candidate and review the linked
+screenshots and agent verdict. For stacked pull requests, use the full-stack verdict on the top pull
+request before merging the stack. The check succeeds when planning, every evidence pair, the scripted
+checks, and the agent's approval succeed.
 
 ## Run locally
 

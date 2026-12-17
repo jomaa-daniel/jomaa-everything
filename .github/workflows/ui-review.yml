@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      pairs: ${{ steps.pairs.outputs.pairs }}
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -36,13 +36,13 @@ jobs:
         with:
           node-version: "22"
       - name: Resolve exact base and head commits
-        id: pairs
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node --test jomaa-home-hub/scripts/ui-review-plan.test.mjs
-          pairs="$(node jomaa-home-hub/scripts/ui-review-plan.mjs)"
-          printf 'pairs=%s\n' "$pairs" >> "$GITHUB_OUTPUT"
+          plan="$(node jomaa-home-hub/scripts/ui-review-plan.mjs)"
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
 
   evidence:
     name: UI evidence (${{ matrix.pair.id }})
@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pair: ${{ fromJSON(needs.plan.outputs.pairs) }}
+        pair: ${{ fromJSON(needs.plan.outputs.plan).pairs }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -108,7 +108,7 @@ jobs:
             node --test dist/browser/ui-visual.js | tee "$REVIEW_DIR/after.tap"
           cmp "$REVIEW_DIR/before/manifest.json" "$REVIEW_DIR/after/manifest.json"
       - name: Run hub browser tests
-        if: ${{ success() || failure() }}
+        if: ${{ matrix.pair.id != 'stack-final' && (success() || failure()) }}
         working-directory: candidate/jomaa-home-hub
         run: |
           mkdir -p "$REVIEW_DIR"
@@ -184,15 +184,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   agentic:
-    name: Agentic UI review
-    needs: [evidence, adversarial]
+    name: Final agentic UI review
+    needs: [plan, evidence, adversarial]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       actions: read
       contents: read
     env:
-      PAIR_ID: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || 'merge-group' }}
+      PAIR_ID: ${{ fromJSON(needs.plan.outputs.plan).reviewPairId }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

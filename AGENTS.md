@@ -6,6 +6,10 @@
   logs, "we decided", "previously", "upgrading from", or test diaries.
 - Remove work artifacts before committing: review outputs, reports, scratch
   notes, temporary scripts, backups.
+- Before merging a pull request, verify **UI review required** has passed for
+  the current candidate and review the attached screenshots and agent verdict.
+  For stacked pull requests, review the full stack on the top pull request
+  before merging the stack.
 - Deploy by committing to `main` and pushing. GitHub Actions verifies the push
   and jerry's receiver deploys each module declared by a component's
   `deploy_module.py`: services, static sites, routes, DNS, and commands such as
