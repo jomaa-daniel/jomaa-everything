@@ -413,6 +413,49 @@ test("an expired session during a save returns to sign-in with a visible message
   await page.close();
 });
 
+test("a delayed credential response from the signed-out session stays hidden after signing in", async () => {
+  const page = await openManage();
+  const credentialRequest = (url: URL) => url.pathname === "/api/devices/pico-test/credential";
+  let markRequested = () => {};
+  let release = () => {};
+  const requested = new Promise<void>((resolve) => {
+    markRequested = resolve;
+  });
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(credentialRequest, async (route) => {
+    markRequested();
+    await ready;
+    await route.fulfill({ json: { device: { id: "pico-test" }, token: "old-session-fixture" } });
+  });
+  try {
+    await page.getByRole("button", { name: "Edit Pico", exact: true }).click();
+    await page.locator("#device-settings > summary").click();
+    page.once("dialog", (dialog) => {
+      void dialog.accept();
+    });
+    await page.locator("#rotate").click();
+    await requested;
+    await page.locator("#logout").click();
+    await page.locator("#login-section").waitFor();
+    await page.locator("#password").fill(password);
+    await page.locator("#login-form button.primary").click();
+    await page.locator("#notice", { hasText: "Ready." }).waitFor();
+
+    const response = page.waitForResponse((response) => credentialRequest(new URL(response.url())));
+    release();
+    await (await response).finished();
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => resolve()))");
+    assert.ok(await page.locator("#management").isVisible());
+    assert.ok(await page.locator("#credential-dialog").isHidden());
+    assert.equal(await page.locator("#credential-value").inputValue(), "");
+  } finally {
+    release();
+    await page.close();
+  }
+});
+
 test("keyboard hints follow focus through search, details, and renaming", async () => {
   const page = await openManage();
   assert.ok((await page.locator("#command-hints").innerText()).includes("Tabs"));

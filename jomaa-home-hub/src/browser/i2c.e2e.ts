@@ -42,7 +42,11 @@ await test("device details show live raw captures, condensed idle spans, pause, 
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await browser.newPage();
   const errors: string[] = [];
+  let streamConnections = 0;
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/devices/pico-test/i2c/events") streamConnections++;
+  });
   try {
     await page.goto(origin + "/manage");
     assert.equal(await page.title(), "Devices · Jomaa Home");
@@ -51,6 +55,9 @@ await test("device details show live raw captures, condensed idle spans, pause, 
     await page.getByRole("button", { name: "Edit Stream Pico", exact: true }).click();
     await page.locator("#i2c-section > summary").click();
     await page.locator("#i2c-status", { hasText: "Live" }).waitFor();
+    await page.locator("#detail-refresh").click();
+    await page.locator("#notice", { hasText: "Refreshed." }).waitFor();
+    assert.equal(streamConnections, 1, "refreshing inventory keeps the selected device's live stream");
     const empty = { bootId: "abcdef0123456789", sequence: 0, bus: 0, startUs: 0, endUs: 1000000, data: "", dropped: 0 };
     store.i2c.record("pico-test", empty);
     await page.locator("#i2c-live", { hasText: "EMPTY × 1" }).waitFor();

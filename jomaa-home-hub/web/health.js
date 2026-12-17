@@ -1,6 +1,9 @@
 import { sessionEndEvent } from "/home/ui.js";
 import { nodeURL } from "/home/nodes.js";
+import { createJsonClient } from "/home/json-client.js";
+
 const $ = (id) => document.getElementById(id);
+const client = createJsonClient({ route: nodeURL });
 let devices = [];
 let healthSettings = null;
 let pollTimer = null;
@@ -48,10 +51,21 @@ function signedIn(value) {
   $("add").hidden = !value;
   if (!value) {
     stopCaptures();
+    stopScan();
     clearInterval(pollTimer);
     pollTimer = null;
     sessionGeneration += 1;
     detailsGeneration++;
+    logGeneration++;
+    logsLoading = logsLoaded = showingOlder = false;
+    cursor = null;
+    healthSettings = captureSettings = null;
+    pairing = savingGroup = false;
+    $("matter-register").disabled = false;
+    $("back-to-discovery").disabled = false;
+    $("matter-code").disabled = false;
+    $("edit-form").querySelector("button").disabled = false;
+    $("enroll-form").querySelector("button:not([type=button])").disabled = false;
     selected = null;
     devices = [];
     matterNodes = [];
@@ -65,22 +79,24 @@ function signedIn(value) {
     $("matter-pair-dialog").close();
     $("enroll-dialog").close();
     $("credential-dialog").close();
+    clearCredential();
   }
 }
 
-async function api(path, method = "GET", data, signal) {
-  const response = await fetch(nodeURL(path), {
-    method,
-    credentials: "same-origin",
-    cache: "no-store",
-    signal,
-    headers: data === undefined ? {} : { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  const result = await response.json();
-  if (response.status === 401 || response.status === 403) document.dispatchEvent(new Event(sessionEndEvent));
-  if (!response.ok) throw Object.assign(new Error(result.error || "Request failed"), { status: response.status });
-  return result;
+async function api(path, method = "GET", body, { signal, isCurrent = () => true } = {}) {
+  const session = sessionGeneration;
+  try {
+    return await client.request(path, { method, body, signal });
+  } catch (reason) {
+    if (
+      session === sessionGeneration &&
+      !signal?.aborted &&
+      isCurrent() &&
+      (reason.status === 401 || reason.status === 403)
+    )
+      document.dispatchEvent(new Event(sessionEndEvent));
+    throw reason;
+  }
 }
 
 function error(reason) {
@@ -196,10 +212,10 @@ function renderDetail() {
   $("revoke").disabled = device.status === "revoked";
 }
 
-async function refresh() {
+async function refresh(signal) {
   if (refreshing && refreshGeneration === sessionGeneration && refreshInventoryGeneration === inventoryGeneration)
     return refreshing;
-  const operation = refreshInventory();
+  const operation = refreshInventory(signal);
   refreshing = operation;
   refreshGeneration = sessionGeneration;
   refreshInventoryGeneration = inventoryGeneration;
@@ -210,11 +226,19 @@ async function refresh() {
   }
 }
 
-async function refreshInventory() {
+async function refreshInventory(signal) {
   const generation = sessionGeneration;
   const inventoryRevision = inventoryGeneration;
-  const result = await api("/api/devices");
-  if (generation !== sessionGeneration || inventoryRevision !== inventoryGeneration) return;
+  const isCurrent = () =>
+    generation === sessionGeneration && inventoryRevision === inventoryGeneration && !signal?.aborted;
+  let result;
+  try {
+    result = await api("/api/devices", "GET", undefined, { signal, isCurrent });
+  } catch (reason) {
+    if (isCurrent()) throw reason;
+    return;
+  }
+  if (!isCurrent()) return;
   devices = result.devices;
   matterNodes = result.matterNodes;
   goveeDevices = result.goveeDevices;
@@ -228,19 +252,24 @@ async function refreshInventory() {
   document.dispatchEvent(new CustomEvent("health-data", { detail: result }));
 }
 
-async function logs(append = false) {
+async function logs(append = false, signal) {
   const id = selected;
   const generation = detailsGeneration;
   if (!id || !healthSettings || !$("health-logs").open || (append && (cursor === null || logsLoading))) return;
   const revision = ++logGeneration;
+  const isCurrent = () =>
+    selected === id && generation === detailsGeneration && revision === logGeneration && !signal?.aborted;
   logsLoading = true;
   $("logs-loading").hidden = logsLoaded;
   $("more").disabled = true;
   try {
     const result = await api(
       `/api/devices/${encodeURIComponent(id)}/logs?limit=${healthSettings.historyLimit}${append && cursor ? `&before=${cursor}` : ""}`,
+      "GET",
+      undefined,
+      { signal, isCurrent },
     );
-    if (selected !== id || generation !== detailsGeneration || revision !== logGeneration) return;
+    if (!isCurrent()) return;
     logsLoaded = true;
     showingOlder = append;
     if (!append) $("log-rows").replaceChildren();
@@ -259,6 +288,8 @@ async function logs(append = false) {
     cursor = result.nextCursor;
     $("more").hidden = cursor === null;
     $("no-logs").hidden = $("log-rows").children.length > 0;
+  } catch (reason) {
+    if (isCurrent()) throw reason;
   } finally {
     if (revision === logGeneration) {
       logsLoading = false;
@@ -297,6 +328,7 @@ function stopCaptures() {
   captureGeneration += 1;
   captureSource?.close();
   captureSource = null;
+  $("i2c-more").disabled = false;
 }
 
 function renderCaptures() {
@@ -334,6 +366,7 @@ function renderCaptures() {
 
 function startCaptures() {
   if (
+    captureSource ||
     !selected ||
     !captureSettings ||
     capturePaused ||
@@ -342,7 +375,6 @@ function startCaptures() {
     !$("device-editor").getClientRects().length
   )
     return;
-  stopCaptures();
   const id = selected;
   const generation = captureGeneration;
   $("i2c-status").textContent = "Connecting…";
@@ -372,7 +404,10 @@ function startCaptures() {
   source.onerror = () => {
     if (generation !== captureGeneration || selected !== id) return;
     $("i2c-status").textContent = "Disconnected · Reconnecting…";
-    api("/api/session").catch(error);
+    const isCurrent = () => generation === captureGeneration && selected === id;
+    api("/api/session", "GET", undefined, { isCurrent }).catch((reason) => {
+      if (isCurrent()) error(reason);
+    });
   };
 }
 function showCredential(result) {
@@ -416,7 +451,7 @@ async function scan(generation) {
   scanController = controller;
   $("rescan").disabled = true;
   try {
-    const result = await api("/api/matter/discover", "GET", undefined, controller.signal);
+    const result = await api("/api/matter/discover", "GET", undefined, { signal: controller.signal });
     if (generation !== scanGeneration || !$("discover-dialog").open) return;
     renderDiscovered(result.devices);
     $("scan-error").hidden = true;
@@ -494,10 +529,12 @@ $("matter-pair-form").addEventListener("submit", async (event) => {
     $("notice").textContent = "Matter device registered.";
     await refresh()
       .then(() => {
-        document.dispatchEvent(new CustomEvent("device-selected", { detail: `matter:${result.node.node_id}` }));
+        if (generation === sessionGeneration)
+          document.dispatchEvent(new CustomEvent("device-selected", { detail: `matter:${result.node.node_id}` }));
       })
       .catch(() => {
-        $("notice").textContent = "Matter device registered. Refresh to check its connection.";
+        if (generation === sessionGeneration)
+          $("notice").textContent = "Matter device registered. Refresh to check its connection.";
       });
   } catch (reason) {
     if (generation !== sessionGeneration) return;
@@ -505,11 +542,13 @@ $("matter-pair-form").addEventListener("submit", async (event) => {
     $("matter-pair-error").textContent = reason.message;
     await refresh().catch(() => {});
   } finally {
-    pairing = false;
-    $("matter-register").disabled = false;
-    $("back-to-discovery").disabled = false;
-    $("matter-code").disabled = false;
-    $("matter-code").value = "";
+    if (generation === sessionGeneration) {
+      pairing = false;
+      $("matter-register").disabled = false;
+      $("back-to-discovery").disabled = false;
+      $("matter-code").disabled = false;
+      $("matter-code").value = "";
+    }
   }
 });
 
@@ -533,17 +572,20 @@ $("i2c-more").addEventListener("click", async () => {
   if (!capturePaused) $("i2c-pause").click();
   const id = selected;
   const generation = captureGeneration;
+  const isCurrent = () => selected === id && generation === captureGeneration;
   $("i2c-more").disabled = true;
   try {
-    const result = await api(`/api/devices/${encodeURIComponent(id)}/i2c?before=${captureCursor}`);
-    if (selected !== id || generation !== captureGeneration) return;
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/i2c?before=${captureCursor}`, "GET", undefined, {
+      isCurrent,
+    });
+    if (!isCurrent()) return;
     for (const entry of result.logs) captureLogs.set(entry.id, entry);
     captureCursor = result.nextCursor;
     renderCaptures();
   } catch (reason) {
-    error(reason);
+    if (isCurrent()) error(reason);
   } finally {
-    $("i2c-more").disabled = false;
+    if (isCurrent()) $("i2c-more").disabled = false;
   }
 });
 $("matter-group").addEventListener("change", () => {
@@ -565,13 +607,16 @@ $("matter-group-form").addEventListener("submit", async (event) => {
     matterNodes = matterNodes.map((device) => (device.nodeId === nodeId ? { ...device, ...result.node } : device));
     if (selectedMatter === nodeId) matterGroupDirty = false;
     await refresh();
+    if (generation !== sessionGeneration) return;
     $("notice").className = "success";
     $("notice").textContent = "Matter device group saved.";
   } catch (reason) {
     if (generation === sessionGeneration) error(reason);
   } finally {
-    savingGroup = false;
-    renderMatterDetail();
+    if (generation === sessionGeneration) {
+      savingGroup = false;
+      renderMatterDetail();
+    }
   }
 });
 $("device-interval").addEventListener("input", () => {
@@ -594,9 +639,9 @@ $("edit-form").addEventListener("submit", async (event) => {
     $("notice").textContent = "Device saved.";
     await refresh();
   } catch (reason) {
-    error(reason);
+    if (generation === sessionGeneration) error(reason);
   } finally {
-    button.disabled = false;
+    if (generation === sessionGeneration) button.disabled = false;
   }
 });
 $("add").addEventListener("click", () => {
@@ -615,6 +660,7 @@ $("cancel-enroll").addEventListener("click", () => $("enroll-dialog").close());
 $("enroll-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.submitter;
+  const generation = sessionGeneration;
   button.disabled = true;
   try {
     const result = await api("/api/devices/enroll", "POST", {
@@ -622,43 +668,53 @@ $("enroll-form").addEventListener("submit", async (event) => {
       name: $("enroll-name").value,
       intervalSeconds: Number($("enroll-interval").value),
     });
+    if (generation !== sessionGeneration) return;
     $("enroll-dialog").close();
     $("enroll-form").reset();
     showCredential(result);
     await refresh();
-    document.dispatchEvent(new CustomEvent("device-selected", { detail: `health:${result.device.id}` }));
+    if (generation === sessionGeneration)
+      document.dispatchEvent(new CustomEvent("device-selected", { detail: `health:${result.device.id}` }));
   } catch (reason) {
-    $("enroll-error").textContent = reason.message;
+    if (generation === sessionGeneration) $("enroll-error").textContent = reason.message;
   } finally {
-    button.disabled = false;
+    if (generation === sessionGeneration) button.disabled = false;
   }
 });
 $("rotate").addEventListener("click", async () => {
-  if (!confirm("Replace this credential? The device will need to be provisioned again.")) return;
+  const id = selected;
+  if (!id || !confirm("Replace this credential? The device will need to be provisioned again.")) return;
+  const generation = sessionGeneration;
   try {
-    const result = await api(`/api/devices/${encodeURIComponent(selected)}/credential`, "POST", {});
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/credential`, "POST", {});
+    if (generation !== sessionGeneration) return;
     showCredential(result);
     await refresh();
   } catch (reason) {
-    error(reason);
+    if (generation === sessionGeneration) error(reason);
   }
 });
 $("revoke").addEventListener("click", async () => {
-  if (!confirm("Revoke this device's access? It will stop reporting health. History will be kept.")) return;
+  const id = selected;
+  if (!id || !confirm("Revoke this device's access? It will stop reporting health. History will be kept.")) return;
+  const generation = sessionGeneration;
   try {
-    await api(`/api/devices/${encodeURIComponent(selected)}/revoke`, "POST", {});
-    await refresh();
+    await api(`/api/devices/${encodeURIComponent(id)}/revoke`, "POST", {});
+    if (generation === sessionGeneration) await refresh();
   } catch (reason) {
-    error(reason);
+    if (generation === sessionGeneration) error(reason);
   }
 });
 $("more").addEventListener("click", () => logs(true).catch(error));
 $("close-credential").addEventListener("click", () => $("credential-dialog").close());
-$("credential-dialog").addEventListener("close", () => {
+function clearCredential() {
   credential = null;
   if (credentialUrl) URL.revokeObjectURL(credentialUrl);
   credentialUrl = null;
   $("credential-value").value = "";
+}
+$("credential-dialog").addEventListener("close", () => {
+  if (!$("credential-dialog").open) clearCredential();
 });
 $("download-credential").addEventListener("click", () => {
   if (!credential) return;
@@ -671,11 +727,12 @@ $("download-credential").addEventListener("click", () => {
   link.download = `${credential.id}-credential.json`;
   link.click();
 });
-export async function loadHealth(refreshHistory = false) {
+export async function loadHealth(refreshHistory = false, signal) {
   inventoryGeneration++;
-  await refresh();
-  if (refreshHistory || !showingOlder) await logs();
-  startCaptures();
+  await refresh(signal);
+  if (signal?.aborted) return;
+  if (refreshHistory || !showingOlder) await logs(false, signal);
+  if (!signal?.aborted) startCaptures();
 }
 export function resetHealth() {
   signedIn(false);

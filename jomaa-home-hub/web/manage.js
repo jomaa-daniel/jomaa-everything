@@ -2,29 +2,38 @@ import { nodeURL, refreshNodePicker } from "/home/nodes.js";
 import { sessionEndEvent, updateUIHints } from "/home/ui.js";
 import { loadHealth, resetHealth, closeHealth, selectHealth } from "/manage/health.js";
 import { PicoPanel } from "/manage/picos.js";
+import { createJsonClient } from "/home/json-client.js";
+import { RequestScope } from "/home/request-scope.js";
+import { DeviceCatalog, emptyFilter, emptyFilters } from "/manage/device-catalog.js";
+import { ManageController } from "/manage/controller.js";
+
 const $ = (id) => document.getElementById(id);
-const picoPanel = new PicoPanel(() => signedIn(false));
+const picoPanel = new PicoPanel(endSession);
 const tabs = ["devices", "types", "groups", "imaging"];
 const requestedTab = () => (tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : "devices");
 const sourceLabels = { matter: "Matter", govee: "Govee", health: "Health reporter" };
-let catalog = { types: [], groups: [], devices: [] };
-let generation = 0;
+const managePath = "/api/manage";
+const client = createJsonClient({ route: nodeURL });
+const controller = new ManageController({
+  operations: new RequestScope(),
+  createCatalog: () => new DeviceCatalog(),
+  gateway: {
+    prepare: (signal) => refreshNodePicker(["manage", "devices"], { signal }),
+    session: (signal) => client.request("/api/session", { signal }),
+    catalog: (signal) => client.request(managePath, { signal }),
+    save: ({ path, method, body }, signal) => client.request(path, { method, body, signal }),
+    authenticate: (action, body, signal) => client.request(`/api/${action}`, { method: "POST", body, signal }),
+  },
+});
 let activeTab = requestedTab();
 let searchQuery = "";
 let selectedKey = null;
 let renamingKey = null;
 let editorOpen = false;
 let editingKey = null;
-let pending = false;
-let catalogStale = false;
 const drafts = new Map();
 const deviceDrafts = new Map();
-let canManage = false;
-let canHealth = false;
-const healthStates = new Map();
-const statusDetails = new Map();
-const inventoryFilters = { capability: null, group: null, status: null };
-const emptyFilter = "";
+let inventoryFilters = emptyFilters();
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -115,58 +124,48 @@ function updateCommands() {
 }
 
 function signedIn(value) {
-  picoPanel.session(value && canHealth);
+  picoPanel.session(value && controller.access.health);
   $("page-loading").hidden = true;
   $("login-section").hidden = value;
   for (const id of ["management", "logout", "refresh", "command-hints", "node-picker"]) $(id).hidden = !value;
   if (!value) {
     resetHealth();
-    generation++;
-    catalog = { types: [], groups: [], devices: [] };
+    controller.reset();
     drafts.clear();
     deviceDrafts.clear();
     renamingKey = null;
-    for (const key of Object.keys(inventoryFilters)) inventoryFilters[key] = null;
-    healthStates.clear();
-    statusDetails.clear();
+    inventoryFilters = emptyFilters();
     editingKey = selectedKey = null;
-    editorOpen = pending = catalogStale = false;
+    editorOpen = false;
     searchQuery = "";
     $("device-search").value = "";
     showTab(requestedTab());
   }
 }
 
-async function api(path, data, method = "POST") {
-  const response = await fetch(nodeURL(path), {
-    method: data === undefined ? "GET" : method,
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: data === undefined ? {} : { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  const body = await response.json();
-  if (response.status === 401 || response.status === 403) {
-    signedIn(false);
-    notice("Session ended. Sign in to continue.", "error");
-  }
-  if (!response.ok) throw Object.assign(new Error(body.error || "Request failed"), { status: response.status });
-  return body;
+function endSession() {
+  signedIn(false);
+  notice("Session ended. Sign in to continue.", "error");
 }
 
-function error(reason) {
+function error(reason, login = false) {
+  if (reason.status === 401 || reason.status === 403) {
+    endSession();
+    if (!login && !reason.missingAccess) return;
+  }
   notice(reason.message || "Request failed", "error");
 }
 
 function setBusy() {
-  $("editor-fields").disabled = pending || catalogStale;
-  $("device-name").disabled = pending || catalogStale;
-  $("save-device-name").disabled = pending || catalogStale;
-  $("edit-device-name").disabled = pending || catalogStale;
-  $("detail-refresh").disabled = pending;
-  $("refresh").disabled = pending;
+  $("editor-fields").disabled = controller.pending || controller.stale;
+  $("device-name").disabled = controller.pending || controller.stale;
+  $("save-device-name").disabled = controller.pending || controller.stale;
+  $("edit-device-name").disabled = controller.pending || controller.stale;
+  $("detail-refresh").disabled = controller.pending;
+  $("refresh").disabled = controller.pending;
   for (const container of ["type-create", "group-create", "type-list", "group-list"]) {
-    for (const control of $(container).querySelectorAll("input, button")) control.disabled = pending || catalogStale;
+    for (const control of $(container).querySelectorAll("input, button"))
+      control.disabled = controller.pending || controller.stale;
   }
   updateCommands();
 }
@@ -177,91 +176,70 @@ function restoreFocus(id) {
 }
 
 async function load(refreshHistory = false) {
-  const current = generation;
-  const isCurrent = () => current === generation;
   const focused = document.activeElement?.id;
   if ($("management").hidden) {
     $("page-loading").hidden = false;
     $("login-section").hidden = true;
   }
+  let loaded;
   try {
-    await loadInventory(refreshHistory, isCurrent);
-    if (isCurrent()) restoreFocus(focused);
+    loaded = await controller.load(async (operation) => {
+      for (const tab of tabs)
+        $(tab + "-tab").hidden =
+          tab === "devices" ? false : tab === "imaging" ? !controller.access.health : !controller.access.manage;
+      try {
+        if (controller.access.health) await loadHealth(refreshHistory, operation.signal);
+        else resetHealth();
+      } finally {
+        if (operation.isCurrent()) {
+          signedIn(true);
+          render();
+          showTab($(activeTab + "-tab").hidden ? "devices" : activeTab);
+          restoreFocus(focused);
+        }
+      }
+    });
   } catch (reason) {
-    if (isCurrent() && $("management").hidden) signedIn(false);
+    if ($("management").hidden) signedIn(false);
     throw reason;
   }
+  if (loaded) setBusy();
+  return loaded;
 }
 
-async function loadInventory(refreshHistory, isCurrent) {
-  await refreshNodePicker(["manage", "devices"], isCurrent);
-  if (!isCurrent()) return;
-  const session = await api("/api/session");
-  if (!isCurrent()) return;
-  canManage = session.owner || session.scopes.includes("manage");
-  canHealth = session.owner || session.scopes.includes("devices");
-  for (const tab of tabs)
-    $(tab + "-tab").hidden = tab === "devices" ? false : tab === "imaging" ? !canHealth : !canManage;
-  if (!canManage && !canHealth) {
-    signedIn(false);
-    throw new Error("Your account has no device access. Ask the hub owner to grant it.");
-  }
-  const result = canManage ? await api("/api/manage") : { ...catalog, types: [] };
-  if (canManage)
-    result.devices = result.devices.map((device) => ({
-      ...device,
-      groups: result.groups.filter((group) => device.groupIds.includes(group.id)).map((group) => group.name),
-      assignedType: result.types.find((type) => type.id === device.typeId) ?? null,
-    }));
-  if (!isCurrent()) return;
-  catalog = result;
-  catalogStale = false;
-  try {
-    if (canHealth) await loadHealth(refreshHistory);
-    else resetHealth();
-  } finally {
-    if (isCurrent()) {
-      signedIn(true);
-      render();
-      showTab($(activeTab + "-tab").hidden ? "devices" : activeTab);
-    }
-  }
-}
-
-async function update(data, path = "/api/manage", method = "POST") {
-  if (pending || catalogStale) return false;
-  const current = generation;
+async function update(data, path = managePath, method = "POST") {
+  if (controller.pending || controller.stale) return false;
   const focused = document.activeElement?.id;
-  pending = true;
-  setBusy();
-  notice("Saving…");
   try {
-    await api(path, data, method);
-    if (current !== generation) return false;
-    if (data.action?.endsWith(".rename") || data.action?.endsWith(".delete")) {
-      drafts.delete(editingKey);
-      editingKey = null;
-    }
-    try {
-      await load();
-    } catch (reason) {
-      if (current !== generation) return false;
-      catalogStale = true;
-      error(new Error(`Changes saved, but refresh failed. Refresh to continue editing. ${reason.message}`));
-      return true;
-    }
-    if (current !== generation) return false;
-    notice("Changes saved.", "success");
+    const result = await controller.save(
+      { body: data, path, method },
+      {
+        reload: load,
+        onStart() {
+          setBusy();
+          notice("Saving…");
+        },
+        onWrite() {
+          if (data.action?.endsWith(".rename") || data.action?.endsWith(".delete")) {
+            drafts.delete(editingKey);
+            editingKey = null;
+          }
+        },
+      },
+    );
+    if (!result) return false;
+    if (result.refreshError)
+      error(
+        new Error(`Changes saved, but refresh failed. Refresh to continue editing. ${result.refreshError.message}`),
+      );
+    else notice("Changes saved.", "success");
     return true;
   } catch (reason) {
-    if (current === generation) {
-      error(reason);
-      renderDevices();
-    }
+    error(reason);
+    if (!$("management").hidden) renderDevices();
     return false;
   } finally {
-    if (current === generation) {
-      pending = false;
+    if (!$("management").hidden) {
       setBusy();
       const renamed = data.id && data.action && `${data.action.split(".")[0]}:${data.id}:rename`;
       if (document.activeElement === document.body || document.activeElement?.id === focused) {
@@ -287,7 +265,7 @@ function showTab(tab, focus = false) {
   }
   updateCommands();
   if (focus) $(tab + "-tab").focus();
-  if (tab === "devices" && canHealth && !$("management").hidden) selectHealth(selectedKey);
+  if (tab === "devices" && controller.access.health && !$("management").hidden) selectHealth(selectedKey);
 }
 
 function renderList(kind, values) {
@@ -295,7 +273,7 @@ function renderList(kind, values) {
   list.replaceChildren();
   for (const item of values) {
     const key = `${kind}:${item.id}`;
-    const usedBy = catalog.devices.filter((device) =>
+    const usedBy = controller.catalog.devices.filter((device) =>
       kind === "type" ? device.typeId === item.id : device.groupIds.includes(item.id),
     ).length;
     const row = element("li");
@@ -360,7 +338,7 @@ function renderList(kind, values) {
 }
 
 function cancelRename() {
-  if (pending || !editingKey) return;
+  if (controller.pending || !editingKey) return;
   const key = editingKey;
   drafts.delete(key);
   editingKey = null;
@@ -368,34 +346,8 @@ function cancelRename() {
   restoreFocus(key + ":rename");
 }
 
-function visibleDevices() {
-  const query = searchQuery.toLowerCase();
-  return catalog.devices.filter((device) => {
-    const assigned = device.assignedType?.name ?? "";
-    const groups = deviceGroups(device);
-    const capabilities = device.capabilities;
-    return (
-      `${device.name} ${device.key} ${device.source} ${device.reportedType} ${assigned} ${groups.join(" ")} ${capabilities.join(" ")}`
-        .toLowerCase()
-        .includes(query) &&
-      (inventoryFilters.capability === null ||
-        (capabilities.length ? capabilities : [emptyFilter]).includes(inventoryFilters.capability)) &&
-      (inventoryFilters.group === null || (groups.length ? groups : [emptyFilter]).includes(inventoryFilters.group)) &&
-      (inventoryFilters.status === null || healthStates.get(device.key) === inventoryFilters.status)
-    );
-  });
-}
-
-function deviceGroups(device) {
-  return device.groups;
-}
-
 function renderFilters() {
-  const choices = {
-    capability: catalog.devices.flatMap((device) => (device.capabilities.length ? device.capabilities : [emptyFilter])),
-    group: catalog.devices.flatMap((device) => (deviceGroups(device).length ? deviceGroups(device) : [emptyFilter])),
-    status: [...healthStates.values()],
-  };
+  const choices = controller.catalog.filterChoices();
   for (const key of Object.keys(inventoryFilters)) {
     const select = $(key + "-filter");
     const values = [null, ...[...new Set(choices[key])].sort()];
@@ -415,11 +367,10 @@ function renderFilters() {
     }
     select.value = JSON.stringify(inventoryFilters[key]);
   }
-  $("status-filter-field").hidden = !canHealth;
+  $("status-filter-field").hidden = !controller.access.health;
   $("clear-filters").hidden = Object.values(inventoryFilters).every((value) => value === null);
-  const counts = new Map();
-  for (const state of healthStates.values()) counts.set(state, (counts.get(state) || 0) + 1);
-  $("device-summary").hidden = !canHealth || !counts.size;
+  const counts = controller.catalog.statusCounts();
+  $("device-summary").hidden = !controller.access.health || !counts.size;
   $("device-summary").textContent = [...counts].map(([state, count]) => `${count} ${state}`).join(" · ");
 }
 
@@ -432,7 +383,7 @@ function selectDevice(key, open = false) {
   editorOpen = open;
   renderDevices();
   if (open) {
-    if (pending || catalogStale) $("selected-name").scrollIntoView({ block: "nearest" });
+    if (controller.pending || controller.stale) $("selected-name").scrollIntoView({ block: "nearest" });
     else
       (renamingKey === key
         ? $("device-name")
@@ -458,7 +409,7 @@ function closeEditor() {
 }
 
 function renderEditor() {
-  const device = catalog.devices.find((device) => device.key === selectedKey);
+  const device = controller.catalog.devices.find((device) => device.key === selectedKey);
   $("device-editor").hidden = !device;
   $("device-workspace").classList.toggle("editor-open", editorOpen && !!device);
   if (!device) {
@@ -467,7 +418,7 @@ function renderEditor() {
   }
   $("selected-name").textContent = device.name;
   $("selected-source").textContent = sourceLabels[device.source] || device.source;
-  const canRename = canHealth || (canManage && device.source === "govee");
+  const canRename = controller.access.health || (controller.access.manage && device.source === "govee");
   const editingName = renamingKey === device.key && canRename;
   $("selected-name").hidden = editingName;
   $("device-name").hidden = !editingName;
@@ -475,14 +426,14 @@ function renderEditor() {
   $("edit-device-name").hidden = !canRename || editingName;
   $("edit-device-name").setAttribute("aria-expanded", String(editingName));
   $("save-device-name").hidden = !editingName;
-  $("detail-refresh").hidden = !canHealth;
+  $("detail-refresh").hidden = !controller.access.health;
   $("device-name").value = deviceDrafts.get(device.key) ?? device.name;
-  $("editor-fields").hidden = !canManage;
-  $("matter-group-form").hidden = canManage;
-  if (canHealth) selectHealth(device.key);
+  $("editor-fields").hidden = !controller.access.manage;
+  $("matter-group-form").hidden = controller.access.manage;
+  if (controller.access.health) selectHealth(device.key);
   const groups = $("assigned-groups");
   groups.replaceChildren();
-  for (const group of catalog.groups) {
+  for (const group of controller.catalog.groups) {
     const label = element("label", undefined, "group-option");
     const checkbox = element("input");
     checkbox.type = "checkbox";
@@ -493,7 +444,7 @@ function renderEditor() {
     label.append(checkbox, element("span", group.name));
     groups.append(label);
   }
-  if (!catalog.groups.length) {
+  if (!controller.catalog.groups.length) {
     const create = element("button", "+ Create a group", "quiet");
     create.addEventListener("click", () => {
       showTab("groups");
@@ -506,7 +457,7 @@ function renderEditor() {
 
 function renderDevices() {
   renderFilters();
-  const visible = visibleDevices();
+  const visible = controller.catalog.visible(searchQuery, inventoryFilters);
   if (!visible.some((device) => device.key === selectedKey)) {
     deviceDrafts.delete(renamingKey);
     renamingKey = null;
@@ -515,8 +466,8 @@ function renderDevices() {
   }
   $("visible-count").textContent =
     searchQuery || Object.values(inventoryFilters).some((value) => value !== null)
-      ? `${visible.length} of ${plural(catalog.devices.length, "device")}`
-      : plural(catalog.devices.length, "device");
+      ? `${visible.length} of ${plural(controller.catalog.devices.length, "device")}`
+      : plural(controller.catalog.devices.length, "device");
   $("selection-position").textContent = selectedKey
     ? `${visible.findIndex((device) => device.key === selectedKey) + 1} / ${visible.length}`
     : "";
@@ -552,7 +503,7 @@ function renderDevices() {
     });
     name.append(select);
     const category = element("td");
-    const assigned = catalog.types.find((type) => type.id === device.typeId);
+    const assigned = controller.catalog.types.find((type) => type.id === device.typeId);
     const categoryName = element("span", undefined, "category-name");
     if (assigned) {
       const swatch = element("span", undefined, "type-swatch");
@@ -561,41 +512,41 @@ function renderDevices() {
     }
     categoryName.append(element("span", assigned?.name || device.reportedType));
     category.append(categoryName);
-    const groups = deviceGroups(device);
+    const groups = device.groups;
     row.append(name, category, element("td", groups.join(", ") || "—", groups.length ? undefined : "unassigned"));
-    const state = healthStates.get(device.key);
+    const state = controller.catalog.status(device.key);
     const stateCell = element(
       "td",
-      state || (canHealth ? "Checking…" : "Health access required"),
+      state || (controller.access.health ? "Checking…" : "Health access required"),
       state ? "health-state " + state : "unassigned",
     );
-    const details = statusDetails.get(device.key);
+    const details = controller.catalog.statusDetail(device.key);
     if (details)
       stateCell.title = `${details.statusSource} · Checked ${new Date(details.checkedAt).toLocaleString()}${details.reason ? " · " + details.reason : ""}`;
     row.append(stateCell);
     rows.append(row);
   }
   $("assignment-table-wrap").hidden = !visible.length;
-  $("devices-empty").hidden = !!catalog.devices.length;
-  $("devices-no-match").hidden = !(catalog.devices.length && !visible.length);
+  $("devices-empty").hidden = !!controller.catalog.devices.length;
+  $("devices-no-match").hidden = !(controller.catalog.devices.length && !visible.length);
   $("devices-no-match").textContent = "No matching devices.";
-  $("matter-unavailable").hidden = catalog.matterConnected !== false;
+  $("matter-unavailable").hidden = controller.catalog.matterConnected !== false;
   renderEditor();
 }
 
 function render() {
-  $("device-count").textContent = catalog.devices.length;
-  $("type-count").textContent = catalog.types.length;
-  $("group-count").textContent = catalog.groups.length;
-  renderList("type", catalog.types);
-  renderList("group", catalog.groups);
+  $("device-count").textContent = controller.catalog.devices.length;
+  $("type-count").textContent = controller.catalog.types.length;
+  $("group-count").textContent = controller.catalog.groups.length;
+  renderList("type", controller.catalog.types);
+  renderList("group", controller.catalog.groups);
   renderDevices();
   setBusy();
 }
 
 async function saveAssignment() {
-  const device = catalog.devices.find((device) => device.key === selectedKey);
-  if (!device || pending || catalogStale) return;
+  const device = controller.catalog.devices.find((device) => device.key === selectedKey);
+  if (!device || controller.pending || controller.stale) return;
   const data = { action: "device.assign", key: device.key };
   const groupIds = [...$("assigned-groups").querySelectorAll("input:checked")].map((input) => input.value);
   if (JSON.stringify([...groupIds].sort()) !== JSON.stringify([...device.groupIds].sort())) data.groupIds = groupIds;
@@ -605,7 +556,7 @@ async function saveAssignment() {
 
 $("device-name").addEventListener("input", () => deviceDrafts.set(selectedKey, $("device-name").value));
 $("edit-device-name").addEventListener("click", () => {
-  if (pending || catalogStale || !selectedKey) return;
+  if (controller.pending || controller.stale || !selectedKey) return;
   renamingKey = selectedKey;
   renderEditor();
   $("device-name").focus();
@@ -613,7 +564,7 @@ $("edit-device-name").addEventListener("click", () => {
 });
 $("device-rename").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const device = catalog.devices.find((device) => device.key === selectedKey);
+  const device = controller.catalog.devices.find((device) => device.key === selectedKey);
   if (!device || renamingKey !== device.key) return;
   const name = $("device-name").value.trim();
   let saved;
@@ -628,56 +579,22 @@ $("device-rename").addEventListener("submit", async (event) => {
   if (saved) {
     deviceDrafts.delete(device.key);
     if (renamingKey === device.key) renamingKey = null;
-    if (catalogStale) {
-      const savedDevice = catalog.devices.find((entry) => entry.key === device.key);
+    if (controller.stale) {
+      const savedDevice = controller.catalog.devices.find((entry) => entry.key === device.key);
       if (savedDevice) savedDevice.name = name;
     }
     renderEditor();
     restoreFocus("edit-device-name");
   }
 });
-document.addEventListener(sessionEndEvent, () => signedIn(false));
+document.addEventListener(sessionEndEvent, endSession);
 document.addEventListener("health-data", (event) => {
   const focused = document.activeElement?.id;
-  healthStates.clear();
-  statusDetails.clear();
-  for (const device of event.detail.goveeDevices) {
-    healthStates.set("target:" + device.id, device.status);
-    statusDetails.set("target:" + device.id, device);
-  }
-  for (const device of event.detail.devices) healthStates.set("health:" + device.id, device.status);
-  for (const device of event.detail.matterNodes)
-    healthStates.set("matter:" + device.nodeId, device.available ? "online" : "offline");
-  const inventory = [
-    ...event.detail.goveeDevices.map((device) => ({
-      ...device,
-      key: "target:" + device.id,
-      source: "govee",
-      reportedType: device.type,
-    })),
-    ...event.detail.matterNodes.map((device) => ({
-      ...device,
-      key: "matter:" + device.nodeId,
-      name: device.label || device.product || `Matter device ${device.nodeId}`,
-      source: "matter",
-      reportedType: device.type,
-    })),
-    ...event.detail.devices.map((device) => ({
-      ...device,
-      key: "health:" + device.id,
-      source: "health",
-      reportedType: "Health reporter",
-      capabilities: ["Health reporting"],
-    })),
-  ].map((device) => ({ ...device, typeId: device.assignedType?.id ?? null }));
-  catalog = {
-    ...catalog,
-    groups: event.detail.groups,
-    devices: inventory,
-    matterConnected: event.detail.matterConnected,
-  };
+  if (!controller.access.health) return;
+  controller.catalog.loadHealth(event.detail);
+  if ($("management").hidden) return;
   renderDevices();
-  $("device-count").textContent = catalog.devices.length;
+  $("device-count").textContent = controller.catalog.devices.length;
   restoreFocus(focused);
 });
 document.addEventListener("device-selected", (event) => selectDevice(event.detail, true));
@@ -689,13 +606,14 @@ $("login-form").addEventListener("submit", async (event) => {
   const username = $("username").value.trim();
   button.disabled = true;
   try {
-    await api("/api/login", { password: $("password").value, ...(username ? { username } : {}) });
+    const data = { password: $("password").value, ...(username ? { username } : {}) };
+    if (!(await controller.authenticate("login", data))) return;
     notice("");
-    await load();
+    if (!(await load())) return;
     notice("Ready.");
     $(activeTab + "-tab").focus();
   } catch (reason) {
-    error(reason);
+    error(reason, true);
   } finally {
     $("password").value = "";
     button.disabled = false;
@@ -703,26 +621,26 @@ $("login-form").addEventListener("submit", async (event) => {
 });
 $("logout").addEventListener("click", async () => {
   try {
-    generation++;
-    pending = true;
+    const signingOut = controller.authenticate("logout", {});
     setBusy();
-    await api("/api/logout", {});
+    if (!(await signingOut)) return;
     signedIn(false);
     notice("Sign in to manage devices.");
     $("password").focus();
   } catch (reason) {
     error(reason);
   } finally {
-    pending = false;
     setBusy();
   }
 });
 for (const id of ["refresh", "detail-refresh"])
-  $(id).addEventListener("click", () =>
-    load(true)
-      .then(() => notice("Refreshed."))
-      .catch(error),
-  );
+  $(id).addEventListener("click", async () => {
+    try {
+      if (await load(true)) notice("Refreshed.");
+    } catch (reason) {
+      error(reason);
+    }
+  });
 for (const key of Object.keys(inventoryFilters))
   $(key + "-filter").addEventListener("change", (event) => {
     inventoryFilters[key] = JSON.parse(event.target.value);
@@ -730,7 +648,7 @@ for (const key of Object.keys(inventoryFilters))
     renderDevices();
   });
 $("clear-filters").addEventListener("click", () => {
-  for (const key of Object.keys(inventoryFilters)) inventoryFilters[key] = null;
+  inventoryFilters = emptyFilters();
   renderDevices();
 });
 $("device-search").addEventListener("input", (event) => {
@@ -763,7 +681,7 @@ document.addEventListener("keydown", (event) => {
   const target = event.target;
   if (event.key === "Escape") {
     if (editingKey && activeTab === editingKey.split(":")[0] + "s") cancelRename();
-    else if (renamingKey && target.closest("#device-rename") && !pending) {
+    else if (renamingKey && target.closest("#device-rename") && !controller.pending) {
       deviceDrafts.delete(renamingKey);
       renamingKey = null;
       renderEditor();
@@ -800,8 +718,12 @@ for (const kind of ["type", "group"]) {
   });
 }
 load()
-  .then(() => notice("Ready."))
+  .then((loaded) => {
+    if (loaded) notice("Ready.");
+  })
   .catch((reason) => {
-    if (reason.status === 401) notice("Sign in to manage devices.");
-    else error(reason);
+    if (reason.status === 401) {
+      signedIn(false);
+      notice("Sign in to manage devices.");
+    } else error(reason);
   });
