@@ -41,7 +41,7 @@ class ImageError(ValueError):
 def load_config(path=CONFIG_FILE):
     config = json.loads(Path(path).read_text())
     for key in ("commandTimeoutSeconds", "inspectionTimeoutSeconds", "flashTimeoutSeconds", "verificationSeconds", "usbTimeoutSeconds",
-                "returnTimeoutSeconds", "pollMilliseconds", "retentionHours", "maxOutputBytes",
+                "returnTimeoutSeconds", "pollMilliseconds", "historyLimit", "maxOutputBytes",
                 "maxRequestBytes", "healthReports", "healthIntervalSeconds"):
         if type(config.get(key)) is not int or config[key] <= 0:
             raise ImageError("Invalid imaging setting: " + key)
@@ -202,8 +202,7 @@ def discover(config, private=False):
                       "description": "MicroPython over USB" if mode == "runtime" else
                       "BOOTSEL · runtime identity is checked after firmware returns",
                       "available": available, "unavailableReason": None if available else
-                      "Grant the hub user serial access or a writable BOOTSEL mount, then refresh.",
-                      "latestRunId": None}
+                      "Grant the hub user serial access or a writable BOOTSEL mount, then refresh."}
             if private:
                 target.update({"port": str(port), "device": str(device), "mount": mount, "usbLocation": parent.name})
             targets[target_id] = target

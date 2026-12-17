@@ -34,7 +34,6 @@ export interface PicoTarget {
   description: string;
   available: boolean;
   unavailableReason: string | null;
-  latestRunId: string | null;
 }
 export type WifiTransport = (typeof wifiTransports)[number];
 export interface WifiSettings {
@@ -79,6 +78,8 @@ export interface ImageRun {
   updatedAt: number;
   checks: ImageCheck[];
 }
+type PicoHistoryEntry = Pick<ImageRun, "id" | "features" | "status" | "createdAt">;
+type PicoInventoryTarget = PicoTarget & { history: PicoHistoryEntry[] };
 export interface PicoImager {
   discover(): Promise<PicoTarget[]>;
   catalog(): Promise<{ features: Feature[]; defaultWifiTransport: WifiTransport }>;
@@ -90,7 +91,7 @@ export interface ImageSettings {
   command: string[];
   runStateFile: string;
   pollMilliseconds: number;
-  retentionHours: number;
+  historyLimit: number;
   commandTimeoutSeconds: number;
   inspectionTimeoutSeconds: number;
   flashTimeoutSeconds: number;
@@ -122,7 +123,7 @@ export function imageSettings(): ImageSettings {
     command,
     runStateFile: state,
     pollMilliseconds: positive("pollMilliseconds"),
-    retentionHours: positive("retentionHours"),
+    historyLimit: positive("historyLimit"),
     commandTimeoutSeconds: positive("commandTimeoutSeconds"),
     inspectionTimeoutSeconds: positive("inspectionTimeoutSeconds"),
     flashTimeoutSeconds: positive("flashTimeoutSeconds"),
@@ -363,7 +364,6 @@ export class ImageCommand implements PicoImager {
         description: f.string("description") ?? "",
         available: f.bool("available") === true,
         unavailableReason: f.string("unavailableReason"),
-        latestRunId: null,
       };
     });
   }
@@ -451,9 +451,12 @@ export class PicoRuns {
     }
   }
   private prune(): void {
-    for (const [id, run] of this.runs) {
-      if (terminal(run.status) && Date.now() - run.updatedAt > this.settings.retentionHours * 60 * 60 * 1000)
-        this.runs.delete(id);
+    const counts = new Map<string, number>();
+    for (const run of [...this.runs.values()].reverse()) {
+      const targetId = run.runtimeTargetId ?? run.targetId;
+      const count = (counts.get(targetId) ?? 0) + 1;
+      counts.set(targetId, count);
+      if (count > this.settings.historyLimit && terminal(run.status)) this.runs.delete(run.id);
     }
   }
   private save(): void {
@@ -465,20 +468,20 @@ export class PicoRuns {
     renameSync(temp, this.file);
   }
   get(id: string): ImageRun {
-    this.prune();
     const run = this.runs.get(id);
     if (!run) throw new PicoError(404, "Imaging run not found");
     return structuredClone(run);
   }
-  async inventory(): Promise<{ targets: PicoTarget[]; activeRunId: string | null; pollMilliseconds: number }> {
-    this.prune();
-    const runs = [...this.runs.values()];
+  async inventory(): Promise<{ targets: PicoInventoryTarget[]; activeRunId: string | null; pollMilliseconds: number }> {
     const targets = await this.imager.discover();
+    const runs = [...this.runs.values()].reverse();
     return {
       targets: targets.map((target) => ({
         ...target,
-        latestRunId:
-          runs.filter((run) => run.targetId === target.id || run.runtimeTargetId === target.id).at(-1)?.id ?? null,
+        history: runs
+          .filter((run) => run.targetId === target.id || run.runtimeTargetId === target.id)
+          .slice(0, this.settings.historyLimit)
+          .map(({ id, createdAt, status, features }) => ({ id, createdAt, status, features: [...features] })),
       })),
       activeRunId: runs.find((run) => !terminal(run.status))?.id ?? null,
       pollMilliseconds: this.settings.pollMilliseconds,

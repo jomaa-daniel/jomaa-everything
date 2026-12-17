@@ -13,7 +13,7 @@
   "usbTimeoutSeconds": 60,
   "returnTimeoutSeconds": 60,
   "pollMilliseconds": 2000,
-  "retentionHours": 24,
+  "historyLimit": 50,
   "maxOutputBytes": 65536,
   "maxRequestBytes": 4096,
   "healthReports": 3,

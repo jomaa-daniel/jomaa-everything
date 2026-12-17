@@ -17,6 +17,7 @@ import {
   PicoRuns,
   type Feature,
   type FlashRequest,
+  type ImageRun,
   type PicoImager,
   type PicoTarget,
 } from "./picos.js";
@@ -37,7 +38,6 @@ const target: PicoTarget = {
   description: "USB",
   available: true,
   unavailableReason: null,
-  latestRunId: null,
 };
 const matter: MatterAdmin = {
   ready: false,
@@ -134,7 +134,7 @@ test("Pico APIs require Devices access before discovering or launching, and refu
     assert.equal(result.headers.get("cache-control"), "no-store");
     const body: unknown = await result.json();
     assert.deepEqual(body, {
-      targets: [target],
+      targets: [{ ...target, history: [] }],
       activeRunId: null,
       pollMilliseconds: imageSettings().pollMilliseconds,
     });
@@ -241,7 +241,7 @@ test("run persistence excludes credentials and marks interrupted work failed on 
   }
 });
 
-test("USB mode changes retain a board's latest results", async () => {
+test("USB mode changes retain a board's image version history", async () => {
   const imager = new Imager();
   const runs = new PicoRuns(imager, imageSettings(), null);
   const run = await runs.start(target.id, { features: ["temperature"], wifi: null });
@@ -250,7 +250,43 @@ test("USB mode changes retain a board's latest results", async () => {
   imager.release();
   await tick();
   imager.targets = [{ ...target, id: runtimeTargetId }];
-  assert.equal((await runs.inventory()).targets[0]?.latestRunId, run.id);
+  assert.deepEqual((await runs.inventory()).targets[0]?.history, [
+    { id: run.id, createdAt: run.createdAt, status: "passed", features: ["temperature"] },
+  ]);
+});
+
+test("image history survives restart and retains recent runs for each Pico independently", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pico-history-"));
+  const file = join(directory, "runs.json");
+  const imager = new Imager();
+  const other = { ...target, id: "runtime-other" };
+  imager.targets = [target, other];
+  const settings = { ...imageSettings(), historyLimit: 2 };
+  try {
+    const runs = new PicoRuns(imager, settings, file);
+    const attempts: ImageRun[] = [];
+    for (const board of [target, other, target, target]) {
+      attempts.push(await runs.start(board.id, { features: ["temperature"], wifi: null }));
+      imager.events = passedTemperature;
+      imager.release();
+      await tick();
+    }
+    const restored = new PicoRuns(imager, settings, file);
+    const { targets } = await restored.inventory();
+    assert.deepEqual(
+      targets[0]?.history.map((run) => run.id),
+      [attempts[3]?.id, attempts[2]?.id],
+    );
+    assert.deepEqual(
+      targets[1]?.history.map((run) => run.id),
+      [attempts[1]?.id],
+    );
+    const oldest = attempts[0];
+    assert.ok(oldest);
+    assert.throws(() => restored.get(oldest.id), { status: 404 });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("saved Wi-Fi requests retain the network and transport without persisting a password", async () => {

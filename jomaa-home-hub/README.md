@@ -67,14 +67,16 @@ The image can include health reporting, Wi-Fi, internal temperature readings and
 active raw I²C logging. Health requires Wi-Fi; I²C requires both.
 
 Imaging runs continue when the panel closes. The panel displays progress and
-per-function evidence from the installed startup after reset. A copy alone does
-not pass verification. The component's [README](../jomaa-images/README.md) describes
+per-function evidence from the installed startup after reset. The version history
+below the panel lists the selected Pico's dashboard runs newest first, with the
+requested functions and verification result. A copy alone does not pass
+verification. The component's [README](../jomaa-images/README.md) describes
 USB permissions, TLS trust and the verification contracts; its
 [settings](../jomaa-images/config.md) configure host commands, limits and retention.
 
 | Endpoint                           | Behavior                                                                                                                                                                                                             |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/picos`                   | Server USB targets, active run ID, and configured polling interval.                                                                                                                                                  |
+| `GET /api/picos`                   | Server USB targets with per-target imaging history, active run ID, and configured polling interval.                                                                                                                  |
 | `GET /api/picos/catalog`           | Function IDs, labels, descriptions, defaults, dependencies and default radio.                                                                                                                                        |
 | `GET /api/picos/{targetId}/state`  | Installed functions and saved network/radio, without passwords or device credentials.                                                                                                                                |
 | `POST /api/picos/{targetId}/flash` | Starts a run for `features` and `wifi`: `ssid`, `password` and `transport`, or `null` without Wi-Fi. A null password reuses the matching runtime board's saved credentials before erasure. Returns the accepted run. |
@@ -83,8 +85,8 @@ USB permissions, TLS trust and the verification contracts; its
 These routes require Devices access. Flash requests require the existing
 same-origin checks and permit neither executable nor device paths from the
 browser. Wi-Fi passwords travel only in the request body and private prepared
-configuration. Terminal run records expire according to the imaging settings;
-interrupted runs fail on hub restart.
+configuration. The imaging settings cap the number of runs retained per Pico.
+Interrupted runs fail on hub restart.
 
 ## Local development
 

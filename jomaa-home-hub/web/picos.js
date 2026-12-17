@@ -6,6 +6,8 @@ const node = (tag, text, className) => {
   return result;
 };
 const active = (run) => run && !["passed", "failed"].includes(run.status);
+const historyResults = { queued: "Queued", running: "Imaging", passed: "Verified", failed: "Failed" };
+const historyDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export class PicoPanel {
   constructor(denied) {
@@ -89,7 +91,11 @@ export class PicoPanel {
         );
         button.addEventListener("click", () => this.open(target, button));
         list.append(button);
-        if (this.target?.id === target.id) this.opener = button;
+        if (this.target?.id === target.id) {
+          this.opener = button;
+          this.target = target;
+          this.renderHistory();
+        }
       }
       this.markSelected();
       $("pico-inventory-status").textContent = this.targets.length
@@ -113,6 +119,7 @@ export class PicoPanel {
     if (restoreFocus && this.signedIn && this.opener?.isConnected) this.opener.focus();
     this.target = null;
     this.run = null;
+    this.renderHistory();
     this.markSelected();
   }
 
@@ -141,6 +148,7 @@ export class PicoPanel {
     $("pico-results").hidden = true;
     $("pico-panel-status").textContent = "Reading installed settings…";
     $("pico-retry").hidden = true;
+    this.renderHistory();
     this.markSelected();
     if ($("pico-panel").hidden) {
       $("pico-panel").hidden = false;
@@ -151,6 +159,7 @@ export class PicoPanel {
       const catalog = await this.api("/api/picos/catalog");
       if (epoch !== this.panelEpoch) return;
       this.features = catalog.features;
+      this.renderHistory();
       $("pico-radio").value = catalog.defaultWifiTransport;
       for (const feature of this.features) {
         const label = node("label", undefined, "pico-feature");
@@ -167,8 +176,9 @@ export class PicoPanel {
         $("pico-features").append(label);
       }
       let state = null;
-      if (target.latestRunId) {
-        const { run } = await this.api(`/api/picos/runs/${encodeURIComponent(target.latestRunId)}`);
+      const latest = this.target.history[0];
+      if (latest) {
+        const { run } = await this.api(`/api/picos/runs/${encodeURIComponent(latest.id)}`);
         if (epoch !== this.panelEpoch) return;
         this.showRun(run);
         if (active(run)) {
@@ -242,14 +252,51 @@ export class PicoPanel {
       (this.hostRun && this.hostRun !== this.run?.id);
   }
 
+  featureLabel(id) {
+    return this.features.find((feature) => feature.id === id)?.label || id;
+  }
+
+  renderHistory() {
+    const history = this.target?.history ?? [];
+    $("pico-history-table").hidden = !history.length;
+    $("pico-history-empty").hidden = !!history.length;
+    $("pico-history-rows").replaceChildren(
+      ...history.map((run) => {
+        const row = node("tr");
+        const image = node("code", run.id.split("-")[0]);
+        image.title = run.id;
+        const imageCell = node("td");
+        imageCell.append(image);
+        const date = new Date(run.createdAt);
+        const time = node("time", historyDate.format(date));
+        time.dateTime = date.toISOString();
+        const dateCell = node("td");
+        dateCell.append(time);
+        row.append(imageCell, dateCell, node("td", run.features.map((id) => this.featureLabel(id)).join(", ")));
+        const result = node("td", historyResults[run.status]);
+        result.classList.toggle("success", run.status === "passed");
+        result.classList.toggle("pico-error", run.status === "failed");
+        row.append(result);
+        return row;
+      }),
+    );
+  }
+
   showRun(run) {
     this.run = run;
     if (active(run)) {
       if (run.wifiTransport !== null) $("pico-radio").value = run.wifiTransport;
       this.selectedFeatures = new Set(run.features);
     }
-    this.hostRun = active(run) ? run.id : null;
-    if (this.target) this.target.latestRunId = run.id;
+    if (active(run)) this.hostRun = run.id;
+    else if (this.hostRun === run.id) this.hostRun = null;
+    const { id, createdAt, status, features } = run;
+    const entry = { id, createdAt, status, features };
+    const history = this.target.history;
+    const index = history.findIndex((previous) => previous.id === id);
+    if (index === -1) history.unshift(entry);
+    else history[index] = entry;
+    this.renderHistory();
     $("pico-results").hidden = false;
     $("pico-run-status").textContent =
       `${run.status === "passed" ? "Image verified" : run.status === "failed" ? "Imaging failed" : "Imaging in progress"} · ${run.message}`;
@@ -258,7 +305,7 @@ export class PicoPanel {
     checks.replaceChildren();
     for (const check of run.checks) {
       const row = node("li", undefined, `pico-check ${check.status}`);
-      const label = this.features.find((x) => x.id === check.feature)?.label || check.feature;
+      const label = this.featureLabel(check.feature);
       row.append(node("strong", `${label} · ${check.status}`), node("span", check.message));
       if (check.evidence) {
         const evidence = check.evidence;

@@ -18,7 +18,7 @@
 | `usbTimeoutSeconds` | Deadline for a USB console operation. |
 | `returnTimeoutSeconds` | Deadline for a board changing USB mode. |
 | `pollMilliseconds` | Browser status polling, USB observation reads, and persisted report checks. |
-| `retentionHours` | Lifetime of terminal run summaries. |
+| `historyLimit` | Maximum number of recent imaging runs retained per Pico, with no age limit. |
 | `maxOutputBytes` | Maximum command output and incomplete USB observation buffer size. |
 | `maxRequestBytes` | Maximum encoded image request accepted by the hub and command. |
 | `healthReports` | Required new persisted heartbeats from the installed boot. |

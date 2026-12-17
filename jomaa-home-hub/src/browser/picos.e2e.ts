@@ -43,7 +43,6 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     description: "MicroPython over USB",
     available: true,
     unavailableReason: null,
-    latestRunId: null,
   };
   let finish: () => void = () => {
     throw new Error("No active image");
@@ -119,6 +118,10 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.getByRole("button", { name: /Jerry USB Pico/ }).waitFor();
     await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
     const panel = page.locator("#pico-panel");
+    const versionHistory = panel.getByRole("table", { name: "Image version history" });
+    const versionRows = versionHistory.locator("tbody tr");
+    await panel.getByText("No dashboard images yet.").waitFor();
+    assert.ok(await versionHistory.isHidden());
     await panel.getByText("Reading installed settings…").waitFor();
     assert.ok(await page.locator("#pico-form").isHidden());
     assert.ok(await panel.getByRole("button", { name: "Close imaging panel" }).isVisible());
@@ -174,6 +177,8 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     finish();
     await page.locator("#pico-run-status.success").waitFor();
     assert.match((await page.locator("#pico-checks").textContent()) ?? "", /24.5/);
+    assert.ok(await versionRows.first().getByRole("cell", { name: "Temperature reading", exact: true }).isVisible());
+    assert.ok(await versionRows.first().getByRole("cell", { name: "Verified", exact: true }).isVisible());
     await page.screenshot({ path: "/tmp/jomaa-picos-desktop.png", fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".page-status #notice").waitFor();
@@ -273,6 +278,17 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     events = [{ type: "result", status: "failed", message: "Fixture stopped" }];
     finish();
     await page.locator("#pico-run-status.pico-error").waitFor();
+    assert.equal(await versionRows.count(), 3);
+    assert.ok(
+      await versionRows.first().getByRole("cell", { name: "Wi-Fi, Temperature reading", exact: true }).isVisible(),
+    );
+    assert.ok(await versionRows.first().getByRole("cell", { name: "Failed", exact: true }).isVisible());
+    assert.ok(
+      await versionRows
+        .nth(1)
+        .getByRole("cell", { name: /PWM fan control/ })
+        .isVisible(),
+    );
     await page.getByRole("tab", { name: /^Devices/ }).click();
     assert.ok(await page.locator("#usb-picos").isHidden());
     await page.getByRole("tab", { name: "Imaging" }).click();

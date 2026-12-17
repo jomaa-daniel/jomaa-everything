@@ -253,6 +253,23 @@
                 <p id="pico-run-status" role="status" aria-live="polite"></p>
                 <ol id="pico-checks"></ol>
               </section>
+              <section id="pico-history" aria-labelledby="pico-history-title">
+                <h3 id="pico-history-title">Image version history</h3>
+                <p id="pico-history-empty" class="muted">No dashboard images yet.</p>
+                <div id="pico-history-table" class="table-wrap" hidden>
+                  <table aria-labelledby="pico-history-title">
+                    <thead>
+                      <tr>
+                        <th scope="col">Image ID</th>
+                        <th scope="col">Requested</th>
+                        <th scope="col">Functions</th>
+                        <th scope="col">Result</th>
+                      </tr>
+                    </thead>
+                    <tbody id="pico-history-rows"></tbody>
+                  </table>
+                </div>
+              </section>
             </section>
           </div>
         </section>

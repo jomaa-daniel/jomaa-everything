@@ -97,3 +97,13 @@
 #pico-checks {
   padding-left: 22px;
 }
+#pico-history table {
+  min-width: 28rem;
+  table-layout: auto;
+}
+#pico-history th {
+  width: auto;
+}
+#pico-history time {
+  white-space: nowrap;
+}
