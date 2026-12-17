@@ -232,7 +232,11 @@ await test("redeploy waits for the GitHub CLI login, then follows the run while 
   await page.locator("#redeploy-button").click();
   await confirmWith(page, ownerPassword);
   await page.locator("#run-status", { hasText: "Waiting for the hub to come back" }).waitFor();
-  assert.equal(await page.locator("#run-link").getAttribute("href"), runUrl);
+  await page.context().route(runUrl, (route) => route.fulfill({ body: "Fixture workflow run" }));
+  const [runPage] = await Promise.all([page.waitForEvent("popup"), page.locator("#run-link").click()]);
+  await runPage.waitForURL(runUrl);
+  await runPage.getByText("Fixture workflow run").waitFor();
+  await runPage.close();
   await page.locator("#run-status.success", { hasText: "The deploy finished." }).waitFor();
   assert.equal(reruns, 1);
   assert.ok(authorizations.length > 0 && authorizations.every((header) => header === `Bearer ${deployToken}`));

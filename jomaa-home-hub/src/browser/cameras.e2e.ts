@@ -327,6 +327,22 @@ test("live streams, activity filters and recorded video work with revocable came
   assert.equal(await page.locator(".activity-item h3").textContent(), "person");
   await page.locator(".activity-item button").click();
   await waitForVideo(page, "#history-player video", 1, false);
+  const recording = page.locator("#history-player");
+  const mediaState = () =>
+    recording.locator("video").evaluate((element) => {
+      const video = element as unknown as { muted: boolean; currentTime: number };
+      return { muted: video.muted, currentTime: video.currentTime };
+    });
+  const mute = recording.locator(".vjs-mute-control");
+  await recording.locator(".video-js").hover();
+  assert.ok((await mediaState()).muted);
+  await mute.click();
+  assert.ok(!(await mediaState()).muted);
+  await mute.click();
+  assert.ok((await mediaState()).muted);
+  const timeline = recording.getByRole("slider", { name: "Progress Bar" });
+  await timeline.press("End");
+  assert.ok((await mediaState()).currentTime >= 1);
   await waitForVideo(page, "#history-player video", 2, true);
   await captureReviewScreenshots(page, "cameras-recording");
   await page.locator("#close-recording").click();
@@ -352,11 +368,16 @@ test("live streams, activity filters and recorded video work with revocable came
   await page.locator(".activity-item").waitFor();
   await page.locator(".activity-item button").click();
 
-  await page.locator('[data-camera="camera1"] .video-js').hover();
-  await page.locator('[data-camera="camera1"] .vjs-play-control').click();
+  const firstCamera = page.locator('[data-camera="camera1"]');
+  await firstCamera.locator(".video-js").hover();
+  const play = firstCamera.locator(".vjs-play-control");
+  const cameraState = firstCamera.locator(".camera-status");
+  await play.click();
   await page.locator(".camera-status", { hasText: "Paused" }).waitFor();
   await page.locator('[data-camera="camera2"] .camera-status.live').waitFor();
   assert.equal(await page.locator(".camera-status.live").count(), 1);
+  await play.click();
+  await cameraState.filter({ hasText: "Live" }).waitFor();
   assert.equal((await fetch(origin + "/api/cameras/camera1/hls/index.m3u8")).status, 401);
   accounts.setGrants("viewer", []);
   await page.locator("#refresh").click();

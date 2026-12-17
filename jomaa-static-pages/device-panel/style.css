@@ -626,12 +626,14 @@ input:disabled {
   border: 0.125rem solid var(--bg);
   border-radius: 50%;
   background: var(--raised);
+  translate: 25% 25%;
 }
 
 .swatch-edit::before {
   content: "";
   position: absolute;
-  inset: -0.5rem;
+  inset: 0 -0.5rem -0.5rem 0;
+  border-radius: 50%;
 }
 
 .swatch-edit svg {
