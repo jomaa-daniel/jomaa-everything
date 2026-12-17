@@ -33,10 +33,13 @@ test("keeps the per-PR evidence and selects the full stack for final review", ()
 
 test("uses the current base when a push event arrives with an older base SHA", () => {
   const previous = { ...reviewPR, base: { ...browsers, sha: oid("e") } };
-  assert.deepEqual(evidencePlan({ pull_request: previous }, () => [], readCurrent), {
-    pairs: [{ id: "pr-3", base: oid("c"), head: oid("d") }],
-    reviewPairId: "pr-3",
-  });
+  assert.deepEqual(
+    evidencePlan({ pull_request: previous }, () => [], readCurrent),
+    {
+      pairs: [{ id: "pr-3", base: oid("c"), head: oid("d") }],
+      reviewPairId: "pr-3",
+    },
+  );
 });
 
 test("rejects a run superseded by a newer candidate head", () => {
@@ -55,8 +58,11 @@ test("refuses to substitute a moved stack base or an ambiguous parent", () => {
 });
 
 test("plans a standalone merge queue comparison without querying open PRs", () => {
-  assert.deepEqual(evidencePlan({ merge_group: { base_sha: oid("a"), head_sha: oid("d") } }, assert.fail, assert.fail), {
-    pairs: [{ id: "merge-group", base: oid("a"), head: oid("d") }],
-    reviewPairId: "merge-group",
-  });
+  assert.deepEqual(
+    evidencePlan({ merge_group: { base_sha: oid("a"), head_sha: oid("d") } }, assert.fail, assert.fail),
+    {
+      pairs: [{ id: "merge-group", base: oid("a"), head: oid("d") }],
+      reviewPairId: "merge-group",
+    },
+  );
 });
