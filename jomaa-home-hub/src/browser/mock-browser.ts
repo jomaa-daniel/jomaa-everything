@@ -160,6 +160,7 @@ export class MockBrowser {
     readonly origin: string,
     readonly network: MockNetwork,
     private readonly dispose: () => Promise<void>,
+    private readonly pageErrors: readonly string[],
   ) {}
 
   static async open(options: BrowserOptions = {}): Promise<MockBrowser> {
@@ -183,7 +184,10 @@ export class MockBrowser {
           if (!options.browser) await browser?.close();
         } finally {
           const closed = new Promise<void>((resolve, reject) => {
-            server.close((reason) => (reason ? reject(reason) : resolve()));
+            server.close((reason) => {
+              if (reason) reject(reason);
+              else resolve();
+            });
           });
           server.closeAllConnections();
           await closed;
@@ -203,8 +207,10 @@ export class MockBrowser {
         await route.close();
       });
       const page = await context.newPage();
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
       if (options.path) await page.goto(new URL(options.path, origin).href);
-      return new MockBrowser(page, origin, network, dispose);
+      return new MockBrowser(page, origin, network, dispose, pageErrors);
     } catch (error) {
       await dispose();
       throw error;
@@ -214,5 +220,6 @@ export class MockBrowser {
   async close(): Promise<void> {
     await this.dispose();
     this.network.assertComplete();
+    assert.deepEqual(this.pageErrors, [], "unexpected browser errors");
   }
 }
