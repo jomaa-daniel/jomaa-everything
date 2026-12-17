@@ -116,8 +116,9 @@ function updateCommands() {
 
 function signedIn(value) {
   picoPanel.session(value && canHealth);
+  $("page-loading").hidden = true;
   $("login-section").hidden = value;
-  for (const id of ["management", "logout", "refresh", "command-hints"]) $(id).hidden = !value;
+  for (const id of ["management", "logout", "refresh", "command-hints", "node-picker"]) $(id).hidden = !value;
   if (!value) {
     resetHealth();
     generation++;
@@ -177,9 +178,26 @@ function restoreFocus(id) {
 
 async function load(refreshHistory = false) {
   const current = generation;
+  const isCurrent = () => current === generation;
   const focused = document.activeElement?.id;
-  await refreshNodePicker(["manage", "devices"]);
+  if ($("management").hidden) {
+    $("page-loading").hidden = false;
+    $("login-section").hidden = true;
+  }
+  try {
+    await loadInventory(refreshHistory, isCurrent);
+    if (isCurrent()) restoreFocus(focused);
+  } catch (reason) {
+    if (isCurrent() && $("management").hidden) signedIn(false);
+    throw reason;
+  }
+}
+
+async function loadInventory(refreshHistory, isCurrent) {
+  await refreshNodePicker(["manage", "devices"], isCurrent);
+  if (!isCurrent()) return;
   const session = await api("/api/session");
+  if (!isCurrent()) return;
   canManage = session.owner || session.scopes.includes("manage");
   canHealth = session.owner || session.scopes.includes("devices");
   for (const tab of tabs)
@@ -195,16 +213,19 @@ async function load(refreshHistory = false) {
       groups: result.groups.filter((group) => device.groupIds.includes(group.id)).map((group) => group.name),
       assignedType: result.types.find((type) => type.id === device.typeId) ?? null,
     }));
-  if (current !== generation) return;
+  if (!isCurrent()) return;
   catalog = result;
   catalogStale = false;
-  signedIn(true);
-  render();
-  if (canHealth) await loadHealth(refreshHistory);
-  else resetHealth();
-  render();
-  showTab($(activeTab + "-tab").hidden ? "devices" : activeTab);
-  restoreFocus(focused);
+  try {
+    if (canHealth) await loadHealth(refreshHistory);
+    else resetHealth();
+  } finally {
+    if (isCurrent()) {
+      signedIn(true);
+      render();
+      showTab($(activeTab + "-tab").hidden ? "devices" : activeTab);
+    }
+  }
 }
 
 async function update(data, path = "/api/manage", method = "POST") {
@@ -669,6 +690,7 @@ $("login-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     await api("/api/login", { password: $("password").value, ...(username ? { username } : {}) });
+    notice("");
     await load();
     notice("Ready.");
     $(activeTab + "-tab").focus();

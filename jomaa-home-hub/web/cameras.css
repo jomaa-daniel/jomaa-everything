@@ -4,6 +4,11 @@
   gap: var(--gutter);
   margin-top: 20px;
 }
+.cameras-page #page-loading::after {
+  width: calc((100% - var(--gutter)) / 2);
+  aspect-ratio: 16 / 9;
+  background: var(--raised);
+}
 .camera-card {
   min-width: 0;
   border: 1px solid var(--border-quiet);
@@ -145,6 +150,9 @@
   width: 10em;
 }
 @media (max-width: 800px) {
+  .cameras-page #page-loading::after {
+    width: 100%;
+  }
   .camera-grid {
     grid-template-columns: minmax(0, 1fr);
   }

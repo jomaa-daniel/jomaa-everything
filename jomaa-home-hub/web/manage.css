@@ -366,14 +366,24 @@ legend {
 #node-picker {
   min-width: 0;
 }
-#node-picker label {
-  display: flex;
-  align-items: center;
-  gap: 1ch;
+#node-picker:empty {
+  display: none;
+}
+#node-picker p {
   margin: 0;
 }
 #node-picker select {
   max-width: min(24ch, 100%);
+}
+#health-logs:has(#logs-loading:not([hidden])) .table-wrap {
+  display: none;
+}
+.discovery-list {
+  block-size: clamp(6rem, 24dvh, 12rem);
+  overflow-y: auto;
+}
+#scan-loading {
+  --loading-height: 5rem;
 }
 .detail-form {
   margin: 16px 0;
@@ -606,8 +616,7 @@ kbd {
   .organization-page .heading button {
     font-size: 12px;
   }
-  .heading-actions,
-  #node-picker label {
+  .heading-actions {
     gap: 4px;
   }
   .organization-page .heading button,

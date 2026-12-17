@@ -72,6 +72,7 @@ export class PicoPanel {
   async refresh() {
     const epoch = this.epoch;
     $("pico-refresh").disabled = true;
+    $("pico-inventory-loading").hidden = this.targets.length > 0;
     $("pico-inventory-status").textContent = "Checking USB connections…";
     try {
       const result = await this.api("/api/picos");
@@ -105,7 +106,10 @@ export class PicoPanel {
     } catch (error) {
       if (epoch === this.epoch) $("pico-inventory-status").textContent = `${error.message}. Use Refresh USB to retry.`;
     } finally {
-      if (epoch === this.epoch) $("pico-refresh").disabled = false;
+      if (epoch === this.epoch) {
+        $("pico-inventory-loading").hidden = true;
+        $("pico-refresh").disabled = false;
+      }
     }
   }
 
@@ -147,6 +151,8 @@ export class PicoPanel {
     $("pico-password").value = "";
     $("pico-results").hidden = true;
     $("pico-panel-status").textContent = "Reading installed settings…";
+    $("pico-panel-loading").hidden = false;
+    $("pico-history").hidden = true;
     $("pico-retry").hidden = true;
     this.renderHistory();
     this.markSelected();
@@ -215,7 +221,11 @@ export class PicoPanel {
         $("pico-retry").hidden = false;
       }
     } finally {
-      if (epoch === this.panelEpoch) this.controls();
+      if (epoch === this.panelEpoch) {
+        $("pico-panel-loading").hidden = true;
+        $("pico-history").hidden = false;
+        this.controls();
+      }
     }
   }
 

@@ -17,6 +17,9 @@
       <h1>Accounts and links</h1>
       <p class="muted">Select a row to inspect a link or manage an account. Access changes save immediately.</p>
       <p id="notice" role="status" aria-live="polite"></p>
+      <div id="page-loading" class="loading-skeleton" role="status">
+        <span class="sr-only">Loading accounts and links…</span>
+      </div>
       <section id="login-section" hidden>
         <form id="login-form" class="login">
           <label for="password">Hub password</label
@@ -63,6 +66,7 @@
               <button id="copy" disabled>Copy link</button>
             </div>
             <p id="detail-notice" role="status" aria-live="polite"></p>
+            <div id="detail-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
             <dl id="entry-facts"></dl>
             <fieldset id="link-access" hidden>
               <legend>Access included in this link</legend>

@@ -274,7 +274,29 @@ test("live streams, activity filters and recorded video work with revocable came
   await page.goto(origin + "/cameras");
   await page.locator("#username").fill("viewer");
   await page.locator("#password").fill(password);
+  let releaseHistory = () => {};
+  const historyReady = new Promise<void>((resolve) => {
+    releaseHistory = resolve;
+  });
+  await page.route(
+    "**/api/cameras/*/history",
+    async (route) => {
+      await historyReady;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const timeSearch = page.locator(".recording-range summary");
   await page.locator("#login-form button").click();
+  let loadingPosition: number | undefined;
+  try {
+    await page.locator("#history-loading").waitFor();
+    assert.ok(await page.locator("#activity-list").isHidden());
+    loadingPosition = (await timeSearch.boundingBox())?.y;
+    assert.ok(loadingPosition !== undefined);
+  } finally {
+    releaseHistory();
+  }
   try {
     await page.locator(".camera-status.live").nth(1).waitFor({ timeout: 60000 });
   } catch (error) {
@@ -284,6 +306,8 @@ test("live streams, activity filters and recorded video work with revocable came
   await waitForVideo(page, "video.vjs-tech", 2, true);
   assert.equal(await page.locator("video.vjs-tech").count(), 2);
   await page.locator(".activity-item").nth(1).waitFor();
+  assert.ok(await page.locator("#history-loading").isHidden());
+  assert.equal((await timeSearch.boundingBox())?.y, loadingPosition);
   assert.equal(await page.getByRole("button", { name: "Reconnect Camera 1", exact: true }).count(), 1);
   assert.equal(await page.getByRole("button", { name: "Reconnect Camera 2", exact: true }).count(), 1);
   assert.equal(await page.getByRole("img", { name: /^person at /i }).count(), 1);

@@ -319,6 +319,7 @@ async function inspectDetails() {
   const key = selectedKey;
   const generation = ++detailGeneration;
   $("details").hidden = !key;
+  $("detail-loading").hidden = true;
   if (!key) return;
   $("new-link").hidden = true;
   $("link").value = "";
@@ -340,6 +341,7 @@ async function inspectDetails() {
   try {
     let activity = null;
     if (entry.invite) {
+      $("detail-loading").hidden = false;
       const result = await api(`/api/invites/${encodeURIComponent(entry.invite.id)}`);
       if (generation !== detailGeneration) return;
       entry.invite = result.invite;
@@ -405,6 +407,8 @@ async function inspectDetails() {
     }
   } catch (reason) {
     if (generation === detailGeneration) $("detail-notice").textContent = reason.message;
+  } finally {
+    if (generation === detailGeneration) $("detail-loading").hidden = true;
   }
 }
 

@@ -234,6 +234,7 @@ async function logs(append = false) {
   if (!id || !healthSettings || !$("health-logs").open || (append && (cursor === null || logsLoading))) return;
   const revision = ++logGeneration;
   logsLoading = true;
+  $("logs-loading").hidden = logsLoaded;
   $("more").disabled = true;
   try {
     const result = await api(
@@ -261,6 +262,7 @@ async function logs(append = false) {
   } finally {
     if (revision === logGeneration) {
       logsLoading = false;
+      $("logs-loading").hidden = true;
       $("more").disabled = false;
     }
   }
@@ -276,6 +278,9 @@ function select(id) {
   showingOlder = false;
   logsLoaded = logsLoading = false;
   logGeneration++;
+  $("logs-loading").hidden = true;
+  $("no-logs").hidden = true;
+  $("more").hidden = true;
   $("more").disabled = false;
   $("log-rows").replaceChildren();
   render();
@@ -425,6 +430,7 @@ async function scan(generation) {
   } finally {
     if (generation === scanGeneration) {
       scanController = null;
+      $("scan-loading").hidden = true;
       $("rescan").disabled = false;
     }
   }
@@ -433,6 +439,7 @@ async function scan(generation) {
 function startScan() {
   stopScan();
   $("scan-results").replaceChildren();
+  $("scan-loading").hidden = false;
   $("scan-empty").hidden = true;
   $("scan-error").hidden = true;
   $("scan-status").textContent = "Scanning your network…";

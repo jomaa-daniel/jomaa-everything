@@ -13,15 +13,16 @@ export function nodeURL(path) {
  * among several homes, and request-routed capabilities offer every granted
  * home. Selection reloads the page.
  */
-export async function refreshNodePicker(scopes) {
+export async function refreshNodePicker(scopes, isCurrent) {
   const container = document.getElementById("node-picker");
   if (!container) return;
   const response = await fetch("/api/nodes", { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
-    container.replaceChildren();
+    if (isCurrent()) container.replaceChildren();
     return;
   }
   const { owner, nodes, routing } = await response.json();
+  if (!isCurrent()) return;
   const available = nodes.filter((node) => scopes.some((scope) => node.scopes.includes(scope)));
   const assigned = scopes.every((scope) => routing[scope] === "account");
   const url = new URL(location.href);
@@ -44,8 +45,6 @@ export async function refreshNodePicker(scopes) {
     container.replaceChildren();
     return;
   }
-  const label = document.createElement("label");
-  label.textContent = "Home ";
   const select = document.createElement("select");
   select.setAttribute("aria-label", "Home");
   for (const node of available) {
@@ -71,6 +70,6 @@ export async function refreshNodePicker(scopes) {
     next.searchParams.set("node", select.value);
     location.assign(next.pathname + next.search + next.hash);
   });
-  label.append(select);
-  container.replaceChildren(label);
+  const previous = container.firstElementChild;
+  if (previous?.value !== select.value || !previous.isEqualNode(select)) container.replaceChildren(select);
 }

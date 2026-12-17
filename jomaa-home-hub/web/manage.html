@@ -23,9 +23,12 @@
           <h1>Devices</h1>
         </div>
         <div class="heading-actions">
-          <div id="node-picker"></div>
+          <div id="node-picker" hidden></div>
           <button id="add" class="primary" hidden>Add device</button><button id="refresh" hidden>Refresh</button>
         </div>
+      </div>
+      <div id="page-loading" class="loading-skeleton" role="status">
+        <span class="sr-only">Loading devices…</span>
       </div>
       <section id="login-section" hidden>
         <form id="login-form" class="login">
@@ -141,6 +144,9 @@
                 <details id="health-logs" class="detail-section">
                   <summary>Health logs</summary>
                   <p id="retention" class="muted"></p>
+                  <div id="logs-loading" class="loading-skeleton" role="status" hidden>
+                    <span class="sr-only">Loading health logs…</span>
+                  </div>
                   <div class="table-wrap">
                     <table aria-label="Health logs">
                       <thead>
@@ -205,6 +211,7 @@
               </div>
               <p class="muted">Connected to the hub server. Choose a Pico to image it.</p>
               <p id="pico-inventory-status" role="status" aria-live="polite"></p>
+              <div id="pico-inventory-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
               <div id="pico-targets"></div>
             </section>
             <section id="pico-panel" class="pico-cell pico-panel" hidden aria-labelledby="pico-panel-title">
@@ -215,6 +222,7 @@
               <p id="pico-identity" class="device-id"></p>
               <p id="pico-description" class="muted"></p>
               <p id="pico-panel-status" role="status" aria-live="polite"></p>
+              <div id="pico-panel-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
               <button id="pico-retry" type="button" hidden>Retry</button>
               <form id="pico-form" hidden>
                 <p class="muted">Installed functions are selected. Choose the functionality for the image.</p>
@@ -253,7 +261,7 @@
                 <p id="pico-run-status" role="status" aria-live="polite"></p>
                 <ol id="pico-checks"></ol>
               </section>
-              <section id="pico-history" aria-labelledby="pico-history-title">
+              <section id="pico-history" aria-labelledby="pico-history-title" hidden>
                 <h3 id="pico-history-title">Image version history</h3>
                 <p id="pico-history-empty" class="muted">No dashboard images yet.</p>
                 <div id="pico-history-table" class="table-wrap" hidden>
@@ -315,8 +323,13 @@
       </p>
       <p id="scan-status" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="scan-error" role="alert" hidden></p>
-      <ul id="scan-results" aria-label="Discovered devices"></ul>
-      <p id="scan-empty" class="muted" hidden>No devices found yet. Keep this window open while you enable pairing.</p>
+      <div class="discovery-list">
+        <div id="scan-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
+        <ul id="scan-results" aria-label="Discovered devices"></ul>
+        <p id="scan-empty" class="muted" hidden>
+          No devices found yet. Keep this window open while you enable pairing.
+        </p>
+      </div>
       <p class="muted scan-note">Scanning continues while this window is open.</p>
       <div class="dialog-actions">
         <button type="button" id="rescan">Scan again</button>

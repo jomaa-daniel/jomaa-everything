@@ -102,6 +102,26 @@ input:disabled {
   margin: auto;
   color: var(--muted);
 }
+.connecting::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-inline-end: 0.65em;
+  border: 2px solid var(--line-strong);
+  border-top-color: currentColor;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .connecting::before {
+    animation: connecting-spin 0.85s linear infinite;
+  }
+}
+@keyframes connecting-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
 
 /* Signed in: the controller fills the screen above the room selector */
 
@@ -140,15 +160,11 @@ input:disabled {
   display: none;
 }
 
-.panel:has(#node-picker:not(:empty)) .controller {
+.panel:has(#node-picker:not([hidden], :empty)) .controller {
   padding-top: var(--pad);
 }
 
-#node-picker p,
-#node-picker label {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+#node-picker p {
   margin: 0;
   color: var(--muted);
   font-size: 0.875rem;
@@ -164,6 +180,7 @@ input:disabled {
   background: var(--card);
   color: var(--text);
   font: inherit;
+  font-size: 0.875rem;
 }
 
 .rooms {

@@ -353,8 +353,9 @@ await test("a shared link assigns one lighting node and account management can r
 await test("the owner chooses which home the lighting panel controls", async () => {
   const lights = await open(owner, "/lights");
   await lights.locator("#controller").waitFor();
-  const picker = lights.locator("#node-picker select");
+  const picker = lights.getByRole("combobox", { name: "Home", exact: true });
   await picker.waitFor();
+  assert.equal(await lights.locator("#node-picker > select").count(), 1);
   assert.deepEqual(await picker.locator("option").allTextContents(), [catalog.nodes[0]?.name, "Remote"]);
   assert.equal(new URL(lights.url()).searchParams.get("node"), config.defaultNode);
   await lights.locator("#target-title", { hasText: "Living room" }).waitFor();

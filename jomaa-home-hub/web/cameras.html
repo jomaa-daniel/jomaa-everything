@@ -21,6 +21,9 @@
       </div>
       <p class="muted">Live feeds, motion, and recorded activity from your home cameras.</p>
       <p id="notice" role="status" aria-live="polite"></p>
+      <div id="page-loading" class="loading-skeleton" role="status">
+        <span class="sr-only">Loading cameras…</span>
+      </div>
       <section id="login-section" hidden>
         <form id="login-form" class="login">
           <label for="username">Username (leave blank for the hub password)</label
@@ -59,17 +62,6 @@
             >
             <button id="history-latest" type="button" hidden>Back to latest</button>
           </div>
-          <p id="history-notice" class="muted" role="status" aria-live="polite"></p>
-          <div id="history-player" hidden>
-            <div class="history-playback-heading">
-              <h3 id="recording-title">Recording</h3>
-              <button id="close-recording" type="button">Close playback</button>
-            </div>
-            <div id="recording-video" class="camera-video"></div>
-            <p id="recording-notice" role="status" aria-live="polite"></p>
-          </div>
-          <ol id="activity-list" class="activity-list"></ol>
-          <button id="history-older" type="button" hidden>Older activity</button>
           <details class="recording-range">
             <summary>Find a recording by time</summary>
             <form id="recording-form" class="history-controls">
@@ -79,6 +71,18 @@
             </form>
             <p class="muted">Times use your device’s timezone. Only retained footage is available.</p>
           </details>
+          <p id="history-notice" class="muted" role="status" aria-live="polite"></p>
+          <div id="history-player" hidden>
+            <div class="history-playback-heading">
+              <h3 id="recording-title">Recording</h3>
+              <button id="close-recording" type="button">Close playback</button>
+            </div>
+            <div id="recording-video" class="camera-video"></div>
+            <p id="recording-notice" role="status" aria-live="polite"></p>
+          </div>
+          <div id="history-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
+          <ol id="activity-list" class="activity-list"></ol>
+          <button id="history-older" type="button" hidden>Older activity</button>
         </section>
       </section>
     </main>

@@ -45,6 +45,30 @@ body.tui-page {
 .tui-page * {
   box-sizing: border-box;
 }
+.loading-skeleton {
+  max-width: 100%;
+  margin-block: 1rem;
+}
+.loading-skeleton::after {
+  content: "";
+  display: block;
+  min-height: var(--loading-height, 10rem);
+  border: 1px solid var(--border-quiet);
+  background: repeating-linear-gradient(to bottom, var(--raised) 0 1.75rem, var(--surface) 1.75rem 2.5rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-skeleton::after {
+    animation: loading-pulse 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes loading-pulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .tui-page > header {
   height: auto;
   min-height: 54px;

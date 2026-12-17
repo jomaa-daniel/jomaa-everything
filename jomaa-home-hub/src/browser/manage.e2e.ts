@@ -151,13 +151,38 @@ async function until(check: () => Promise<boolean>): Promise<void> {
   }
 }
 
-async function openManage() {
+async function openManage(pauseInventory = false) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(origin + "/manage");
+  let releaseInventory = () => {};
+  let inventoryRequested: Promise<unknown> | undefined;
+  if (pauseInventory) {
+    const ready = new Promise<void>((resolve) => {
+      releaseInventory = resolve;
+    });
+    await page.route(
+      "**/api/devices*",
+      async (route) => {
+        await ready;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    inventoryRequested = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/devices");
+  }
   await page.locator("#password").fill(password);
   await page.locator("#login-form button.primary").click();
+  if (inventoryRequested) {
+    try {
+      await Promise.all([page.locator("#page-loading").waitFor(), inventoryRequested]);
+      assert.ok(await page.locator("#management").isHidden());
+      await captureReviewScreenshots(page, "devices-loading");
+    } finally {
+      releaseInventory();
+    }
+  }
   await page.locator("#management:not([hidden])").waitFor();
   await page.locator("#assignment-rows tr").first().waitFor();
   after(() => {
@@ -167,7 +192,13 @@ async function openManage() {
 }
 
 test("Devices opens first with a compact read-only inventory and one details pane", async () => {
-  const page = await openManage();
+  const page = await openManage(true);
+  assert.ok(await page.locator("#page-loading").isHidden());
+  assert.match((await page.locator("#assignment-rows").textContent()) ?? "", /Pico/);
+  const picker = page.getByRole("combobox", { name: "Home", exact: true });
+  assert.ok(await picker.isVisible());
+  assert.equal(await picker.locator("option:checked").textContent(), "Home");
+  assert.equal(await page.locator("#node-picker > select").count(), 1);
   assert.equal(await page.locator("#devices-tab").getAttribute("aria-selected"), "true");
   assert.ok(await page.locator("#types-panel").isHidden());
   assert.ok(await page.locator("#groups-panel").isHidden());

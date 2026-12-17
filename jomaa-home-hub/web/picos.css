@@ -40,6 +40,12 @@
 .pico-panel h2:focus {
   outline: none;
 }
+#pico-inventory-loading {
+  --loading-height: 4rem;
+}
+#pico-panel-loading:not([hidden]) ~ #pico-results {
+  display: none;
+}
 .pico-panel fieldset {
   border: 0;
   padding: 0;

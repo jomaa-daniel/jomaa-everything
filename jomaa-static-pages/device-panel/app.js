@@ -585,7 +585,9 @@ async function refresh(background = false) {
   app.reconnect = false;
   render();
   try {
-    if (!background) await refreshNodePicker(["lights"]);
+    const isCurrent = () => session === app.session && view === app.view;
+    if (!background) await refreshNodePicker(["lights"], isCurrent);
+    if (!isCurrent()) return;
     const targets = parseTargets(await api("/api/targets"));
     if (session !== app.session || view !== app.view) return;
     app.authenticated = true;
@@ -802,6 +804,7 @@ const sameIds = (a, b) =>
 function render() {
   const signedIn = app.authenticated === true;
   $("connecting").hidden = app.authenticated !== null;
+  $("node-picker").hidden = !signedIn;
   $("login-section").hidden = app.authenticated !== false;
   $("controller").hidden = !signedIn;
   $("tabs").hidden = !signedIn || app.tabs.length < 2;

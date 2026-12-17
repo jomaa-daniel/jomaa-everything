@@ -34,6 +34,8 @@ function signedOut(message = "Sign in to view cameras.") {
   historyBefore = null;
   historyItems = [];
   $("activity-list").replaceChildren();
+  setHistoryLoading(false);
+  $("page-loading").hidden = true;
   $("content").hidden = true;
   $("login-section").hidden = false;
   $("logout").hidden = true;
@@ -110,6 +112,10 @@ async function refresh() {
   const current = epoch;
   const request = ++refreshEpoch;
   refreshing = true;
+  if ($("content").hidden) {
+    $("page-loading").hidden = false;
+    $("login-section").hidden = true;
+  }
   try {
     const session = await api("/api/session");
     if (current !== epoch || request !== refreshEpoch) return;
@@ -122,11 +128,13 @@ async function refresh() {
     playbackSettings = inventory.playback;
     $("login-section").hidden = true;
     $("content").hidden = false;
+    $("page-loading").hidden = true;
     $("logout").hidden = false;
     $("refresh").hidden = false;
     $("setup-help").hidden = !session.owner || inventory.cameras.every((camera) => camera.configured);
     const signature = JSON.stringify(inventory);
-    if (signature !== view) {
+    const inventoryChanged = signature !== view;
+    if (inventoryChanged) {
       dispose();
       historyEpoch++;
       historyBusy = false;
@@ -149,7 +157,7 @@ async function refresh() {
       }
       historyBefore = null;
     }
-    if (!$("history-section").hidden && !historyBusy) await refreshHistory();
+    if (!$("history-section").hidden && !historyBusy) await refreshHistory(inventoryChanged);
     if (!timer)
       timer = setInterval(() => {
         if (!refreshing) refresh();
@@ -158,7 +166,11 @@ async function refresh() {
   } catch (error) {
     if (current !== epoch || request !== refreshEpoch) return;
     if (error.status === 401 || error.status === 403) signedOut(error.message);
-    else notify(error.message);
+    else {
+      $("page-loading").hidden = true;
+      $("login-section").hidden = !$("content").hidden;
+      notify(error.message);
+    }
   } finally {
     if (request === refreshEpoch) refreshing = false;
   }
@@ -170,6 +182,7 @@ $("login-form").addEventListener("submit", async (event) => {
   try {
     const username = $("username").value.trim();
     await api("/api/login", "POST", { password: $("password").value, ...(username ? { username } : {}) });
+    notify("");
     epoch++;
     await refresh();
   } catch (error) {
@@ -264,10 +277,21 @@ function renderHistory() {
   }
   if (historyItems.length && !items.length) $("history-notice").textContent = "No matching activity in this page.";
 }
-async function refreshHistory() {
+function setHistoryLoading(loading) {
+  $("history-loading").hidden = !loading;
+  $("activity-list").hidden = loading;
+  $("history-older").disabled = loading;
+  $("history-latest").disabled = loading;
+}
+
+async function refreshHistory(foreground = true) {
   const current = ++historyEpoch;
   const sessionEpoch = epoch;
   historyBusy = true;
+  if (foreground) {
+    $("history-notice").textContent = "Loading activity…";
+    setHistoryLoading(true);
+  }
   try {
     const query = historyBefore === null ? "" : `?before=${encodeURIComponent(historyBefore)}`;
     const result = await api(`/api/cameras/${encodeURIComponent($("history-camera").value)}/history${query}`);
@@ -295,7 +319,10 @@ async function refreshHistory() {
       $("history-older").hidden = true;
     }
   } finally {
-    if (current === historyEpoch) historyBusy = false;
+    if (current === historyEpoch) {
+      historyBusy = false;
+      setHistoryLoading(false);
+    }
   }
 }
 $("history-camera").addEventListener("change", () => {

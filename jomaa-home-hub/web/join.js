@@ -22,6 +22,7 @@ const token = inviteToken();
 
 async function start() {
   if (!token) return invalid();
+  $("page-loading").hidden = false;
   try {
     const { passwordLength } = await api("/api/invites/check", "POST", { token });
     $("password-min").textContent = passwordLength.min;
@@ -32,6 +33,8 @@ async function start() {
   } catch (reason) {
     if (reason instanceof ApiError && reason.status === 404) invalid();
     else notify(reason.message);
+  } finally {
+    $("page-loading").hidden = true;
   }
 }
 
