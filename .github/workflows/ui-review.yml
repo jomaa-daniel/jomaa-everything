@@ -1,0 +1,197 @@
+name: Hub UI review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+
+jobs:
+  plan:
+    name: Plan UI evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pairs: ${{ steps.pairs.outputs.pairs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Resolve exact base and head commits
+        id: pairs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --test jomaa-home-hub/scripts/ui-review-plan.test.mjs
+          pairs="$(node jomaa-home-hub/scripts/ui-review-plan.mjs)"
+          printf 'pairs=%s\n' "$pairs" >> "$GITHUB_OUTPUT"
+
+  evidence:
+    name: UI evidence (${{ matrix.pair.id }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: ${{ fromJSON(needs.plan.outputs.pairs) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASE_SHA: ${{ matrix.pair.base }}
+      CANDIDATE_SHA: ${{ matrix.pair.head }}
+    steps:
+      - name: Set evidence directory
+        run: printf 'REVIEW_DIR=%s/hub-ui-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Check out candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - name: Check out baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - name: Check out visual scenarios
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: reviewer
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            candidate/jomaa-home-hub/package-lock.json
+            baseline/jomaa-home-hub/package-lock.json
+            reviewer/jomaa-home-hub/package-lock.json
+      - name: Install browser test dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Build both revisions and visual scenarios
+        run: |
+          for revision in baseline candidate reviewer; do
+            npm --prefix "$revision/jomaa-home-hub" ci --no-audit --no-fund
+            npm --prefix "$revision/jomaa-home-hub" run build
+          done
+          mkdir -p "$REVIEW_DIR"
+          printf 'Baseline %s\nCandidate %s\nVisual scenarios %s\n' "$BASE_SHA" "$CANDIDATE_SHA" "$HEAD_SHA" > "$REVIEW_DIR/revisions.txt"
+      - name: Run the same screenshot scenarios against both revisions
+        working-directory: reviewer/jomaa-home-hub
+        env:
+          JOMAA_VISUAL_MODE: capture
+        run: |
+          JOMAA_VISUAL_OUTPUT="$REVIEW_DIR/before" \
+            JOMAA_VISUAL_WEB_ENTRY="../../baseline/jomaa-home-hub/dist/web.js" \
+            node --test dist/browser/ui-visual.js | tee "$REVIEW_DIR/before.tap"
+          JOMAA_VISUAL_OUTPUT="$REVIEW_DIR/after" \
+            JOMAA_VISUAL_WEB_ENTRY="../../candidate/jomaa-home-hub/dist/web.js" \
+            node --test dist/browser/ui-visual.js | tee "$REVIEW_DIR/after.tap"
+          cmp "$REVIEW_DIR/before/manifest.json" "$REVIEW_DIR/after/manifest.json"
+      - name: Run hub browser tests
+        if: ${{ success() || failure() }}
+        working-directory: candidate/jomaa-home-hub
+        run: |
+          mkdir -p "$REVIEW_DIR"
+          node --test --test-concurrency=1 --test-reporter=tap "dist/browser/*.e2e.js" | tee "$REVIEW_DIR/browser-tests.tap"
+      - name: Attach screenshots and test evidence
+        if: always()
+        id: evidence-artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hub-ui-${{ matrix.pair.id }}-before-after-and-tests
+          path: ${{ env.REVIEW_DIR }}
+          if-no-files-found: error
+      - name: Link the evidence in the PR check
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.evidence-artifact.outputs.artifact-url }}
+        run: |
+          {
+            printf '## Hub UI evidence\n\n'
+            printf 'Baseline `%s` and candidate `%s`.\n\n' "$BASE_SHA" "$CANDIDATE_SHA"
+            if [[ -n "$ARTIFACT_URL" ]]; then
+              printf '[Download before and after screenshots and TAP results](%s)\n' "$ARTIFACT_URL"
+            else
+              printf 'Evidence upload did not complete. See the failed check steps.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  adversarial:
+    name: Adversarial UI review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set review directory
+        run: printf 'REVIEW_DIR=%s/hub-ui-challenge\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: jomaa-home-hub/package-lock.json
+      - name: Check narrow layout, zoom, hit targets and keyboard focus
+        working-directory: jomaa-home-hub
+        env:
+          JOMAA_VISUAL_MODE: challenge
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          mkdir -p "$REVIEW_DIR"
+          JOMAA_VISUAL_OUTPUT="$REVIEW_DIR" node --test dist/browser/ui-visual.js | tee "$REVIEW_DIR/visual-tests.tap"
+      - name: Attach adversarial screenshots and results
+        if: always()
+        id: visual-artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hub-adversarial-ui-review
+          path: ${{ env.REVIEW_DIR }}
+          if-no-files-found: error
+      - name: Link the review in the PR check
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.visual-artifact.outputs.artifact-url }}
+        run: |
+          {
+            printf '## Adversarial UI review\n\n'
+            if [[ -n "$ARTIFACT_URL" ]]; then
+              printf '[Download challenged layouts and TAP results](%s)\n' "$ARTIFACT_URL"
+            else
+              printf 'Visual review upload did not complete. See the failed check steps.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  required:
+    name: UI review required
+    if: always()
+    needs: [plan, evidence, adversarial]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require evidence and adversarial review
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          ADVERSARIAL_RESULT: ${{ needs.adversarial.result }}
+        run: |
+          if [[ "$PLAN_RESULT" != success || "$EVIDENCE_RESULT" != success || "$ADVERSARIAL_RESULT" != success ]]; then
+            printf 'Evidence plan: %s; UI evidence: %s; adversarial review: %s\n' "$PLAN_RESULT" "$EVIDENCE_RESULT" "$ADVERSARIAL_RESULT" >&2
+            exit 1
+          fi
