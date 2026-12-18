@@ -20,6 +20,8 @@ import tempfile
 import time
 import uuid
 
+import pinout
+
 ROOT = Path(__file__).resolve().parent.parent
 FIRMWARE = Path(__file__).with_name("firmware")
 CONFIG_FILE = Path(__file__).with_name("config.json")
@@ -252,6 +254,8 @@ def prepare(output, request, config, device_config=None, certificate=None):
     module = setup.provisioner()
     output.mkdir(mode=0o700, parents=True)
     image = {"features": request["features"], "installId": uuid.uuid4().hex}
+    runtime = None
+    transport = None
     private_json(output / IMAGE_FILE, image)
     private_json(output / "image_settings.json", config["telemetry"])
     shutil.copyfile(FIRMWARE / "main.py", output / "main.py")
@@ -263,6 +267,7 @@ def prepare(output, request, config, device_config=None, certificate=None):
         runtime = json.loads(module.STREAM_SETTINGS.read_text())
         runtime["maxDataBytes"] = json.loads((module.FIRMWARE.parents[2] / "settings.json").read_text())["i2c"]["maxDataBytes"]
         selected = request["wifi"]
+        transport = selected["transport"]
         private_json(output / DEVICE_CONFIG_FILE, {"wifi_ssid": selected["ssid"],
                      "wifi_password": selected["password"], "wifi_transport": selected["transport"],
                      **({"runtime": runtime} if "health" not in request["features"] else {}),
@@ -276,6 +281,8 @@ def prepare(output, request, config, device_config=None, certificate=None):
                 shutil.copyfile(module.STREAM_FIRMWARE, output / "stream.py")
             if certificate is not None:
                 module.private_write(output / "health_ca.der", certificate)
+    (output / pinout.PINOUT_FILE).write_text(
+        pinout.render(config, runtime, image["features"], transport), encoding="utf-8")
     for file in output.iterdir():
         file.chmod(0o600)
     return image
@@ -410,12 +417,14 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
               "runtimeTargetId": "runtime-" + hashlib.sha256(uid.encode()).hexdigest()})
         installed = old_config if target["mode"] == "runtime" else actual["config"]
         device_config = self.credential(uid, installed) if "health" in request["features"] else None
+        output = directory / "prepared"
+        image = prepare(output, request, self.config, device_config, self.root)
         self.stage(emit, "installing", "Erasing the selected filesystem and installing startup functions")
         self.usb(port, "resume", "exec", "import vfs,rp2; vfs.umount('/'); bdev=rp2.Flash(); "
                  "vfs.VfsLfs2.mkfs(bdev,progsize=256); vfs.mount(vfs.VfsLfs2(bdev,progsize=256),'/')")
-        output = directory / "prepared"
-        image = prepare(output, request, self.config, device_config, self.root)
         for file in sorted(output.iterdir(), key=lambda file: file.name == "main.py"):
+            if file.name == pinout.PINOUT_FILE:
+                continue
             self.usb(port, "resume", "fs", "cp", str(file), ":" + file.name)
         self.stage(emit, "testing", "Restarting the installed image and observing its functions")
         baseline = self.baseline(device_config["id"]) if device_config else None
@@ -622,7 +631,7 @@ def _execute_locked(target_id, request, config, emit, host):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("catalog", "discover", "state", "prepare", "flash"))
+    parser.add_argument("action", choices=("catalog", "discover", "state", "prepare", "flash", "hardware", "pinout"))
     parser.add_argument("--config", type=Path, default=CONFIG_FILE)
     parser.add_argument("--target")
     parser.add_argument("--output", type=Path)
@@ -630,8 +639,14 @@ def main(argv=None):
     def emit(value):
         print(json.dumps(value, allow_nan=False), flush=True)
     try:
+        if args.action == "hardware":
+            print(pinout.render())
+            return 0
         config = load_config(args.config)
-        if args.action == "catalog":
+        if args.action == "pinout":
+            _, setup = helpers(config)
+            print(pinout.render(config, json.loads(setup.provisioner().STREAM_SETTINGS.read_text())))
+        elif args.action == "catalog":
             emit({"features": config["features"], "defaultWifiTransport": config["defaultWifiTransport"]})
         elif args.action == "discover":
             emit({"targets": discover(config)})

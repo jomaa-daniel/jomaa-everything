@@ -1,6 +1,5 @@
 """PWM readback, command acknowledgment, retries and imaging dependencies."""
 import contextlib
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -12,9 +11,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("fan_images", HERE / "images.py")
-images = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(images)
+sys.path.insert(0, str(HERE))
+import images
 
 
 class PWM:

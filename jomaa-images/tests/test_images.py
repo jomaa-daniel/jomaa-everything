@@ -1,6 +1,5 @@
 """USB inventory, installed functions, and observed verification with simulated hardware."""
 import contextlib
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -13,9 +12,8 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("images", HERE / "images.py")
-images = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(images)
+sys.path.insert(0, str(HERE))
+import images
 
 
 class ImagesTests(unittest.TestCase):
@@ -56,7 +54,8 @@ class ImagesTests(unittest.TestCase):
         output = self.path / "temperature"
         image = images.prepare(output, {"features": ["temperature"], "wifi": None}, self.config)
         self.assertEqual(image["features"], ["temperature"])
-        self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json", "image_settings.json"})
+        self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json",
+                                                            "image_settings.json", "pinout.html"})
         request = {"features": ["wifi", "health"], "wifi": {"ssid": "test-network", "password": "private-fixture", "transport": "esp8285"}}
         output = self.path / "health"
         image = images.prepare(output, request, self.config)
@@ -183,6 +182,8 @@ class ImagesTests(unittest.TestCase):
         self.assertEqual(device["wifi_password"], "private-saved-fixture")
         self.assertEqual(device["wifi_ssid"], "saved-network")
         self.assertEqual(device["wifi_transport"], "native")
+        self.assertTrue((self.path / "prepared/pinout.html").is_file())
+        self.assertNotIn("pinout.html", str(host.usb.call_args_list))
         self.assertIsNone(request["wifi"]["password"])
         self.assertNotIn("private-saved-fixture", json.dumps(events))
 

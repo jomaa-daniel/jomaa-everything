@@ -33,6 +33,19 @@ python3 jomaa-images/images.py flash --target TARGET_ID
 
 Preparation and flashing read one JSON request from stdin, such as `{"features":["temperature"],"wifi":null}`. Wi-Fi images set `wifi` to an object with `ssid`, `password` and `transport` (`esp8285` or `native`); pass credentials through private input, never command-line arguments. Flashing accepts a null `password` to reuse the selected runtime Pico's saved password, with a matching network and transport; an empty string explicitly selects an open network. Saved settings are read and validated before firmware writing or filesystem erasure. `--config FILE` chooses host settings. Preparation opens no USB devices and requires explicit credentials. Flashing performs erasure; it emits structured stage, check and final-result events. Discovery, catalog and state emit one JSON object; state excludes passwords and device tokens.
 
+## Pin diagrams
+
+Open `pinout.html` inside a prepared image to see the physical header and the functions assigned by that build. Both preparation and flashing generate this sheet on the host. It stays off the Pico and contains no network credentials. A sheet describes the image at preparation time. It cannot confirm what is running on a board.
+
+Two commands print self-contained HTML without opening USB or requesting credentials. Redirect stdout to a new HTML file and open it in a browser.
+
+| Command | Diagram |
+| --- | --- |
+| `python3 jomaa-images/images.py hardware` | Fixed Pico W-2023 wiring and alternate RP2040 pin functions, independent of image settings. |
+| `python3 jomaa-images/images.py pinout` | Interactive preview of feature combinations and radio types. Select the board and features to see which pins the image uses. |
+
+The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` supplies the PWM output and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
+
 ## Fan control
 
 Select **PWM fan control** to install a hardware PWM output controlled through the Pi hub's API. Wi-Fi and health are selected as prerequisites. The installed settings come from `fan` in [config.json](config.json), documented in [config.md](config.md). The output starts at `fan.startupPercent` before Wi-Fi or TLS setup and holds its last applied duty during network failures. Hardware PWM continues during uploads and retries. Reboot applies the startup duty, then retrieves the persisted hub setting.
