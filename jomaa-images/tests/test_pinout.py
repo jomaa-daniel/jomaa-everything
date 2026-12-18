@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
+import diagrams
 import images
 import pinout
 
@@ -24,6 +25,11 @@ def header(document):
 
 
 class PinoutTests(unittest.TestCase):
+    def test_readme_diagrams_are_current(self):
+        expected = diagrams.preview_document(*diagrams.documents())
+        self.assertTrue(diagrams.PREVIEW.read_text(encoding="utf-8") == expected,
+                        "Refresh the README diagrams with python3 jomaa-images/diagrams.py")
+
     def test_every_image_function_has_a_pinout_policy(self):
         self.assertEqual(images.SUPPORTED_FEATURES, {"wifi", "i2c", "fan", "health", "temperature"},
                          "Cover each new function's header use or internal wiring in the image diagram")

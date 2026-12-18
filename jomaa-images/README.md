@@ -1,5 +1,7 @@
 # jomaa-images
 
+[Hardware and image pin diagrams](#pin-diagrams) · [Commands](#commands) · [Fan control](#fan-control)
+
 The Devices page's **Imaging** tab shows USB Picos attached to the Linux hub server. Selecting a runtime board reads its installed image and preselects its functions. Saved Wi-Fi settings are selected automatically; clear **Use saved Wi-Fi settings** to enter a different network or radio. The saved password stays on the host and Pico. Reading installed settings briefly interrupts the selected board and restarts it afterward. BOOTSEL boards use the default functions in `config.json` because their files cannot be read until MicroPython runs.
 
 Health check requires Wi-Fi; I²C raw logging and PWM fan control require both. Temperature reading uses the Pico's internal sensor and emits Celsius over USB. I²C logging performs active reads on the configured buses.
@@ -35,9 +37,25 @@ Preparation and flashing read one JSON request from stdin, such as `{"features":
 
 ## Pin diagrams
 
-Open `pinout.html` inside a prepared image to see the physical header and the functions assigned by that build. Both preparation and flashing generate this sheet on the host. It stays off the Pico and contains no network credentials. A sheet describes the image at preparation time. It cannot confirm what is running on a board.
+Hold the board with the components facing you and USB at the top. The numbers beside the holes are physical pin positions. Use the GP labels in software.
 
-Two commands print self-contained HTML without opening USB or requesting credentials. Redirect stdout to a new HTML file and open it in a browser.
+### Hardware wiring
+
+The [hardware schematic (PDF)](diagrams/hardware.pdf) shows the RP2040 Pico W-2023 header and its connection to the ESP8285. Leave the two Wi-Fi pins open even when Wi-Fi is idle. Each other GPIO row lists functions you can choose in software.
+
+[![Pico W-2023 hardware pinout with fixed Wi-Fi wiring and alternate functions beside each pin](diagrams/hardware.png)](diagrams/hardware.pdf)
+
+### Image assignments
+
+Download the [interactive image pinout](diagrams/images.html) using **Download raw file** on GitHub. Open it in a browser and select your board and feature combination. The file works offline.
+
+The [printable example (PDF)](diagrams/all-features.pdf) shows the W-2023 with every feature enabled. For a particular build, open `pinout.html` in its prepared directory. Preparation and flashing generate that sheet on the host. It stays off the Pico and contains no network credentials.
+
+[![W-2023 image with Wi-Fi, I²C sensors and fan control enabled, showing each assigned and unused pin](diagrams/all-features.png)](diagrams/all-features.pdf)
+
+### Generating the diagrams
+
+These commands print self-contained HTML without opening USB or requesting credentials. Redirect stdout to a new HTML file and open it in a browser.
 
 | Command | Diagram |
 | --- | --- |
@@ -45,6 +63,8 @@ Two commands print self-contained HTML without opening USB or requesting credent
 | `python3 jomaa-images/images.py pinout` | Interactive preview of feature combinations and radio types. Select the board and features to see which pins the image uses. |
 
 The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` supplies the PWM output and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
+
+Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the README images, PDFs and interactive file together. Rendering requires Google Chrome and the Python `playwright` package. The imaging tests check the published files against the current settings and templates using only the Python standard library.
 
 ## Fan control
 

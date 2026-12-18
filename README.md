@@ -18,6 +18,16 @@ Home projects, kept in one repo.
 
 Repo rules for people and agents are in [`AGENTS.md`](AGENTS.md).
 
+## Pico pin diagrams
+
+The [Pico wiring guide](jomaa-images/README.md#pin-diagrams) shows both sides of the header with USB at the top.
+
+| Diagram | What it shows |
+| --- | --- |
+| [Hardware schematic (PDF)](jomaa-images/diagrams/hardware.pdf) | Fixed Wi-Fi wiring and the functions each pin supports on the RP2040 Pico W-2023. |
+| [Interactive image pinout (HTML)](jomaa-images/diagrams/images.html) | Choose a board and image features to see their pin assignments. Download the raw file and open it in a browser. |
+| [All features enabled (PDF)](jomaa-images/diagrams/all-features.pdf) | Printable wiring reference for the W-2023 with every image feature enabled. |
+
 ## Checks
 
 Run `python3 jomaa-deploy/verify.py` before pushing. It loads every deployment
