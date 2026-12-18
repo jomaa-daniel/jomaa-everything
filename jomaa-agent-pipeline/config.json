@@ -3,7 +3,6 @@
   "workspaceDir": "/tmp/jomaa-agent-pipeline",
   "claudeProjectsDir": "~/.claude/projects",
   "claude": [
-    "/usr/local/bin/claude_code/native/claude",
     "claude"
   ],
   "clearEnvironment": [
@@ -14,8 +13,7 @@
     "CLAUDE_CODE_CURRENT_SESSION_ID",
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
-    "CLAUDE_PID",
-    "META_3PAI_SANDBOX_RUNTIME"
+    "CLAUDE_PID"
   ],
   "roles": {
     "spec-writer": {

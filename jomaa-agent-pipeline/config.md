@@ -11,8 +11,8 @@ this document.
 | `stateDir` | path | Where task state lives (instruction, sealed tests, patches, trajectories, evaluations, audits, logs) under `tasks/`, and job reports under `reports/`. `~` is the home directory. |
 | `workspaceDir` | path | Where the agents' history-free workspaces and the landing checkout are made, one folder per task. Outside the repository and `stateDir`. |
 | `claudeProjectsDir` | path | Where Claude Code keeps each working directory's sessions and spilled tool output. Sealing deletes the author workspace's folder there, and the end of a job and `clean` delete every task workspace's. |
-| `claude` | paths | Claude Code executables to try in order; the first one found starts the agents. On machines whose `claude` launcher wraps itself in a macOS sandbox, the native binary goes first so agents can start from inside another session. |
-| `clearEnvironment` | names | Environment variables removed before starting an agent or a command, so an agent started from inside a Claude Code session doesn't inherit that session's identity, messaging socket or sandbox wrapper. |
+| `claude` | paths | Claude Code executables to try in order. The pipeline resolves command names through the host's `PATH` and uses the first executable it finds. |
+| `clearEnvironment` | names | Session variables removed before starting agents and commands to keep the parent Claude Code session's identity and messaging credentials private. |
 | `roles` | object | One entry per agent role; the role name is also its prompt file in `prompts/` and its response schema in `schemas/`. |
 | `roles.<role>.model` | model | Model alias or full name passed to `--model`. |
 | `roles.<role>.effort` | level | Reasoning effort passed to `--effort`. |
