@@ -180,9 +180,11 @@ individual devices. It needs the owner or an account with the `lights`
 scope. Power, brightness, white
 temperature, and color use the same API as the phone apps. Controls appear
 according to the selected room's capabilities. Brightness, temperature, and
-color changes turn the room on. The page reads device states after each
-command, shows failures by device name, and re-reads states when it becomes
-visible and every minute.
+color changes turn the room on. The power button turns the room off if any
+responding light is on. Otherwise it turns the room on. The page shows each
+command as it is applied, lists failures by device name, and reads states
+when it becomes visible and every minute. Govee lights reported offline
+appear among the failures even when the cloud returns a saved power state.
 
 The bottom row selects one room. Changing the selection reads its state
 without changing lights. A dot per member device shows it on, off, updating,

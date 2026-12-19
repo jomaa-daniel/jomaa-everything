@@ -79,11 +79,13 @@ export function describeSelection(state) {
   };
 }
 
-export function summarize({ devices, targets }) {
-  const entries = Object.entries(devices ?? {}).map(([id, state]) => ({
-    state,
-    features: featuresOf(targets, id),
-  }));
+export function summarize({ devices, targets, failed }) {
+  const entries = Object.entries(devices ?? {})
+    .filter(([id]) => !Object.hasOwn(failed, id))
+    .map(([id, state]) => ({
+      state,
+      features: featuresOf(targets, id),
+    }));
   const pick = (feature, field) => {
     const capable = entries.filter((device) => device.features[feature]);
     const lit = capable.filter((device) => device.state.on);
@@ -98,13 +100,6 @@ export function summarize({ devices, targets }) {
     brightness: pick("brightness", "brightness"),
     temperature: pick("colorTemperature", "colorTemperaturePct"),
   };
-}
-
-export function powerCommand({ devices, failed }) {
-  const answering = Object.entries(devices ?? {}).filter(
-    ([id]) => !Object.hasOwn(failed, id),
-  );
-  return { on: !answering.length || answering.some(([, state]) => !state.on) };
 }
 
 function applyChanges(state, changes, features) {
@@ -200,6 +195,7 @@ export class LightsController {
   #view = 0;
   #batch = null;
   #queued = null;
+  #powerAfterRead = false;
   #listeners = new Set();
 
   /** @param {{gateway: LightsGateway, requests: object}} dependencies */
@@ -241,6 +237,7 @@ export class LightsController {
     this.#batch = null;
     this.#takeQueue()?.resolve();
     this.#view++;
+    this.#powerAfterRead = false;
     this.#update({
       ...initialState(authentication, this.#state.session + 1),
       loginMessage,
@@ -353,6 +350,7 @@ export class LightsController {
     )
       return null;
     this.#view++;
+    this.#powerAfterRead = false;
     this.#takeQueue()?.resolve();
     return {
       selected,
@@ -440,7 +438,20 @@ export class LightsController {
   #finishRead(request) {
     if (!request.isCurrent()) return;
     request.finish();
+    const toggle = this.#powerAfterRead;
+    this.#powerAfterRead = false;
     this.#update({ loading: false });
+    if (toggle && summarize(this.state).total) this.togglePower();
+  }
+
+  /** Repeated taps during a room read request one toggle of the observed state. */
+  togglePower() {
+    if (!this.#state.selected.length) return;
+    if (this.#state.loading) {
+      this.#powerAfterRead = true;
+      return;
+    }
+    return this.command({ on: summarize(this.state).on === 0 });
   }
 
   /** Returns the active batch promise or the promise of the coalesced queued command. */

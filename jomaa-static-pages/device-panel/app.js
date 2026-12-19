@@ -8,7 +8,6 @@ import {
   HUB_TIMEOUT,
   HUB_UNREACHABLE,
   LightsController,
-  powerCommand,
   selectedDevices,
   summarize,
 } from "/lights/controller.mjs";
@@ -230,8 +229,8 @@ function powerState(chosen, summary) {
   if (!chosen) return "No room selected";
   if (!summary.total) return "Not responding";
   const notes = [];
-  if (summary.on && summary.on < summary.total)
-    notes.push(`${summary.on} of ${summary.total} on`);
+  if (summary.on && summary.on < chosen.deviceCount)
+    notes.push(`${summary.on} of ${chosen.deviceCount} on`);
   if (app.stale) notes.push("last known");
   return notes.join(" · ");
 }
@@ -248,7 +247,7 @@ function renderPower(chosen, summary) {
   $("power-state").textContent = powerState(chosen, summary);
 
   const on = summary.on > 0;
-  const partial = on && summary.on < summary.total;
+  const partial = on && summary.on < chosen.deviceCount;
   power.setAttribute("aria-checked", String(on));
   power.classList.toggle("on", on);
   power.classList.toggle("busy", app.busy || app.loading);
@@ -502,9 +501,7 @@ document.addEventListener("click", (event) => {
   if (button && !button.disabled) haptic();
 });
 
-$("power-toggle").addEventListener("click", () =>
-  controller.command(powerCommand(app)),
-);
+$("power-toggle").addEventListener("click", () => controller.togglePower());
 
 $("status-toggle").addEventListener("click", () => {
   view.statusOpen = !view.statusOpen;

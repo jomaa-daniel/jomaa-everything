@@ -30,8 +30,10 @@ The screen fills the viewport from top to bottom:
   enlarges them and lists the devices that aren't answering, with the
   reason.
 - A round power button glows with the light's color or white temperature at
-  its brightness. Pressing it turns the whole room on while any answering
-  device is off, and turns the room off once every answering device is on.
+  its brightness. If any responding light is on, one tap turns the room
+  off. Otherwise it turns the room on. The switch ignores offline lights. Taps
+  while a room loads count as one press when the room responds. Switching
+  rooms cancels that pending press.
 - The remaining height is split evenly between a brightness slider, a
   warm-to-cool temperature track, and red (`#ff0000`), orange (`#ff8000`),
   green, pink, and two custom color circles. Each band names its control and shows its current

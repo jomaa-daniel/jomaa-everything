@@ -179,3 +179,26 @@ test("pressing a button gives a haptic tap", async () => {
   assert.equal(Number(await page.evaluate("window.vibrations.length")), before + 2);
   await page.close();
 });
+
+test("a single power tap while switching rooms runs after the room responds", async () => {
+  const page = await openPanel();
+  let releaseRead = () => {};
+  const read = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  const before = desk.commands.length;
+  await page.route("**/api/targets/office/state", async (route) => {
+    await read;
+    await route.continue();
+  });
+  await page.locator(".room-btn", { hasText: "Office" }).click();
+  await page.locator("#power-toggle.busy").click();
+  assert.equal(desk.commands.length, before);
+  releaseRead();
+  await page.locator('#power-toggle[aria-checked="true"]:not(.busy)').waitFor();
+  assert.deepEqual(
+    desk.commands.slice(before).map((cmd) => cmd.on),
+    [true],
+  );
+  await page.close();
+});

@@ -257,39 +257,93 @@ test("each device's status settles when its own answer arrives", async () => {
   assert.deepEqual(status(), ["off", "offline", "off"]);
 });
 
-test("power turns everything on while any device is off", async () => {
-  const { powerCommand } = await controllerModule;
-  const { controller } = await panel({
+test("one press turns a mixed room off, and the next turns it on", async () => {
+  const { controller, gateway } = await panel({
     firstObservation: observation({
       bulb: light(),
       plug: light(false),
-      white: light(),
+      white: light(false),
     }),
   });
-  assert.equal(powerCommand(controller.state).on, true);
+  await controller.togglePower();
+  await controller.togglePower();
+  assert.deepEqual(
+    gateway.calls,
+    [false, true].flatMap((on) =>
+      ["bulb", "plug", "white"].map((id) => command(id, { on })),
+    ),
+  );
 });
 
-test("power turns everything off once every device is on", async () => {
-  const { powerCommand } = await controllerModule;
-  const { controller } = await panel();
-  assert.equal(powerCommand(controller.state).on, false);
+test("a failed light's last power state affects neither the switch nor the next press", async () => {
+  const { summarize } = await controllerModule;
+  for (const on of [true, false]) {
+    const { controller, gateway } = await panel({
+      firstObservation: {
+        devices: { bulb: light(on), plug: light(!on), white: light(on) },
+        failed: { plug: "offline" },
+      },
+    });
+    assert.equal(summarize(controller.state).on, on ? 2 : 0);
+    await controller.togglePower();
+    assert.deepEqual(
+      gateway.calls,
+      ["bulb", "plug", "white"].map((id) => command(id, { on: !on })),
+    );
+  }
 });
 
-test("power ignores devices that aren't answering", async () => {
-  const { powerCommand } = await controllerModule;
-  const { controller } = await panel({
-    firstObservation: {
-      devices: { bulb: light(), plug: light(false), white: light() },
-      failed: { plug: "offline" },
-    },
+test("a power press with no known state attempts to turn the room on", async () => {
+  const { controller, gateway } = await panel({
+    firstObservation: observation({}),
   });
-  assert.equal(powerCommand(controller.state).on, false);
+  await controller.togglePower();
+  assert.deepEqual(
+    gateway.calls,
+    ["bulb", "plug", "white"].map((id) => command(id, { on: true })),
+  );
 });
 
-test("power turns on when no device state is known", async () => {
-  const { powerCommand } = await controllerModule;
-  const { controller } = await panel({ start: false });
-  assert.equal(powerCommand(controller.state).on, true);
+test("taps while loading use the new room's state once", async () => {
+  for (const on of [true, false]) {
+    const { controller, gateway } = await panel();
+    const read = gateway.holdRead("nested");
+    const selecting = controller.select(["nested"]);
+    controller.togglePower();
+    controller.togglePower();
+    await tick();
+    assert.deepEqual(gateway.calls, []);
+    read.resolve(observation({ plug: light(on), white: light(false) }));
+    await selecting;
+    assert.deepEqual(
+      gateway.calls,
+      ["plug", "white"].map((id) => command(id, { on: !on })),
+    );
+  }
+});
+
+test("a pending power press cannot follow a change of rooms", async () => {
+  const { controller, gateway } = await panel();
+  const read = gateway.holdRead("nested");
+  const selecting = controller.select(["nested"]);
+  await tick();
+  controller.togglePower();
+  await controller.select(["room"]);
+  read.resolve(observation({ plug: light(), white: light() }));
+  await selecting;
+  assert.deepEqual(gateway.calls, []);
+});
+
+test("an unanswered room read cannot trigger a delayed power command", async () => {
+  const { controller, gateway } = await panel();
+  const read = gateway.holdRead("nested");
+  const selecting = controller.select(["nested"]);
+  await tick();
+  controller.togglePower();
+  read.reject(new TypeError("offline"));
+  await selecting;
+  await controller.refresh();
+  assert.deepEqual(gateway.calls, []);
 });
 
 test("a quiet refresh that ignores cancellation cannot overwrite an optimistic or confirmed command", async () => {
