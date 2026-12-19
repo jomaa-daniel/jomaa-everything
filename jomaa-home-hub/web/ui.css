@@ -491,18 +491,6 @@ body.tui-page {
 .organization-page .health-state.revoked {
   color: var(--error);
 }
-.organization-page #assignment-table-wrap th:first-child {
-  width: 34%;
-}
-.organization-page #assignment-table-wrap th:nth-child(2) {
-  width: 25%;
-}
-.organization-page #assignment-table-wrap th:nth-child(3) {
-  width: 25%;
-}
-.organization-page #assignment-table-wrap th:nth-child(4) {
-  width: 16%;
-}
 @media (max-width: 700px) {
   .organization-page #assignment-rows td:nth-child(4) {
     grid-column: 1/-1;

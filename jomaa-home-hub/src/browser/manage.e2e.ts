@@ -678,12 +678,18 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     assert.ok(await set.isHidden());
     assert.match(await page.locator("#fan-pin").innerText(), /Inverted/);
     await captureReviewScreenshots(page, "pico-pwm");
+    const fits = (el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth <= el.clientWidth;
+    for (const width of [1440, 1100, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      const list = await page.locator(".device-list").boundingBox();
+      const details = await page.locator("#device-editor").boundingBox();
+      assert.ok(list && details && details.width > list.width && details.x >= list.x + list.width);
+      for (const selector of ["#assignment-table-wrap", "#device-editor"]) {
+        assert.ok(await page.locator(selector).evaluate(fits), `${selector} overflows at ${width}px`);
+      }
+    }
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.ok(
-      await page
-        .locator("#fan-form")
-        .evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth <= el.clientWidth),
-    );
+    assert.ok(await page.locator("#fan-form").evaluate(fits));
     await percent.fill("30");
     await page.locator("#editor-back").click();
     assert.ok(summary.label);

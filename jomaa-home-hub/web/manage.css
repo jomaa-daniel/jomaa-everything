@@ -170,7 +170,7 @@ button:hover {
 }
 .device-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 38%);
+  grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr);
   align-items: start;
   gap: var(--gutter);
   padding-top: 0.5lh;
@@ -200,12 +200,6 @@ th {
   letter-spacing: 0.08em;
   border-bottom: 1px solid var(--border);
 }
-th:first-child {
-  width: 38%;
-}
-th:nth-child(2) {
-  width: 30%;
-}
 td {
   padding: 9px 12px;
   border-bottom: 1px solid var(--border);
@@ -214,6 +208,25 @@ td {
 }
 td:first-child {
   min-width: 0;
+}
+#assignment-table-wrap {
+  container-type: inline-size;
+}
+#assignment-table-wrap th:first-child {
+  width: 32%;
+}
+#assignment-table-wrap th:nth-child(2) {
+  width: 27%;
+}
+#assignment-table-wrap th:nth-child(3) {
+  width: 23%;
+}
+#assignment-table-wrap th,
+#assignment-rows td {
+  padding: 6px;
+}
+#assignment-rows td:not(:first-child) {
+  font-size: 12px;
 }
 #assignment-rows tr:last-child td {
   border-bottom: 0;
@@ -637,10 +650,43 @@ kbd {
 .login button {
   width: 100%;
 }
-@media (max-width: 1000px) {
-  .device-workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 40%);
+@media (width > 700px) {
+  #device-editor dl {
+    grid-template-columns: repeat(auto-fit, minmax(22ch, 1fr));
   }
+  @container (width < 405px) {
+    #assignment-table-wrap thead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+    #assignment-rows tr {
+      display: grid;
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      align-items: center;
+      padding: 2px 8px 6px;
+      column-gap: 8px;
+      border-bottom: 1px solid var(--border-quiet);
+    }
+    #assignment-rows tr:last-child {
+      border: 0;
+    }
+    #assignment-rows td {
+      padding: 0;
+      border: 0;
+    }
+    #assignment-rows td:nth-child(2) {
+      padding-left: 16px;
+    }
+    #assignment-rows td:last-child {
+      grid-area: 1 / 2;
+    }
+    .device-source {
+      display: inline;
+      margin-left: 8px;
+    }
+  }
+}
+@media (max-width: 1000px) {
   #device-editor {
     padding: 16px;
   }
