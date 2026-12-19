@@ -1,3 +1,4 @@
+import { configurationMock } from "./pico-configuration-mock.js";
 import type { Locator, Page } from "playwright-core";
 import type { MockModule } from "./mock-browser.js";
 
@@ -45,6 +46,7 @@ function json(path: string, value: unknown) {
 /** API responses for matched screenshots and adversarial layouts. */
 export function visualModules(): MockModule[] {
   return [
+    configurationMock(),
     {
       name: "visual account and navigation",
       routes: [
@@ -177,10 +179,15 @@ export const visualScenarios: readonly VisualScenario[] = [
     name: "imaging",
     path: "/manage#imaging",
     enter: async (page) => {
-      await page.locator(".pico-target").first().click();
+      const configure = page.getByRole("link", { name: "Configure Pico connections →" });
+      if (await configure.count()) {
+        await configure.click();
+        await page.getByRole("button", { name: /Office Pico/ }).click();
+        await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
+      } else await page.locator(".pico-target").first().click();
     },
-    ready: (page) => page.locator("#pico-form"),
-    action: (page) => page.locator("#pico-close"),
+    ready: (page) => page.locator("#pico-form, #configuration"),
+    action: (page) => page.locator("#pico-close, #save"),
   },
   {
     name: "lights",

@@ -1,3 +1,4 @@
+import { PicoConfigurations } from "./pico-configuration.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { isIP } from "node:net";
@@ -58,6 +59,7 @@ export class HealthStore {
   readonly #db: DatabaseSync;
   readonly i2c: I2CStore;
   readonly fan: FanStore;
+  readonly configurations: PicoConfigurations;
   readonly retentionDays: number;
   now: () => number = Date.now;
 
@@ -114,6 +116,7 @@ export class HealthStore {
       (id) => this.get(id),
       () => this.now(),
     );
+    this.configurations = new PicoConfigurations(this.#db, (id) => this.get(id));
     this.prune();
   }
 

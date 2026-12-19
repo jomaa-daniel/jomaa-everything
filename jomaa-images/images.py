@@ -21,12 +21,13 @@ import time
 import uuid
 
 import pinout
+import wiring
 
 ROOT = Path(__file__).resolve().parent.parent
 FIRMWARE = Path(__file__).with_name("firmware")
 CONFIG_FILE = Path(__file__).with_name("config.json")
 MARKER = b"JOMAA_IMAGE:"
-SUPPORTED_FEATURES = {"health", "wifi", "temperature", "i2c", "fan"}
+SUPPORTED_FEATURES = {"health", "wifi", "temperature", "i2c", "fan", "mcp9808"}
 MAX_PERCENT = 100
 MAX_GPIO = 28
 SSID_MAX_BYTES = 32
@@ -84,6 +85,9 @@ def load_config(path=CONFIG_FILE):
             raise ImageError("Invalid telemetry setting: " + key)
         if key in ("sampleMilliseconds", "idleMilliseconds", "baud", "temperatureAdc") and type(value) is not int:
             raise ImageError("Telemetry setting must be a whole number: " + key)
+    sensor = config.get("sensor")
+    if not isinstance(sensor, dict) or set(sensor) != {"bus", "address"} or type(sensor["bus"]) is not int or sensor["bus"] not in (0, 1) or type(sensor["address"]) is not int or not 0x18 <= sensor["address"] <= 0x1f:
+        raise ImageError("Invalid MCP9808 defaults")
     fan = config.get("fan")
     if not isinstance(fan, dict) or set(fan) != {"gpio", "tachGpio", "pulsesPerRevolution", "frequencyHz", "inverted", "startupPercent",
             "lowPercent", "mediumPercent", "pollMilliseconds", "staleMilliseconds"}:
@@ -106,7 +110,7 @@ def load_config(path=CONFIG_FILE):
     ids = [feature["id"] for feature in features]
     if set(ids) != SUPPORTED_FEATURES:
         raise ImageError("Unsupported image feature catalog")
-    dependencies = {"health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"], "fan": ["health", "wifi"]}
+    dependencies = {"health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"], "fan": ["health", "wifi"], "mcp9808": []}
     for feature in features:
         if (set(feature) != {"id", "label", "description", "requires", "default"}
                 or not all(isinstance(feature[k], str) and feature[k] for k in ("label", "description"))
@@ -116,7 +120,7 @@ def load_config(path=CONFIG_FILE):
 
 
 def validate_request(value, config):
-    if not isinstance(value, dict) or set(value) != {"features", "wifi"}:
+    if not isinstance(value, dict) or not {"features", "wifi"}.issubset(value) or set(value) - {"features", "wifi", "wiring"}:
         raise ImageError("Use a features list and Wi-Fi settings or null")
     features = value.get("features")
     if (not isinstance(features, list) or not features or any(not isinstance(x, str) for x in features)
@@ -136,10 +140,20 @@ def validate_request(value, config):
                 or len((wifi["password"] or "").encode()) > PASSWORD_MAX_BYTES
                 or any(c in wifi["ssid"] + (wifi["password"] or "") for c in ("\r", "\n", "\x00"))):
             raise ImageError("Invalid Wi-Fi settings")
+    _, setup = helpers(config)
+    runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
+    supplied = value.get("wiring")
+    if supplied is not None:
+        try:
+            wiring.validate(supplied, value["wifi"]["transport"] if value["wifi"] else None, runtime)
+        except ValueError as error:
+            raise ImageError(str(error)) from None
+        if supplied["sensor"]["enabled"] != ("mcp9808" in features) or supplied["fan"]["enabled"] != ("fan" in features):
+            raise ImageError("Wiring must match the selected functions")
+    if "mcp9808" in features and "i2c" in features:
+        raise ImageError("Choose MCP9808 monitoring or raw I²C logging")
     if "fan" in features:
-        _, setup = helpers(config)
-        runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
-        for pin in (config["fan"]["gpio"], config["fan"]["tachGpio"]):
+        for pin in ((supplied["fan"]["pwm"], supplied["fan"]["tach"]) if supplied else (config["fan"]["gpio"], config["fan"]["tachGpio"])):
             if pin is None:
                 continue
             if value["wifi"]["transport"] == "esp8285" and pin in (runtime["espUart"]["tx"], runtime["espUart"]["rx"]):
@@ -244,10 +258,18 @@ def installed_state(installed, config):
             selected.append("health")
             if "stream.py" in installed["files"]:
                 selected.append("i2c")
+    if installed.get("wiring"):
+        connections = installed["wiring"]["wiring"]
+        selected = [feature for feature in selected if feature not in ("mcp9808", "fan")]
+        if connections["sensor"]["enabled"]:
+            selected.append("mcp9808")
+        if connections["fan"]["enabled"]:
+            selected.append("fan")
     if not isinstance(selected, list) or any(not isinstance(x, str) for x in selected):
         raise ImageError("The installed image manifest is invalid")
     return {"features": [x["id"] for x in config["features"] if x["id"] in selected],
-            "wifi": {"ssid": wifi["ssid"], "transport": wifi["transport"]} if wifi else None}
+            "wifi": {"ssid": wifi["ssid"], "transport": wifi["transport"]} if wifi else None,
+            **({"wiring": installed["wiring"]["wiring"]} if installed.get("wiring") else {})}
 
 
 def prepare(output, request, config, device_config=None, certificate=None):
@@ -258,13 +280,24 @@ def prepare(output, request, config, device_config=None, certificate=None):
     module = setup.provisioner()
     output.mkdir(mode=0o700, parents=True)
     image = {"features": request["features"], "installId": uuid.uuid4().hex}
-    runtime = None
+    runtime = json.loads(module.STREAM_SETTINGS.read_text())
+    connections = request.get("wiring") or wiring.defaults(config, runtime)
+    connections["sensor"]["enabled"] = "mcp9808" in request["features"]
+    connections["fan"]["enabled"] = "fan" in request["features"]
+    try:
+        wiring.validate(connections, request["wifi"]["transport"] if request["wifi"] else None, runtime)
+    except ValueError as error:
+        raise ImageError(str(error)) from None
+    private_json(output / "wiring.json", {"revision": 0, "wiring": connections})
+    private_json(output / "sensor_runtime.json", {k: runtime[k] for k in ("frequencyHz", "timeoutUs")})
+    shutil.copyfile(FIRMWARE / "mcp9808.py", output / "mcp9808.py")
+    shutil.copyfile(FIRMWARE / "pin_config.py", output / "pin_config.py")
     transport = None
     private_json(output / IMAGE_FILE, image)
     private_json(output / "image_settings.json", config["telemetry"])
     shutil.copyfile(FIRMWARE / "main.py", output / "main.py")
     shutil.copyfile(FIRMWARE / "image_status.py", output / "image_status.py")
-    if "fan" in request["features"]:
+    if "fan" in request["features"] or "health" in request["features"]:
         private_json(output / "fan_settings.json", config["fan"])
         shutil.copyfile(FIRMWARE / "fan.py", output / "fan.py")
     if "wifi" in request["features"]:
@@ -285,8 +318,14 @@ def prepare(output, request, config, device_config=None, certificate=None):
                 shutil.copyfile(module.STREAM_FIRMWARE, output / "stream.py")
             if certificate is not None:
                 module.private_write(output / "health_ca.der", certificate)
+    diagram_config = {**config, "fan": {**config["fan"], "gpio": connections["fan"]["pwm"],
+                                      "tachGpio": connections["fan"]["tach"]}}
+    diagram_runtime = runtime
+    if "mcp9808" in image["features"]:
+        sensor = connections["sensor"]
+        diagram_runtime = {**runtime, "buses": [{"id": sensor["bus"], "sda": sensor["sda"], "scl": sensor["scl"]}]}
     (output / pinout.PINOUT_FILE).write_text(
-        pinout.render(config, runtime, image["features"], transport), encoding="utf-8")
+        pinout.render(diagram_config, diagram_runtime, image["features"], transport), encoding="utf-8")
     for file in output.iterdir():
         file.chmod(0o600)
     return image
@@ -322,7 +361,7 @@ files=os.listdir()
 config_file={DEVICE_CONFIG_FILE!r} if {DEVICE_CONFIG_FILE!r} in files else {WIFI_CONFIG_FILE!r} if {WIFI_CONFIG_FILE!r} in files else None
 c=json.load(open(config_file)) if config_file else {{}}
 features=json.load(open({IMAGE_FILE!r}))['features'] if {IMAGE_FILE!r} in files else None
-print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id()).decode(),'config':c,'configFile':config_file,'features':features,'files':files}}))
+print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id()).decode(),'config':c,'configFile':config_file,'features':features,'files':files,'wiring':json.load(open('wiring.json')) if 'wiring.json' in files else None}}))
 """)
         for line in output.splitlines():
             if line.startswith(MARKER):
@@ -518,6 +557,9 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
                                 passed("wifi", "The selected radio connected after reset", {"transport": request["wifi"]["transport"], "ip": str(ip)})
                         except ValueError:
                             pass
+                    external = status.get("mcp9808")
+                    if "mcp9808" in remaining and type(external) in (int, float) and math.isfinite(external):
+                        passed("mcp9808", "An MCP9808 temperature sample arrived after reset", {"celsius": external})
                     temperature = status.get("celsius")
                     if "temperature" in remaining and type(temperature) in (int, float) and math.isfinite(temperature):
                         passed("temperature", "A temperature sample arrived from the installed image", {"celsius": temperature})
@@ -548,7 +590,7 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
                         if pwm.get("appliedRevision") is not None:
                             fan = self.client.request(path + "/fan")["fan"]
                             report = fan["report"]
-                            profile = self.config["fan"]
+                            profile = {**self.config["fan"], **({"gpio": request["wiring"]["fan"]["pwm"], "tachGpio": request["wiring"]["fan"]["tach"]} if "wiring" in request else {})}
                             tach = report.get("tach", {})
                             if profile["tachGpio"] is not None and (
                                     tach.get("gpio") != profile["tachGpio"]

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pico configuration · Jomaa Home</title>
+    <link rel="stylesheet" href="/home/base.css" />
+    <link rel="stylesheet" href="/home/ui.css" />
+    <link rel="stylesheet" href="/manage/imaging.css" />
+    <script type="module" src="/home/ui.js"></script>
+    <script type="module" src="/manage/imaging.js"></script>
+  </head>
+  <body class="tui-page">
+    <header>
+      <a href="/home">Jomaa Home <span class="header-path">/ imaging / pico configuration</span></a
+      ><button id="logout" class="quiet" hidden>Sign out</button>
+    </header>
+    <main>
+      <a href="/manage#imaging">← Imaging</a>
+      <div class="heading">
+        <div>
+          <h1>Pico configuration</h1>
+          <p class="muted">Choose a Pico. Connect a temperature monitor and PWM controller.</p>
+        </div>
+        <button id="refresh" type="button" hidden>Refresh devices</button>
+      </div>
+      <section id="login-section" hidden>
+        <form id="login-form" class="login">
+          <h2>Sign in</h2>
+          <label for="username">Username (optional for the owner)</label
+          ><input id="username" autocomplete="username" /><label for="password">Password</label
+          ><input id="password" type="password" autocomplete="current-password" required /><button class="primary">
+            Sign in
+          </button>
+        </form>
+      </section>
+      <p id="notice" role="status" aria-live="polite">Loading connected Picos…</p>
+      <div id="workspace" hidden>
+        <section class="imaging-devices" aria-labelledby="devices-title">
+          <div class="detail-heading">
+            <h2 id="devices-title">01 / Select a Pico</h2>
+            <span class="muted">USB + Wi-Fi</span>
+          </div>
+          <p class="muted">USB devices are attached to the hub server. Wi-Fi devices report to this hub.</p>
+          <div id="device-list" class="imaging-device-list"></div>
+          <p id="devices-empty" hidden>No Picos connected. Connect one over USB or enroll a Wi-Fi Pico with the hub.</p>
+        </section>
+        <section id="configuration" aria-labelledby="configuration-title" hidden>
+          <div class="detail-heading">
+            <div>
+              <h2 id="configuration-title">02 / Configure connections</h2>
+              <p id="selected-device" class="muted"></p>
+            </div>
+            <span id="connection-kind"></span>
+          </div>
+          <p id="selection-status" role="status" aria-live="polite"></p>
+          <form id="wiring-form">
+            <fieldset id="wiring-fields">
+              <div class="wiring-layout">
+                <section class="diagram-cell" aria-labelledby="diagram-title">
+                  <h3 id="diagram-title">Pico header</h3>
+                  <p class="muted">USB at the top · physical pins 1–40</p>
+                  <label for="signal">Connection to assign</label>
+                  <select id="signal">
+                    <option value="sda">MCP9808 / SDA</option>
+                    <option value="scl">MCP9808 / SCL</option>
+                    <option value="pwm">PWM controller / PWM</option>
+                    <option value="tach">PWM controller / tach</option>
+                  </select>
+                  <p id="diagram-hint" class="muted">Choose a connection, then click a compatible GP pin.</p>
+                  <figure class="pico-diagram" aria-labelledby="diagram-title" aria-describedby="diagram-hint">
+                    <div class="pin-bank" id="left-pins"></div>
+                    <div class="board-core">
+                      <div class="usb-port">USB</div>
+                      <span>PI<br />PICO</span
+                      ><svg
+                        id="wire-traces"
+                        viewBox="0 0 100 800"
+                        preserveAspectRatio="none"
+                        role="img"
+                        aria-label="Selected connections"
+                      >
+                        <title>Wires from assigned Pico pins</title>
+                      </svg>
+                      <div class="chip">RP</div>
+                    </div>
+                    <div class="pin-bank right-bank" id="right-pins"></div>
+                  </figure>
+                  <div class="wire-legend">
+                    <span class="sensor-wire">━ MCP9808</span><span class="fan-wire">┄ PWM controller</span
+                    ><span class="muted">□ Power / ground</span>
+                  </div>
+                </section>
+                <div class="connection-controls">
+                  <section class="connection-cell sensor-wire" aria-labelledby="sensor-title">
+                    <h3 id="sensor-title">MCP9808</h3>
+                    <p class="muted">External temperature monitor / I²C</p>
+                    <label class="enable"
+                      ><input id="sensor-enabled" type="checkbox" /> Enable temperature monitor</label
+                    >
+                    <div class="connection-grid">
+                      <label
+                        >Bus<select id="sensor-bus">
+                          <option value="0">I²C0</option>
+                          <option value="1">I²C1</option>
+                        </select></label
+                      ><label>Address<select id="sensor-address"></select></label
+                      ><label>SDA / data<select id="sensor-sda"></select></label
+                      ><label>SCL / clock<select id="sensor-scl"></select></label>
+                    </div>
+                    <p class="muted">VDD → 3V3 (pin 36) · GND → GND. SDA and SCL must support the same bus.</p>
+                    <p id="temperature-reading" role="status"></p>
+                  </section>
+                  <section class="connection-cell fan-wire" aria-labelledby="fan-title">
+                    <h3 id="fan-title">PWM controller</h3>
+                    <p class="muted">Four-wire fan / driver input + tach feedback</p>
+                    <label class="enable"><input id="fan-enabled" type="checkbox" /> Enable PWM control</label>
+                    <div class="connection-grid">
+                      <label>PWM / output<select id="fan-pwm"></select></label
+                      ><label>Tach / input<select id="fan-tach"></select></label>
+                    </div>
+                    <p class="muted">
+                      PWM → driver input · tach → 3.3 V input. Use a separate fan supply, a driver and common ground.
+                    </p>
+                  </section>
+                  <section id="usb-network" class="connection-cell" hidden>
+                    <h3>USB image / Wi-Fi</h3>
+                    <label class="enable"><input id="wifi-enabled" type="checkbox" /> Enable Wi-Fi reporting</label>
+                    <label class="enable" id="saved-wifi-label" hidden
+                      ><input id="reuse-wifi" type="checkbox" /> Use saved Wi-Fi settings</label
+                    >
+                    <div id="network-fields">
+                      <label for="radio">Radio</label
+                      ><select id="radio">
+                        <option value="esp8285">External ESP8285</option>
+                        <option value="native">Native Pico W / Pico 2 W</option></select
+                      ><label for="ssid">Network name</label><input id="ssid" autocomplete="off" /><label
+                        for="wifi-password"
+                        >Network password</label
+                      ><input id="wifi-password" type="password" autocomplete="off" />
+                    </div>
+                  </section>
+                </div>
+              </div>
+              <p id="wiring-error" class="error" role="alert"></p>
+              <div class="configuration-actions">
+                <p id="save-description" class="muted"></p>
+                <button id="save" type="submit" class="primary">Apply wiring</button>
+              </div>
+            </fieldset>
+          </form>
+          <p id="apply-status" role="status" aria-live="polite"></p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

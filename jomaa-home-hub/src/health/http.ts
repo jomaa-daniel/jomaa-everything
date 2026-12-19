@@ -7,6 +7,7 @@ import type { Hub } from "../hub.js";
 import type { Organization } from "../organization.js";
 import { HealthError, type HealthStore } from "./store.js";
 import { settings } from "../settings.js";
+import { wiringCatalog } from "../pico-wiring.js";
 import { requestBody } from "../request-body.js";
 import { Connectivity } from "./connectivity.js";
 
@@ -16,7 +17,8 @@ export class HealthHttp {
   static capability(req: IncomingMessage): "devices" | null | undefined {
     const path = new URL(req.url ?? "/", "http://hub").pathname;
     if (path !== "/api/devices" && !path.startsWith("/api/devices/")) return undefined;
-    if (req.method === "POST" && /^\/api\/devices\/[^/]+\/(health|i2c|fan\/report)$/.test(path)) return null;
+    if (req.method === "POST" && /^\/api\/devices\/[^/]+\/(health|i2c|fan\/report|configuration\/report)$/.test(path))
+      return null;
     return "devices";
   }
 
@@ -42,7 +44,7 @@ export class HealthHttp {
     const url = new URL(req.url ?? "/", "http://hub");
     if (url.pathname !== "/api/devices" && !url.pathname.startsWith("/api/devices/")) return false;
     res.setHeader("Cache-Control", "no-store");
-    const ping = /^\/api\/devices\/([^/]+)\/(health|i2c|fan\/report)$/.exec(url.pathname);
+    const ping = /^\/api\/devices\/([^/]+)\/(health|i2c|fan\/report|configuration\/report)$/.exec(url.pathname);
     if (ping && (ping[2] === "health" || req.method === "POST")) {
       if (req.method !== "POST") throw new HealthError(405, "method not allowed");
       // Forwarded HTTPS is trusted only from the existing local tunnel (limiter.ts).
@@ -57,7 +59,9 @@ export class HealthHttp {
         this.#limiter.fail(client);
         throw err;
       }
-      if (ping[2] === "fan/report") {
+      if (ping[2] === "configuration/report") {
+        json(res, 200, this.store.configurations.report(id, await body(req)));
+      } else if (ping[2] === "fan/report") {
         json(res, 200, this.store.fan.record(id, await body(req)));
       } else if (ping[2] === "i2c") {
         const result = this.store.i2c.record(id, await body(req, settings.i2c.maxRequestBytes));
@@ -104,6 +108,31 @@ export class HealthHttp {
         }
         if (originHost !== req.headers.host) throw new HealthError(403, "cross-site request refused");
       }
+    }
+    if (url.pathname === "/api/devices/picos" && req.method === "GET") {
+      json(res, 200, {
+        ...wiringCatalog(),
+        devices: this.store
+          .list()
+          .filter((device) => device.latest?.firmware.startsWith("jomaa-pico-health/"))
+          .map((device) => ({
+            id: device.id,
+            name: device.name,
+            status: device.status,
+            ip: device.latest?.ip ?? null,
+            configuration: this.store.configurations.get(device.id),
+          })),
+      });
+      return true;
+    }
+    const configuration = /^\/api\/devices\/([^/]+)\/configuration$/.exec(url.pathname);
+    if (configuration) {
+      const id = decodeURIComponent(configuration[1] ?? "");
+      if (req.method === "GET") json(res, 200, { configuration: this.store.configurations.get(id) });
+      else if (req.method === "PUT")
+        json(res, 202, { configuration: this.store.configurations.write(id, await body(req)) });
+      else throw new HealthError(405, "method not allowed");
+      return true;
     }
     const fan = /^\/api\/devices\/([^/]+)\/fan$/.exec(url.pathname);
     if (fan) {

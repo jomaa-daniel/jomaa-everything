@@ -47,6 +47,7 @@
     "referenceSensorVolts": 0.706,
     "voltsPerCelsius": 0.001721
   },
+  "sensor": {"bus": 0, "address": 24},
   "fan": {
     "gpio": 15,
     "tachGpio": 14,
@@ -64,6 +65,7 @@
     {"id": "wifi", "label": "Wi-Fi", "description": "Connect with an ESP8285 radio or a native Pico W radio.", "requires": [], "default": false},
     {"id": "temperature", "label": "Temperature reading", "description": "Read the Pico's built-in temperature sensor and report Celsius over USB.", "requires": [], "default": false},
     {"id": "i2c", "label": "I²C raw logging", "description": "Actively read the configured I²C buses and send raw captures to the hub.", "requires": ["health", "wifi"], "default": false},
-    {"id": "fan", "label": "PWM fan control", "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.", "requires": ["health", "wifi"], "default": false}
+    {"id": "fan", "label": "PWM fan control", "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.", "requires": ["health", "wifi"], "default": false},
+    {"id": "mcp9808", "label": "MCP9808 temperature monitor", "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.", "requires": [], "default": false}
   ]
 }

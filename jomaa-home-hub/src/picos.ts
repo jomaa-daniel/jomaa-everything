@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { picoWiring, type PicoWiring } from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -42,10 +43,12 @@ export interface WifiSettings {
   transport: WifiTransport;
 }
 export interface PicoState {
+  wiring?: PicoWiring;
   features: string[];
   wifi: Omit<WifiSettings, "password"> | null;
 }
 export interface FlashRequest {
+  wiring?: PicoWiring;
   features: string[];
   wifi: WifiSettings | null;
 }
@@ -133,7 +136,7 @@ export function imageSettings(): ImageSettings {
 }
 
 export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
-  const f = new Fields(value, "image request").only("features", "wifi").required("features", "wifi");
+  const f = new Fields(value, "image request").only("features", "wifi", "wiring").required("features", "wifi");
   const features = f.list("features");
   if (
     !features.length ||
@@ -149,7 +152,19 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
   const supplied = f.value("wifi");
   if (features.includes("wifi") !== (supplied !== null))
     throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
-  return { features: ordered, wifi: supplied === null ? null : wifiSettings(supplied) };
+  const wifi = supplied === null ? null : wifiSettings(supplied);
+  if (!f.has("wiring")) return { features: ordered, wifi };
+  let wiring: PicoWiring;
+  try {
+    wiring = picoWiring(f.value("wiring"), wifi?.transport ?? null);
+  } catch (error) {
+    throw new PicoError(400, error instanceof Error ? error.message : "Invalid wiring");
+  }
+  if (wiring.sensor.enabled !== ordered.includes("mcp9808") || wiring.fan.enabled !== ordered.includes("fan"))
+    throw new PicoError(400, "Wiring must match the selected functions");
+  if (ordered.includes("i2c") && wiring.sensor.enabled)
+    throw new PicoError(400, "Choose MCP9808 monitoring or raw I²C logging");
+  return { features: ordered, wifi, wiring };
 }
 
 function wifiSettings(value: unknown): WifiSettings {
@@ -397,7 +412,7 @@ export class ImageCommand implements PicoImager {
   }
   async state(targetId: string): Promise<PicoState> {
     const f = new Fields(await this.command(["state", "--target", targetId], null), "Pico state")
-      .only("features", "wifi")
+      .only("features", "wifi", "wiring")
       .required("features", "wifi");
     const features = f.list("features");
     if (features.some((x) => typeof x !== "string") || new Set(features).size !== features.length)
@@ -413,7 +428,11 @@ export class ImageCommand implements PicoImager {
       });
       wifi = { ssid: settings.ssid, transport: settings.transport };
     }
-    return { features: features.filter((x): x is string => typeof x === "string"), wifi };
+    return {
+      features: features.filter((x): x is string => typeof x === "string"),
+      wifi,
+      ...(f.has("wiring") ? { wiring: picoWiring(f.value("wiring"), wifi?.transport ?? null) } : {}),
+    };
   }
 }
 
@@ -602,7 +621,7 @@ function evidence(feature: string, value: unknown, request: FlashRequest): Recor
       throw new Error("Invalid Wi-Fi result");
     return { ip, transport };
   }
-  if (feature === "temperature") {
+  if (feature === "temperature" || feature === "mcp9808") {
     const celsius = f.number("celsius");
     if (celsius === null || !Number.isFinite(celsius)) throw new Error("Invalid temperature result");
     return { celsius };

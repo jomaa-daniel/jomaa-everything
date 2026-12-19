@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { HealthStore } from "./store.js";
+import { picoWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
+
+const report = (wiring: PicoWiring = wiringCatalog().defaults, appliedRevision = 0) => ({
+  installId: "a".repeat(32),
+  uniqueId: "0123456789abcdef",
+  transport: "esp8285",
+  appliedRevision,
+  wiring,
+  celsius: null,
+  sensorError: null,
+});
+
+test("Pico wiring rejects unavailable pins, wrong buses and collisions", () => {
+  const wiring = wiringCatalog().defaults;
+  assert.deepEqual(picoWiring(wiring, "esp8285"), wiring);
+  assert.throws(
+    () => picoWiring({ ...wiring, sensor: { ...wiring.sensor, enabled: true, sda: 0, scl: 1 } }, "esp8285"),
+    /radio/,
+  );
+  assert.throws(() => picoWiring({ ...wiring, sensor: { ...wiring.sensor, scl: 7 } }, "native"), /bus/);
+  assert.throws(() => picoWiring({ ...wiring, fan: { enabled: true, pwm: 23, tach: null } }, "native"), /header/);
+  assert.throws(
+    () =>
+      picoWiring(
+        { ...wiring, sensor: { ...wiring.sensor, enabled: true }, fan: { enabled: true, pwm: 4, tach: 14 } },
+        "native",
+      ),
+    /separate/,
+  );
+  assert.throws(() => picoWiring({ ...wiring, fan: { enabled: true, pwm: 15, tach: 15 } }, "native"), /separate/);
+  assert.deepEqual(
+    picoWiring(
+      { ...wiring, sensor: { ...wiring.sensor, sda: 8, scl: 17 }, fan: { enabled: true, pwm: 22, tach: null } },
+      "native",
+    ).fan,
+    { enabled: true, pwm: 22, tach: null },
+  );
+});
+
+test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins", () => {
+  const store = new HealthStore(":memory:");
+  try {
+    store.enroll({ id: "pico-test", name: "Office Pico" });
+    store.record("pico-test", {
+      bootId: "a".repeat(16),
+      sequence: 0,
+      firmware: "jomaa-pico-health/1.1.1",
+      uptimeSeconds: 1,
+      freeHeapBytes: 100000,
+      status: "healthy",
+    });
+    const initial = report();
+    assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 0, wiring: initial.wiring });
+    const desired = {
+      ...initial.wiring,
+      sensor: { ...initial.wiring.sensor, enabled: true, sda: 8, scl: 9 },
+      fan: { enabled: true, pwm: 22, tach: 14 },
+    };
+    const queued = store.configurations.write("pico-test", desired);
+    assert.equal(queued.revision, 1);
+    assert.equal(queued.appliedRevision, 0);
+    assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 1, wiring: desired });
+    store.configurations.report("pico-test", report(initial.wiring, 1));
+    assert.equal(store.configurations.get("pico-test")?.appliedRevision, 0);
+    store.configurations.report("pico-test", { ...report(desired, 1), celsius: -5.25 });
+    const applied = store.configurations.get("pico-test");
+    assert.equal(applied?.appliedRevision, 1);
+    assert.equal(applied.celsius, -5.25);
+    assert.throws(() => store.configurations.report("pico-test", report(desired, 2)), /revision/);
+    store.configurations.report("pico-test", { ...initial, installId: "b".repeat(32) });
+    assert.equal(store.configurations.get("pico-test")?.revision, 0);
+    store.now = () => Date.now() + 3600000;
+    assert.throws(() => store.configurations.write("pico-test", desired), /offline/);
+  } finally {
+    store.close();
+  }
+});

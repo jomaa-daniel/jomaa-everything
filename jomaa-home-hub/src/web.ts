@@ -17,6 +17,7 @@ const pageFiles: Record<string, [string, PageAccess, string]> = {
   "/accounts": ["accounts.html", "owner", "Accounts"],
   "/join": ["join.html", null, "Create account"],
   "/secrets": ["secrets.html", "owner", "Secrets"],
+  "/manage/imaging": ["imaging.html", "devices", "Pico configuration"],
   "/manage": ["manage.html", ["manage", "devices"], "Devices"],
   "/lights": ["lights.html", "lights", "Lights"],
 };
@@ -44,6 +45,8 @@ const assetFiles: Record<string, [string, string]> = {
   "/join/app.js": ["join.js", js],
   "/secrets/app.js": ["secrets.js", js],
   "/secrets/style.css": ["secrets.css", css],
+  "/manage/imaging.js": ["imaging.js", js],
+  "/manage/imaging.css": ["imaging.css", css],
   "/manage/app.js": ["manage.js", js],
   "/manage/controller.js": ["manage-controller.js", js],
   "/manage/device-catalog.js": ["device-catalog.js", js],

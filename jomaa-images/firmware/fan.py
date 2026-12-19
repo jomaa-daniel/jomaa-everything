@@ -40,9 +40,12 @@ class Tachometer:
 
 
 class Fan:
-    def __init__(self, boot_id, install_id):
+    def __init__(self, boot_id, install_id, wiring=None):
         with open(SETTINGS_FILE) as source:
             self.settings = json.load(source)
+        if wiring is not None:
+            self.settings["gpio"] = wiring["pwm"]
+            self.settings["tachGpio"] = wiring["tach"]
         self.boot_id = boot_id
         self.install_id = install_id
         self.revision = None

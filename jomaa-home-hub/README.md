@@ -52,6 +52,44 @@ the host. Thread devices also need a Thread border router on the network.
 Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 `notice`) for Matter detail in the journal.
 
+## Pico device configuration
+
+Open **Devices → Imaging → Configure Pico connections** to use the full page at
+`/manage/imaging`. Select a USB Pico attached to the hub server or a Wi-Fi Pico
+that reports to this hub. The header diagram shows physical pin numbers with USB
+at the top. Choose SDA, SCL, PWM or tach, then click a compatible GPIO; the same
+assignments can be edited in the connection controls.
+
+The MCP9808 monitor reads its ambient temperature register, verifies its device
+identity and reports Celsius. Select its hardware I²C bus, SDA/SCL pins and
+seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²C
+pins and overlapping active connections are rejected by the UI and server. PWM
+uses the existing four-wire fan driver and optional tachometer input.
+
+USB configuration uses the confirmed imaging flow and erases the selected Pico's
+files. Saved Wi-Fi credentials can be reused. Wi-Fi configuration requires a
+health image installed by the current imaging component; boards without that
+support remain selectable with an instruction to image them over USB. Raw I²C
+logging and the MCP9808 monitor are separate image functions. The configuration
+page creates a monitoring/control image without raw logging.
+
+Wi-Fi changes are persisted by the hub, delivered over the Pico's authenticated
+HTTPS reporting connection and saved on the board before it restarts. The page
+shows a queued revision until the Pico reports that revision with matching wiring.
+Temperature readings and sensor errors come from device reports.
+
+| Endpoint                                      | Behavior                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/devices/picos`                      | Wi-Fi Pico inventory, header mapping, radio reservations and wiring defaults.                                 |
+| `GET /api/devices/{id}/configuration`         | Desired and reported wiring, revisions and MCP9808 observations.                                              |
+| `PUT /api/devices/{id}/configuration`         | Queue validated `sensor` and `fan` wiring for an online Pico; requires Devices access and same-origin checks. |
+| `POST /api/devices/{id}/configuration/report` | Pico-only authenticated HTTPS report and next wiring command.                                                 |
+
+`POST /api/picos/{targetId}/flash` accepts an optional `wiring` object matching the
+selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
+saved wiring when the installed image has it. Defaults come from the imaging
+component's settings and the configured Pico stream bus.
+
 ## USB Pico imaging
 
 The Devices page's Imaging tab includes a USB Picos card.

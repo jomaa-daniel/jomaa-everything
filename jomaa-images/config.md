@@ -49,6 +49,9 @@
 | `telemetry.referenceCelsius` | Calibration reference temperature. |
 | `telemetry.referenceSensorVolts` | Sensor output voltage at the reference temperature. |
 | `telemetry.voltsPerCelsius` | Sensor voltage change per Celsius degree. |
+| `sensor` | Default MCP9808 wiring; SDA and SCL come from the selected bus in the Pico stream settings. |
+| `sensor.bus` | Hardware I²C bus initially selected in the device configuration page. |
+| `sensor.address` | Default seven-bit MCP9808 address, from 0x18 through 0x1f. |
 | `fan` | Hardware PWM output and Matter Fan Control attribute mapping. |
 | `fan.gpio` | Pico GPIO connected to the fan's PWM driver input; must not overlap the selected radio or I²C pins. |
 | `fan.tachGpio` | Tachometer input enabled with PWM fan control. The Pico pulls this pin up to 3.3 V. It must be separate from PWM, radio and I²C. Set both tach settings to null for an image with PWM alone. |
