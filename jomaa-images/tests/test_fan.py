@@ -49,12 +49,14 @@ class FanTests(unittest.TestCase):
         with patch("builtins.open", return_value=io.StringIO(json.dumps({**self.config["fan"], **settings}))):
             return self.firmware["Fan"]("a" * 16, "b" * 32)
 
-    def test_tach_counts_during_retries_and_usb_reads_do_not_consume_pulses(self):
+    def test_pwm_only_image_omits_tach(self):
         self.assertNotIn("tach", self.fan(tachGpio=None, pulsesPerRevolution=None).state())
-        fan = self.fan(tachGpio=14, pulsesPerRevolution=2)
+
+    def test_default_fan_counts_standard_tach_pulses_across_retries_and_usb_reads(self):
+        fan = self.fan()
         pin = fan.tach.pin
         self.assertEqual((pin.gpio, pin.mode, pin.pull, pin.trigger, pin.hard),
-                         (14, Pin.IN, Pin.PULL_UP, Pin.IRQ_FALLING, True))
+                         (self.config["fan"]["tachGpio"], Pin.IN, Pin.PULL_UP, Pin.IRQ_FALLING, True))
         client = Mock()
         client.post.side_effect = OSError()
         pin.handler(pin)
@@ -63,7 +65,7 @@ class FanTests(unittest.TestCase):
         with self.assertRaises(OSError):
             fan.exchange(client)
         first = fan.pending["tach"]
-        self.assertEqual(first, {"gpio": 14, "pulsesPerRevolution": 2, "pulses": 1, "elapsedMilliseconds": 1500})
+        self.assertEqual(first, {"gpio": pin.gpio, "pulsesPerRevolution": 2, "pulses": 1, "elapsedMilliseconds": 1500})
         pin.handler(pin)
         pin.handler(pin)
         self.now += 300
@@ -84,7 +86,7 @@ class FanTests(unittest.TestCase):
         fan.exchange(client)
         self.assertNotIn("tach", fan.state())
 
-    def test_tach_requires_calibration_and_a_free_gpio(self):
+    def test_tach_settings_require_a_valid_pair_and_a_free_gpio(self):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "config.json"
             for gpio, pulses in [(None, 2), (14, None), (14, 0), (14, True), (23, 2), (self.config["fan"]["gpio"], 2)]:

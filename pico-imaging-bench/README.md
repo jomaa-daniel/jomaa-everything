@@ -2,7 +2,8 @@
 
 The health image includes continuous raw I²C reads and Wi-Fi capture uploads alongside heartbeats.
 The device's details page shows live captures, condensed empty intervals and capture loss.
-[Stream settings](../jomaa-home-hub/devices/pico-health/stream.md) defines the GPIO assignments,
+The [wiring guide](../jomaa-images/README.md#sensor-and-fan-pins) lists the SDA and SCL header pins for each bus on the W-2023, Pico W and Pico 2 W.
+[Stream settings](../jomaa-home-hub/devices/pico-health/stream.md) define the GPIO assignments,
 sampling, sensor register reads and buffering. Provisioning installs those settings and the collector
 with the startup reporter. A Wi-Fi-only image from `setup_wifi.py` has no hub device credential;
 use `setup_pico.py` to enroll and install capture reporting.

@@ -295,11 +295,17 @@ class ImagesTests(unittest.TestCase):
         pwm = {"bootId": boot, "installId": "installed", "gpio": self.config["fan"]["gpio"],
                "inverted": self.config["fan"]["inverted"], "frequencyHz": 25000,
                "percentCurrent": 50, "appliedRevision": 3}
-        fan = {"available": True, "pending": False, "report": pwm}
+        tach = {"gpio": self.config["fan"]["tachGpio"], "pulsesPerRevolution": self.config["fan"]["pulsesPerRevolution"],
+                "pulses": 0, "elapsedMilliseconds": 1000}
+        report = {**pwm, "tach": tach}
+        fan = {"available": True, "pending": False, "report": report, "rpm": 0}
         baseline = {"id": "pico-test", "health": 0, "captures": {}}
         for result in ({**fan, "pending": True}, {**fan, "available": False},
-                       {**fan, "report": {**pwm, "installId": "old"}},
-                       {**fan, "report": {**pwm, "percentCurrent": 100}}):
+                       {**fan, "report": {**report, "installId": "old"}},
+                       {**fan, "report": {**report, "percentCurrent": 100}},
+                       {**fan, "rpm": None}, {**fan, "report": pwm},
+                       {**fan, "report": {**report, "tach": {**tach, "gpio": 13}}},
+                       {**fan, "report": {**report, "tach": {**tach, "pulsesPerRevolution": 4}}}):
             client = SimpleNamespace(request=lambda path: {"fan": result})
             with self.subTest(result=result), self.assertRaises(images.ImageError):
                 self.verify(["fan"], [{"fan": pwm}], client, baseline)
@@ -308,6 +314,9 @@ class ImagesTests(unittest.TestCase):
         passed = next(e["check"] for e in events if e["check"]["status"] == "passed")
         self.assertEqual(passed["evidence"]["percentCurrent"], 50)
         self.assertEqual(passed["evidence"]["appliedRevision"], 3)
+        self.config["fan"].update(tachGpio=None, pulsesPerRevolution=None)
+        client = SimpleNamespace(request=lambda path: {"fan": {**fan, "report": pwm, "rpm": None}})
+        self.verify(["fan"], [{"fan": pwm}], client, baseline)
 
     def test_wrong_returning_uid_preserves_the_returning_filesystem(self):
         host = images.Host(self.config)

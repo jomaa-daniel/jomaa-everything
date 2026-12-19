@@ -548,11 +548,18 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
                         if pwm.get("appliedRevision") is not None:
                             fan = self.client.request(path + "/fan")["fan"]
                             report = fan["report"]
+                            profile = self.config["fan"]
+                            tach = report.get("tach", {})
+                            if profile["tachGpio"] is not None and (
+                                    tach.get("gpio") != profile["tachGpio"]
+                                    or tach.get("pulsesPerRevolution") != profile["pulsesPerRevolution"]
+                                    or fan.get("rpm") is None):
+                                continue
                             if (fan["available"] and not fan["pending"]
                                     and report["bootId"] == observed["bootId"]
                                     and report["installId"] == image["installId"]
-                                    and pwm["gpio"] == self.config["fan"]["gpio"]
-                                    and pwm["inverted"] == self.config["fan"]["inverted"]
+                                    and pwm["gpio"] == profile["gpio"]
+                                    and pwm["inverted"] == profile["inverted"]
                                     and all(pwm[key] == report[key] for key in
                                         ("gpio", "frequencyHz", "inverted", "percentCurrent", "appliedRevision"))):
                                 passed("fan", "PWM peripheral readback and hub command acknowledgment matched",

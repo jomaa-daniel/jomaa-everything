@@ -22,6 +22,19 @@ Repo rules for people and agents are in [`AGENTS.md`](AGENTS.md).
 
 The [Pico wiring guide](jomaa-images/README.md#pin-diagrams) shows both sides of the header with USB at the top.
 
+The W-2023 (ESP8285), Pico W and Pico 2 W use the same I²C wiring. Connect SDA and SCL from the same row.
+
+<!-- pico-pins -->
+
+| Bus | SDA · data | SCL · clock |
+| --- | --- | --- |
+| I²C0 | **GP4** (pin 6) | **GP5** (pin 7) |
+| I²C1 | **GP6** (pin 9) | **GP7** (pin 10) |
+
+Four-wire fan · PWM output to driver on **GP15** (pin 20), tach input on **GP14** (pin 19).
+
+<!-- /pico-pins -->
+
 | Diagram | What it shows |
 | --- | --- |
 | [Hardware schematic (PDF)](jomaa-images/diagrams/hardware.pdf) | Fixed Wi-Fi wiring and the functions each pin supports on the RP2040 Pico W-2023. |

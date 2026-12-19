@@ -49,8 +49,8 @@
   },
   "fan": {
     "gpio": 15,
-    "tachGpio": null,
-    "pulsesPerRevolution": null,
+    "tachGpio": 14,
+    "pulsesPerRevolution": 2,
     "frequencyHz": 25000,
     "inverted": true,
     "startupPercent": 100,
@@ -64,6 +64,6 @@
     {"id": "wifi", "label": "Wi-Fi", "description": "Connect with an ESP8285 radio or a native Pico W radio.", "requires": [], "default": false},
     {"id": "temperature", "label": "Temperature reading", "description": "Read the Pico's built-in temperature sensor and report Celsius over USB.", "requires": [], "default": false},
     {"id": "i2c", "label": "I²C raw logging", "description": "Actively read the configured I²C buses and send raw captures to the hub.", "requires": ["health", "wifi"], "default": false},
-    {"id": "fan", "label": "PWM fan control", "description": "Control a fan through the hub API and report the applied PWM duty. Uses the configured PWM pin and driver polarity.", "requires": ["health", "wifi"], "default": false}
+    {"id": "fan", "label": "PWM fan control", "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.", "requires": ["health", "wifi"], "default": false}
   ]
 }

@@ -63,8 +63,10 @@ Runtime boards preselect their installed functions and saved Wi-Fi settings.
 Reading those settings briefly interrupts the selected board and restarts it.
 The saved password stays on the host and Pico; clear **Use saved Wi-Fi settings**
 to supply a different network or radio. BOOTSEL boards use catalog defaults.
-The image can include health reporting, Wi-Fi, internal temperature readings and
-active raw I²C logging. Health requires Wi-Fi; I²C requires both.
+The image can include health reporting, Wi-Fi, internal temperature readings,
+active raw I²C logging and PWM fan control with tachometer feedback.
+Health requires Wi-Fi. I²C and fan control require both.
+See [sensor and fan pins](../jomaa-images/README.md#sensor-and-fan-pins) for SDA, SCL, PWM and tach wiring.
 
 Imaging runs continue when the panel closes. The panel displays progress and
 per-function evidence from the installed startup after reset. The version history
@@ -591,7 +593,7 @@ or report intervals.
 
 In **Devices**, search for **PWM** and select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral.
 
-**Tach** shows the average RPM from the most recent pulse count, the input GPIO, the time measured and the fan's pulses per revolution. **No pulses** means the input detected no falling edges. A stopped fan and a disconnected signal can both give that result. **No reading** means the report has no tach measurement. Set `fan.tachGpio` and `fan.pulsesPerRevolution` in the [image settings](../jomaa-images/config.md) and install the fan image to enable sampling.
+**PWM fan control** includes tachometer feedback for standard four-wire PC fans. Connect the tach lead as shown in the [wiring guide](../jomaa-images/README.md#sensor-and-fan-pins). No calibration is needed. **Tach** shows the average RPM, pulse count, input GPIO, measurement interval and pulses per revolution. **No pulses** can mean a stopped fan or a disconnected signal. **No reading** means the report has no tach measurement.
 
 The control appears after an image with **PWM fan control** reports from the current boot. If reports expire, the panel shows the saved setting and disables changes until reporting resumes. The hub keeps the setting across reboots. The chart starts over on each Pico boot. The hub keeps up to `health.historyLimit` readings in memory and retains the last report across hub restarts. Some fans continue spinning at zero duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
 

@@ -26,9 +26,21 @@ def header(document):
 
 class PinoutTests(unittest.TestCase):
     def test_readme_diagrams_are_current(self):
-        expected = diagrams.preview_document(*diagrams.documents())
+        sheets, preview, table = diagrams.documents()
+        expected = diagrams.preview_document(sheets, preview)
         self.assertTrue(diagrams.PREVIEW.read_text(encoding="utf-8") == expected,
                         "Refresh the README diagrams with python3 jomaa-images/diagrams.py")
+        for path in diagrams.READMES:
+            markdown = path.read_text(encoding="utf-8")
+            self.assertEqual(markdown, diagrams.with_pin_table(markdown, table),
+                             f"Refresh {path} with python3 jomaa-images/diagrams.py")
+
+    def test_readme_uses_the_selected_bus_and_physical_header_positions(self):
+        table = diagrams.pin_table({"buses": [{"id": 0, "sda": 8, "scl": 17}]},
+                                   {"gpio": 22, "tachGpio": 14})
+        self.assertIn("| I²C0 | **GP8** (pin 11) | **GP17** (pin 22) |", table)
+        self.assertIn("PWM output to driver on **GP22** (pin 29)", table)
+        self.assertIn("tach input on **GP14** (pin 19)", table)
 
     def test_every_image_function_has_a_pinout_policy(self):
         self.assertEqual(images.SUPPORTED_FEATURES, {"wifi", "i2c", "fan", "health", "temperature"},
@@ -78,6 +90,11 @@ class PinoutTests(unittest.TestCase):
         native = header(pinout.render(config, runtime, ["wifi"], "native"))
         self.assertEqual(native[1][1], "Unassigned")
         self.assertEqual(native[2][1], "Unassigned")
+        for transport in ("native", "esp8285"):
+            pins = header(pinout.render(config, runtime, ["wifi", "health", "i2c", "fan"], transport))
+            self.assertEqual(pins[19], ("GP14", "Fan tach · 3.3 V input"))
+            self.assertEqual(pins[20], ("GP15", "Fan speed · PWM to driver"))
+            self.assertFalse(any("Conflict" in label for _, label in pins.values()))
         idle = header(pinout.render(config, None, ["temperature"], "esp8285"))
         self.assertIn("keep clear", idle[2][1])
         self.assertEqual(idle[9][1], "Unassigned")

@@ -39,6 +39,25 @@ Preparation and flashing read one JSON request from stdin, such as `{"features":
 
 Hold the board with the components facing you and USB at the top. The numbers beside the holes are physical pin positions. Use the GP labels in software.
 
+### Sensor and fan pins
+
+The **Pico W-2023 with ESP8285**, **Pico W** and **Pico 2 W** use the same header positions for I²C. Select **I²C raw logging** and connect the sensor's SDA (data) and SCL (clock) to the same bus. Use a common ground and pull the bus lines up to 3.3 V.
+
+<!-- pico-pins -->
+
+| Bus | SDA · data | SCL · clock |
+| --- | --- | --- |
+| I²C0 | **GP4** (pin 6) | **GP5** (pin 7) |
+| I²C1 | **GP6** (pin 9) | **GP7** (pin 10) |
+
+Four-wire fan · PWM output to driver on **GP15** (pin 20), tach input on **GP14** (pin 19).
+
+<!-- /pico-pins -->
+
+Both direct-read and register-based I²C devices can use either bus. Devices sharing one bus need distinct addresses. Put two devices with the same fixed address on separate buses. The [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) define the pins and any register reads for each bus.
+
+The onboard temperature sensor, Wi-Fi radio and four-wire fan use no SDA or SCL pins. The W-2023 reserves its UART pins for the ESP8285. For Pico 2 W, use [matching RP2350 firmware](../pico-imaging-bench/README.md) with the bench tools.
+
 ### Hardware wiring
 
 The [hardware schematic (PDF)](diagrams/hardware.pdf) shows the RP2040 Pico W-2023 header and its connection to the ESP8285. Leave the two Wi-Fi pins open even when Wi-Fi is idle. Each other GPIO row lists functions you can choose in software.
@@ -64,7 +83,7 @@ These commands print self-contained HTML without opening USB or requesting crede
 
 The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` and `fan.tachGpio` supply the PWM output and optional tachometer input and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
 
-Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the README images, PDFs and interactive file together. Rendering requires Google Chrome and the Python `playwright` package. The imaging tests check the published files against the current settings and templates using only the Python standard library.
+Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the README pin tables, images, PDFs and interactive file together. Rendering requires Google Chrome and the Python `playwright` package. The imaging tests check the published files against the current settings and templates using only the Python standard library.
 
 ## Fan control
 
@@ -72,7 +91,7 @@ Select **PWM fan control** to install a hardware PWM output controlled through t
 
 The electrical profile is for a separately powered four-wire fan with a PWM control input. Connect `fan.gpio` to a suitable transistor or open-drain driver and share ground with the fan supply. `fan.inverted` describes that driver's polarity. The Pico GPIO must not power the fan or receive its supply voltage. Confirm the fan's PWM frequency, stop behavior and driver wiring before flashing.
 
-For speed feedback, set `fan.tachGpio` to the wired header GPIO and `fan.pulsesPerRevolution` to the falling edges per revolution specified by the fan manufacturer. Leave both null for PWM alone. The input enables the Pico's internal pull-up. Check that the signal is compatible with 3.3 V before connecting it. Use level shifting for higher voltages. Install the image with **PWM fan control** after configuring the input.
+Connect the fan's tach lead to the [tach input](#sensor-and-fan-pins). The standard four-wire PC fan profile reports RPM automatically. The Pico enables its internal pull-up. Check that the signal is compatible with 3.3 V before connecting it. Use level shifting for higher voltages. Only fans with a different documented pulse count need a `fan.pulsesPerRevolution` override.
 
 The Pico counts falling edges by interrupt, including during uploads. Each new fan report samples the counter and elapsed time together. A retry sends the same observation while pulses accumulate for the next window. USB status reads leave the counter intact.
 
@@ -90,7 +109,7 @@ GET and PUT require an owner session or the Devices scope. Fan modes follow Matt
 
 ## Verification
 
-The installed startup emits its unique install ID, runtime UID, boot ID and selected features. The host reads these without entering raw REPL. Health passes after the configured count of new persisted reports from this boot, Wi-Fi after an observed valid IP, temperature after a finite Celsius sample, and I²C after a new persisted capture without capture errors. Fan control requires PWM peripheral readback from this installation that matches a fresh hub report acknowledging the requested revision. Empty captures are described as having no responding devices. Overall success requires all selected checks and installed startup execution after reset.
+The installed startup emits its unique install ID, runtime UID, boot ID and selected features. The host reads these without entering raw REPL. Health passes after the configured count of new persisted reports from this boot, Wi-Fi after an observed valid IP, temperature after a finite Celsius sample, and I²C after a new persisted capture without capture errors. Fan control requires PWM peripheral readback from this installation that matches a fresh hub report acknowledging the requested revision. With tach enabled, the hub must also receive a sample from the configured input with the expected pulse count per revolution. A sample with zero pulses passes this check and does not confirm rotation. Empty captures are described as having no responding devices. Overall success requires all selected checks and installed startup execution after reset.
 
 ```
 python3 -m unittest discover -s jomaa-images/tests -v
