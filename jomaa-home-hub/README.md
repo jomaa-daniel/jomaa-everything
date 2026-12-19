@@ -365,6 +365,19 @@ Chrome against the real API and built pages, with a fake light, temporary env
 files, a fake GitHub CLI and a fake GitHub API. It uses the installed
 Google Chrome (`channel: "chrome"`); CI runs it as a declared check.
 
+The integrated Pico configuration tests run the built UI against the real HTTPS
+API, account authentication, `PicoRuns` and on-disk SQLite storage. USB operations
+use a simulated `PicoImager`; a simulated Wi-Fi Pico enrolls and sends
+credential-authenticated health and configuration reports over local HTTPS.
+Browser API requests reach the production handlers. External browser requests
+are blocked.
+
+These tests cover account and owner sign-in, USB saves and operation locking,
+backend feature/pin validation, Wi-Fi queued and acknowledged changes, image
+feature changes, and persistence after reopening the backend database. The
+fixture server, certificates and simulated device files are removed after each
+test. The same browser command includes these scenarios.
+
 Set `JOMAA_UI_SCREENSHOTS` to an existing output directory to capture desktop
 and phone views of the tested flows. Actions publishes these test-fixture
 images in the `hub-ui-screenshots` artifact for visual review.

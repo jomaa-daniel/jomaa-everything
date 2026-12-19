@@ -695,7 +695,10 @@ $("login-form").addEventListener("submit", async (event) => {
   try {
     await client.request("/api/login", {
       method: "POST",
-      body: { username: $("username").value, password: $("password").value },
+      body: {
+        ...($("username").value.trim() ? { username: $("username").value.trim() } : {}),
+        password: $("password").value,
+      },
     });
     $("password").value = "";
     await start();
