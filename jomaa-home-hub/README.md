@@ -52,6 +52,52 @@ the host. Thread devices also need a Thread border router on the network.
 Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 `notice`) for Matter detail in the journal.
 
+## Pico device configuration
+
+Open **Devices → Imaging → Configure Pico connections** to use the full page at
+`/manage/imaging`. Use the Pico dropdown to select a USB Pico attached to the hub server or a Wi-Fi Pico
+that reports to this hub. The header diagram shows physical pin numbers with USB
+at the top. Choose SDA, SCL, PWM or tach, then click a compatible GPIO; the same
+assignments can be edited in the connection controls.
+
+The MCP9808 monitor reads its ambient temperature register, verifies its device
+identity and reports Celsius. Select its hardware I²C bus, SDA/SCL pins and
+seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²C
+pins and overlapping active connections are rejected by the UI and server. PWM
+uses the existing four-wire fan driver and optional tachometer input.
+
+The feature table shows the functions actually installed in the selected Pico's
+image and their saved or reported connection state. MCP9808 and PWM controls are
+available only when those functions are imaged. A missing feature is marked
+**Not imaged**; an installed function without an enabled connection is marked
+**Not configured**. The table keeps the Pico's state separate from unsaved edits
+and queued commands. When installed settings are unavailable, their state is
+**Unknown**. Use **Image features** to install another function.
+
+USB configuration saves wiring and restarts the selected runtime Pico while
+preserving its feature list, network credentials and other files. It needs
+an image with wiring support; BOOTSEL boards must be imaged first. Wi-Fi saves
+use the same installed-feature restrictions. Raw I²C logging and MCP9808 remain
+separate image functions.
+
+Wi-Fi changes are persisted by the hub, delivered over the Pico's authenticated
+HTTPS reporting connection and saved on the board before it restarts. The page
+shows a queued revision until the Pico reports that revision with matching wiring.
+Temperature readings and sensor errors come from device reports.
+
+| Endpoint                                      | Behavior                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/devices/picos`                      | Wi-Fi Pico inventory, header mapping, radio reservations and wiring defaults.                                 |
+| `GET /api/devices/{id}/configuration`         | Desired and reported wiring, revisions and MCP9808 observations.                                              |
+| `PUT /api/devices/{id}/configuration`         | Queue validated `sensor` and `fan` wiring for an online Pico; requires Devices access and same-origin checks. |
+| `PUT /api/picos/{targetId}/configuration`     | Save wiring on one USB runtime Pico without reflashing or changing its imaged functions.                      |
+| `POST /api/devices/{id}/configuration/report` | Pico-only authenticated HTTPS report, installed features and next wiring command.                             |
+
+`POST /api/picos/{targetId}/flash` accepts an optional `wiring` object matching the
+selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
+saved wiring when the installed image has it. Defaults come from the imaging
+component's settings and the configured Pico stream bus.
+
 ## USB Pico imaging
 
 The Devices page's Imaging tab includes a USB Picos card.
@@ -318,6 +364,19 @@ logged.
 Chrome against the real API and built pages, with a fake light, temporary env
 files, a fake GitHub CLI and a fake GitHub API. It uses the installed
 Google Chrome (`channel: "chrome"`); CI runs it as a declared check.
+
+The integrated Pico configuration tests run the built UI against the real HTTPS
+API, account authentication, `PicoRuns` and on-disk SQLite storage. USB operations
+use a simulated `PicoImager`; a simulated Wi-Fi Pico enrolls and sends
+credential-authenticated health and configuration reports over local HTTPS.
+Browser API requests reach the production handlers. External browser requests
+are blocked.
+
+These tests cover account and owner sign-in, USB saves and operation locking,
+backend feature/pin validation, Wi-Fi queued and acknowledged changes, image
+feature changes, and persistence after reopening the backend database. The
+fixture server, certificates and simulated device files are removed after each
+test. The same browser command includes these scenarios.
 
 Set `JOMAA_UI_SCREENSHOTS` to an existing output directory to capture desktop
 and phone views of the tested flows. Actions publishes these test-fixture

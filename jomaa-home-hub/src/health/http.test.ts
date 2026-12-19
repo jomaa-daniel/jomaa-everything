@@ -16,6 +16,7 @@ import { Clicks } from "../clicks.js";
 import { silentLog } from "../log.js";
 import type { MatterAdmin, NodeSummary } from "../matter/nodes.js";
 import { HealthStore } from "./store.js";
+import { wiringCatalog } from "../pico-wiring.js";
 import { settings } from "../settings.js";
 
 const matter: MatterAdmin = {
@@ -186,6 +187,41 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.equal((await call(path, "POST", ping, token)).status, 201);
     assert.equal((await call(path, "POST", ping, token)).body["duplicate"], true);
     assert.equal(store.logs("pico-api").logs.length, 1);
+    const wiring = wiringCatalog().defaults;
+    const configurationPath = "/api/devices/pico-api/configuration";
+    const configurationReport = {
+      features: ["wifi", "health", "mcp9808", "fan"],
+      installId: "a".repeat(32),
+      uniqueId: "0123456789abcdef",
+      transport: "esp8285",
+      appliedRevision: 0,
+      wiring,
+      celsius: null,
+      sensorError: null,
+    };
+    assert.equal(
+      (
+        await call(configurationPath + "/report", "POST", configurationReport, admin, false, {
+          "CF-Connecting-IP": "192.0.2.123",
+        })
+      ).status,
+      401,
+    );
+    assert.equal((await call(configurationPath + "/report", "POST", configurationReport, token, true)).status, 426);
+    assert.equal((await call(configurationPath + "/report", "POST", configurationReport, token)).status, 200);
+    assert.equal((await call(configurationPath, "GET", undefined, token)).status, 401);
+    assert.equal((await call(configurationPath, "PUT", wiring, token)).status, 401);
+    assert.equal(
+      (await call(configurationPath, "PUT", wiring, admin, false, { Origin: "https://attacker.invalid" })).status,
+      403,
+    );
+    const configuration = await call(configurationPath, "PUT", wiring, admin);
+    assert.equal(configuration.status, 202);
+    assert.equal(store.configurations.get("pico-api")?.revision, 1);
+    await call(configurationPath + "/report", "POST", { ...configurationReport, appliedRevision: 1 }, token);
+    assert.equal(store.configurations.get("pico-api")?.appliedRevision, 1);
+    assert.equal((await call("/api/devices/picos", "GET", undefined, guest)).status, 200);
+
     const fanPath = "/api/devices/pico-api/fan";
     assert.equal((await call(fanPath, "GET", undefined, admin)).status, 404);
     assert.equal((await call(fanPath + "/report", "POST", fanReport, admin)).status, 401);

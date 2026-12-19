@@ -1,3 +1,4 @@
+import { wiringCatalog } from "./pico-wiring.js";
 import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -112,6 +113,16 @@ test("Pico APIs require Devices access before discovering or launching, and refu
     assert.equal((await fetch(origin + "/api/picos")).status, 401);
     assert.equal((await fetch(origin + "/api/picos", { headers: { Authorization: `Bearer ${guest}` } })).status, 403);
     assert.equal(imager.discoveries, 0);
+    assert.equal((await fetch(origin + "/api/picos/runtime-test/configuration", { method: "PUT" })).status, 401);
+    assert.equal(
+      (
+        await fetch(origin + "/api/picos/runtime-test/configuration", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${guest}` },
+        })
+      ).status,
+      403,
+    );
     assert.equal((await fetch(origin + "/api/picos/runtime-test/state")).status, 401);
     assert.equal(
       (await fetch(origin + "/api/picos/runtime-test/state", { headers: { Authorization: `Bearer ${guest}` } })).status,
@@ -352,4 +363,42 @@ test("public radio metadata remains valid when its name matches the supplied pas
   await tick();
   assert.equal(runs.get(run.id).status, "passed");
   assert.equal(runs.get(run.id).wifiTransport, "native");
+});
+
+test("USB configuration preserves imaged functions, rejects absent features and holds the operation lock", async () => {
+  const wiring = wiringCatalog().defaults;
+  const installed = {
+    features: ["wifi", "health", "mcp9808"],
+    wifi: { ssid: "fixture", transport: "native" as const },
+    wiring,
+  };
+  let configured = 0;
+  let finish: () => void = () => {
+    throw new Error("No active configuration");
+  };
+  const imager: PicoImager = {
+    discover: () => Promise.resolve([target]),
+    catalog: () => Promise.resolve({ features, defaultWifiTransport: "native" }),
+    state: () => Promise.resolve(installed),
+    flash: () => Promise.reject(new Error("Configuration must not flash")),
+    configure: async (_id, desired) => {
+      configured++;
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { ...installed, wiring: desired };
+    },
+  };
+  const runs = new PicoRuns(imager, imageSettings(), null);
+  await assert.rejects(runs.configure(target.id, { ...wiring, fan: { ...wiring.fan, enabled: true } }), /not imaged/);
+  assert.equal(configured, 0);
+  const desired = { ...wiring, sensor: { ...wiring.sensor, enabled: true, sda: 8, scl: 9 } };
+  const saving = runs.configure(target.id, desired);
+  await assert.rejects(runs.configure(target.id, desired), /operation is active/);
+  await tick();
+  finish();
+  const result = await saving;
+  assert.deepEqual(result.features, installed.features);
+  assert.deepEqual(result.wiring, desired);
+  assert.equal(configured, 1);
 });

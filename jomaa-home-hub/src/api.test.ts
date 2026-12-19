@@ -931,6 +931,7 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     "/join",
     "/lights",
     "/manage",
+    "/manage/imaging",
     "/secrets",
   ]);
   const assets = (path: string) =>

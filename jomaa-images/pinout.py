@@ -48,7 +48,7 @@ def assignments(selected, transport, runtime, fan):
                 assign(pin, direction + " · keep clear", "radio")
                 if uart:
                     assign(uart[key], "Radio wiring mismatch · " + key.upper(), "warning")
-    if "i2c" in selected:
+    if "i2c" in selected or "mcp9808" in selected:
         for bus in runtime["buses"]:
             assign(bus["sda"], f'I²C{bus["id"]} · sensor data (SDA)', "bus")
             assign(bus["scl"], f'I²C{bus["id"]} · sensor clock (SCL)', "bus")

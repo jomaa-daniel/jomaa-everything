@@ -55,7 +55,7 @@ class ImagesTests(unittest.TestCase):
         image = images.prepare(output, {"features": ["temperature"], "wifi": None}, self.config)
         self.assertEqual(image["features"], ["temperature"])
         self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json",
-                                                            "image_settings.json", "pinout.html"})
+                                                            "image_settings.json", "pinout.html", "wiring.json", "sensor_runtime.json", "mcp9808.py", "pin_config.py"})
         request = {"features": ["wifi", "health"], "wifi": {"ssid": "test-network", "password": "private-fixture", "transport": "esp8285"}}
         output = self.path / "health"
         image = images.prepare(output, request, self.config)
@@ -222,7 +222,7 @@ class ImagesTests(unittest.TestCase):
     def test_unselected_temperature_does_not_access_adc(self):
         machine = SimpleNamespace(ADC=Mock(), unique_id=lambda: b"12345678")
         clock = SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
-        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"]}
+        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"sensor": {"enabled": False}, "fan": {"enabled": False}}}}
         def fake_open(name, *args, **kwargs): return io.StringIO(json.dumps(data[name]))
         with patch.dict(sys.modules, {"machine": machine, "time": clock}), patch("builtins.open", fake_open), contextlib.redirect_stdout(io.StringIO()):
             status = runpy.run_path(str(HERE / "firmware/image_status.py"))
