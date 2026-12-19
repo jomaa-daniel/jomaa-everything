@@ -54,6 +54,8 @@ def assignments(selected, transport, runtime, fan):
             assign(bus["scl"], f'I²C{bus["id"]} · sensor clock (SCL)', "bus")
     if "fan" in selected:
         assign(fan["gpio"], "Fan speed · PWM to driver", "fan")
+        if fan["tachGpio"] is not None:
+            assign(fan["tachGpio"], "Fan tach · 3.3 V input", "fan")
     return uses
 
 

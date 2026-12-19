@@ -62,7 +62,7 @@ These commands print self-contained HTML without opening USB or requesting crede
 | `python3 jomaa-images/images.py hardware` | Fixed Pico W-2023 wiring and alternate RP2040 pin functions, independent of image settings. |
 | `python3 jomaa-images/images.py pinout` | Interactive preview of feature combinations and radio types. Select the board and features to see which pins the image uses. |
 
-The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` supplies the PWM output and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
+The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` and `fan.tachGpio` supply the PWM output and optional tachometer input and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
 
 Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the README images, PDFs and interactive file together. Rendering requires Google Chrome and the Python `playwright` package. The imaging tests check the published files against the current settings and templates using only the Python standard library.
 
@@ -70,19 +70,23 @@ Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the R
 
 Select **PWM fan control** to install a hardware PWM output controlled through the Pi hub's API. Wi-Fi and health are selected as prerequisites. The installed settings come from `fan` in [config.json](config.json), documented in [config.md](config.md). The output starts at `fan.startupPercent` before Wi-Fi or TLS setup and holds its last applied duty during network failures. Hardware PWM continues during uploads and retries. Reboot applies the startup duty, then retrieves the persisted hub setting.
 
-The electrical profile is for a separately powered four-wire fan with a PWM control input. Connect `fan.gpio` to a suitable transistor or open-drain driver and share ground with the fan supply. `fan.inverted` describes that driver's polarity. The Pico GPIO must not power the fan or receive its supply voltage. Confirm the fan's PWM frequency, stop behavior and driver wiring before flashing. The tachometer wire is not sampled by this feature.
+The electrical profile is for a separately powered four-wire fan with a PWM control input. Connect `fan.gpio` to a suitable transistor or open-drain driver and share ground with the fan supply. `fan.inverted` describes that driver's polarity. The Pico GPIO must not power the fan or receive its supply voltage. Confirm the fan's PWM frequency, stop behavior and driver wiring before flashing.
+
+For speed feedback, set `fan.tachGpio` to the wired header GPIO and `fan.pulsesPerRevolution` to the falling edges per revolution specified by the fan manufacturer. Leave both null for PWM alone. The input enables the Pico's internal pull-up. Check that the signal is compatible with 3.3 V before connecting it. Use level shifting for higher voltages. Install the image with **PWM fan control** after configuring the input.
+
+The Pico counts falling edges by interrupt, including during uploads. Each new fan report samples the counter and elapsed time together. A retry sends the same observation while pulses accumulate for the next window. USB status reads leave the counter intact.
 
 The API uses the Matter Fan Control cluster's attribute names and enum values. It supports Off, Low, Medium and High modes, with `fan.lowPercent` and `fan.mediumPercent` defining their ranges. The transport is the existing authenticated HTTPS device channel. This image does not advertise or commission as a Matter endpoint.
 
 | Method | API | Body / response |
 | --- | --- | --- |
-| GET | `/api/devices/{id}/fan` | Returns `fan`, including `fanMode`, `fanModeSequence`, `percentSetting`, `percentCurrent`, `revision`, `appliedRevision`, `pending`, `available` and peripheral readback in `report`. |
+| GET | `/api/devices/{id}/fan` | Returns `fan`, including `fanMode`, `fanModeSequence`, `percentSetting`, `percentCurrent`, `rpm`, `revision`, `appliedRevision`, `pending`, `available` and peripheral readback in `report`. |
 | PUT | `/api/devices/{id}/fan` | Write exactly one attribute: `{"percentSetting":50}` or `{"fanMode":0}`. Returns 202 with the requested state; poll GET until `pending` is false. |
 | POST | `/api/devices/{id}/fan/report` | Device-only report and command exchange using the individual device bearer token over verified HTTPS. |
 
 GET and PUT require an owner session or the Devices scope. Fan modes follow Matter: Off is 0, Low is 1, Medium is 2, High is 3. A percent setting of 0 requests off and 100 requests maximum output. Null `percentSetting` leaves the setting unchanged. Unsupported attributes and modes are rejected. Repeating the same setting retains its revision. A new setting remains pending until a report acknowledges its revision. The reporter exchanges fan state at `fan.pollMilliseconds`; network operations can delay delivery.
 
-`percentCurrent` reports the PWM peripheral's logical duty, not measured RPM or airflow. It becomes null when reports are older than `fan.staleMilliseconds` or health is offline. `report` retains the last observation and its identity. A fan that keeps spinning at zero PWM cannot be physically turned off through its PWM input alone. Firmware readback does not establish an electrical waveform or fan rotation.
+`percentCurrent` reports the PWM peripheral's logical duty. With a valid sample, `report.tach` provides `gpio`, `pulses`, `elapsedMilliseconds` and `pulsesPerRevolution`. The hub divides the pulse count by the pulses per revolution and the measured time in minutes, then rounds to whole `rpm`. An interval without pulses yields zero and can indicate a disconnected wire. A missing sample yields null. Both `rpm` and `percentCurrent` become null when reports are older than `fan.staleMilliseconds` or health is offline. `report` retains the last observation and its identity. A fan that keeps spinning at zero PWM cannot be physically turned off through its PWM input alone. Firmware readback does not establish an electrical waveform or fan rotation.
 
 ## Verification
 

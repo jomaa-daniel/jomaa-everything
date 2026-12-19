@@ -589,7 +589,9 @@ or report intervals.
 
 ### Manual Pico fan control
 
-In **Devices**, search for **PWM** and select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral. Fan rotation and RPM are unmeasured.
+In **Devices**, search for **PWM** and select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral.
+
+**Tach** shows the average RPM from the most recent pulse count, the input GPIO, the time measured and the fan's pulses per revolution. **No pulses** means the input detected no falling edges. A stopped fan and a disconnected signal can both give that result. **No reading** means the report has no tach measurement. Set `fan.tachGpio` and `fan.pulsesPerRevolution` in the [image settings](../jomaa-images/config.md) and install the fan image to enable sampling.
 
 The control appears after an image with **PWM fan control** reports from the current boot. If reports expire, the panel shows the saved setting and disables changes until reporting resumes. The hub keeps the setting across reboots. The chart starts over on each Pico boot. The hub keeps up to `health.historyLimit` readings in memory and retains the last report across hub restarts. Some fans continue spinning at zero duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
 

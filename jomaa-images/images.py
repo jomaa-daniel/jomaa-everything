@@ -85,7 +85,7 @@ def load_config(path=CONFIG_FILE):
         if key in ("sampleMilliseconds", "idleMilliseconds", "baud", "temperatureAdc") and type(value) is not int:
             raise ImageError("Telemetry setting must be a whole number: " + key)
     fan = config.get("fan")
-    if not isinstance(fan, dict) or set(fan) != {"gpio", "frequencyHz", "inverted", "startupPercent",
+    if not isinstance(fan, dict) or set(fan) != {"gpio", "tachGpio", "pulsesPerRevolution", "frequencyHz", "inverted", "startupPercent",
             "lowPercent", "mediumPercent", "pollMilliseconds", "staleMilliseconds"}:
         raise ImageError("Invalid fan settings")
     for key in ("gpio", "frequencyHz", "startupPercent", "lowPercent", "mediumPercent", "pollMilliseconds", "staleMilliseconds"):
@@ -95,6 +95,11 @@ def load_config(path=CONFIG_FILE):
             or fan["startupPercent"] > MAX_PERCENT or not 0 < fan["lowPercent"] < fan["mediumPercent"] < MAX_PERCENT
             or not 0 < fan["pollMilliseconds"] < fan["staleMilliseconds"]):
         raise ImageError("Invalid fan PWM or mode settings")
+    tach, pulses = fan["tachGpio"], fan["pulsesPerRevolution"]
+    if tach is not None or pulses is not None:
+        if (type(tach) is not int or tach not in pinout.HEADER or tach == fan["gpio"]
+                or type(pulses) is not int or pulses < 1):
+            raise ImageError("Fan tach needs a separate header GPIO and a positive pulse count per revolution")
     features = config["features"]
     if not isinstance(features, list) or len(features) != len(SUPPORTED_FEATURES):
         raise ImageError("Invalid image feature catalog")
@@ -134,14 +139,13 @@ def validate_request(value, config):
     if "fan" in features:
         _, setup = helpers(config)
         runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
-        pin = config["fan"]["gpio"]
-        if value["wifi"]["transport"] == "esp8285" and pin in (runtime["espUart"]["tx"], runtime["espUart"]["rx"]):
-            raise ImageError("Fan PWM GPIO overlaps the ESP8285 radio")
-        if "i2c" in features:
-            for bus in runtime["buses"]:
-                for bus_pin in (bus["sda"], bus["scl"]):
-                    if pin == bus_pin:
-                        raise ImageError("Fan PWM GPIO overlaps an I²C pin")
+        for pin in (config["fan"]["gpio"], config["fan"]["tachGpio"]):
+            if pin is None:
+                continue
+            if value["wifi"]["transport"] == "esp8285" and pin in (runtime["espUart"]["tx"], runtime["espUart"]["rx"]):
+                raise ImageError("Fan GPIO overlaps the ESP8285 radio")
+            if "i2c" in features and any(pin in (bus["sda"], bus["scl"]) for bus in runtime["buses"]):
+                raise ImageError("Fan GPIO overlaps an I²C pin")
     return {**value, "features": [x["id"] for x in config["features"] if x["id"] in features]}
 
 

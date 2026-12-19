@@ -125,6 +125,43 @@ test("stale or replayed PWM reports cannot prove that a setting is applied", (t)
   assert.throws(() => store.fan.write("pico-fan", { percentSetting: 100 }));
 });
 
+test("tach RPM uses the measured window and expires independently of the stored reading", (t) => {
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    store.close();
+  });
+  let now = 1000;
+  store.now = () => now;
+  const id = "pico-fan";
+  store.enroll({ id, name: "Fan" });
+  store.record(id, heartbeat());
+  store.fan.record(id, report);
+  assert.equal(store.fan.get(id).rpm, null);
+  const tach = { gpio: 14, pulsesPerRevolution: 4, pulses: 125, elapsedMilliseconds: 2500 };
+  const sample = { ...report, sequence: 1, tach };
+  for (const invalid of [
+    { gpio: report.gpio },
+    { gpio: -1 },
+    { elapsedMilliseconds: 0 },
+    { pulses: -1 },
+    { pulses: 0.5 },
+    { pulsesPerRevolution: 0 },
+    { rpm: 1 },
+  ])
+    assert.throws(() => store.fan.record(id, { ...sample, tach: { ...tach, ...invalid } }));
+  store.fan.record(id, sample);
+  assert.equal(store.fan.get(id).rpm, 750);
+  store.fan.record(id, { ...sample, tach: { ...tach, pulses: 0 } });
+  assert.equal(store.fan.get(id).rpm, 750);
+  now += config.fan.staleMilliseconds + 1;
+  assert.equal(store.fan.get(id).rpm, null);
+  assert.deepEqual(store.fan.get(id).report.tach, tach);
+  store.fan.record(id, { ...sample, sequence: 2, tach: { ...tach, pulses: 0 } });
+  assert.equal(store.fan.get(id).rpm, 0);
+  store.fan.record(id, { ...report, sequence: 3 });
+  assert.equal(store.fan.get(id).rpm, null);
+});
+
 test("PWM history keeps only the latest accepted readings for each device", (t) => {
   const store = new HealthStore(":memory:");
   t.after(() => {

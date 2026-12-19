@@ -8,6 +8,7 @@ import { HealthError, type ManagedDevice } from "./store.js";
 
 const maxPercent = 100;
 const maxGpio = 28;
+const millisecondsPerMinute = 60_000;
 
 interface FanSettings {
   pollMilliseconds: number;
@@ -38,6 +39,13 @@ function fanSettings(): FanSettings {
   return result;
 }
 
+interface TachReading {
+  gpio: number;
+  pulsesPerRevolution: number;
+  pulses: number;
+  elapsedMilliseconds: number;
+}
+
 interface FanReport {
   bootId: string;
   installId: string;
@@ -47,6 +55,7 @@ interface FanReport {
   gpio: number;
   frequencyHz: number;
   inverted: boolean;
+  tach?: TachReading;
 }
 
 interface FanCommand {
@@ -62,6 +71,7 @@ export interface FanState extends FanCommand {
   clusterId: number;
   fanModeSequence: FanControl.FanModeSequence;
   percentCurrent: number | null;
+  rpm: number | null;
   currentMeasurement: "pwmDuty";
   appliedRevision: number | null;
   pending: boolean;
@@ -70,25 +80,38 @@ export interface FanState extends FanCommand {
   report: FanReport;
 }
 
+function tachReading(value: unknown, pwmGpio: number): TachReading {
+  const f = new Fields(value, "tach").only("gpio", "pulsesPerRevolution", "pulses", "elapsedMilliseconds");
+  const gpio = integer(f.value("gpio"), "tach.gpio", 0, maxGpio);
+  if (gpio === pwmGpio) throw new HealthError(400, "Tach and PWM need separate GPIOs");
+  return {
+    gpio,
+    pulsesPerRevolution: integer(f.value("pulsesPerRevolution"), "tach.pulsesPerRevolution", 1),
+    pulses: integer(f.value("pulses"), "tach.pulses", 0),
+    elapsedMilliseconds: integer(f.value("elapsedMilliseconds"), "tach.elapsedMilliseconds", 1),
+  };
+}
+
+const requiredReportFields = [
+  "bootId",
+  "installId",
+  "sequence",
+  "appliedRevision",
+  "percentCurrent",
+  "gpio",
+  "frequencyHz",
+  "inverted",
+];
+
 function report(body: Record<string, unknown>): FanReport {
-  const f = new Fields(body, "fan report")
-    .only("bootId", "installId", "sequence", "appliedRevision", "percentCurrent", "gpio", "frequencyHz", "inverted")
-    .required(
-      "bootId",
-      "installId",
-      "sequence",
-      "appliedRevision",
-      "percentCurrent",
-      "gpio",
-      "frequencyHz",
-      "inverted",
-    );
+  const f = new Fields(body, "fan report").only(...requiredReportFields, "tach").required(...requiredReportFields);
   const bootId = f.string("bootId");
   const installId = f.string("installId");
   if (bootId === null || !/^[a-f0-9]{16,64}$/.test(bootId) || installId === null || !/^[a-f0-9]{32}$/.test(installId))
     throw new HealthError(400, "Invalid fan boot or install identity");
   const inverted = f.bool("inverted");
   if (inverted === null) throw new HealthError(400, "inverted must be boolean");
+  const gpio = integer(f.value("gpio"), "gpio", 0, maxGpio);
   return {
     bootId,
     installId,
@@ -96,7 +119,8 @@ function report(body: Record<string, unknown>): FanReport {
     appliedRevision:
       f.value("appliedRevision") === null ? null : integer(f.value("appliedRevision"), "appliedRevision", 0),
     percentCurrent: integer(f.value("percentCurrent"), "percentCurrent", 0, maxPercent),
-    gpio: integer(f.value("gpio"), "gpio", 0, maxGpio),
+    gpio,
+    ...(f.has("tach") ? { tach: tachReading(f.value("tach"), gpio) } : {}),
     frequencyHz: integer(f.value("frequencyHz"), "frequencyHz", 1),
     inverted,
   };
@@ -145,6 +169,7 @@ export class FanStore {
     const ageMilliseconds = Math.max(0, this.now() - Number(row["reported_at"]));
     const available =
       ageMilliseconds <= this.settings.staleMilliseconds && ["online", "degraded"].includes(device.status);
+    const tach = available ? saved.tach : undefined;
     return {
       pollMilliseconds: this.settings.pollMilliseconds,
       ageMilliseconds,
@@ -155,6 +180,9 @@ export class FanStore {
       percentSetting,
       revision,
       percentCurrent: available ? saved.percentCurrent : null,
+      rpm: tach
+        ? Math.round((tach.pulses * millisecondsPerMinute) / tach.elapsedMilliseconds / tach.pulsesPerRevolution)
+        : null,
       currentMeasurement: "pwmDuty",
       appliedRevision: saved.appliedRevision,
       pending: !available || saved.appliedRevision !== revision,

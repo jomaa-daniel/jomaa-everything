@@ -26,19 +26,86 @@ class PWM:
         return self.duty
 
 
+class Pin:
+    IN, PULL_UP, IRQ_FALLING = range(3)
+    def __init__(self, gpio, mode=None, pull=None):
+        self.gpio, self.mode, self.pull = gpio, mode, pull
+
+    def irq(self, *, trigger, handler, hard):
+        self.trigger, self.handler, self.hard = trigger, handler, hard
+
+
 class FanTests(unittest.TestCase):
     def setUp(self):
         self.config = images.load_config()
         self.now = 0
         clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a-b,
                                 ticks_add=lambda a, b: a+b)
-        self.machine = SimpleNamespace(PWM=PWM, Pin=lambda pin: pin)
+        self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, disable_irq=lambda: True, enable_irq=self.assertTrue)
         with patch.dict(sys.modules, {"machine": self.machine, "time": clock}):
             self.firmware = runpy.run_path(str(HERE / "firmware/fan.py"))
 
     def fan(self, **settings):
         with patch("builtins.open", return_value=io.StringIO(json.dumps({**self.config["fan"], **settings}))):
             return self.firmware["Fan"]("a" * 16, "b" * 32)
+
+    def test_tach_counts_during_retries_and_usb_reads_do_not_consume_pulses(self):
+        self.assertNotIn("tach", self.fan(tachGpio=None, pulsesPerRevolution=None).state())
+        fan = self.fan(tachGpio=14, pulsesPerRevolution=2)
+        pin = fan.tach.pin
+        self.assertEqual((pin.gpio, pin.mode, pin.pull, pin.trigger, pin.hard),
+                         (14, Pin.IN, Pin.PULL_UP, Pin.IRQ_FALLING, True))
+        client = Mock()
+        client.post.side_effect = OSError()
+        pin.handler(pin)
+        self.assertNotIn("tach", fan.state())
+        self.now += 1500
+        with self.assertRaises(OSError):
+            fan.exchange(client)
+        first = fan.pending["tach"]
+        self.assertEqual(first, {"gpio": 14, "pulsesPerRevolution": 2, "pulses": 1, "elapsedMilliseconds": 1500})
+        pin.handler(pin)
+        pin.handler(pin)
+        self.now += 300
+        self.assertEqual(fan.state()["tach"], first)
+        client.post.side_effect = None
+        client.post.return_value = {"command": {"revision": 0, "percentSetting": 50}}
+        fan.exchange(client)
+        self.assertEqual(client.post.call_args.args[0]["tach"], first)
+        interval = self.config["fan"]["pollMilliseconds"]
+        self.now += interval
+        fan.exchange(client)
+        self.assertEqual(fan.state()["tach"], {**first, "pulses": 2, "elapsedMilliseconds": interval + 300})
+        self.now += interval
+        fan.exchange(client)
+        self.assertEqual(fan.state()["tach"]["pulses"], 0)
+        fan.tach.count = self.firmware["MAX_IRQ_COUNT"]
+        self.now += interval
+        fan.exchange(client)
+        self.assertNotIn("tach", fan.state())
+
+    def test_tach_requires_calibration_and_a_free_gpio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "config.json"
+            for gpio, pulses in [(None, 2), (14, None), (14, 0), (14, True), (23, 2), (self.config["fan"]["gpio"], 2)]:
+                self.config["fan"].update(tachGpio=gpio, pulsesPerRevolution=pulses)
+                file.write_text(json.dumps(self.config))
+                with self.assertRaises(images.ImageError):
+                    images.load_config(file)
+            request = {"features": ["fan", "health", "wifi", "i2c"],
+                       "wifi": {"ssid": "fixture", "password": "fixture", "transport": "esp8285"}}
+            for gpio in (0, 4, 14):
+                self.config["fan"].update(tachGpio=gpio, pulsesPerRevolution=2)
+                file.write_text(json.dumps(self.config))
+                config = images.load_config(file)
+                if gpio == 14:
+                    output = Path(temp) / "prepared"
+                    images.prepare(output, request, config)
+                    self.assertEqual(json.loads((output / "fan_settings.json").read_text()), config["fan"])
+                    self.assertIn("Fan tach", (output / "pinout.html").read_text())
+                else:
+                    with self.assertRaises(images.ImageError):
+                        images.validate_request(request, config)
 
     def test_readback_and_inverting_driver_match_logical_duty(self):
         for inverted in (False, True):

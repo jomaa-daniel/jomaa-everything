@@ -201,7 +201,18 @@ function renderDutyHistory(fan) {
     node("span", `Avg ${Math.round(average)}%`),
     node("span", `Max ${Math.max(...samples)}%`),
   );
-  const { gpio, frequencyHz, inverted, sequence } = fan.report;
+  const { gpio, frequencyHz, inverted, sequence, tach } = fan.report;
+  if (fan.rpm === null) {
+    $("fan-tach").textContent = fan.available ? "Tach — no reading" : "Tach — unavailable";
+  } else {
+    $("fan-tach").replaceChildren(
+      node("strong", tach.pulses === 0 ? "Tach · No pulses" : `Tach · ${fan.rpm.toLocaleString()} RPM`),
+      node(
+        "span",
+        `GP${tach.gpio} · ${tach.pulses} pulses / ${tach.elapsedMilliseconds} ms · ${tach.pulsesPerRevolution} pulses/rev`,
+      ),
+    );
+  }
   $("fan-pin").replaceChildren(
     node("span", `GP${gpio} · ${frequencyHz.toLocaleString()} Hz · ${inverted ? "Inverted" : "Normal"}`),
     node("span", `#${sequence}`),
@@ -262,7 +273,10 @@ async function checkFan(editor, device, fan) {
     if (reason.status === 404) {
       device.fan = null;
       renderFan(null);
-    } else $("fan-status").textContent = "Could not confirm PWM. Refresh to check again.";
+    } else {
+      $("fan-tach").textContent = "Tach — unavailable";
+      $("fan-status").textContent = "Could not confirm PWM. Refresh to check again.";
+    }
   }
 }
 

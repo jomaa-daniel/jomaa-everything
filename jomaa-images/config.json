@@ -49,6 +49,8 @@
   },
   "fan": {
     "gpio": 15,
+    "tachGpio": null,
+    "pulsesPerRevolution": null,
     "frequencyHz": 25000,
     "inverted": true,
     "startupPercent": 100,

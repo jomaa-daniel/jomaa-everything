@@ -648,6 +648,8 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     const status = page.locator("#fan-status");
     await slider.waitFor();
     assert.equal(await slider.inputValue(), String(command.percentSetting));
+    const tach = page.locator("#fan-tach");
+    assert.match(await tach.innerText(), /no reading/);
     assert.ok(await set.isHidden());
     for (const invalid of ["", "-1", "101", "12.5"]) {
       await percent.fill(invalid);
@@ -690,6 +692,17 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.locator("#fan-form").evaluate(fits));
+    const reading = { gpio: 14, pulsesPerRevolution: 2, pulses: 45, elapsedMilliseconds: 1500 };
+    health.fan.record(id, {
+      ...fanReport,
+      sequence: 3,
+      appliedRevision: pending.revision,
+      percentCurrent: 42,
+      tach: reading,
+    });
+    await tach.filter({ hasText: "900 RPM" }).waitFor();
+    assert.match(await tach.innerText(), /45 pulses/);
+    assert.ok(await page.locator("#fan-form").evaluate(fits));
     await percent.fill("30");
     await page.locator("#editor-back").click();
     assert.ok(summary.label);
@@ -703,16 +716,19 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     assert.equal(health.fan.get(id).percentSetting, 0);
     health.fan.record(id, {
       ...fanReport,
-      sequence: 3,
+      sequence: 4,
       appliedRevision: health.fan.get(id).revision,
       percentCurrent: 0,
+      tach: { ...reading, pulses: 0 },
     });
     await status.filter({ hasText: "Reported 0% · Set 0%" }).waitFor();
+    assert.match(await tach.innerText(), /No pulses/);
     await slider.press("End");
     await status.filter({ hasText: "Pending 100%" }).waitFor();
     assert.equal(health.fan.get(id).percentSetting, 100);
     now += 3600000;
     await status.filter({ hasText: "Unavailable" }).waitFor();
+    assert.match(await tach.innerText(), /unavailable/);
     assert.ok(await slider.isDisabled());
     assert.ok(await percent.isDisabled());
   } finally {
