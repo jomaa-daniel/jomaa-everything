@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
 import { imageConfigFile } from "../picos.js";
+import { settings } from "../settings.js";
 import { HealthError, type ManagedDevice } from "./store.js";
 
 const maxPercent = 100;
 const maxGpio = 28;
 
 interface FanSettings {
+  pollMilliseconds: number;
   startupPercent: number;
   lowPercent: number;
   mediumPercent: number;
@@ -25,15 +27,13 @@ function fanSettings(): FanSettings {
   const root = new Fields(parseJson(readFileSync(imageConfigFile, "utf8")), "image settings");
   const f = new Fields(root.value("fan"), "fan settings");
   const result = {
+    pollMilliseconds: integer(f.value("pollMilliseconds"), "fan.pollMilliseconds", 1),
     startupPercent: integer(f.value("startupPercent"), "fan.startupPercent", 0, maxPercent),
     lowPercent: integer(f.value("lowPercent"), "fan.lowPercent", 1, maxPercent - 1),
     mediumPercent: integer(f.value("mediumPercent"), "fan.mediumPercent", 1, maxPercent - 1),
     staleMilliseconds: integer(f.value("staleMilliseconds"), "fan.staleMilliseconds", 1),
   };
-  if (
-    result.lowPercent >= result.mediumPercent ||
-    result.staleMilliseconds <= integer(f.value("pollMilliseconds"), "fan.pollMilliseconds", 1)
-  )
+  if (result.lowPercent >= result.mediumPercent || result.staleMilliseconds <= result.pollMilliseconds)
     throw new Error("Invalid fan mode ranges or report lifetime");
   return result;
 }
@@ -56,6 +56,9 @@ interface FanCommand {
 }
 
 export interface FanState extends FanCommand {
+  pollMilliseconds: number;
+  ageMilliseconds: number;
+  recentDuty: number[];
   clusterId: number;
   fanModeSequence: FanControl.FanModeSequence;
   percentCurrent: number | null;
@@ -102,6 +105,7 @@ function report(body: Record<string, unknown>): FanReport {
 /** Desired fan attributes and PWM reports persist with the device's health records. */
 export class FanStore {
   private readonly settings = fanSettings();
+  private readonly readings = new Map<string, number[]>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -122,26 +126,29 @@ export class FanStore {
     return FanControl.FanMode.High;
   }
 
-  private row(id: string): Record<string, unknown> {
+  get(id: string): FanState {
     const device = this.device(id);
     if (device.status === "revoked") throw new HealthError(403, "device credential revoked");
-    const row = this.db.prepare("SELECT * FROM fans WHERE device_id=?").get(id);
-    if (!row) throw new HealthError(404, "device has not reported fan control");
-    const saved = JSON.parse(String(row["report"])) as FanReport;
-    if (device.latest?.bootId !== saved.bootId)
-      throw new HealthError(404, "fan control has not reported from the current boot");
-    return row;
+    const state = this.forDevice(device);
+    if (!state) throw new HealthError(404, "fan control has not reported from the current boot");
+    return state;
   }
 
-  get(id: string): FanState {
-    const row = this.row(id);
+  forDevice(device: ManagedDevice): FanState | null {
+    if (!device.latest || device.status === "revoked") return null;
+    const row = this.db.prepare("SELECT * FROM fans WHERE device_id=?").get(device.id);
+    if (!row) return null;
     const saved = JSON.parse(String(row["report"])) as FanReport;
+    if (device.latest.bootId !== saved.bootId) return null;
     const percentSetting = Number(row["percent_setting"]);
     const revision = Number(row["revision"]);
+    const ageMilliseconds = Math.max(0, this.now() - Number(row["reported_at"]));
     const available =
-      this.now() - Number(row["reported_at"]) <= this.settings.staleMilliseconds &&
-      ["online", "degraded"].includes(this.device(id).status);
+      ageMilliseconds <= this.settings.staleMilliseconds && ["online", "degraded"].includes(device.status);
     return {
+      pollMilliseconds: this.settings.pollMilliseconds,
+      ageMilliseconds,
+      recentDuty: this.readings.get(device.id)?.slice() ?? [saved.percentCurrent],
       clusterId: FanControl.id,
       fanModeSequence: FanControl.FanModeSequence.OffLowMedHigh,
       fanMode: this.mode(percentSetting),
@@ -158,7 +165,7 @@ export class FanStore {
   }
 
   write(id: string, body: Record<string, unknown>): FanState {
-    this.row(id);
+    const current = this.get(id);
     const keys = Object.keys(body);
     if (keys.length !== 1 || !["fanMode", "percentSetting"].includes(keys[0] ?? ""))
       throw new HealthError(400, "Write one of fanMode or percentSetting");
@@ -174,10 +181,9 @@ export class FanStore {
       if (modePercent === undefined) throw new HealthError(400, "Unsupported fanMode");
       percent = modePercent;
     } else {
-      if (body["percentSetting"] === null) return this.get(id);
+      if (body["percentSetting"] === null) return current;
       percent = integer(body["percentSetting"], "percentSetting", 0, maxPercent);
     }
-    const current = this.get(id);
     if (percent !== current.percentSetting) {
       if (current.revision === Number.MAX_SAFE_INTEGER) throw new HealthError(409, "Fan revision exhausted");
       this.db.prepare("UPDATE fans SET percent_setting=?,revision=revision+1 WHERE device_id=?").run(percent, id);
@@ -216,6 +222,9 @@ export class FanStore {
       ON CONFLICT(device_id) DO UPDATE SET report=excluded.report,reported_at=excluded.reported_at`,
       )
       .run(id, revision, percentSetting, JSON.stringify(value), this.now());
+    const recent = saved?.bootId === value.bootId ? (this.readings.get(id) ?? [saved.percentCurrent]) : [];
+    recent.push(value.percentCurrent);
+    this.readings.set(id, recent.slice(-settings.health.historyLimit));
     return { ok: true, command };
   }
 }

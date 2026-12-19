@@ -54,7 +54,7 @@ export class DeviceCatalog {
     const reporters = inventory.devices.map((device) => {
       const key = "health:" + device.id;
       this.#statuses.set(key, device.status);
-      return { ...device, key, source: "health", reportedType: "Health reporter", capabilities: ["Health reporting"] };
+      return { ...device, key, source: "health", reportedType: "Health reporter" };
     });
     this.groups = inventory.groups;
     this.devices = [...govee, ...matter, ...reporters].map((device) => ({

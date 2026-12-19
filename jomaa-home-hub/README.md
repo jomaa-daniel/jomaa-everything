@@ -579,7 +579,6 @@ Pico W, Pico 2 W, and RP2040 boards with an ESP8285 UART radio report over verif
 Their first authenticated report registers them; missed reports mark them offline.
 See [Health monitoring](docs/health-monitoring.md) for setup, USB provisioning, API details, and tests.
 For imaging and checking a board from scratch, use [Pico imaging bench](../pico-imaging-bench/README.md).
-The image catalog includes four-wire PWM fan control. Its hub API uses Matter Fan Control attribute names and reports acknowledged PWM duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
 
 Device connection status uses each source: Govee cloud online flags, Matter
 controller availability, and Pico health reports. Govee checks read state and
@@ -587,6 +586,12 @@ send no light commands. Results show their check time and are cached for
 `health.goveeStatusCacheSeconds`; failed checks remain unknown rather than
 claiming a light is offline. Govee health details do not offer Pico credentials
 or report intervals.
+
+### Manual Pico fan control
+
+In **Devices**, search for **PWM** and select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral. Fan rotation and RPM are unmeasured.
+
+The control appears after an image with **PWM fan control** reports from the current boot. If reports expire, the panel shows the saved setting and disables changes until reporting resumes. The hub keeps the setting across reboots. The chart starts over on each Pico boot. The hub keeps up to `health.historyLimit` readings in memory and retains the last report across hub restarts. Some fans continue spinning at zero duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
 
 ## Cameras
 

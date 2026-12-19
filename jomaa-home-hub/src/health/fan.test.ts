@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { FanControl } from "@matter/main/clusters";
 import { imageConfigFile } from "../picos.js";
+import { settings } from "../settings.js";
 import { HealthStore } from "./store.js";
 
 const bootId = "a".repeat(16);
@@ -37,6 +38,7 @@ test("Matter fan attributes retain requested state until PWM acknowledges the co
     store.close();
   });
   store.enroll({ id: "pico-fan", name: "Fan" });
+  assert.equal(store.list()[0]?.fan, null);
   assert.throws(() => store.fan.get("pico-fan"));
   assert.throws(() => store.fan.record("pico-fan", report));
   store.record("pico-fan", heartbeat());
@@ -52,6 +54,8 @@ test("Matter fan attributes retain requested state until PWM acknowledges the co
   assert.equal(store.fan.write("pico-fan", { percentSetting: null }).revision, request.revision);
   assert.equal(store.fan.record("pico-fan", report).command.revision, request.revision);
   store.fan.record("pico-fan", { ...report, sequence: 1, appliedRevision: request.revision, percentCurrent: 50 });
+  assert.deepEqual(store.list()[0]?.capabilities, ["Health reporting", "PWM fan control"]);
+  assert.deepEqual(store.list()[0]?.fan, store.fan.get("pico-fan"));
   assert.equal(store.fan.get("pico-fan").pending, false);
   assert.equal(store.fan.get("pico-fan").percentCurrent, 50);
   for (const [fanMode, percentSetting] of [
@@ -99,19 +103,46 @@ test("stale or replayed PWM reports cannot prove that a setting is applied", (t)
   now += config.fan.staleMilliseconds + 1;
   store.fan.record("pico-fan", applied);
   const state = store.fan.get("pico-fan");
+  assert.deepEqual(state.recentDuty, [report.percentCurrent, 25]);
+  assert.equal(state.ageMilliseconds, config.fan.staleMilliseconds + 1);
   assert.equal(state.reportedAt, reportedAt);
   assert.equal(state.percentCurrent, null);
   assert.equal(state.percentSetting, 25);
   assert.equal(state.pending, true);
   assert.equal(state.available, false);
+  assert.equal(store.list()[0]?.fan?.percentCurrent, null);
   assert.throws(() => store.fan.record("pico-fan", { ...applied, sequence: 2, appliedRevision: null }));
   store.record("pico-fan", heartbeat(secondBoot));
+  assert.equal(store.list()[0]?.fan, null);
+  assert.deepEqual(store.list()[0]?.capabilities, ["Health reporting"]);
   assert.throws(() => store.fan.get("pico-fan"));
   assert.throws(() => store.fan.record("pico-fan", { ...applied, sequence: 2 }));
   assert.equal(store.fan.record("pico-fan", { ...report, bootId: secondBoot }).command.percentSetting, 25);
+  assert.deepEqual(store.fan.get("pico-fan").recentDuty, [report.percentCurrent]);
   assert.equal(store.fan.get("pico-fan").pending, true);
   store.revoke("pico-fan");
+  assert.equal(store.list()[0]?.fan, null);
   assert.throws(() => store.fan.write("pico-fan", { percentSetting: 100 }));
+});
+
+test("PWM history keeps only the latest accepted readings for each device", (t) => {
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    store.close();
+  });
+  for (const id of ["pico-fan", "pico-other"]) {
+    store.enroll({ id, name: id });
+    store.record(id, heartbeat());
+    store.fan.record(id, report);
+  }
+  const command = store.fan.write("pico-fan", { percentSetting: 0 });
+  for (let sequence = 1; sequence <= settings.health.historyLimit; sequence++)
+    store.fan.record("pico-fan", { ...report, sequence, appliedRevision: command.revision, percentCurrent: 0 });
+  assert.deepEqual(
+    store.fan.get("pico-fan").recentDuty,
+    Array.from({ length: settings.health.historyLimit }, () => 0),
+  );
+  assert.deepEqual(store.fan.get("pico-other").recentDuty, [report.percentCurrent]);
 });
 
 test("fan requests and report identities persist across a hub restart", () => {
@@ -128,6 +159,7 @@ test("fan requests and report identities persist across a hub restart", () => {
     assert.equal(store.fan.get("pico-fan").revision, written.revision);
     assert.equal(store.fan.get("pico-fan").percentSetting, 0);
     assert.equal(store.fan.get("pico-fan").report.installId, report.installId);
+    assert.deepEqual(store.fan.get("pico-fan").recentDuty, [report.percentCurrent]);
   } finally {
     store.close();
     rmSync(directory, { recursive: true, force: true });

@@ -149,7 +149,14 @@ export function createDeviceMocks({
         respond: () => ({
           json: {
             groups,
-            devices: reporters.map((device) => ({ ...device, groupIds: [], groups: [], assignedType: null })),
+            devices: reporters.map((device) => ({
+              ...device,
+              capabilities: ["Health reporting"],
+              fan: null,
+              groupIds: [],
+              groups: [],
+              assignedType: null,
+            })),
             goveeDevices: [],
             matterNodes: matterNodes.map((device) => ({
               ...device,

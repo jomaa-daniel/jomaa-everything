@@ -66,10 +66,10 @@ Cloudflare tunnel, so it works only from the home network or the tailnet.
 
 `health` controls device status and logs in Devices and Details.
 
-| Setting                 | Meaning                                                        |
-| ----------------------- | -------------------------------------------------------------- |
-| `health.refreshSeconds` | Interval between inventory refreshes while Devices is visible. |
-| `health.historyLimit`   | Number of health reports requested per history page.           |
+| Setting                 | Meaning                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `health.refreshSeconds` | Interval between inventory refreshes while Devices is visible.                             |
+| `health.historyLimit`   | Health reports per history page and maximum recent PWM readings held in memory per device. |
 
 `health.discoveryRefreshSeconds` is the interval between Matter discovery requests while the discovery dialog is open.
 

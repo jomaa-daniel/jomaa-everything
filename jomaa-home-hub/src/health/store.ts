@@ -187,10 +187,15 @@ export class HealthStore {
     return { registered: device.registeredAt === null, duplicate: false, nextIntervalSeconds: device.intervalSeconds };
   }
 
-  list(): ManagedDevice[] {
-    return (this.#db.prepare(deviceSelect + " ORDER BY c.enrolled_at DESC, c.id").all() as unknown as DeviceRow[]).map(
-      (row) => this.#device(row),
-    );
+  list() {
+    const rows = this.#db.prepare(deviceSelect + " ORDER BY c.enrolled_at DESC, c.id").all() as unknown as DeviceRow[];
+    return rows.map((row) => {
+      const device = this.#device(row);
+      const fan = this.fan.forDevice(device);
+      const capabilities = ["Health reporting"];
+      if (fan) capabilities.push("PWM fan control");
+      return { ...device, fan, capabilities };
+    });
   }
 
   get(id: string): ManagedDevice {

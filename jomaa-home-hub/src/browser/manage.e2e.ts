@@ -16,7 +16,7 @@ import { Hub } from "../hub.js";
 import { silentLog } from "../log.js";
 import type { MatterAdmin, MatterNodes, NodeSummary } from "../matter/nodes.js";
 import { Organization } from "../organization.js";
-import { ownerSession, serve } from "../testing.js";
+import { fanReport, ownerSession, serve } from "../testing.js";
 import { settings } from "../settings.js";
 import { captureReviewScreenshots } from "./dom.js";
 
@@ -75,7 +75,7 @@ const organization = new Organization(":memory:");
 const health = new HealthStore(":memory:");
 const reporterCredential = health.enroll({ id: "pico-test", name: "Pico" });
 health.record("pico-test", {
-  bootId: "abcdef0123456789",
+  bootId: fanReport.bootId,
   sequence: 0,
   firmware: "test-firmware",
   uptimeSeconds: 120,
@@ -616,6 +616,99 @@ test("health history pages persist when reopened and Details refresh retrieves t
     assert.ok((await page.locator("#log-rows tr").first().innerText()).includes("Newest report"));
     assert.equal(await page.locator("#log-rows tr").count(), settings.health.historyLimit);
     assert.ok((await page.locator("#retention").innerText()).includes(`${health.retentionDays} days`));
+  } finally {
+    health.now = previousNow;
+    await page.close();
+  }
+});
+
+test("Pico PWM separates an editable target from confirmed duty and stops controls when reports expire", async () => {
+  const id = reporterCredential.device.id;
+  const previousNow = health.now;
+  const lastSeen = health.get(id).lastSeen;
+  assert.ok(lastSeen);
+  let now = lastSeen;
+  health.now = () => now;
+  const page = await openManage();
+  try {
+    const select = page.getByRole("button", { name: "Edit " + health.get(id).name, exact: true });
+    await select.click();
+    assert.ok(await page.locator("#fan-form").isHidden());
+    const { command } = health.fan.record(id, fanReport);
+    health.fan.record(id, {
+      ...fanReport,
+      sequence: 1,
+      appliedRevision: command.revision,
+      percentCurrent: command.percentSetting,
+    });
+    await page.locator("#detail-refresh").click();
+    const slider = page.getByRole("slider", { name: "Fan PWM duty" });
+    const percent = page.getByRole("spinbutton", { name: "PWM duty percent" });
+    const set = page.locator("#fan-set");
+    const status = page.locator("#fan-status");
+    await slider.waitFor();
+    assert.equal(await slider.inputValue(), String(command.percentSetting));
+    assert.ok(await set.isHidden());
+    for (const invalid of ["", "-1", "101", "12.5"]) {
+      await percent.fill(invalid);
+      assert.ok(await set.isDisabled());
+    }
+    await percent.fill("42");
+    assert.equal(await slider.inputValue(), "42");
+    await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices"),
+      page.locator("#detail-refresh").click(),
+    ]);
+    await page.locator("#notice", { hasText: "Refreshed." }).waitFor();
+    assert.equal(await percent.inputValue(), "42");
+    assert.equal(health.fan.get(id).revision, command.revision);
+    await percent.press("Enter");
+    await status.filter({ hasText: "Pending 42%" }).waitFor();
+    const pending = health.fan.get(id);
+    assert.equal(pending.percentSetting, 42);
+    assert.equal(pending.percentCurrent, command.percentSetting);
+    assert.ok(pending.pending);
+    health.fan.record(id, { ...fanReport, sequence: 2, appliedRevision: pending.revision, percentCurrent: 42 });
+    await status.filter({ hasText: "Reported 42% · Set 42%" }).waitFor();
+    const stats = page.locator("#fan-stats");
+    assert.match(await stats.innerText(), /3 reports/);
+    assert.match(await stats.innerText(), /Min 42%/);
+    assert.match(await stats.innerText(), /Max 100%/);
+    assert.match(await stats.innerText(), /Avg 81%/);
+    assert.ok(await set.isHidden());
+    assert.match(await page.locator("#fan-pin").innerText(), /Inverted/);
+    await captureReviewScreenshots(page, "pico-pwm");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(
+      await page
+        .locator("#fan-form")
+        .evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth <= el.clientWidth),
+    );
+    await percent.fill("30");
+    await page.locator("#editor-back").click();
+    assert.ok(summary.label);
+    await page.getByRole("button", { name: "Edit " + summary.label, exact: true }).click();
+    assert.ok(await page.locator("#fan-form").isHidden());
+    await page.locator("#editor-back").click();
+    await select.click();
+    assert.equal(await percent.inputValue(), "42");
+    await slider.press("Home");
+    await status.filter({ hasText: "Pending 0%" }).waitFor();
+    assert.equal(health.fan.get(id).percentSetting, 0);
+    health.fan.record(id, {
+      ...fanReport,
+      sequence: 3,
+      appliedRevision: health.fan.get(id).revision,
+      percentCurrent: 0,
+    });
+    await status.filter({ hasText: "Reported 0% · Set 0%" }).waitFor();
+    await slider.press("End");
+    await status.filter({ hasText: "Pending 100%" }).waitFor();
+    assert.equal(health.fan.get(id).percentSetting, 100);
+    now += 3600000;
+    await status.filter({ hasText: "Unavailable" }).waitFor();
+    assert.ok(await slider.isDisabled());
+    assert.ok(await percent.isDisabled());
   } finally {
     health.now = previousNow;
     await page.close();

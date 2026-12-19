@@ -4,6 +4,17 @@ import type { AddressInfo } from "node:net";
 import type { Accounts } from "./accounts.js";
 import { ownerPasswordTag } from "./api.js";
 
+export const fanReport = {
+  bootId: "abcdef0123456789",
+  installId: "b".repeat(32),
+  sequence: 0,
+  appliedRevision: null,
+  percentCurrent: 100,
+  gpio: 15,
+  frequencyHz: 25000,
+  inverted: true,
+};
+
 /** Starts an owner session for the hub password, as signing in does. */
 export function ownerSession(accounts: Accounts, password: string): string {
   return accounts.createOwnerSession(ownerPasswordTag(password));

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Api } from "../api.js";
-import { ownerSession } from "../testing.js";
+import { fanReport, ownerSession } from "../testing.js";
 import { Hub } from "../hub.js";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
@@ -172,7 +172,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.ok(typeof token === "string");
     assert.equal((await call("/api/devices", "GET", undefined, token)).status, 401);
     const ping = {
-      bootId: "abcdef0123456789",
+      bootId: fanReport.bootId,
       sequence: 0,
       firmware: "test/1",
       uptimeSeconds: 20,
@@ -187,16 +187,6 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.equal((await call(path, "POST", ping, token)).body["duplicate"], true);
     assert.equal(store.logs("pico-api").logs.length, 1);
     const fanPath = "/api/devices/pico-api/fan";
-    const fanReport = {
-      bootId: ping.bootId,
-      installId: "b".repeat(32),
-      sequence: 0,
-      appliedRevision: null,
-      percentCurrent: 100,
-      gpio: 15,
-      frequencyHz: 25000,
-      inverted: true,
-    };
     assert.equal((await call(fanPath, "GET", undefined, admin)).status, 404);
     assert.equal((await call(fanPath + "/report", "POST", fanReport, admin)).status, 401);
     assert.equal((await call(fanPath + "/report", "POST", fanReport, token, true)).status, 426);

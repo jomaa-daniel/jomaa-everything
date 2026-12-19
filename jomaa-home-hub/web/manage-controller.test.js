@@ -89,12 +89,18 @@ test("the device catalog filters the unified inventory using search, groups, cap
   const catalog = new DeviceCatalog();
   catalog.loadHealth({
     groups: [],
-    devices: [{ id: "desk", name: "Desk", groups: [], status: "online" }],
+    devices: [
+      { id: "desk", name: "Desk", groups: [], status: "online", capabilities: ["Health reporting", "PWM fan control"] },
+    ],
     goveeDevices: [],
     matterNodes: [
       { nodeId: 1, label: "Desk lamp", type: "Lamp", groups: ["Office"], capabilities: ["Power"], available: false },
     ],
   });
+  assert.deepEqual(
+    catalog.visible("pwm", emptyFilters()).map((device) => device.key),
+    ["health:desk"],
+  );
   assert.deepEqual(
     catalog.visible("DESK", emptyFilters()).map((device) => device.key),
     ["matter:1", "health:desk"],

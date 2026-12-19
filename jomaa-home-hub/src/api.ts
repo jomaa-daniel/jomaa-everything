@@ -882,7 +882,7 @@ export class Api {
       name: device.name,
       source: "health",
       reportedType: "Health reporter",
-      capabilities: ["Health reporting"],
+      capabilities: device.capabilities,
       typeId: organization?.assignedType(`health:${device.id}`)?.id ?? null,
       groupIds: organization?.groups(`health:${device.id}`) ?? [],
     }));
