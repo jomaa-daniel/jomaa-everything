@@ -25,7 +25,7 @@ if wiring["sensor"]["enabled"]:
     with open("sensor_runtime.json") as source:
         sensor = MCP9808(wiring["sensor"], json.load(source))
 configuration = None
-if "health" in image["features"] and "i2c" not in image["features"]:
+if "health" in image["features"]:
     from pin_config import PinConfiguration
     configuration = PinConfiguration()
 fan = None

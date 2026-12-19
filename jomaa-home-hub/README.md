@@ -55,7 +55,7 @@ Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 ## Pico device configuration
 
 Open **Devices → Imaging → Configure Pico connections** to use the full page at
-`/manage/imaging`. Select a USB Pico attached to the hub server or a Wi-Fi Pico
+`/manage/imaging`. Use the Pico dropdown to select a USB Pico attached to the hub server or a Wi-Fi Pico
 that reports to this hub. The header diagram shows physical pin numbers with USB
 at the top. Choose SDA, SCL, PWM or tach, then click a compatible GPIO; the same
 assignments can be edited in the connection controls.
@@ -66,12 +66,19 @@ seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²
 pins and overlapping active connections are rejected by the UI and server. PWM
 uses the existing four-wire fan driver and optional tachometer input.
 
-USB configuration uses the confirmed imaging flow and erases the selected Pico's
-files. Saved Wi-Fi credentials can be reused. Wi-Fi configuration requires a
-health image installed by the current imaging component; boards without that
-support remain selectable with an instruction to image them over USB. Raw I²C
-logging and the MCP9808 monitor are separate image functions. The configuration
-page creates a monitoring/control image without raw logging.
+The feature table shows the functions actually installed in the selected Pico's
+image and their saved or reported connection state. MCP9808 and PWM controls are
+available only when those functions are imaged. A missing feature is marked
+**Not imaged**; an installed function without an enabled connection is marked
+**Not configured**. The table keeps the Pico's state separate from unsaved edits
+and queued commands. When installed settings are unavailable, their state is
+**Unknown**. Use **Image features** to install another function.
+
+USB configuration saves wiring and restarts the selected runtime Pico while
+preserving its feature list, network credentials and other files. It needs
+an image with wiring support; BOOTSEL boards must be imaged first. Wi-Fi saves
+use the same installed-feature restrictions. Raw I²C logging and MCP9808 remain
+separate image functions.
 
 Wi-Fi changes are persisted by the hub, delivered over the Pico's authenticated
 HTTPS reporting connection and saved on the board before it restarts. The page
@@ -83,7 +90,8 @@ Temperature readings and sensor errors come from device reports.
 | `GET /api/devices/picos`                      | Wi-Fi Pico inventory, header mapping, radio reservations and wiring defaults.                                 |
 | `GET /api/devices/{id}/configuration`         | Desired and reported wiring, revisions and MCP9808 observations.                                              |
 | `PUT /api/devices/{id}/configuration`         | Queue validated `sensor` and `fan` wiring for an online Pico; requires Devices access and same-origin checks. |
-| `POST /api/devices/{id}/configuration/report` | Pico-only authenticated HTTPS report and next wiring command.                                                 |
+| `PUT /api/picos/{targetId}/configuration`     | Save wiring on one USB runtime Pico without reflashing or changing its imaged functions.                      |
+| `POST /api/devices/{id}/configuration/report` | Pico-only authenticated HTTPS report, installed features and next wiring command.                             |
 
 `POST /api/picos/{targetId}/flash` accepts an optional `wiring` object matching the
 selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes

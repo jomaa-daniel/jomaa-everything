@@ -45,6 +45,11 @@ export const picoHeader = [
   "VBUS",
 ] as const;
 
+export function wiringFeatures(features: readonly string[], wiring: PicoWiring): void {
+  if (wiring.sensor.enabled && !features.includes("mcp9808")) throw new Error("MCP9808 is not imaged on this Pico");
+  if (wiring.fan.enabled && !features.includes("fan")) throw new Error("PWM control is not imaged on this Pico");
+}
+
 export interface PicoWiring {
   sensor: { enabled: boolean; bus: number; sda: number; scl: number; address: number };
   fan: { enabled: boolean; pwm: number; tach: number | null };
@@ -56,6 +61,7 @@ export function wiringCatalog() {
     fan: { gpio: number; tachGpio: number | null };
     pollMilliseconds: number;
     defaultWifiTransport: string;
+    features: { id: string; label: string; requires: string[] }[];
   };
   const runtime = JSON.parse(
     readFileSync(new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot), "utf8"),
@@ -66,6 +72,7 @@ export function wiringCatalog() {
   const bus = runtime.buses.find((item) => item.id === config.sensor.bus);
   if (!bus) throw new Error("MCP9808 default bus is not configured");
   return {
+    features: config.features,
     defaultWifiTransport: config.defaultWifiTransport,
     header: picoHeader,
     reserved: [runtime.espUart.tx, runtime.espUart.rx],

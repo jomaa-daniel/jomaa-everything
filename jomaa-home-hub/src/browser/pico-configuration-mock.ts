@@ -2,14 +2,20 @@ import assert from "node:assert/strict";
 import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import type { MockModule } from "./mock-browser.js";
 
-export function configurationMock(): MockModule {
+export function configurationMock({
+  pollMilliseconds = 100,
+  activeRunId = null,
+  inspectionFailures = 0,
+}: { pollMilliseconds?: number; activeRunId?: string | null; inspectionFailures?: number } = {}): MockModule {
   const settings = wiringCatalog();
   const wiring: PicoWiring = {
     ...settings.defaults,
     sensor: { ...settings.defaults.sensor, enabled: true },
-    fan: { ...settings.defaults.fan, enabled: true },
+    fan: { ...settings.defaults.fan, enabled: false },
   };
   let configuration = {
+    installId: "a".repeat(32),
+    features: ["wifi", "health", "mcp9808", "fan"],
     uniqueId: "0123456789abcdef",
     transport: "esp8285",
     revision: 0,
@@ -29,9 +35,33 @@ export function configurationMock(): MockModule {
         respond: () => ({
           json: {
             ...settings,
-            pollMilliseconds: 100,
+            pollMilliseconds,
             devices: [
               { id: "office-pico", name: "Office Pico", status: "online", ip: "192.0.2.10", configuration },
+              {
+                id: "sensor-pico",
+                name: "Sensor Pico",
+                status: "online",
+                ip: "192.0.2.12",
+                configuration: {
+                  ...configuration,
+                  features: ["wifi", "health", "mcp9808"],
+                  wiring,
+                  reportedWiring: wiring,
+                },
+              },
+              {
+                id: "health-pico",
+                name: "Health Pico",
+                status: "online",
+                ip: "192.0.2.13",
+                configuration: {
+                  ...configuration,
+                  features: ["wifi", "health"],
+                  wiring: settings.defaults,
+                  reportedWiring: settings.defaults,
+                },
+              },
               {
                 id: "old-pico",
                 name: "Pico awaiting firmware",
@@ -48,7 +78,7 @@ export function configurationMock(): MockModule {
         method: "GET",
         respond: () => ({
           json: {
-            activeRunId: null,
+            activeRunId,
             targets: [
               {
                 id: "runtime-usb",
@@ -65,13 +95,16 @@ export function configurationMock(): MockModule {
       {
         path: "/api/picos/runtime-usb/state",
         method: "GET",
-        respond: () => ({
-          json: {
-            features: ["wifi", "health", "mcp9808", "fan"],
-            wifi: { ssid: "Fixture network", transport: "native" },
-            wiring,
-          },
-        }),
+        respond: () =>
+          inspectionFailures-- > 0
+            ? { status: 503, json: { error: "USB inspection timed out" } }
+            : {
+                json: {
+                  features: ["wifi", "health", "mcp9808", "fan"],
+                  wifi: { ssid: "Fixture network", transport: "native" },
+                  wiring,
+                },
+              },
       },
       {
         path: "/api/devices/office-pico/configuration",
@@ -96,23 +129,52 @@ export function configurationMock(): MockModule {
         },
       },
       {
+        path: "/api/devices/sensor-pico/configuration",
+        method: "GET",
+        respond: () => ({
+          json: {
+            configuration: {
+              ...configuration,
+              features: ["wifi", "health", "mcp9808"],
+              wiring,
+              reportedWiring: wiring,
+            },
+          },
+        }),
+      },
+      {
+        path: "/api/devices/health-pico/configuration",
+        method: "GET",
+        respond: () => ({
+          json: {
+            configuration: {
+              ...configuration,
+              features: ["wifi", "health"],
+              wiring: settings.defaults,
+              reportedWiring: settings.defaults,
+            },
+          },
+        }),
+      },
+      {
         path: "/api/devices/old-pico/configuration",
         method: "GET",
         respond: () => ({ json: { configuration: null } }),
       },
       {
-        path: "/api/picos/runtime-usb/flash",
-        method: "POST",
+        path: "/api/picos/runtime-usb/configuration",
+        method: "PUT",
         respond: ({ body }) => {
-          assert.ok(body && typeof body === "object" && "wiring" in body);
-          assert.deepEqual((body as { wiring: PicoWiring }).wiring.fan, { enabled: true, pwm: 22, tach: 14 });
-          return { status: 202, json: { run: { id: "fixture-run", message: "Queued" } } };
+          const desired = body as PicoWiring;
+          assert.equal(desired.fan.pwm, 22);
+          return {
+            json: {
+              features: ["wifi", "health", "mcp9808", "fan"],
+              wifi: { ssid: "Fixture network", transport: "native" },
+              wiring: desired,
+            },
+          };
         },
-      },
-      {
-        path: "/api/picos/runs/fixture-run",
-        method: "GET",
-        respond: () => ({ json: { run: { status: "passed", message: "Startup verified" } } }),
       },
     ],
   };

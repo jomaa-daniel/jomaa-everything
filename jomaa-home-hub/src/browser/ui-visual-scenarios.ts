@@ -182,12 +182,12 @@ export const visualScenarios: readonly VisualScenario[] = [
       const configure = page.getByRole("link", { name: "Configure Pico connections →" });
       if (await configure.count()) {
         await configure.click();
-        await page.getByRole("button", { name: /Office Pico/ }).click();
+        await page.getByLabel("Pico", { exact: true }).selectOption("wifi:office-pico");
         await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
       } else await page.locator(".pico-target").first().click();
     },
     ready: (page) => page.locator("#pico-form, #configuration"),
-    action: (page) => page.locator("#pico-close, #save"),
+    action: (page) => page.locator("#pico-close, #pico-select"),
   },
   {
     name: "lights",

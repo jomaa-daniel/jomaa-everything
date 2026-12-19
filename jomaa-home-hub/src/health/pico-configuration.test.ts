@@ -4,6 +4,7 @@ import { HealthStore } from "./store.js";
 import { picoWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 
 const report = (wiring: PicoWiring = wiringCatalog().defaults, appliedRevision = 0) => ({
+  features: ["wifi", "health", "mcp9808", "fan"],
   installId: "a".repeat(32),
   uniqueId: "0123456789abcdef",
   transport: "esp8285",
@@ -74,6 +75,42 @@ test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins"
     assert.equal(store.configurations.get("pico-test")?.revision, 0);
     store.now = () => Date.now() + 3600000;
     assert.throws(() => store.configurations.write("pico-test", desired), /offline/);
+  } finally {
+    store.close();
+  }
+});
+
+test("Reported image features limit Wi-Fi configuration without changing the installed image", () => {
+  const store = new HealthStore(":memory:");
+  try {
+    store.enroll({ id: "sensor-pico", name: "Sensor Pico" });
+    store.record("sensor-pico", {
+      bootId: "a".repeat(16),
+      sequence: 0,
+      firmware: "jomaa-pico-health/1.1.1",
+      uptimeSeconds: 1,
+      freeHeapBytes: 100000,
+      status: "healthy",
+    });
+    const current = { ...report(), features: ["wifi", "health", "mcp9808"] };
+    store.configurations.report("sensor-pico", current);
+    assert.throws(
+      () =>
+        store.configurations.write("sensor-pico", { ...current.wiring, fan: { ...current.wiring.fan, enabled: true } }),
+      /not imaged/,
+    );
+    const configured = store.configurations.write("sensor-pico", {
+      ...current.wiring,
+      sensor: { ...current.wiring.sensor, enabled: true },
+    });
+    assert.deepEqual(configured.features, current.features);
+    const disconnected = store.configurations.write("sensor-pico", current.wiring);
+    assert.deepEqual(disconnected.features, current.features);
+    assert.equal(disconnected.wiring.sensor.enabled, false);
+    assert.throws(
+      () => store.configurations.report("sensor-pico", { ...current, features: ["wifi", "health", "fan"] }),
+      /identity or revision/,
+    );
   } finally {
     store.close();
   }

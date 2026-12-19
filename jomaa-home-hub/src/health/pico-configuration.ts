@@ -1,9 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
-import { picoWiring, type PicoWiring } from "../pico-wiring.js";
+import { picoWiring, wiringFeatures, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { HealthError, type ManagedDevice } from "./store.js";
 
 interface Configuration {
+  features: string[];
   installId: string;
   uniqueId: string;
   transport: string;
@@ -45,6 +46,7 @@ export class PicoConfigurations {
     let wiring: PicoWiring;
     try {
       wiring = picoWiring(value, current.transport);
+      wiringFeatures(current.features, wiring);
     } catch (error) {
       throw new HealthError(400, error instanceof Error ? error.message : "Invalid wiring");
     }
@@ -52,8 +54,27 @@ export class PicoConfigurations {
   }
   report(id: string, value: unknown) {
     const f = new Fields(value, "Pico configuration report")
-      .only("installId", "uniqueId", "transport", "appliedRevision", "wiring", "celsius", "sensorError")
-      .required("installId", "uniqueId", "transport", "appliedRevision", "wiring", "celsius", "sensorError");
+      .only("features", "installId", "uniqueId", "transport", "appliedRevision", "wiring", "celsius", "sensorError")
+      .required(
+        "features",
+        "installId",
+        "uniqueId",
+        "transport",
+        "appliedRevision",
+        "wiring",
+        "celsius",
+        "sensorError",
+      );
+    const featureIds = f.list("features");
+    const catalog = wiringCatalog().features;
+    if (
+      featureIds.some((id) => typeof id !== "string" || !catalog.some((feature) => feature.id === id)) ||
+      new Set(featureIds).size !== featureIds.length
+    )
+      throw new HealthError(400, "Invalid installed Pico features");
+    const features = featureIds.filter((id): id is string => typeof id === "string");
+    if (!features.includes("health") || !features.includes("wifi"))
+      throw new HealthError(400, "Wi-Fi configuration requires an imaged health reporter");
     const installId = f.string("installId");
     const uniqueId = f.string("uniqueId");
     const transport = f.string("transport");
@@ -75,16 +96,23 @@ export class PicoConfigurations {
     let wiring: PicoWiring;
     try {
       wiring = picoWiring(f.value("wiring"), transport);
+      wiringFeatures(features, wiring);
     } catch {
       throw new HealthError(400, "Invalid reported wiring");
     }
     const saved = this.get(id);
     const current = saved?.installId === installId ? saved : null;
-    if (current && (current.uniqueId !== uniqueId || appliedRevision > current.revision))
+    if (
+      current &&
+      (current.uniqueId !== uniqueId ||
+        appliedRevision > current.revision ||
+        JSON.stringify(current.features) !== JSON.stringify(features))
+    )
       throw new HealthError(409, "Pico configuration identity or revision does not match");
     const acknowledged =
       !current || (appliedRevision === current.revision && JSON.stringify(wiring) === JSON.stringify(current.wiring));
     const configuration = this.save(id, {
+      features,
       installId,
       uniqueId,
       transport,

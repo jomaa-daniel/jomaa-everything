@@ -258,13 +258,6 @@ def installed_state(installed, config):
             selected.append("health")
             if "stream.py" in installed["files"]:
                 selected.append("i2c")
-    if installed.get("wiring"):
-        connections = installed["wiring"]["wiring"]
-        selected = [feature for feature in selected if feature not in ("mcp9808", "fan")]
-        if connections["sensor"]["enabled"]:
-            selected.append("mcp9808")
-        if connections["fan"]["enabled"]:
-            selected.append("fan")
     if not isinstance(selected, list) or any(not isinstance(x, str) for x in selected):
         raise ImageError("The installed image manifest is invalid")
     return {"features": [x["id"] for x in config["features"] if x["id"] in selected],
@@ -651,6 +644,56 @@ def inspect_state(target_id, config, host=None):
                     host.usb(host.wifi.stable_port(target["uniqueId"], connected), "resume", "reset")
 
 
+def configure(target_id, value, config, host=None):
+    """Save wiring on one runtime Pico while preserving its imaged functions and files."""
+    with usb_lock(config):
+        target = next((item for item in discover(config, private=True) if item["id"] == target_id), None)
+        if target is None or target["mode"] != "runtime" or not target["available"]:
+            raise ImageError("Select an accessible USB runtime Pico")
+        directory = ROOT / config["runDirectory"]
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        host = host or Host(config)
+        with tempfile.TemporaryDirectory(dir=directory) as temporary:
+            host.bootstrap(Path(temporary))
+            try:
+                installed = host.inspect(target["port"])
+                if installed["uniqueId"] != target["uniqueId"]:
+                    raise ImageError("Selected USB identity changed; refresh the inventory")
+                if not installed.get("wiring"):
+                    raise ImageError("Image this Pico with the current firmware before configuring connections")
+                _, setup = helpers(config)
+                runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
+                wifi = installed_wifi(installed)
+                try:
+                    desired = wiring.validate(value, wifi["transport"] if wifi else config["defaultWifiTransport"], runtime)
+                except ValueError as error:
+                    raise ImageError(str(error)) from None
+                features = installed["features"]
+                if (desired["sensor"]["enabled"] and "mcp9808" not in features) or (desired["fan"]["enabled"] and "fan" not in features):
+                    raise ImageError("Configure only functions imaged on this Pico")
+                saved = {"revision": 0, "wiring": desired}
+                install_id = uuid.uuid4().hex
+                host.usb(target["port"], "resume", "exec", f"""import json,os
+image=json.load(open({IMAGE_FILE!r}))
+if image['features'] != {features!r}: raise ValueError('Installed features changed')
+image['installId']={install_id!r}
+wiring=json.loads({json.dumps(saved)!r})
+with open('wiring.json.new','w') as output: json.dump(wiring,output); output.flush()
+with open('image.json.new','w') as output: json.dump(image,output); output.flush()
+os.rename('wiring.json.new','wiring.json')
+os.rename('image.json.new','image.json')
+os.sync()
+""")
+                checked = host.inspect(target["port"])
+                if checked["uniqueId"] != installed["uniqueId"] or checked["features"] != features or checked["wiring"] != saved:
+                    raise ImageError("The Pico did not confirm its saved wiring")
+                return installed_state(checked, config)
+            finally:
+                connected = host.wifi.ports().get(target["uniqueId"])
+                if connected:
+                    host.usb(host.wifi.stable_port(target["uniqueId"], connected), "resume", "reset")
+
+
 def execute(target_id, request, config, emit, host=None):
     request = validate_request(request, config)
     with usb_lock(config):
@@ -684,7 +727,7 @@ def _execute_locked(target_id, request, config, emit, host):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("catalog", "discover", "state", "prepare", "flash", "hardware", "pinout"))
+    parser.add_argument("action", choices=("catalog", "discover", "state", "configure", "prepare", "flash", "hardware", "pinout"))
     parser.add_argument("--config", type=Path, default=CONFIG_FILE)
     parser.add_argument("--target")
     parser.add_argument("--output", type=Path)
@@ -711,6 +754,11 @@ def main(argv=None):
             raw = sys.stdin.buffer.read(config["maxRequestBytes"] + 1)
             if len(raw) > config["maxRequestBytes"]:
                 raise ImageError("Image request exceeded its configured size limit")
+            if args.action == "configure":
+                if not args.target:
+                    raise ImageError("Select a Pico target")
+                emit(configure(args.target, json.loads(raw), config))
+                return 0
             request = validate_request(json.loads(raw), config)
             if args.action == "prepare":
                 if args.output is None or args.output.exists():

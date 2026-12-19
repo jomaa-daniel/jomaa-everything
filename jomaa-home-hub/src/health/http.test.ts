@@ -190,6 +190,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     const wiring = wiringCatalog().defaults;
     const configurationPath = "/api/devices/pico-api/configuration";
     const configurationReport = {
+      features: ["wifi", "health", "mcp9808", "fan"],
       installId: "a".repeat(32),
       uniqueId: "0123456789abcdef",
       transport: "esp8285",

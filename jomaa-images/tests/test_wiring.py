@@ -75,10 +75,64 @@ class WiringTests(unittest.TestCase):
         with patch.dict(sys.modules, {"machine": machine, "time": clock, "os": os}), patch("builtins.open", open_file):
             module = runpy.run_path(str(HERE / "firmware/pin_config.py"))
             config = module["PinConfiguration"]()
-            status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32}, sensor_celsius=24.5, sensor_error=None, settings={"sampleMilliseconds":1000})
+            status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "mcp9808", "fan"]}, sensor_celsius=24.5, sensor_error=None, settings={"sampleMilliseconds":1000})
             client = SimpleNamespace(post=Mock(return_value=desired))
             config.exchange(client, status)
         os.rename.assert_called_once_with("wiring.json.new", "wiring.json")
         os.sync.assert_called_once()
         machine.reset.assert_called_once()
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 0)
+
+
+class UsbConfigurationTests(unittest.TestCase):
+    def test_usb_configuration_preserves_image_features_credentials_and_files(self):
+        from unittest.mock import Mock
+        config = images.load_config()
+        _, setup = images.helpers(config)
+        runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
+        connections = wiring.defaults(config, runtime)
+        desired = {**connections, "sensor": {**connections["sensor"], "enabled": True, "sda": 8, "scl": 9}}
+        uid = "0123456789abcdef"
+        target = {"id": "selected", "mode": "runtime", "uniqueId": uid, "available": True, "port": "selected-port"}
+        with tempfile.TemporaryDirectory() as temp:
+            files = {"image.json": {"installId": "a"*32, "features": ["wifi", "health", "mcp9808"]},
+                     "wiring.json": {"revision": 0, "wiring": connections},
+                     "device_config.json": {"wifi_ssid": "fixture", "wifi_password": "private-fixture", "wifi_transport": "native"},
+                     "notes.txt": "keep my file"}
+            class File:
+                def __init__(self, name): self.name, self.text = name, ""
+                def write(self, value): self.text += value
+                def flush(self): pass
+                def __enter__(self): return self
+                def __exit__(self, *args): files[self.name] = json.loads(self.text)
+            def open_file(name, mode="r"):
+                if mode == "w": return File(name)
+                import io
+                return io.StringIO(json.dumps(files[name]))
+            os = SimpleNamespace(rename=lambda source, destination: files.__setitem__(destination, files.pop(source)), sync=lambda: None)
+            host = Mock()
+            host.wifi.ports.return_value = {uid: "selected-port"}
+            host.wifi.stable_port.return_value = "selected-port"
+            def inspect(port):
+                return {"uniqueId": uid, "features": files["image.json"]["features"], "wiring": files["wiring.json"],
+                        "config": files["device_config.json"], "configFile": images.DEVICE_CONFIG_FILE, "files": list(files)}
+            def usb(port, *args):
+                if args[:2] == ("resume", "exec"):
+                    with patch.dict(sys.modules, {"os": os}): exec(args[2], {"open": open_file})
+            host.inspect.side_effect = inspect
+            host.usb.side_effect = usb
+            with patch.object(images, "ROOT", Path(temp)), patch.object(images, "discover", return_value=[target]):
+                result = images.configure("selected", desired, config, host)
+                self.assertEqual(set(result["features"]), {"wifi", "health", "mcp9808"})
+                self.assertEqual(files["image.json"]["features"], ["wifi", "health", "mcp9808"])
+                self.assertEqual(result["wiring"], desired)
+                self.assertEqual(files["notes.txt"], "keep my file")
+                self.assertEqual(files["device_config.json"]["wifi_password"], "private-fixture")
+                self.assertNotEqual(files["image.json"]["installId"], "a"*32)
+                host.reimage.assert_not_called()
+                self.assertEqual(host.usb.call_args.args, ("selected-port", "resume", "reset"))
+                unsupported = {**desired, "fan": {**desired["fan"], "enabled": True}}
+                host.usb.reset_mock()
+                with self.assertRaisesRegex(images.ImageError, "only functions imaged"):
+                    images.configure("selected", unsupported, config, host)
+                self.assertFalse(any(call.args[1:3] == ("resume", "exec") for call in host.usb.call_args_list))

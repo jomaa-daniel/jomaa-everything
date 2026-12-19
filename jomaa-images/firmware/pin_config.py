@@ -20,7 +20,7 @@ class PinConfiguration:
             return
         with open("device_config.json") as source:
             device = json.load(source)
-        response = client.post({"installId": status.image["installId"], "uniqueId": status.unique_id, "transport": device["wifi_transport"],
+        response = client.post({"features": status.image["features"], "installId": status.image["installId"], "uniqueId": status.unique_id, "transport": device["wifi_transport"],
                                 "appliedRevision": self.saved["revision"], "wiring": self.saved["wiring"],
                                 "celsius": status.sensor_celsius, "sensorError": status.sensor_error}, REPORT_ACTION)
         if type(response["revision"]) is not int or response["revision"] < self.saved["revision"]:

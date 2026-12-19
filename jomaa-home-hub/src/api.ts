@@ -227,6 +227,7 @@ export class Api {
       route("GET", "/api/picos", "devices", this.#picoInventory),
       route("GET", "/api/picos/catalog", "devices", this.#picoCatalog),
       route("GET", "/api/picos/{targetId}/state", "devices", this.#picoState),
+      route("PUT", "/api/picos/{targetId}/configuration", "devices", this.#picoConfigure),
       route("POST", "/api/picos/{targetId}/flash", "devices", this.#picoFlash),
       route("GET", "/api/picos/runs/{runId}", "devices", this.#picoRun),
       route("GET", "/api/invites", "owner", this.#inviteList),
@@ -489,6 +490,15 @@ export class Api {
     }
   }
 
+  async #picoConfigure({ req, res, params }: RequestContext): Promise<void> {
+    requireSameOrigin(req);
+    res.setHeader("Cache-Control", "no-store");
+    const images = this.#images();
+    if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json")
+      throw new PicoError(415, "use application/json");
+    const value = parseJson((await requestBody(req, images.settings.maxRequestBytes)).toString("utf8"));
+    writeJSON(res, 200, await images.configure(params[0] ?? "", value));
+  }
   async #picoFlash({ req, res, params }: RequestContext): Promise<void> {
     requireSameOrigin(req);
     res.setHeader("Cache-Control", "no-store");

@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { picoWiring, type PicoWiring } from "./pico-wiring.js";
+import { picoWiring, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -87,6 +87,7 @@ export interface PicoImager {
   discover(): Promise<PicoTarget[]>;
   catalog(): Promise<{ features: Feature[]; defaultWifiTransport: WifiTransport }>;
   state(targetId: string): Promise<PicoState>;
+  configure?(targetId: string, wiring: PicoWiring): Promise<PicoState>;
   /** Flashes the target, passing each structured event it reports, unvalidated, to emit. */
   flash(targetId: string, request: FlashRequest, emit: (event: unknown) => void): Promise<void>;
 }
@@ -285,6 +286,7 @@ export class ImageCommand implements PicoImager {
   private command(
     args: string[],
     flash: { request: FlashRequest; emit: (event: unknown) => void } | null,
+    value?: unknown,
   ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const [program, ...prefix] = this.settings.command;
@@ -313,7 +315,7 @@ export class ImageCommand implements PicoImager {
         stop,
         (flash
           ? this.settings.flashTimeoutSeconds
-          : args[0] === "state"
+          : args[0] === "state" || args[0] === "configure"
             ? this.settings.inspectionTimeoutSeconds
             : this.settings.commandTimeoutSeconds) * 1000,
       );
@@ -344,7 +346,14 @@ export class ImageCommand implements PicoImager {
       child.once("close", (code) => {
         clearTimeout(timer);
         if (failed || code !== 0 || (flash && output.trim())) {
-          reject(new PicoError(503, "Imaging stopped or exceeded its deadline; check the feature results"));
+          reject(
+            new PicoError(
+              503,
+              args[0] === "configure"
+                ? "Pico wiring was not confirmed; check USB access and refresh"
+                : "Imaging stopped or exceeded its deadline; check the feature results",
+            ),
+          );
           return;
         }
         if (flash) resolve(undefined);
@@ -359,7 +368,7 @@ export class ImageCommand implements PicoImager {
       child.stdin.on("error", () => {
         /* Process failure is reported by close. */
       });
-      child.stdin.end(flash ? JSON.stringify(flash.request) : "");
+      child.stdin.end(flash ? JSON.stringify(flash.request) : value === undefined ? "" : JSON.stringify(value));
     });
   }
 
@@ -411,16 +420,20 @@ export class ImageCommand implements PicoImager {
     await this.command(["flash", "--target", targetId], { request, emit });
   }
   async state(targetId: string): Promise<PicoState> {
-    const f = new Fields(await this.command(["state", "--target", targetId], null), "Pico state")
-      .only("features", "wifi", "wiring")
-      .required("features", "wifi");
+    return this.readState(await this.command(["state", "--target", targetId], null));
+  }
+  async configure(targetId: string, wiring: PicoWiring): Promise<PicoState> {
+    return this.readState(await this.command(["configure", "--target", targetId], null, wiring));
+  }
+  private readState(value: unknown): PicoState {
+    const f = new Fields(value, "Pico state").only("features", "wifi", "wiring").required("features", "wifi");
     const features = f.list("features");
     if (features.some((x) => typeof x !== "string") || new Set(features).size !== features.length)
       throw new PicoError(503, "Invalid installed image features");
-    const value = f.value("wifi");
+    const network = f.value("wifi");
     let wifi: PicoState["wifi"] = null;
-    if (value !== null) {
-      const saved = new Fields(value, "saved Wi-Fi").only("ssid", "transport").required("ssid", "transport");
+    if (network !== null) {
+      const saved = new Fields(network, "saved Wi-Fi").only("ssid", "transport").required("ssid", "transport");
       const settings = wifiSettings({
         ssid: saved.string("ssid"),
         transport: saved.string("transport"),
@@ -549,6 +562,24 @@ export class PicoRuns {
     this.busy = true;
     try {
       return await this.imager.state(targetId);
+    } finally {
+      this.busy = false;
+    }
+  }
+  async configure(targetId: string, value: unknown): Promise<PicoState> {
+    if (this.busy) throw new PicoError(409, "Another USB imaging operation is active; wait for it to complete");
+    if (!this.imager.configure) throw new PicoError(503, "USB wiring configuration is unavailable");
+    this.busy = true;
+    try {
+      const state = await this.imager.state(targetId);
+      let wiring: PicoWiring;
+      try {
+        wiring = picoWiring(value, state.wifi?.transport ?? null);
+        wiringFeatures(state.features, wiring);
+      } catch (error) {
+        throw new PicoError(400, error instanceof Error ? error.message : "Invalid wiring");
+      }
+      return await this.imager.configure(targetId, wiring);
     } finally {
       this.busy = false;
     }
