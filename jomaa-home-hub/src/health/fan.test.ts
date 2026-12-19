@@ -34,6 +34,7 @@ const report = {
 
 test("Matter fan attributes retain requested state until PWM acknowledges the command", (t) => {
   const store = new HealthStore(":memory:");
+  store.now = () => 1000;
   t.after(() => {
     store.close();
   });
