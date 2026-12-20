@@ -28,6 +28,7 @@ class ModuleRuntimeTests(unittest.TestCase):
         module_spec = importlib.util.spec_from_file_location('module_runtime_test', HERE / 'firmware/module_runtime.py')
         self.code = importlib.util.module_from_spec(module_spec)
         with patch.dict(sys.modules, {'image_boot': self.boot}): module_spec.loader.exec_module(self.code)
+        self.code.os = SimpleNamespace(urandom=os.urandom, rename=os.rename, mkdir=os.mkdir, stat=os.stat, sync=lambda:None)
         self.code.time = SimpleNamespace(ticks_ms=lambda: int(time.monotonic()*1000), ticks_add=lambda a,b:a+b,
             ticks_diff=lambda a,b:a-b, sleep_ms=lambda value: time.sleep(value/1000))
         catalog = {name:{'entry':name+'.py', 'resources':[]} for name in ['alpha','beta','wifi']}
