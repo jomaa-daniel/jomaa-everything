@@ -88,6 +88,18 @@ class WLAN:
     def status(self, key): return -40
 
 
+class PicoCharacter(str):
+    def __getattribute__(self, name):
+        if name == "isalnum":
+            raise AttributeError("'str' object has no attribute 'isalnum'")
+        return super().__getattribute__(name)
+
+
+class PicoFilename(str):
+    def __iter__(self):
+        return (PicoCharacter(char) for char in super().__iter__())
+
+
 class Stream:
     def __init__(self, connection): self.connection = connection; self.file = connection.makefile("rwb", buffering=0)
     def read(self, length): return self.file.read(length)
@@ -150,6 +162,8 @@ def main():
         "ntptime":SimpleNamespace(settime=lambda:None),
         "ssl":SimpleNamespace(SSLContext=TLSContext,PROTOCOL_TLS_CLIENT=real_ssl.PROTOCOL_TLS_CLIENT,CERT_REQUIRED=real_ssl.CERT_REQUIRED)})
     import image_boot
+    validate_name = image_boot.valid_name
+    image_boot.valid_name = lambda value: validate_name(PicoFilename(value) if isinstance(value, str) else value)
     reset_seen = False
     if args.phase == "unconfirmed":
         try:

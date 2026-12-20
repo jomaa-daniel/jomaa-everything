@@ -7,6 +7,7 @@ import sys
 
 STATE_FILE = "image_boot.json"
 SETTINGS_FILE = "ota_boot_settings.json"
+FILENAME_CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."
 FORBIDDEN = {"main.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "device_config.json", "wifi_config.json", "health_ca.der"}
 _timer = None
 
@@ -16,7 +17,7 @@ def valid_id(value):
 
 
 def valid_name(value):
-    return isinstance(value, str) and value not in FORBIDDEN and value.endswith((".py", ".json")) and all(char.isalnum() or char in "_." for char in value) and not value.startswith(".")
+    return isinstance(value, str) and value not in FORBIDDEN and value.endswith((".py", ".json")) and all(char in FILENAME_CHARACTERS for char in value) and not value.startswith(".")
 
 
 def valid_slot(value):

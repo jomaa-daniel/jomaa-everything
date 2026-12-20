@@ -137,3 +137,18 @@ class UsbConfigurationTests(unittest.TestCase):
                 with self.assertRaisesRegex(images.ImageError, "only functions imaged"):
                     images.configure("selected", unsupported, config, host)
                 self.assertFalse(any(call.args[1:3] == ("resume", "exec") for call in host.usb.call_args_list))
+
+
+class ApplicationFilenameTests(unittest.TestCase):
+    def test_filenames_validate_without_micropython_character_methods(self):
+        import io
+        from pico_runtime import PicoFilename
+        state = {"active": ".", "previous": None}
+        with patch.dict(sys.modules, {"machine": SimpleNamespace()}), patch("builtins.open", lambda *args: io.StringIO(json.dumps(state))):
+            module = runpy.run_path(str(HERE / "firmware/image_boot.py"))
+        for name, allowed in [("app.py", True), ("ota_settings.json", True), ("Driver2.py", True),
+                              ("main.py", False), ("device_config.json", False), ("../app.py", False),
+                              ("dir/app.py", False), ("café.py", False), ("app.txt", False), (None, False), (b"app.py", False)]:
+            with self.subTest(name=name):
+                value = PicoFilename(name) if isinstance(name, str) else name
+                self.assertEqual(module["valid_name"](value), allowed)
