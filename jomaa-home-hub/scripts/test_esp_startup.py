@@ -92,3 +92,12 @@ class ESPStartupTests(unittest.TestCase):
                     self.assertIn("`"+name+"`", doc)
                     if isinstance(item, list) and item and isinstance(item[0], dict):check(item[0], name+"[].")
         check(self.radio.config["runtime"])
+
+    def test_timeout_identifies_the_command_without_its_credentials(self):
+        self.radio.transparent = False
+        self.radio.uart = Mock()
+        self.radio.uart.any.return_value = False
+        self.radio.uart.read.return_value = None
+        with self.assertRaisesRegex(OSError, "radio command timed out: AT\\+CWJAP_CUR$") as error:
+            self.module.ESP8285.command(self.radio, 'AT+CWJAP_CUR="fixture network","fixture password"')
+        self.assertNotIn('fixture', str(error.exception))

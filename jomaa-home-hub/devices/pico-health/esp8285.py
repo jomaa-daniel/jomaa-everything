@@ -91,7 +91,7 @@ class ESP8285:
                 if len(response) > self.config["runtime"]["maxResponseBytes"]:
                     raise OSError("radio response too large")
             time.sleep_ms(self.config["runtime"]["idleMilliseconds"])
-        raise OSError("radio command timed out")
+        raise OSError("radio command timed out: " + value.split("=", 1)[0])
 
     def _recover(self):
         # Escape a TCP session left by an interrupted program. The guard times are required by AT.

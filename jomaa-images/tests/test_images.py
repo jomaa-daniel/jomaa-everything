@@ -220,7 +220,7 @@ class ImagesTests(unittest.TestCase):
                 patch.dict(function.__globals__, {"tls_context": lambda c: None, "report_loop": report}):
             function(capture_enabled=False)
         collector.assert_not_called()
-        self.assertIsNone(report.call_args.args[2])
+        self.assertFalse(report.call_args.args[2])
 
     def test_unselected_temperature_does_not_access_adc(self):
         machine = SimpleNamespace(ADC=Mock(), unique_id=lambda: b"12345678")

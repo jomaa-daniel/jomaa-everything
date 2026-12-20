@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.6.0"
+FIRMWARE = "jomaa-pico-health/1.7.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -166,19 +166,10 @@ def run(capture_enabled=True, telemetry=None, apply_wifi=False):
     with open(stream_file) as source:
         config["runtime"] = json.load(source)
     tls = tls_context(config)
-    if capture_enabled:
-        from stream import I2CCapture
-        capture = I2CCapture(config["runtime"])
-    else:
-        capture = None
-    try:
-        report_loop(config, tls, capture, telemetry, apply_wifi)
-    finally:
-        if capture is not None:
-            capture.stop()
+    report_loop(config, tls, capture_enabled, telemetry, apply_wifi)
 
 
-def report_loop(config, tls, capture, telemetry=None, apply_wifi=False):
+def report_loop(config, tls, capture_enabled, telemetry=None, apply_wifi=False):
     radio = None
     transport = config["wifi_transport"]
     if transport == "esp8285":
@@ -193,12 +184,12 @@ def report_loop(config, tls, capture, telemetry=None, apply_wifi=False):
         raise ValueError("unsupported Wi-Fi transport")
     client = HTTPSClient(config, tls, radio, telemetry.startup if telemetry is not None else None)
     try:
-        send_loop(config, capture, radio, wlan, client, telemetry, apply_wifi)
+        send_loop(config, capture_enabled, radio, wlan, client, telemetry, apply_wifi)
     finally:
         client.close()
 
 
-def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=False):
+def send_loop(config, capture_enabled, radio, wlan, client, telemetry=None, apply_wifi=False):
     runtime = config["runtime"]
     boot_id = telemetry.boot_id if telemetry is not None else binascii.hexlify(os.urandom(16)).decode()
     sequence = 0
@@ -209,114 +200,126 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
     last_tick = time.ticks_ms()
     pending = None
     pending_capture = None
-    capture_started = capture is None or bool(capture.running)
+    capture = None
+    capture_retry = runtime["retrySeconds"]
+    capture_due = time.ticks_ms()
     health_due = time.ticks_ms()
     upload_due = health_due
-    bus_ids = [bus["id"] for bus in runtime["buses"]] if capture is not None else []
+    bus_ids = [bus["id"] for bus in runtime["buses"]] if capture_enabled else []
     next_bus = 0
     connected = False
     ip = None
-    while True:
-        if telemetry is not None:
-            telemetry.tick(ip)
-        now = time.ticks_ms()
-        uptime_ms += time.ticks_diff(now, last_tick)
-        last_tick = now
-        try:
-            if not connected:
-                if telemetry is not None:
-                    telemetry.startup("Connecting Wi-Fi")
-                if apply_wifi or not wlan.isconnected():
-                    if radio:
-                        radio.connect()
-                    else:
-                        wlan.disconnect()
-                        wlan.connect(config["wifi_ssid"], config["wifi_password"])
-                        start = time.ticks_ms()
-                        while not wlan.isconnected():
-                            if time.ticks_diff(time.ticks_ms(), start) > runtime["joinTimeoutMilliseconds"]:
-                                raise OSError("Wi-Fi connection timed out")
-                            time.sleep_ms(runtime["joinPollMilliseconds"])
-                ip = wlan.ifconfig()[0]
-                connected = True
-            if not clock_ready:
-                if telemetry is not None:
-                    telemetry.startup("Synchronizing clock")
-                if radio:
-                    radio.sync_clock()
-                else:
-                    import ntptime
-                    ntptime.host = runtime["ntpHost"]
-                    ntptime.settime()
-                clock_ready = True
-            if pending is None and time.ticks_diff(time.ticks_ms(), health_due) >= 0:
-                now = time.ticks_ms()
-                uptime_ms += time.ticks_diff(now, last_tick)
-                last_tick = now
-                gc.collect()
-                heap = gc.mem_free()
-                pending = {"bootId": boot_id, "sequence": sequence, "firmware": FIRMWARE,
-                           "uptimeSeconds": uptime_ms // 1000, "freeHeapBytes": heap,
-                           "ip": ip,
-                           "status": "degraded" if heap < runtime["lowHeapBytes"] or
-                           (capture is not None and capture_started and capture.stopped) else "healthy"}
-                try:
-                    pending["rssi"] = wlan.status("rssi")
-                except (OSError, ValueError, AttributeError):
-                    pass
-                if heap < runtime["lowHeapBytes"]:
-                    pending["message"] = "Low free heap"
-                elif capture is not None and capture_started and capture.stopped:
-                    pending["message"] = "I2C capture stopped"
-            if pending is not None:
-                result = client.post(pending, "health")
-                interval = max(MIN_HEALTH_INTERVAL_SECONDS,
-                               min(MAX_HEALTH_INTERVAL_SECONDS, int(result["nextIntervalSeconds"])))
-                pending = None
-                sequence += 1
-                health_due = time.ticks_add(time.ticks_ms(), interval * 1000)
-                retry = runtime["retrySeconds"]
-                if not capture_started:
-                    capture_started = True
+    try:
+        while True:
+            if telemetry is not None:
+                telemetry.tick(ip)
+            now = time.ticks_ms()
+            uptime_ms += time.ticks_diff(now, last_tick)
+            last_tick = now
+            try:
+                if not connected:
                     if telemetry is not None:
-                        telemetry.startup("Starting I2C capture")
-                    capture.start()
-                print("Health report acknowledged")
-            if telemetry is not None and telemetry.configuration is not None:
-                telemetry.configuration.exchange(client, telemetry)
-            if telemetry is not None and telemetry.fan is not None:
-                telemetry.fan.exchange(client)
-            if telemetry is not None and telemetry.ota is not None:
-                telemetry.ota.exchange(client, telemetry, capture, ip)
-            if capture is not None and (pending_capture is not None or time.ticks_diff(time.ticks_ms(), upload_due) >= 0):
-                if pending_capture is None:
-                    for _ in bus_ids:
-                        bus = bus_ids[next_bus]
-                        next_bus = (next_bus + 1) % len(bus_ids)
-                        pending_capture = capture.buffer.take(bus, boot_id)
-                        if pending_capture is not None:
-                            break
-                if pending_capture is not None:
-                    client.post(pending_capture, "i2c")
-                    pending_capture = None
-                    upload_due = time.ticks_add(time.ticks_ms(), runtime["uploadMilliseconds"])
+                        telemetry.startup("Connecting Wi-Fi")
+                    if apply_wifi or not wlan.isconnected():
+                        if radio:
+                            radio.connect()
+                        else:
+                            wlan.disconnect()
+                            wlan.connect(config["wifi_ssid"], config["wifi_password"])
+                            start = time.ticks_ms()
+                            while not wlan.isconnected():
+                                if time.ticks_diff(time.ticks_ms(), start) > runtime["joinTimeoutMilliseconds"]:
+                                    raise OSError("Wi-Fi connection timed out")
+                                time.sleep_ms(runtime["joinPollMilliseconds"])
+                    ip = wlan.ifconfig()[0]
+                    connected = True
+                if not clock_ready:
+                    if telemetry is not None:
+                        telemetry.startup("Synchronizing clock")
+                    if radio:
+                        radio.sync_clock()
+                    else:
+                        import ntptime
+                        ntptime.host = runtime["ntpHost"]
+                        ntptime.settime()
+                    clock_ready = True
+                if pending is None and time.ticks_diff(time.ticks_ms(), health_due) >= 0:
+                    now = time.ticks_ms()
+                    uptime_ms += time.ticks_diff(now, last_tick)
+                    last_tick = now
+                    gc.collect()
+                    heap = gc.mem_free()
+                    pending = {"bootId": boot_id, "sequence": sequence, "firmware": FIRMWARE,
+                               "uptimeSeconds": uptime_ms // 1000, "freeHeapBytes": heap,
+                               "ip": ip,
+                               "status": "degraded" if heap < runtime["lowHeapBytes"] or
+                               (capture is not None and capture.stopped) else "healthy"}
+                    try:
+                        pending["rssi"] = wlan.status("rssi")
+                    except (OSError, ValueError, AttributeError):
+                        pass
+                    if heap < runtime["lowHeapBytes"]:
+                        pending["message"] = "Low free heap"
+                    elif capture is not None and capture.stopped:
+                        pending["message"] = "I2C capture stopped"
+                if pending is not None:
+                    result = client.post(pending, "health")
+                    interval = max(MIN_HEALTH_INTERVAL_SECONDS,
+                                   min(MAX_HEALTH_INTERVAL_SECONDS, int(result["nextIntervalSeconds"])))
+                    pending = None
+                    sequence += 1
+                    health_due = time.ticks_add(time.ticks_ms(), interval * 1000)
                     retry = runtime["retrySeconds"]
+                    print("Health report acknowledged")
+                if capture_enabled and capture is None and sequence and time.ticks_diff(time.ticks_ms(), capture_due) >= 0:
+                    try:
+                        from stream import I2CCapture
+                        candidate = I2CCapture(runtime)
+                        candidate.start()
+                        capture = candidate
+                    except Exception as error:
+                        print("I2C worker failed (%s); retrying in %ds" % (type(error).__name__, capture_retry))
+                        capture_due = time.ticks_add(time.ticks_ms(), capture_retry * 1000)
+                        capture_retry = min(runtime["retryMaxSeconds"], capture_retry * 2)
+                if telemetry is not None and telemetry.configuration is not None:
+                    telemetry.configuration.exchange(client, telemetry)
+                if telemetry is not None and telemetry.fan is not None:
+                    telemetry.fan.exchange(client)
+                if telemetry is not None and telemetry.ota is not None:
+                    telemetry.ota.exchange(client, telemetry, capture, ip)
+                if capture is not None and (pending_capture is not None or time.ticks_diff(time.ticks_ms(), upload_due) >= 0):
+                    if pending_capture is None:
+                        for _ in bus_ids:
+                            bus = bus_ids[next_bus]
+                            next_bus = (next_bus + 1) % len(bus_ids)
+                            pending_capture = capture.buffer.take(bus, boot_id)
+                            if pending_capture is not None:
+                                break
+                    if pending_capture is not None:
+                        client.post(pending_capture, "i2c")
+                        pending_capture = None
+                        upload_due = time.ticks_add(time.ticks_ms(), runtime["uploadMilliseconds"])
+                        retry = runtime["retrySeconds"]
+                    else:
+                        time.sleep_ms(runtime["idleMilliseconds"])
                 else:
                     time.sleep_ms(runtime["idleMilliseconds"])
-            else:
-                time.sleep_ms(runtime["idleMilliseconds"])
-        except Exception as error:
-            if telemetry is not None:
-                telemetry.startup(error=error)
-            # Never print config, tokens, network credentials, or HTTP headers.
-            print("Report failed (%s); retrying in %ds" % (type(error).__name__, retry))
-            try:
-                client.close()
-            except OSError:
-                pass
-            connected = False
-            time.sleep(retry)
-            retry = min(runtime["retryMaxSeconds"], retry * 2)
+            except Exception as error:
+                if telemetry is not None:
+                    telemetry.startup(error=error)
+                # Never print config, tokens, network credentials, or HTTP headers.
+                print("Report failed (%s); retrying in %ds" % (type(error).__name__, retry))
+                try:
+                    client.close()
+                except OSError:
+                    pass
+                connected = False
+                time.sleep(retry)
+                retry = min(runtime["retryMaxSeconds"], retry * 2)
+
+    finally:
+        if capture is not None:
+            capture.stop()
 
 
 if __name__ == "__main__":

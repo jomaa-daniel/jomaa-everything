@@ -180,7 +180,7 @@ class FirmwareProtocolTests(unittest.TestCase):
                 patch.object(firmware.time, "sleep", side_effect=Stop), \
                 patch.object(firmware.gc, "mem_free", return_value=100000, create=True), \
                 self.assertRaises(Stop):
-            firmware.send_loop(config, capture, None, wlan, client)
+            firmware.send_loop(config, False, None, wlan, client)
         ntp.settime.assert_called_once()
         client.post.assert_called_once()
         self.assertEqual(client.post.call_args.args[1], "health")
