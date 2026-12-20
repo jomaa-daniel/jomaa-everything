@@ -1,3 +1,4 @@
+import type { ModuleReport } from "./pico-modules.js";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -5,15 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
 import { imageConfigFile } from "../picos.js";
-import {
-  requiredImageFeatures,
-  hardwareMatches,
-  picoHardware,
-  picoWiring,
-  wiringCatalog,
-  wiringFeatures,
-  type PicoWiring,
-} from "../pico-wiring.js";
+import { requiredImageFeatures, picoWiring, wiringCatalog, wiringFeatures, type PicoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
 import { HealthError, type ManagedDevice } from "./store.js";
 
@@ -26,6 +19,7 @@ interface ImageSettings {
   historyLimit: number;
 }
 export interface ImageManifest {
+  module?: { id: string; version: string; config: Record<string, unknown> };
   id: string;
   features: string[];
   totalBytes: number;
@@ -87,7 +81,7 @@ function settings() {
     } satisfies ImageSettings,
   };
 }
-function imageFeatures(value: readonly unknown[], includeSystem = false): string[] {
+function imageFeatures(value: readonly unknown[], includeSystem = false, requireSystem = true): string[] {
   const catalog = wiringCatalog().features;
   if (
     (!includeSystem && !value.length) ||
@@ -101,17 +95,16 @@ function imageFeatures(value: readonly unknown[], includeSystem = false): string
         value.includes(feature.id) || (includeSystem && requiredImageFeatures.some((id) => feature.id === id)),
     )
     .map((feature) => feature.id);
-  if (!requiredImageFeatures.every((id) => features.includes(id)))
+  if (requireSystem && !requiredImageFeatures.every((id) => features.includes(id)))
     throw new HealthError(400, "Wireless images require health, Wi-Fi and OTA support");
   if (
+    requireSystem &&
     catalog.some((feature) => features.includes(feature.id) && !feature.requires.every((id) => features.includes(id)))
   )
     throw new HealthError(400, "Select required image functions");
-  if (features.includes("i2c") && features.includes("mcp9808"))
-    throw new HealthError(400, "Choose raw I²C logging or MCP9808 monitoring");
   return features;
 }
-async function build(id: string, transport: string, features: string[], wiring: PicoWiring) {
+async function build(id: string, transport: string, features: string[], wiring: PicoWiring, module: string | null) {
   const config = settings(),
     [program, ...args] = config.command;
   if (!program) throw new Error("Image builder is unavailable");
@@ -138,7 +131,7 @@ async function build(id: string, transport: string, features: string[], wiring: 
       else reject(new Error("Application image preparation failed"));
     });
     child.stdin.on("error", () => {});
-    child.stdin.end(JSON.stringify({ features, wiring }));
+    child.stdin.end(JSON.stringify({ features, wiring, module }));
   });
   const entries = new Fields(parseJson(output), "application bundle").list("files");
   if (!entries.length || entries.length > config.ota.maxFiles) throw new Error("Invalid image file count");
@@ -175,6 +168,9 @@ export class PicoImages {
     private readonly device: (id: string) => ManagedDevice,
     private readonly configuration: (id: string) => { installId: string; transport: string; wiring: PicoWiring } | null,
     private readonly now: () => number,
+    private readonly configureWiring: (id: string, wiring: PicoWiring) => unknown,
+    private readonly boot: (id: string) => string | null,
+    private readonly runtimeInfo: (id: string) => ModuleReport | null,
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS pico_image_device (device_id TEXT PRIMARY KEY REFERENCES credentials(id), report TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS pico_image_run (id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES credentials(id), value TEXT NOT NULL);
@@ -209,8 +205,7 @@ export class PicoImages {
     const agent = this.agent(id),
       config = this.configuration(id);
     return {
-      supported:
-        agent !== null && agent.installId === config?.installId && agent.bootId === this.device(id).latest?.bootId,
+      supported: agent !== null && agent.installId === config?.installId && agent.bootId === this.boot(id),
       current: agent,
       run: runs[0] ?? null,
       history: runs.slice(0, settings().ota.historyLimit),
@@ -223,7 +218,18 @@ export class PicoImages {
       ["downloading", "staged", "booting"].includes(this.agent(id)?.phase ?? "")
     );
   }
+  configurationBusy(id: string) {
+    return (
+      this.preparing.has(id) || this.state(id).history.some((run) => active(run) && run.manifest.module === undefined)
+    );
+  }
   async start(id: string, value: unknown) {
+    const runtime = this.runtimeInfo(id);
+    if (!runtime || !runtime.modules.some((module) => module.id === "ota" && module.enabled && module.ready))
+      throw new HealthError(
+        409,
+        "USB image the modular runtime before application updates; the OTA module must be running",
+      );
     const device = this.device(id),
       current = this.configuration(id),
       agent = this.agent(id);
@@ -250,7 +256,7 @@ export class PicoImages {
     this.preparing.add(id);
     try {
       const imageId = randomBytes(16).toString("hex"),
-        files = await build(imageId, current.transport, features, wiring);
+        files = await build(imageId, current.transport, features, wiring, null);
       const manifest: ImageManifest = {
         id: imageId,
         features,
@@ -289,6 +295,98 @@ export class PicoImages {
     } finally {
       this.preparing.delete(id);
     }
+  }
+  configurationForModule(id: string) {
+    return this.configuration(id);
+  }
+  configureModuleWiring(id: string, wiring: PicoWiring) {
+    return this.configureWiring(id, wiring);
+  }
+  async startModule(id: string, module: string, report: ModuleReport) {
+    const current = this.configuration(id);
+    if (!current || !["online", "degraded"].includes(this.device(id).status))
+      throw new HealthError(409, "Wait for the Pico to report its configuration");
+    if (this.busy(id)) throw new HealthError(409, "An update is active");
+    this.preparing.add(id);
+    try {
+      const imageId = randomBytes(16).toString("hex");
+      const features = imageFeatures([...new Set([...report.modules.map((item) => item.id), module])], true);
+      const files = await build(imageId, current.transport, features, current.wiring, module);
+      const descriptor = files.find((file) => file.name === "module.json");
+      if (!descriptor) throw new Error("Module package is incomplete");
+      const data = parseJson(descriptor.data.toString("utf8")) as NonNullable<ImageManifest["module"]>;
+      if (data.id !== module || !/^[a-f0-9]{64}$/.test(data.version))
+        throw new Error("Invalid module package identity");
+      if (module === "i2c") {
+        const sensor = report.modules.find((item) => item.id === "mcp9808" && item.enabled && item.config["enabled"]);
+        if (sensor) {
+          data.config["frequencyHz"] = sensor.config["frequencyHz"];
+          data.config["timeoutUs"] = sensor.config["timeoutUs"];
+          descriptor.data = Buffer.from(JSON.stringify(data));
+        }
+      }
+      const manifest: ImageManifest = {
+        id: imageId,
+        module: data,
+        features: report.modules.map((item) => item.id),
+        totalBytes: files.reduce((sum, file) => sum + file.data.length, 0),
+        files: files.map(({ name, data }) => ({ name, size: data.length, sha256: digest(data) })),
+      };
+      const run: PicoImageRun = {
+        id: imageId,
+        deviceId: id,
+        features: manifest.features,
+        wiring: current.wiring,
+        status: "queued",
+        createdAt: this.now(),
+        updatedAt: this.now(),
+        message: "Module package queued",
+        downloadedBytes: 0,
+        baselineInstallId: report.installId,
+        baselineBootId: report.bootId,
+        manifest,
+        startupVerified: false,
+      };
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.save(run);
+        for (const file of files)
+          this.db.prepare("INSERT INTO pico_image_file VALUES(?,?,?)").run(imageId, file.name, file.data);
+        this.db.exec("COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+      return run;
+    } finally {
+      this.preparing.delete(id);
+    }
+  }
+  moduleManifest(id: string) {
+    return this.state(id).history.find((run) => run.manifest.module !== undefined && active(run))?.manifest ?? null;
+  }
+  moduleResult(id: string, report: ModuleReport) {
+    const update = report.lastUpdate;
+    if (!update) return;
+    const run = this.state(id).history.find((run) => run.id === update.id && run.manifest.module?.id === update.module);
+    if (!run || !active(run)) return;
+    const module = report.modules.find((item) => item.id === run.manifest.module?.id);
+    if (
+      update.status === "verified" &&
+      module &&
+      module.version === run.manifest.module?.version &&
+      (module.ready || !module.enabled) &&
+      report.bootId === run.baselineBootId
+    ) {
+      run.status = "verified";
+      run.startupVerified = true;
+      run.downloadedBytes = run.manifest.totalBytes;
+      run.message = "Module updated without restarting the Pico";
+    } else {
+      run.status = "failed";
+      run.message = update.error ?? "Module did not confirm its update";
+    }
+    this.save(run);
   }
   file(id: string, value: unknown) {
     const f = new Fields(value, "image file request")
@@ -350,7 +448,7 @@ export class PicoImages {
       updateId = f.string("updateId"),
       downloaded = f.int("downloadedBytes"),
       message = f.string("message");
-    const features = imageFeatures(f.list("features"));
+    const features = imageFeatures(f.list("features"), false, false);
     if (
       f.int("protocol") !== imageProtocol ||
       !installId ||
@@ -366,8 +464,7 @@ export class PicoImages {
       (message !== null && message.length > 240)
     )
       throw new HealthError(400, "Invalid image report");
-    if (this.device(id).latest?.bootId !== bootId)
-      throw new HealthError(409, "Image report must use the current health boot");
+    if (this.boot(id) !== bootId) throw new HealthError(409, "Image report must use the current health boot");
     const old = this.agent(id);
     const duplicate = old?.bootId === bootId && sequence <= old.sequence;
     const run = this.state(id).history.find((item) => item.id === (phase === "ready" ? installId : updateId));
@@ -397,17 +494,16 @@ export class PicoImages {
             installId !== run.id ||
             bootId === run.baselineBootId ||
             JSON.stringify(features) !== JSON.stringify(run.features) ||
-            !run.features.every((feature) => checks.bool(feature) === true) ||
-            !hardwareMatches(run.wiring, picoHardware(f.value("hardware")))
+            !requiredImageFeatures.every((feature) => checks.bool(feature) === true)
           ) {
             run.status = "failed";
-            run.message = "The new image did not report the requested functions and hardware";
+            run.message = "The new runtime did not verify its core services";
           } else {
             run.startupVerified = true;
             run.status = phase === "ready" ? "verified" : "booting";
             run.message =
               phase === "ready"
-                ? "The new image booted, verified its functions and confirmed activation"
+                ? "The new runtime booted and confirmed activation"
                 : "Startup verified; waiting for the Pico to confirm activation";
             run.downloadedBytes = run.manifest.totalBytes;
           }
@@ -416,7 +512,9 @@ export class PicoImages {
       }
     }
     const currentRun = this.state(id).history.find((item) => item.id === updateId);
-    const queued = this.state(id).history.find((item) => active(item) && item.baselineInstallId === installId);
+    const queued = this.state(id).history.find(
+      (item) => item.manifest.module === undefined && active(item) && item.baselineInstallId === installId,
+    );
     return {
       manifest: phase === "ready" && queued ? queued.manifest : null,
       activate: phase === "staged" && currentRun?.status === "booting",

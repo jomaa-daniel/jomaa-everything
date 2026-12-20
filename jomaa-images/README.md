@@ -146,3 +146,11 @@ The limits in `ota` are described in [config.md](config.md). The bootstrap's boo
 confirmation deadline is installed during USB imaging.
 
 Pending boots record their startup stage and last error. A rollback reports these details to the dashboard. The bootstrap clears temporary checksum buffers before loading the application.
+
+## Independent modules
+
+The imaging flow installs the module runtime and USB bootstrap automatically. Wi-Fi runs on the main core; health, I²C capture, PWM, MCP9808, internal temperature and application OTA run in separately supervised asynchronous tasks on the other core. Modules have private configuration snapshots, resource namespaces, retry state and owned subtasks. They share the MicroPython heap and cooperative peripheral scheduler.
+
+The Pico configuration page exposes individual install, start, stop, restart, configure, update and remove actions. Module-package updates preserve the target's configuration and stopped state, and keep peer tasks running. Changing pin connections restarts only the affected hardware tasks. USB REPL configuration pauses and resumes the Wi-Fi worker while peripheral tasks remain active. Stopping Wi-Fi prevents further network commands and requires USB recovery. The OTA task controls full-application imaging; kernel package management remains available when that task is stopped.
+
+Full application or MicroPython imaging restarts the Pico. An existing Pico needs a USB image to install the modular bootstrap before using module management. Each future image includes it.
