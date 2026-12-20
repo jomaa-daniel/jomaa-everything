@@ -42,7 +42,7 @@ class FanTests(unittest.TestCase):
         clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a-b,
                                 ticks_add=lambda a, b: a+b)
         self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, disable_irq=lambda: True, enable_irq=self.assertTrue)
-        with patch.dict(sys.modules, {"machine": self.machine, "time": clock}):
+        with patch.dict(sys.modules, {"machine": self.machine, "time": clock, "image_boot": SimpleNamespace(file=lambda name: name)}):
             self.firmware = runpy.run_path(str(HERE / "firmware/fan.py"))
 
     def fan(self, **settings):
@@ -177,6 +177,7 @@ class FanTests(unittest.TestCase):
                     "machine": self.machine,
                     "time": self.firmware["time"],
                     "pin_config": SimpleNamespace(PinConfiguration=lambda: None),
+                    "image_boot": SimpleNamespace(file=lambda name: name),
                     "fan": SimpleNamespace(Fan=self.firmware["Fan"])}), contextlib.redirect_stdout(io.StringIO()):
                 status = runpy.run_path(str(HERE / "firmware/image_status.py"))
                 self.assertEqual(status["fan"].state()["percentCurrent"], self.config["fan"]["startupPercent"])

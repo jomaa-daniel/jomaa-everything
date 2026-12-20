@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.1.1"
+FIRMWARE = "jomaa-pico-health/1.2.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -159,7 +159,8 @@ def tls_context(config):
 def run(capture_enabled=True, telemetry=None, apply_wifi=False):
     with open("device_config.json") as source:
         config = json.load(source)
-    with open(STREAM_SETTINGS_FILE) as source:
+    stream_file = telemetry.resource(STREAM_SETTINGS_FILE) if telemetry is not None else STREAM_SETTINGS_FILE
+    with open(stream_file) as source:
         config["runtime"] = json.load(source)
     tls = tls_context(config)
     if capture_enabled:
@@ -274,6 +275,8 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                 telemetry.configuration.exchange(client, telemetry)
             if telemetry is not None and telemetry.fan is not None:
                 telemetry.fan.exchange(client)
+            if telemetry is not None and telemetry.ota is not None:
+                telemetry.ota.exchange(client, telemetry, capture, ip)
             if capture is not None and (pending_capture is not None or time.ticks_diff(time.ticks_ms(), upload_due) >= 0):
                 if pending_capture is None:
                     for _ in bus_ids:

@@ -98,6 +98,33 @@ selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
 saved wiring when the installed image has it. Defaults come from the imaging
 component's settings and the configured Pico stream bus.
 
+## Over-the-air Pico imaging
+
+Select a Wi-Fi Pico on the configuration page, then choose its image functions in
+**Update application firmware over Wi-Fi**. The Pico needs the **Over-the-air
+imaging** function installed by USB imaging. The updater preserves health, Wi-Fi
+and OTA so it can download and confirm its new application. MicroPython/UF2 and
+the immutable bootstrap still require USB/BOOTSEL.
+
+The hub prepares trusted repository files. The Pico verifies their checksums in
+a separate slot, restarts, reports its requested functions and hardware, and
+commits activation after the hub acknowledges startup. A second report marks
+activation verified. Downloads and unconfirmed boots retain or restore the old
+image. Connection changes pause while an update is active. Newly added pin
+functions can be configured after the new image is verified.
+
+| Endpoint                              | Behavior                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/devices/{id}/image`         | OTA capability, current device report and retained runs.                                                            |
+| `POST /api/devices/{id}/image`        | Queue selected application functions from trusted repository files; requires Devices access and same-origin checks. |
+| `POST /api/devices/{id}/image/report` | Credential-authenticated HTTPS startup, download progress and activation handshake.                                 |
+| `POST /api/devices/{id}/image/file`   | Credential-authenticated, bounded image-file chunks for this device's active run.                                   |
+
+The [OTA guide](../jomaa-images/README.md#over-the-air-application-imaging) describes
+staging, rollback and the distinction between peripheral readback and physical
+verification. Configuration acknowledgments include PWM/I²C readback; a saved
+pin assignment alone cannot mark a Wi-Fi configuration applied.
+
 ## USB Pico imaging
 
 The Devices page's Imaging tab includes a USB Picos card.

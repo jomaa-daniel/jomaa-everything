@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { picoWiring, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
+import { picoWiring, wiringFeatures, picoHardware, type PicoHardware, type PicoWiring } from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -43,6 +43,7 @@ export interface WifiSettings {
   transport: WifiTransport;
 }
 export interface PicoState {
+  hardware?: PicoHardware;
   wiring?: PicoWiring;
   features: string[];
   wifi: Omit<WifiSettings, "password"> | null;
@@ -137,7 +138,9 @@ export function imageSettings(): ImageSettings {
 }
 
 export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
-  const f = new Fields(value, "image request").only("features", "wifi", "wiring").required("features", "wifi");
+  const f = new Fields(value, "image request")
+    .only("features", "wifi", "wiring", "hardware")
+    .required("features", "wifi");
   const features = f.list("features");
   if (
     !features.length ||
@@ -444,6 +447,7 @@ export class ImageCommand implements PicoImager {
     return {
       features: features.filter((x): x is string => typeof x === "string"),
       wifi,
+      ...(f.has("hardware") ? { hardware: picoHardware(f.value("hardware")) } : {}),
       ...(f.has("wiring") ? { wiring: picoWiring(f.value("wiring"), wifi?.transport ?? null) } : {}),
     };
   }
@@ -645,6 +649,7 @@ function evidence(feature: string, value: unknown, request: FlashRequest): Recor
     if (result === null || result < min) throw new Error("Invalid check evidence");
     return result;
   };
+  if (feature === "ota") return { installId: string("installId"), bootId: string("bootId") };
   if (feature === "wifi") {
     const ip = string("ip");
     const transport = string("transport");

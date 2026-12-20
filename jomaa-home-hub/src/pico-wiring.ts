@@ -48,6 +48,14 @@ export const picoHeader = [
 export function wiringFeatures(features: readonly string[], wiring: PicoWiring): void {
   if (wiring.sensor.enabled && !features.includes("mcp9808")) throw new Error("MCP9808 is not imaged on this Pico");
   if (wiring.fan.enabled && !features.includes("fan")) throw new Error("PWM control is not imaged on this Pico");
+  if (
+    features.includes("i2c") &&
+    wiring.fan.enabled &&
+    wiringCatalog().buses.some((bus) =>
+      [bus.sda, bus.scl].some((pin) => pin === wiring.fan.pwm || pin === wiring.fan.tach),
+    )
+  )
+    throw new Error("PWM or tach overlaps an imaged I²C bus");
 }
 
 export interface PicoWiring {
@@ -58,7 +66,7 @@ export interface PicoWiring {
 export function wiringCatalog() {
   const config = JSON.parse(readFileSync(new URL("jomaa-images/config.json", releaseRoot), "utf8")) as {
     sensor: { bus: number; address: number };
-    fan: { gpio: number; tachGpio: number | null };
+    fan: { gpio: number; tachGpio: number | null; frequencyHz: number };
     pollMilliseconds: number;
     defaultWifiTransport: string;
     features: { id: string; label: string; requires: string[] }[];
@@ -73,6 +81,8 @@ export function wiringCatalog() {
   if (!bus) throw new Error("MCP9808 default bus is not configured");
   return {
     features: config.features,
+    pwmFrequencyHz: config.fan.frequencyHz,
+    buses: runtime.buses,
     defaultWifiTransport: config.defaultWifiTransport,
     header: picoHeader,
     reserved: [runtime.espUart.tx, runtime.espUart.rx],
@@ -126,4 +136,67 @@ export function picoWiring(value: unknown, transport: string | null): PicoWiring
   if (transport === "esp8285" && used.some((gpio) => wiringCatalog().reserved.includes(gpio)))
     throw new Error("Leave the ESP8285 radio pins clear");
   return result;
+}
+
+export interface PicoHardware {
+  pwm: { gpio: number; frequencyHz: number; dutyU16: number; tachGpio: number | null } | null;
+  sensor: { bus: number; sda: number; scl: number; address: number } | null;
+}
+
+export function picoHardware(value: unknown): PicoHardware {
+  const f = new Fields(value, "Pico hardware").only("pwm", "sensor").required("pwm", "sensor");
+  let pwm: PicoHardware["pwm"] = null,
+    sensor: PicoHardware["sensor"] = null;
+  if (f.value("pwm") !== null) {
+    const p = new Fields(f.value("pwm"), "PWM readback")
+      .only("gpio", "frequencyHz", "dutyU16", "tachGpio")
+      .required("gpio", "frequencyHz", "dutyU16", "tachGpio");
+    const gpio = p.int("gpio"),
+      frequencyHz = p.int("frequencyHz"),
+      dutyU16 = p.int("dutyU16"),
+      tachGpio = p.int("tachGpio");
+    if (
+      gpio === null ||
+      frequencyHz === null ||
+      frequencyHz <= 0 ||
+      dutyU16 === null ||
+      dutyU16 < 0 ||
+      dutyU16 > 65535 ||
+      (p.value("tachGpio") !== null && tachGpio === null)
+    )
+      throw new Error("Invalid PWM readback");
+    pwm = { gpio, frequencyHz, dutyU16, tachGpio };
+  }
+  if (f.value("sensor") !== null) {
+    const s = new Fields(f.value("sensor"), "I²C readback")
+      .only("bus", "sda", "scl", "address")
+      .required("bus", "sda", "scl", "address");
+    const bus = s.int("bus"),
+      sda = s.int("sda"),
+      scl = s.int("scl"),
+      address = s.int("address");
+    if (bus === null || sda === null || scl === null || address === null) throw new Error("Invalid I²C readback");
+    sensor = { bus, sda, scl, address };
+  }
+  return { pwm, sensor };
+}
+
+export function hardwareMatches(wiring: PicoWiring, hardware: PicoHardware): boolean {
+  const pwm = hardware.pwm,
+    sensor = hardware.sensor;
+  return (
+    (wiring.fan.enabled
+      ? pwm !== null &&
+        pwm.gpio === wiring.fan.pwm &&
+        pwm.tachGpio === wiring.fan.tach &&
+        pwm.frequencyHz === wiringCatalog().pwmFrequencyHz
+      : pwm === null) &&
+    (wiring.sensor.enabled
+      ? sensor !== null &&
+        sensor.bus === wiring.sensor.bus &&
+        sensor.sda === wiring.sensor.sda &&
+        sensor.scl === wiring.sensor.scl &&
+        sensor.address === wiring.sensor.address
+      : sensor === null)
+  );
 }

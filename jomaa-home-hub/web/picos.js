@@ -63,6 +63,7 @@ function renderHistory(history, features) {
 }
 
 const evidenceDetails = {
+  ota: (evidence) => `OTA agent ready · ${evidence.installId}`,
   mcp9808: (evidence) => `${evidence.celsius.toFixed(1)} °C · MCP9808`,
   temperature: (evidence) => `${evidence.celsius.toFixed(1)} °C`,
   wifi: (evidence) => `${evidence.transport === "esp8285" ? "ESP8285" : "Native Pico W"} · ${evidence.ip}`,

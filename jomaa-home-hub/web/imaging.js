@@ -7,6 +7,7 @@ const requests = new RequestScope();
 const devicesPath = "/api/devices";
 const picosPath = "/api/picos";
 const configurationPath = (id) => `${devicesPath}/${encodeURIComponent(id)}/configuration`;
+const imagePath = (id) => `${devicesPath}/${encodeURIComponent(id)}/image`;
 const usbConfigurationPath = (id) => `${picosPath}/${encodeURIComponent(id)}/configuration`;
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -35,6 +36,9 @@ let signalsSignature = "";
 let inspectionError = "";
 let imageChanged = false;
 let leaving = false;
+let imageSubmitting = false;
+let imageSelection = new Set();
+let imageCatalogSignature = "";
 
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const features = () =>
@@ -45,8 +49,14 @@ const savedWiring = () =>
 const desiredWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.wiring ?? null) : (installed?.wiring ?? null);
 const dirty = () => Boolean(wiring && desiredWiring() && !equal(wiring, desiredWiring()));
+const imageBusy = () =>
+  imageSubmitting ||
+  ["queued", "downloading", "booting"].includes(selected?.image?.run?.status) ||
+  ["downloading", "staged", "booting"].includes(selected?.image?.current?.phase);
 const configurable = () =>
-  Boolean(!inspecting && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")));
+  Boolean(
+    !inspecting && !imageBusy() && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")),
+  );
 function setText(id, message) {
   if ($(id).textContent !== message) $(id).textContent = message;
 }
@@ -75,7 +85,8 @@ function fail(error) {
 function pending(configuration) {
   return (
     configuration &&
-    (configuration.appliedRevision !== configuration.revision ||
+    (configuration.hardwareVerified !== true ||
+      configuration.appliedRevision !== configuration.revision ||
       !equal(configuration.reportedWiring, configuration.wiring))
   );
 }
@@ -175,6 +186,8 @@ async function choose(target) {
   requests.cancel("poll");
   clearTimeout(timer);
   selected = target;
+  imageSelection = new Set();
+  imageSubmitting = false;
   installed = null;
   wiring = target ? structuredClone(catalog.defaults) : null;
   inspecting = Boolean(target);
@@ -191,9 +204,17 @@ async function choose(target) {
   render();
   try {
     if (target.connection === "wifi") {
-      const result = await client.request(configurationPath(target.id), { signal: request.signal });
+      const [result, image] = await Promise.all([
+        client.request(configurationPath(target.id), { signal: request.signal }),
+        client.request(imagePath(target.id), { signal: request.signal }),
+      ]);
       if (!request.isCurrent()) return;
-      selected = { ...target, configuration: result.configuration };
+      selected = { ...target, configuration: result.configuration, image };
+      imageSelection = new Set(
+        image.run && ["queued", "downloading", "booting"].includes(image.run.status)
+          ? image.run.features
+          : (result.configuration?.features ?? []),
+      );
       if (result.configuration) wiring = structuredClone(result.configuration.wiring);
     } else if (target.mode === "runtime" && target.available && !activeRunId) {
       const state = await client.request(`${picosPath}/${encodeURIComponent(target.id)}/state`, {
@@ -292,8 +313,11 @@ function status(id) {
     if (!saved) return "Unknown · wiring unavailable";
     const connection = id === "mcp9808" ? saved.sensor : saved.fan;
     if (!connection.enabled) return "Not configured";
+    if (selected.connection === "wifi" && selected.configuration?.hardwareVerified !== true)
+      return "Saved · peripheral readback has not been confirmed";
     return `Configured · ${connectionSummary(id, saved)}`;
   }
+  if (id === "ota") return selected.image?.supported ? "OTA agent ready" : "OTA agent has not reported";
   if (id === "wifi")
     return installed?.wifi
       ? `Configured · ${installed.wifi.ssid}`
@@ -585,6 +609,7 @@ function render() {
       (configuration?.celsius != null ? `${configuration.celsius.toFixed(2)} °C / reported by MCP9808` : ""),
   );
   renderDiagram();
+  renderImage();
 }
 function schedulePoll() {
   clearTimeout(timer);
@@ -595,11 +620,14 @@ async function poll() {
   const request = requests.begin("poll"),
     targetKey = selected.key;
   try {
-    const { configuration } = await client.request(configurationPath(selected.id), { signal: request.signal });
+    const [{ configuration }, image] = await Promise.all([
+      client.request(configurationPath(selected.id), { signal: request.signal }),
+      client.request(imagePath(selected.id), { signal: request.signal }),
+    ]);
     if (!request.isCurrent() || selected?.key !== targetKey) return;
     const replaced = configuration?.installId !== selected.configuration?.installId,
       unsaved = dirty();
-    selected = { ...selected, configuration };
+    selected = { ...selected, configuration, image };
     if (replaced && configuration) {
       if (unsaved) imageChanged = true;
       else wiring = structuredClone(configuration.wiring);
@@ -747,5 +775,112 @@ window.addEventListener("beforeunload", (event) => {
   if (dirty() && !leaving) {
     event.preventDefault();
     event.returnValue = "";
+  }
+});
+
+function renderImage() {
+  $("image-update").hidden = selected?.connection !== "wifi";
+  if (selected?.connection !== "wifi") return;
+  const signature = JSON.stringify(catalog.features);
+  if (signature !== imageCatalogSignature) {
+    imageCatalogSignature = signature;
+    $("image-features").replaceChildren(
+      ...catalog.features.map((feature) => {
+        const label = element("label", ""),
+          checkbox = element("input", ""),
+          text = element("span", "");
+        label.className = "image-feature";
+        checkbox.type = "checkbox";
+        checkbox.value = feature.id;
+        text.append(element("strong", feature.label), element("small", feature.description ?? ""));
+        label.append(checkbox, text);
+        checkbox.addEventListener("change", () => {
+          const visit = (id, checked) => {
+            if (checked) {
+              imageSelection.add(id);
+              for (const required of catalog.features.find((item) => item.id === id)?.requires ?? [])
+                visit(required, true);
+            } else {
+              imageSelection.delete(id);
+              for (const dependent of catalog.features)
+                if (dependent.requires.includes(id) && imageSelection.has(dependent.id)) visit(dependent.id, false);
+            }
+          };
+          visit(feature.id, checkbox.checked);
+          if (checkbox.checked && feature.id === "i2c") imageSelection.delete("mcp9808");
+          if (checkbox.checked && feature.id === "mcp9808") imageSelection.delete("i2c");
+          renderImage();
+        });
+        return label;
+      }),
+    );
+  }
+  for (const required of ["health", "wifi", "ota"]) imageSelection.add(required);
+  for (const checkbox of $("image-features").querySelectorAll("input")) {
+    checkbox.checked = imageSelection.has(checkbox.value);
+    checkbox.disabled = ["health", "wifi", "ota"].includes(checkbox.value);
+  }
+  const supported = selected.image?.supported && selected.image.current?.phase === "ready";
+  $("image-options").disabled = imageBusy() || !supported || !selected.available;
+  $("image-start").disabled = imageBusy() || !supported || !selected.available || dirty();
+  $("image-start").textContent = imageSubmitting ? "Preparing image…" : "Update over Wi-Fi";
+  setText(
+    "image-support",
+    !selected.image?.supported
+      ? hasFeature("ota")
+        ? "Waiting for the OTA agent to report its current boot."
+        : "Connect this Pico over USB and image the Over-the-air imaging function once to enable wireless updates."
+      : dirty()
+        ? "Save or discard connection edits before updating the image."
+        : imageBusy()
+          ? "The Pico is applying or confirming its image. Connection changes are paused."
+          : "Wi-Fi, health and OTA stay enabled so the Pico can receive updates and confirm its boot.",
+  );
+  const run = selected.image?.run;
+  setText(
+    "image-status",
+    run
+      ? `${run.status === "verified" ? "Image verified" : run.status === "failed" ? "Image update failed" : "Image update in progress"} · ${run.message}${run.downloadedBytes ? ` · ${run.downloadedBytes}/${run.manifest.totalBytes} bytes` : ""}`
+      : selected.image?.supported
+        ? "OTA agent ready."
+        : "",
+  );
+  $("image-status").className = run?.status === "failed" ? "error" : run?.status === "verified" ? "status-imaged" : "";
+}
+$("image-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (selected?.connection !== "wifi" || imageBusy() || !selected.image?.supported || dirty()) return;
+  const chosen = catalog.features.filter((feature) => imageSelection.has(feature.id)).map((feature) => feature.id);
+  if (
+    !confirm(
+      `Update ${selected.name} with ${chosen.map((id) => catalog.features.find((feature) => feature.id === id)?.label).join(", ")}? The Pico will restart after downloading the image.`,
+    )
+  )
+    return;
+  const operation = requests.begin("image-update"),
+    key = selected.key;
+  imageSubmitting = true;
+  setText("image-error", "");
+  render();
+  try {
+    const { run } = await client.request(imagePath(selected.id), {
+      method: "POST",
+      body: { features: chosen },
+      signal: operation.signal,
+    });
+    if (!operation.isCurrent() || selected?.key !== key) return;
+    selected = { ...selected, image: { ...selected.image, run } };
+  } catch (error) {
+    if (operation.isCurrent()) {
+      setText("image-error", error.message);
+      if ([401, 403].includes(error.status)) fail(error);
+    }
+  } finally {
+    if (operation.isCurrent()) {
+      imageSubmitting = false;
+      render();
+      schedulePoll();
+    }
+    operation.finish();
   }
 });

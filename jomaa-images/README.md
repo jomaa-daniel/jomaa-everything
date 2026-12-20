@@ -68,9 +68,9 @@ The [hardware schematic (PDF)](diagrams/hardware.pdf) shows the RP2040 Pico W-20
 
 Download the [interactive image pinout](diagrams/images.html) using **Download raw file** on GitHub. Open it in a browser and select your board and feature combination. The file works offline.
 
-The [printable example (PDF)](diagrams/all-features.pdf) shows the W-2023 with every feature enabled. For a particular build, open `pinout.html` in its prepared directory. Preparation and flashing generate that sheet on the host. It stays off the Pico and contains no network credentials.
+The [printable example (PDF)](diagrams/all-features.pdf) shows the W-2023 with MCP9808, fan control and OTA enabled. For a particular build, open `pinout.html` in its prepared directory. Preparation and flashing generate that sheet on the host. It stays off the Pico and contains no network credentials.
 
-[![W-2023 image with Wi-Fi, I²C sensors and fan control enabled, showing each assigned and unused pin](diagrams/all-features.png)](diagrams/all-features.pdf)
+[![W-2023 image with Wi-Fi, MCP9808, fan control and OTA enabled, showing each assigned and unused pin](diagrams/all-features.png)](diagrams/all-features.pdf)
 
 ### Generating the diagrams
 
@@ -116,3 +116,32 @@ python3 -m unittest discover -s jomaa-images/tests -v
 ```
 
 Tests use synthetic USB inventories, streams and hub records. They do not flash physical hardware. The images deployment module preserves private state, and the hub declares the component and bench as deployment inputs. Settings are described in [config.md](config.md).
+
+## Over-the-air application imaging
+
+Image the **Over-the-air imaging** function over USB once to install the root
+bootstrap and update agent. Health and Wi-Fi are prerequisites. From **Devices →
+Imaging → Configure Pico connections**, choose a Wi-Fi Pico and select the functions
+in **Update application firmware over Wi-Fi**. Health, Wi-Fi and OTA remain enabled
+so the board can receive its image and report startup. MicroPython/UF2 and the root
+bootstrap are installed over USB/BOOTSEL.
+
+The hub builds managed application files from the repository. The Pico downloads
+them over its credential-authenticated HTTPS connection into a separate slot,
+checks each SHA-256 digest and stages the image. Its root bootstrap verifies the
+slot and starts the application. The hub verifies a new boot, the requested
+functions and configured peripheral readback, then authorizes confirmation. A
+second device report confirms that activation was committed before the run is
+marked verified. A rejected download keeps the old image; an unconfirmed boot
+restores the previous slot. Credentials, the trusted CA, the bootstrap and user
+files stay in the root directory. OTA slots are reserved for managed image files.
+
+Pin functions newly added by OTA start **Not configured**. Select their pins and
+enable their connection after imaging. Configuration reports include PWM
+frequency/duty readback and the initialized I²C bus. USB configuration waits for
+a matching startup observation after reset. These observations establish firmware
+peripheral initialization; they do not measure an electrical waveform or prove
+that an external fan/sensor is physically connected.
+
+The limits in `ota` are described in [config.md](config.md). The bootstrap's boot
+confirmation deadline is installed during USB imaging.

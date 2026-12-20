@@ -2,6 +2,7 @@
 import json
 import machine
 import time
+import image_boot
 
 SETTINGS_FILE = "fan_settings.json"
 MAX_PERCENT = 100
@@ -41,7 +42,7 @@ class Tachometer:
 
 class Fan:
     def __init__(self, boot_id, install_id, wiring=None):
-        with open(SETTINGS_FILE) as source:
+        with open(image_boot.file(SETTINGS_FILE)) as source:
             self.settings = json.load(source)
         if wiring is not None:
             self.settings["gpio"] = wiring["pwm"]
@@ -63,6 +64,10 @@ class Fan:
     def _duty(self, percent):
         duty = (percent * MAX_DUTY + MAX_PERCENT // 2) // MAX_PERCENT
         return MAX_DUTY - duty if self.settings["inverted"] else duty
+
+    def hardware(self):
+        return {"gpio": self.settings["gpio"], "frequencyHz": self.pwm.freq(),
+                "dutyU16": self.pwm.duty_u16(), "tachGpio": self.tach.gpio if self.tach is not None else None}
 
     def state(self):
         duty = self.pwm.duty_u16()

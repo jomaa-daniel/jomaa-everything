@@ -10,6 +10,14 @@ const report = (wiring: PicoWiring = wiringCatalog().defaults, appliedRevision =
   transport: "esp8285",
   appliedRevision,
   wiring,
+  hardware: {
+    pwm: wiring.fan.enabled
+      ? { gpio: wiring.fan.pwm, tachGpio: wiring.fan.tach, frequencyHz: 25000, dutyU16: 0 }
+      : null,
+    sensor: wiring.sensor.enabled
+      ? { bus: wiring.sensor.bus, sda: wiring.sensor.sda, scl: wiring.sensor.scl, address: wiring.sensor.address }
+      : null,
+  },
   celsius: null,
   sensorError: null,
 });
@@ -111,6 +119,40 @@ test("Reported image features limit Wi-Fi configuration without changing the ins
       () => store.configurations.report("sensor-pico", { ...current, features: ["wifi", "health", "fan"] }),
       /identity or revision/,
     );
+  } finally {
+    store.close();
+  }
+});
+
+test("A matching saved configuration does not apply until PWM hardware readback matches", () => {
+  const store = new HealthStore(":memory:");
+  try {
+    store.enroll({ id: "readback-pico", name: "Readback Pico" });
+    store.record("readback-pico", {
+      bootId: "a".repeat(16),
+      sequence: 0,
+      firmware: "jomaa-pico-health/test",
+      uptimeSeconds: 1,
+      freeHeapBytes: 128000,
+      status: "healthy",
+    });
+    const initial = report();
+    store.configurations.report("readback-pico", initial);
+    const desired = { ...initial.wiring, fan: { ...initial.wiring.fan, enabled: true, pwm: 22 } };
+    store.configurations.write("readback-pico", desired);
+    const wrong = report(desired, 1);
+    store.configurations.report("readback-pico", {
+      ...wrong,
+      hardware: {
+        ...wrong.hardware,
+        pwm: { ...wrong.hardware.pwm, gpio: 15, frequencyHz: 25000, dutyU16: 0, tachGpio: 14 },
+      },
+    });
+    assert.equal(store.configurations.get("readback-pico")?.appliedRevision, 0);
+    assert.equal(store.configurations.get("readback-pico")?.hardwareVerified, false);
+    store.configurations.report("readback-pico", report(desired, 1));
+    assert.equal(store.configurations.get("readback-pico")?.appliedRevision, 1);
+    assert.equal(store.configurations.get("readback-pico")?.hardwareVerified, true);
   } finally {
     store.close();
   }
