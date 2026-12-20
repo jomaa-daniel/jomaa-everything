@@ -169,3 +169,21 @@ test("An unconfirmed OTA boot rolls back and reports the previous image", async 
   assert.equal(fixture.store().images.state(wifiId).run?.status, "failed");
   assert.match(fixture.store().images.state(wifiId).run?.message ?? "", /confirm/);
 });
+
+test("A failed OTA transport reports its cause and keeps the active image", async (t) => {
+  const fixture = await openFixture(t, { width: 390, height: 844 });
+  const root = await prepare(fixture);
+  const credentials = readFileSync(join(root, "device_config.json"), "utf8");
+  await queue(fixture);
+  fixture.advanceTime();
+  const failed = await runtime(root, "transport-error");
+  assert.equal(failed.active, ".");
+  assert.equal(failed.pending, false);
+  assert.equal(fixture.store().images.state(wifiId).run?.status, "failed");
+  assert.match(
+    fixture.store().images.state(wifiId).run?.message ?? "",
+    /Downloading app\.py at offset 0: OSError: incomplete HTTP write/,
+  );
+  await fixture.page.locator("#image-status", { hasText: "OSError: incomplete HTTP write" }).waitFor();
+  assert.equal(readFileSync(join(root, "device_config.json"), "utf8"), credentials);
+});
