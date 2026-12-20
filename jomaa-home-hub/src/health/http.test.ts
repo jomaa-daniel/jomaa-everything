@@ -196,6 +196,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       transport: "esp8285",
       appliedRevision: 0,
       wiring,
+      hardware: { pwm: null, sensor: null },
       celsius: null,
       sensorError: null,
     };

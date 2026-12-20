@@ -182,6 +182,25 @@
           </form>
           <p id="apply-status" role="status" aria-live="polite"></p>
           <p id="apply-error" class="error" role="alert"></p>
+          <section id="image-update" class="connection-cell" aria-labelledby="image-update-title" hidden>
+            <h3 id="image-update-title">Update application firmware over Wi-Fi</h3>
+            <p class="muted">
+              Choose the functions for the new image. The Pico downloads it, verifies its files and restarts. Device
+              credentials and user files stay on the Pico.
+            </p>
+            <p class="muted">MicroPython/UF2 and the OTA bootstrap require USB imaging.</p>
+            <form id="image-form">
+              <p class="muted">Health, Wi-Fi and over-the-air updates are included in every image.</p>
+              <fieldset id="image-options">
+                <legend>Image functionality</legend>
+                <div id="image-features"></div>
+              </fieldset>
+              <p id="image-support" class="muted"></p>
+              <button id="image-start" type="submit" class="primary" disabled>Update over Wi-Fi</button>
+            </form>
+            <p id="image-status" role="status" aria-live="polite"></p>
+            <p id="image-error" class="error" role="alert"></p>
+          </section>
         </section>
       </div>
     </main>

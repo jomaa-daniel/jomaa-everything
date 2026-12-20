@@ -331,3 +331,40 @@
   border: 1px solid var(--accent);
   padding-inline: 4px;
 }
+
+#image-update {
+  margin-top: 24px;
+}
+#image-options {
+  border: 0;
+  margin: 16px 0;
+  padding: 0;
+  min-width: 0;
+}
+#image-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-block: 16px;
+}
+.image-feature {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid var(--border-quiet);
+  padding: 12px;
+}
+.image-feature input {
+  flex-shrink: 0;
+}
+.image-feature strong,
+.image-feature small {
+  display: block;
+}
+.image-feature small {
+  margin-top: 6px;
+  color: var(--muted);
+}
+#image-status:not(:empty) {
+  margin-top: 20px;
+}

@@ -75,6 +75,27 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
       await new Promise<void>((resolve) => {
         finish = resolve;
       });
+      for (const check of [
+        {
+          feature: "health",
+          status: "passed",
+          message: "Reported",
+          evidence: { deviceId: "pico-fan", bootId: "a".repeat(16), reports: 3 },
+        },
+        {
+          feature: "wifi",
+          status: "passed",
+          message: "Connected",
+          evidence: { transport: request.wifi?.transport, ip: "192.0.2.1" },
+        },
+        {
+          feature: "ota",
+          status: "passed",
+          message: "Ready",
+          evidence: { installId: "a".repeat(32), bootId: "a".repeat(16) },
+        },
+      ])
+        emit({ type: "check", check });
       for (const event of events) emit(event);
       installed = {
         features: request.features,
@@ -98,7 +119,10 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
       picos: runs,
     }).handle,
   );
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch({
+    channel: process.env["PICO_TEST_BROWSER_CHANNEL"] ?? "chrome",
+    headless: true,
+  });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -133,7 +157,8 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(await panel.locator("#pico-panel-loading").isHidden());
     assert.ok(await page.locator("#pico-form").isHidden());
     await panel.getByRole("button", { name: "Retry" }).click();
-    await page.getByRole("checkbox", { name: /Health check/ }).waitFor();
+    await page.getByRole("checkbox", { name: /Temperature reading/ }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: /Health check|^Wi-Fi|Over-the-air/ }).count(), 0);
     const listBox = await page.locator(".pico-card").boundingBox();
     const box = await panel.boundingBox();
     assert.ok(listBox && box);
@@ -144,13 +169,12 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(await page.locator("#pico-flash").isDisabled());
     await page.getByRole("checkbox", { name: /I²C raw logging/ }).check();
     await page.getByRole("checkbox", { name: /PWM fan control/ }).check();
-    assert.ok(await page.getByRole("checkbox", { name: /Health check/ }).isChecked());
-    assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
     assert.equal(await page.locator("#pico-radio").inputValue(), catalog.defaultWifiTransport);
-    await page.getByRole("checkbox", { name: /^Wi-Fi/ }).uncheck();
-    assert.ok(!(await page.getByRole("checkbox", { name: /Health check/ }).isChecked()));
-    assert.ok(!(await page.getByRole("checkbox", { name: /I²C raw logging/ }).isChecked()));
-    assert.ok(!(await page.getByRole("checkbox", { name: /PWM fan control/ }).isChecked()));
+    await page.getByRole("checkbox", { name: /I²C raw logging/ }).uncheck();
+    await page.getByRole("checkbox", { name: /PWM fan control/ }).uncheck();
+    assert.ok(await page.locator("#pico-flash").isDisabled());
+    await page.locator("#pico-ssid").fill("test-network");
+    await page.locator("#pico-password").fill("private-fixture");
     await page.getByRole("checkbox", { name: /Temperature reading/ }).check();
     page.once("dialog", (dialog) => {
       void dialog.dismiss();
@@ -163,7 +187,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     });
     await page.locator("#pico-flash").click();
     await page.locator("#pico-run-status", { hasText: "Imaging in progress" }).waitFor();
-    assert.deepEqual(selected, ["temperature"]);
+    assert.deepEqual(selected, ["health", "wifi", "temperature", "ota"]);
     assert.equal(flashes, 1);
     assert.ok(await page.getByRole("checkbox", { name: /Temperature reading/ }).isDisabled());
     await page.locator("#pico-close").click();
@@ -180,7 +204,12 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     finish();
     await page.locator("#pico-run-status.success").waitFor();
     assert.match((await page.locator("#pico-checks").textContent()) ?? "", /24.5/);
-    assert.ok(await versionRows.first().getByRole("cell", { name: "Temperature reading", exact: true }).isVisible());
+    assert.ok(
+      await versionRows
+        .first()
+        .getByRole("cell", { name: /Temperature reading/ })
+        .isVisible(),
+    );
     assert.ok(await versionRows.first().getByRole("cell", { name: "Verified", exact: true }).isVisible());
     await page.screenshot({ path: "/tmp/jomaa-picos-desktop.png", fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -199,8 +228,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.locator("#pico-run-status.success").waitFor();
     await page.getByRole("checkbox", { name: /Temperature reading/ }).uncheck();
     await page.getByRole("checkbox", { name: /PWM fan control/ }).check();
-    assert.ok(await page.getByRole("checkbox", { name: /Health check/ }).isChecked());
-    assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
+    await page.locator("#pico-use-saved").uncheck();
     await page.locator("#pico-ssid").fill("test-network");
     await page.locator("#pico-password").fill("private-fixture");
     page.once("dialog", (dialog) => {
@@ -208,7 +236,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     });
     await page.locator("#pico-flash").click();
     await page.locator("#pico-run-status", { hasText: "Imaging in progress" }).waitFor();
-    assert.deepEqual(selected, ["health", "wifi", "fan"]);
+    assert.deepEqual(selected, ["health", "wifi", "fan", "ota"]);
     events = [
       {
         type: "check",
@@ -256,7 +284,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     installed.features = ["wifi", "temperature"];
     await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
     await page.getByRole("checkbox", { name: /Use saved Wi-Fi settings/ }).waitFor();
-    assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
+    assert.equal(await page.getByRole("checkbox", { name: /^Wi-Fi|Over-the-air/ }).count(), 0);
     assert.ok(await page.getByRole("checkbox", { name: /Temperature reading/ }).isChecked());
     assert.ok(!(await page.getByRole("checkbox", { name: /PWM fan control/ }).isChecked()));
     assert.ok(await page.locator("#pico-use-saved").isChecked());
@@ -276,14 +304,17 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     });
     await page.locator("#pico-flash").click();
     await page.locator("#pico-run-status", { hasText: "Imaging in progress" }).waitFor();
-    assert.deepEqual(selected, ["wifi", "temperature"]);
+    assert.deepEqual(selected, ["health", "wifi", "temperature", "ota"]);
     assert.deepEqual(selectedWifi, { ssid: "test-network", password: null, transport: catalog.defaultWifiTransport });
     events = [{ type: "result", status: "failed", message: "Fixture stopped" }];
     finish();
     await page.locator("#pico-run-status.pico-error").waitFor();
     assert.equal(await versionRows.count(), 3);
     assert.ok(
-      await versionRows.first().getByRole("cell", { name: "Wi-Fi, Temperature reading", exact: true }).isVisible(),
+      await versionRows
+        .first()
+        .getByRole("cell", { name: /Wi-Fi, Temperature reading/ })
+        .isVisible(),
     );
     assert.ok(await versionRows.first().getByRole("cell", { name: "Failed", exact: true }).isVisible());
     assert.ok(

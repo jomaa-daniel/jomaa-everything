@@ -6,9 +6,10 @@ import { RequestScope } from "./request-scope.js";
 const temperature = { id: "temperature", label: "Temperature", requires: [], default: true };
 const wifi = { id: "wifi", label: "Wi-Fi", requires: [], default: false };
 const health = { id: "health", label: "Health", requires: ["wifi"], default: false };
-const catalog = { features: [health, wifi, temperature], defaultWifiTransport: "native" };
+const ota = { id: "ota", label: "Over-the-air imaging", requires: ["health", "wifi", "ota"], default: true };
+const catalog = { features: [health, wifi, temperature, ota], defaultWifiTransport: "native" };
 const savedWifi = { ssid: "Test network", transport: "esp8285" };
-const installed = { features: ["temperature"], wifi: null };
+const installed = { features: ["temperature"], wifi: savedWifi };
 const pollMilliseconds = 25;
 const denied = Object.assign(new Error("Sign in first"), { status: 401 });
 
@@ -25,8 +26,8 @@ function imageRun(targetId, status, id = `run-${targetId}`) {
     id,
     targetId,
     runtimeTargetId: null,
-    features: ["temperature"],
-    wifiTransport: null,
+    features: ["health", "wifi", "temperature", "ota"],
+    wifiTransport: "esp8285",
     status,
     createdAt: 0,
     checks: [],
@@ -142,11 +143,12 @@ test("switching targets discards inspection responses and preserves the new targ
   inspectingA.resolve(installed);
   await openingA;
   assert.equal(controller.state.panel.target.id, "B");
-  assert.deepEqual([...controller.state.panel.selected], ["health", "wifi"]);
+  assert.deepEqual([...controller.state.panel.selected], ["health", "wifi", "ota"]);
   assert.equal(controller.state.panel.reuseWifi, true);
   assert.equal(controller.state.panel.ssid, savedWifi.ssid);
   controller.select("wifi", false);
-  assert.equal(canFlash(controller.state), false);
+  assert.ok(controller.state.panel.selected.has("wifi") && controller.state.panel.selected.has("ota"));
+  assert.equal(canFlash(controller.state), true);
 });
 
 test("an accepted flash stays with its target while another open panel keeps its draft", async () => {
@@ -156,7 +158,7 @@ test("an accepted flash stays with its target while another open panel keeps its
   await open(f, "A", { features: ["health"], wifi: savedWifi });
   const flashing = controller.flash("unused password");
   const flash = f.next("flash", "A");
-  assert.deepEqual(flash.params[1], { features: ["health", "wifi"], wifi: { ...savedWifi, password: null } });
+  assert.deepEqual(flash.params[1], { features: ["health", "wifi", "ota"], wifi: { ...savedWifi, password: null } });
   controller.close();
   await open(f, "B", { features: ["wifi"], wifi: null });
   assert.equal(controller.state.panel.ssid, "");
@@ -191,8 +193,8 @@ test("an accepted flash stays with its target while another open panel keeps its
   assert.equal(controller.state.activeRunId, null);
   assert.equal(controller.state.panel.target.id, "B");
   assert.equal(controller.state.panel.run, null);
-  assert.deepEqual([...controller.state.panel.selected], ["wifi"]);
-  assert.equal(canFlash(controller.state), true);
+  assert.deepEqual([...controller.state.panel.selected], ["wifi", "health", "ota"]);
+  assert.equal(canFlash(controller.state), false);
   assert.equal(f.timers.size, 0);
 
   const reopening = controller.open("A");
@@ -254,6 +256,7 @@ test("BOOTSEL history follows the runtime ID when the flash acknowledgement and 
   f.next("catalog").resolve(catalog);
   await opening;
 
+  controller.setWifi({ reuseWifi: false, ssid: "New network", transport: "native" });
   const flashing = controller.flash("");
   const flash = f.next("flash", bootsel.id);
   const queued = imageRun(bootsel.id, "queued");

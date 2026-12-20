@@ -1,6 +1,6 @@
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
-import { canFlash, PicoController, selectedFeatures } from "/manage/pico-controller.js";
+import { canFlash, PicoController, selectedFeatures, requiredImageFeatures } from "/manage/pico-controller.js";
 
 const $ = (id) => document.getElementById(id);
 const node = (tag, text, className) => {
@@ -63,6 +63,7 @@ function renderHistory(history, features) {
 }
 
 const evidenceDetails = {
+  ota: (evidence) => `OTA agent ready · ${evidence.installId}`,
   mcp9808: (evidence) => `${evidence.celsius.toFixed(1)} °C · MCP9808`,
   temperature: (evidence) => `${evidence.celsius.toFixed(1)} °C`,
   wifi: (evidence) => `${evidence.transport === "esp8285" ? "ESP8285" : "Native Pico W"} · ${evidence.ip}`,
@@ -229,17 +230,19 @@ export class PicoPanel {
 
   #renderFeatures(features) {
     $("pico-features").replaceChildren(
-      ...features.map((feature) => {
-        const label = node("label", undefined, "pico-feature");
-        const input = node("input");
-        input.type = "checkbox";
-        input.value = feature.id;
-        input.addEventListener("change", () => this.#controller.select(feature.id, input.checked));
-        const text = node("span");
-        text.append(node("strong", feature.label), node("span", feature.description, "muted"));
-        label.append(input, text);
-        return label;
-      }),
+      ...features
+        .filter((feature) => !requiredImageFeatures.includes(feature.id))
+        .map((feature) => {
+          const label = node("label", undefined, "pico-feature");
+          const input = node("input");
+          input.type = "checkbox";
+          input.value = feature.id;
+          input.addEventListener("change", () => this.#controller.select(feature.id, input.checked));
+          const text = node("span");
+          text.append(node("strong", feature.label), node("span", feature.description, "muted"));
+          label.append(input, text);
+          return label;
+        }),
     );
   }
 

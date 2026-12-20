@@ -13,6 +13,7 @@ import { silentLog } from "./log.js";
 import type { MatterAdmin } from "./matter/nodes.js";
 import {
   ImageCommand,
+  flashRequest,
   imageSettings,
   PicoError,
   PicoRuns,
@@ -29,6 +30,7 @@ const features: Feature[] = [
   { id: "wifi", label: "Wi-Fi", description: "Connection", requires: [], default: false },
   { id: "temperature", label: "Temperature reading", description: "Celsius", requires: [], default: false },
   { id: "i2c", label: "I²C raw logging", description: "Active reads", requires: ["health", "wifi"], default: false },
+  { id: "ota", label: "Over-the-air imaging", description: "OTA", requires: ["health", "wifi"], default: true },
   { id: "fan", label: "PWM fan control", description: "PWM output", requires: ["health", "wifi"], default: false },
 ];
 const target: PicoTarget = {
@@ -75,6 +77,7 @@ class Imager implements PicoImager {
     await new Promise<void>((resolve) => {
       this.release = resolve;
     });
+    for (const event of systemChecks(request)) emit(event);
     for (const event of this.events) emit(event);
   }
 }
@@ -82,6 +85,35 @@ class Imager implements PicoImager {
 async function tick(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
+const systemChecks = (request: FlashRequest): unknown[] => [
+  {
+    type: "check",
+    check: {
+      feature: "health",
+      status: "passed",
+      message: "Observed",
+      evidence: { deviceId: "pico-test", bootId: "a".repeat(16), reports: 3 },
+    },
+  },
+  {
+    type: "check",
+    check: {
+      feature: "wifi",
+      status: "passed",
+      message: "Observed",
+      evidence: { transport: request.wifi?.transport, ip: "192.0.2.1" },
+    },
+  },
+  {
+    type: "check",
+    check: {
+      feature: "ota",
+      status: "passed",
+      message: "Observed",
+      evidence: { installId: "a".repeat(32), bootId: "a".repeat(16) },
+    },
+  },
+];
 const passedTemperature: unknown[] = [
   {
     type: "check",
@@ -136,7 +168,7 @@ test("Pico APIs require Devices access before discovering or launching, and refu
     const refused = await fetch(origin + "/api/picos/runtime-test/flash", {
       method: "POST",
       headers: { ...owner, "Content-Type": "application/json", Origin: "https://elsewhere.test" },
-      body: JSON.stringify({ features: ["temperature"], wifi: null }),
+      body: JSON.stringify({ features: ["temperature"], wifi: { ssid: "fixture", password: "", transport: "native" } }),
     });
     assert.equal(refused.status, 403);
     assert.equal(imager.calls.length, 0);
@@ -179,33 +211,47 @@ test("invalid options, missing boards and concurrent submissions never launch an
     { features: ["temperature", "temperature"], wifi: null },
     { features: ["bad"], wifi: null },
     { features: ["temperature"], wifi: null, port: "/dev/untrusted" },
-    { features: ["temperature"] },
+    { features: ["health", "wifi", "temperature", "ota"] },
     { features: ["wifi"], wifi: null },
   ]) {
     await assert.rejects(runs.start(target.id, value));
   }
   await assert.rejects(
-    runs.start("gone", { features: ["temperature"], wifi: null }),
+    runs.start("gone", { features: ["temperature"], wifi: { ssid: "fixture", password: "", transport: "native" } }),
     (error: unknown) => error instanceof PicoError && error.status === 404,
   );
   assert.equal(imager.calls.length, 0);
-  const run = await runs.start(target.id, { features: ["temperature"], wifi: null });
+  const run = await runs.start(target.id, {
+    features: ["temperature"],
+    wifi: { ssid: "fixture", password: "", transport: "native" },
+  });
   assert.equal(imager.calls.length, 1);
   await assert.rejects(
-    runs.start(target.id, { features: ["temperature"], wifi: null }),
+    runs.start(target.id, { features: ["temperature"], wifi: { ssid: "fixture", password: "", transport: "native" } }),
     (error: unknown) => error instanceof PicoError && error.status === 409,
   );
   imager.events = passedTemperature;
   imager.release();
   await tick();
   assert.equal(runs.get(run.id).status, "passed");
-  assert.deepEqual(runs.get(run.id).checks[0]?.evidence, { celsius: 24 });
+  assert.deepEqual(runs.get(run.id).checks.find((check) => check.feature === "temperature")?.evidence, { celsius: 24 });
 });
 
 test("completion needs every selected observed result and rejects impossible evidence", async () => {
   for (const events of [
     [{ type: "result", status: "passed", message: "Copied" }],
-    [{ type: "stage", stage: "copied", message: "Copied" }, ...passedTemperature],
+    [
+      {
+        type: "check",
+        check: {
+          feature: "wifi",
+          status: "passed",
+          message: "Invalid network evidence",
+          evidence: { transport: "native", ip: "invalid" },
+        },
+      },
+      ...passedTemperature,
+    ],
     [
       {
         type: "check",
@@ -216,12 +262,14 @@ test("completion needs every selected observed result and rejects impossible evi
   ]) {
     const imager = new Imager();
     const runs = new PicoRuns(imager, imageSettings(), null);
-    const run = await runs.start(target.id, { features: ["temperature"], wifi: null });
+    const run = await runs.start(target.id, {
+      features: ["temperature"],
+      wifi: { ssid: "fixture", password: "", transport: "native" },
+    });
     imager.events = events;
     imager.release();
     await tick();
     assert.equal(runs.get(run.id).status, "failed");
-    assert.equal(runs.get(run.id).checks[0]?.status, "failed");
   }
 });
 
@@ -255,14 +303,17 @@ test("run persistence excludes credentials and marks interrupted work failed on 
 test("USB mode changes retain a board's image version history", async () => {
   const imager = new Imager();
   const runs = new PicoRuns(imager, imageSettings(), null);
-  const run = await runs.start(target.id, { features: ["temperature"], wifi: null });
+  const run = await runs.start(target.id, {
+    features: ["temperature"],
+    wifi: { ssid: "fixture", password: "", transport: "native" },
+  });
   const runtimeTargetId = "runtime-abcdef";
   imager.events = [{ type: "stage", stage: "returned", message: "Returned", runtimeTargetId }, ...passedTemperature];
   imager.release();
   await tick();
   imager.targets = [{ ...target, id: runtimeTargetId }];
   assert.deepEqual((await runs.inventory()).targets[0]?.history, [
-    { id: run.id, createdAt: run.createdAt, status: "passed", features: ["temperature"] },
+    { id: run.id, createdAt: run.createdAt, status: "passed", features: ["health", "wifi", "temperature", "ota"] },
   ]);
 });
 
@@ -277,7 +328,12 @@ test("image history survives restart and retains recent runs for each Pico indep
     const runs = new PicoRuns(imager, settings, file);
     const attempts: ImageRun[] = [];
     for (const board of [target, other, target, target]) {
-      attempts.push(await runs.start(board.id, { features: ["temperature"], wifi: null }));
+      attempts.push(
+        await runs.start(board.id, {
+          features: ["temperature"],
+          wifi: { ssid: "fixture", password: "", transport: "native" },
+        }),
+      );
       imager.events = passedTemperature;
       imager.release();
       await tick();
@@ -305,7 +361,7 @@ test("saved Wi-Fi requests retain the network and transport without persisting a
   const runs = new PicoRuns(imager, imageSettings(), null);
   const request = { features: ["wifi"], wifi: { ssid: "saved-network", password: null, transport: "native" } };
   const run = await runs.start(target.id, request);
-  assert.deepEqual(imager.calls[0], request);
+  assert.deepEqual(imager.calls[0], { ...request, features: ["health", "wifi", "ota"] });
   assert.equal(run.wifiTransport, "native");
   await assert.rejects(runs.state(target.id), (error: unknown) => error instanceof PicoError && error.status === 409);
   imager.events = [{ type: "result", status: "failed", message: "Fixture stopped" }];
@@ -323,10 +379,15 @@ test("inspection prevents a concurrent flash and releases its lock after failure
     });
   const runs = new PicoRuns(imager, imageSettings(), null);
   const inspected = runs.state(target.id);
-  await assert.rejects(runs.start(target.id, { features: ["temperature"], wifi: null }));
+  await assert.rejects(
+    runs.start(target.id, { features: ["temperature"], wifi: { ssid: "fixture", password: "", transport: "native" } }),
+  );
   reject(new Error("USB failure"));
   await assert.rejects(inspected);
-  await runs.start(target.id, { features: ["temperature"], wifi: null });
+  await runs.start(target.id, {
+    features: ["temperature"],
+    wifi: { ssid: "fixture", password: "", transport: "native" },
+  });
   imager.events = passedTemperature;
   imager.release();
   await tick();
@@ -401,4 +462,15 @@ test("USB configuration preserves imaged functions, rejects absent features and 
   assert.deepEqual(result.features, installed.features);
   assert.deepEqual(result.wiring, desired);
   assert.equal(configured, 1);
+});
+
+test("every USB image adds health, Wi-Fi and OTA without optional selectors", () => {
+  const wifi = { ssid: "fixture", password: "", transport: "native" };
+  assert.deepEqual(flashRequest({ features: [], wifi }, features), { features: ["health", "wifi", "ota"], wifi });
+  assert.deepEqual(flashRequest({ features: ["temperature"], wifi }, features), {
+    features: ["health", "wifi", "temperature", "ota"],
+    wifi,
+  });
+  assert.throws(() => flashRequest({ features: [], wifi: null }, features), /Wi-Fi settings are required/);
+  assert.throws(() => flashRequest({ features: [], wifi, hardware: {} }, features));
 });

@@ -31,3 +31,19 @@ def validate(value, transport, runtime):
     if transport == "esp8285" and set(used) & {runtime["espUart"]["tx"], runtime["espUart"]["rx"]}:
         raise ValueError("Leave the ESP8285 radio pins clear")
     return json.loads(json.dumps(value))
+
+
+def hardware_matches(value, hardware, config):
+    if not isinstance(hardware, dict) or set(hardware) != {"pwm", "sensor"}:
+        return False
+    pwm, sensor = hardware["pwm"], hardware["sensor"]
+    fan = value["fan"]
+    if fan["enabled"]:
+        if not isinstance(pwm, dict) or pwm.get("gpio") != fan["pwm"] or pwm.get("tachGpio") != fan["tach"] or pwm.get("frequencyHz") != config["fan"]["frequencyHz"] or type(pwm.get("dutyU16")) is not int or not 0 <= pwm["dutyU16"] <= 65535:
+            return False
+    elif pwm is not None:
+        return False
+    expected = value["sensor"]
+    if expected["enabled"]:
+        return isinstance(sensor, dict) and all(sensor.get(key) == expected[key] for key in ("bus", "sda", "scl", "address"))
+    return sensor is None

@@ -1,5 +1,8 @@
 {
-  "command": ["python3", "jomaa-images/images.py"],
+  "command": [
+    "python3",
+    "jomaa-images/images.py"
+  ],
   "benchScripts": "pico-imaging-bench/scripts",
   "hubDeploy": "jomaa-home-hub/deploy.json",
   "runDirectory": "jomaa-images/data/runs",
@@ -34,8 +37,19 @@
     "runtimeProductId": "0005",
     "bootselProductId": "0003",
     "bootselLabel": "RPI-RP2",
-    "blockCommand": ["lsblk", "--json", "--paths", "--output", "PATH,LABEL,MOUNTPOINTS"],
-    "mountCommand": ["udisksctl", "mount", "--no-user-interaction", "--block-device"]
+    "blockCommand": [
+      "lsblk",
+      "--json",
+      "--paths",
+      "--output",
+      "PATH,LABEL,MOUNTPOINTS"
+    ],
+    "mountCommand": [
+      "udisksctl",
+      "mount",
+      "--no-user-interaction",
+      "--block-device"
+    ]
   },
   "telemetry": {
     "sampleMilliseconds": 1000,
@@ -47,7 +61,10 @@
     "referenceSensorVolts": 0.706,
     "voltsPerCelsius": 0.001721
   },
-  "sensor": {"bus": 0, "address": 24},
+  "sensor": {
+    "bus": 0,
+    "address": 24
+  },
   "fan": {
     "gpio": 15,
     "tachGpio": 14,
@@ -61,11 +78,76 @@
     "staleMilliseconds": 30000
   },
   "features": [
-    {"id": "health", "label": "Health check", "description": "Send verified heartbeats to the hub. Verification requires new reports from one boot.", "requires": ["wifi"], "default": false},
-    {"id": "wifi", "label": "Wi-Fi", "description": "Connect with an ESP8285 radio or a native Pico W radio.", "requires": [], "default": false},
-    {"id": "temperature", "label": "Temperature reading", "description": "Read the Pico's built-in temperature sensor and report Celsius over USB.", "requires": [], "default": false},
-    {"id": "i2c", "label": "I²C raw logging", "description": "Actively read the configured I²C buses and send raw captures to the hub.", "requires": ["health", "wifi"], "default": false},
-    {"id": "fan", "label": "PWM fan control", "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.", "requires": ["health", "wifi"], "default": false},
-    {"id": "mcp9808", "label": "MCP9808 temperature monitor", "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.", "requires": [], "default": false}
-  ]
+    {
+      "id": "health",
+      "label": "Health check",
+      "description": "Send verified heartbeats to the hub. Verification requires new reports from one boot.",
+      "requires": [
+        "wifi"
+      ],
+      "default": false
+    },
+    {
+      "id": "wifi",
+      "label": "Wi-Fi",
+      "description": "Connect with an ESP8285 radio or a native Pico W radio.",
+      "requires": [],
+      "default": false
+    },
+    {
+      "id": "temperature",
+      "label": "Temperature reading",
+      "description": "Read the Pico's built-in temperature sensor and report Celsius over USB.",
+      "requires": [],
+      "default": false
+    },
+    {
+      "id": "i2c",
+      "label": "I\u00b2C raw logging",
+      "description": "Actively read the configured I\u00b2C buses and send raw captures to the hub.",
+      "requires": [
+        "health",
+        "wifi"
+      ],
+      "default": false
+    },
+    {
+      "id": "fan",
+      "label": "PWM fan control",
+      "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.",
+      "requires": [
+        "health",
+        "wifi"
+      ],
+      "default": false
+    },
+    {
+      "id": "mcp9808",
+      "label": "MCP9808 temperature monitor",
+      "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.",
+      "requires": [],
+      "default": false
+    },
+    {
+      "id": "ota",
+      "label": "Over-the-air imaging",
+      "description": "Included in every image: update application firmware and functions through the authenticated Wi-Fi connection.",
+      "requires": [
+        "health",
+        "wifi"
+      ],
+      "default": true
+    }
+  ],
+  "ota": {
+    "chunkBytes": 2048,
+    "maxFileBytes": 65536,
+    "maxBundleBytes": 262144,
+    "maxFiles": 24,
+    "downloadSeconds": 60,
+    "bootConfirmationMilliseconds": 60000,
+    "verificationSeconds": 120,
+    "pollMilliseconds": 5000,
+    "historyLimit": 5
+  }
 }

@@ -33,7 +33,7 @@ python3 jomaa-images/images.py prepare --output NEW_PRIVATE_DIRECTORY
 python3 jomaa-images/images.py flash --target TARGET_ID
 ```
 
-Preparation and flashing read one JSON request from stdin, such as `{"features":["temperature"],"wifi":null}`. Wi-Fi images set `wifi` to an object with `ssid`, `password` and `transport` (`esp8285` or `native`); pass credentials through private input, never command-line arguments. Flashing accepts a null `password` to reuse the selected runtime Pico's saved password, with a matching network and transport; an empty string explicitly selects an open network. Saved settings are read and validated before firmware writing or filesystem erasure. `--config FILE` chooses host settings. Preparation opens no USB devices and requires explicit credentials. Flashing performs erasure; it emits structured stage, check and final-result events. Discovery, catalog and state emit one JSON object; state excludes passwords and device tokens.
+Preparation and flashing read one JSON request from stdin, such as `{"features":["temperature"],"wifi":{"ssid":"network","password":"","transport":"native"}}`. Every image includes health, Wi-Fi and OTA; requests specify additional application functions. Set `wifi` to an object with `ssid`, `password` and `transport` (`esp8285` or `native`); pass credentials through private input, never command-line arguments. Flashing accepts a null `password` to reuse the selected runtime Pico's saved password, with a matching network and transport; an empty string explicitly selects an open network. Saved settings are read and validated before firmware writing or filesystem erasure. `--config FILE` chooses host settings. Preparation opens no USB devices and requires explicit credentials. Flashing performs erasure; it emits structured stage, check and final-result events. Discovery, catalog and state emit one JSON object; state excludes passwords and device tokens.
 
 ## Pin diagrams
 
@@ -68,9 +68,9 @@ The [hardware schematic (PDF)](diagrams/hardware.pdf) shows the RP2040 Pico W-20
 
 Download the [interactive image pinout](diagrams/images.html) using **Download raw file** on GitHub. Open it in a browser and select your board and feature combination. The file works offline.
 
-The [printable example (PDF)](diagrams/all-features.pdf) shows the W-2023 with every feature enabled. For a particular build, open `pinout.html` in its prepared directory. Preparation and flashing generate that sheet on the host. It stays off the Pico and contains no network credentials.
+The [printable example (PDF)](diagrams/all-features.pdf) shows the W-2023 with MCP9808, fan control and OTA enabled. For a particular build, open `pinout.html` in its prepared directory. Preparation and flashing generate that sheet on the host. It stays off the Pico and contains no network credentials.
 
-[![W-2023 image with Wi-Fi, I²C sensors and fan control enabled, showing each assigned and unused pin](diagrams/all-features.png)](diagrams/all-features.pdf)
+[![W-2023 image with Wi-Fi, MCP9808, fan control and OTA enabled, showing each assigned and unused pin](diagrams/all-features.png)](diagrams/all-features.pdf)
 
 ### Generating the diagrams
 
@@ -81,7 +81,7 @@ These commands print self-contained HTML without opening USB or requesting crede
 | `python3 jomaa-images/images.py hardware` | Fixed Pico W-2023 wiring and alternate RP2040 pin functions, independent of image settings. |
 | `python3 jomaa-images/images.py pinout` | Interactive preview of feature combinations and radio types. Select the board and features to see which pins the image uses. |
 
-The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` and `fan.tachGpio` supply the PWM output and optional tachometer input and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
+The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` and `fan.tachGpio` supply the PWM output and optional tachometer input and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. The preview includes health, Wi-Fi and OTA in every image. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
 
 Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the README pin tables, images, PDFs and interactive file together. Rendering requires Google Chrome and the Python `playwright` package. The imaging tests check the published files against the current settings and templates using only the Python standard library.
 
@@ -116,3 +116,31 @@ python3 -m unittest discover -s jomaa-images/tests -v
 ```
 
 Tests use synthetic USB inventories, streams and hub records. They do not flash physical hardware. The images deployment module preserves private state, and the hub declares the component and bench as deployment inputs. Settings are described in [config.md](config.md).
+
+## Over-the-air application imaging
+
+Every new image includes the root bootstrap, OTA agent, health and Wi-Fi automatically. Re-image an existing Pico over USB once to install them; no OTA checkbox is needed. From **Devices →
+Imaging → Configure Pico connections**, choose a Wi-Fi Pico and select the functions
+in **Update application firmware over Wi-Fi**. Health, Wi-Fi and OTA remain enabled
+so the board can receive its image and report startup. MicroPython/UF2 and the root
+bootstrap are installed over USB/BOOTSEL.
+
+The hub builds managed application files from the repository. The Pico downloads
+them over its credential-authenticated HTTPS connection into a separate slot,
+checks each SHA-256 digest and stages the image. Its root bootstrap verifies the
+slot and starts the application. The hub verifies a new boot, the requested
+functions and configured peripheral readback, then authorizes confirmation. A
+second device report confirms that activation was committed before the run is
+marked verified. A rejected download keeps the old image; an unconfirmed boot
+restores the previous slot. Credentials, the trusted CA, the bootstrap and user
+files stay in the root directory. OTA slots are reserved for managed image files.
+
+Pin functions newly added by OTA start **Not configured**. Select their pins and
+enable their connection after imaging. Configuration reports include PWM
+frequency/duty readback and the initialized I²C bus. USB configuration waits for
+a matching startup observation after reset. These observations establish firmware
+peripheral initialization; they do not measure an electrical waveform or prove
+that an external fan/sensor is physically connected.
+
+The limits in `ota` are described in [config.md](config.md). The bootstrap's boot
+confirmation deadline is installed during USB imaging.
