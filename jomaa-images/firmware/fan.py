@@ -1,10 +1,7 @@
 """Hardware PWM fan output and tachometer pulse acquisition."""
-import json
 import machine
 import time
-import image_boot
 
-SETTINGS_FILE = "fan_settings.json"
 MAX_PERCENT = 100
 MAX_DUTY = 65535
 REPORT_ACTION = "fan/report"
@@ -41,12 +38,8 @@ class Tachometer:
 
 
 class Fan:
-    def __init__(self, boot_id, install_id, wiring=None):
-        with open(image_boot.file(SETTINGS_FILE)) as source:
-            self.settings = json.load(source)
-        if wiring is not None:
-            self.settings["gpio"] = wiring["pwm"]
-            self.settings["tachGpio"] = wiring["tach"]
+    def __init__(self, boot_id, install_id, settings):
+        self.settings = dict(settings)
         self.boot_id = boot_id
         self.install_id = install_id
         self.revision = None
@@ -81,15 +74,7 @@ class Fan:
             report["tach"] = self.measurement
         return report
 
-    def exchange(self, client):
-        if time.ticks_diff(time.ticks_ms(), self.due) < 0:
-            return
-        if self.pending is None:
-            if self.tach is not None:
-                self.measurement = self.tach.sample()
-            self.pending = self.state()
-        response = client.post(self.pending, REPORT_ACTION)
-        command = response["command"]
+    def command(self, command):
         revision, percent = command["revision"], command["percentSetting"]
         if (type(revision) is not int or revision < 0 or
                 (self.revision is not None and revision < self.revision) or
@@ -99,6 +84,7 @@ class Fan:
         self.pwm.duty_u16(self._duty(percent))
         self.percent = percent
         self.revision = revision
-        self.pending = None
-        self.sequence += 1
-        self.due = time.ticks_add(time.ticks_ms(), self.settings["pollMilliseconds"])
+
+    def close(self):
+        if self.tach is not None: self.tach.pin.irq(handler=None)
+        self.pwm.deinit()

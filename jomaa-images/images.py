@@ -28,7 +28,6 @@ FIRMWARE = Path(__file__).with_name("firmware")
 CONFIG_FILE = Path(__file__).with_name("config.json")
 MARKER = b"JOMAA_IMAGE:"
 REQUIRED_FEATURES = {"health", "wifi", "ota"}
-SUPPORTED_FEATURES = {"health", "wifi", "temperature", "i2c", "fan", "mcp9808", "ota"}
 MAX_PERCENT = 100
 MAX_GPIO = 28
 SSID_MAX_BYTES = 32
@@ -36,6 +35,10 @@ PASSWORD_MAX_BYTES = 64
 DEVICE_CONFIG_FILE = "device_config.json"
 WIFI_CONFIG_FILE = "wifi_config.json"
 IMAGE_FILE = "image.json"
+
+
+def feature_ids(config):
+    return {feature["id"] for feature in config["features"]}
 
 
 class ImageError(ValueError):
@@ -112,17 +115,24 @@ def load_config(path=CONFIG_FILE):
     if ota["chunkBytes"] > ota["maxFileBytes"] or ota["maxFileBytes"] > ota["maxBundleBytes"]:
         raise ImageError("Invalid OTA byte limits")
     features = config["features"]
-    if not isinstance(features, list) or len(features) != len(SUPPORTED_FEATURES):
+    if not isinstance(features, list) or len(features) != len({item["id"] for item in features}):
         raise ImageError("Invalid image feature catalog")
     ids = [feature["id"] for feature in features]
-    if set(ids) != SUPPORTED_FEATURES:
+    if not REQUIRED_FEATURES.issubset(ids) or any(not re.fullmatch(r"[a-z][a-z0-9_-]*", name) for name in ids):
         raise ImageError("Unsupported image feature catalog")
-    dependencies = {"health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"], "fan": ["health", "wifi"], "mcp9808": [], "ota": ["health", "wifi"]}
     for feature in features:
         if (set(feature) != {"id", "label", "description", "requires", "default"}
                 or not all(isinstance(feature[k], str) and feature[k] for k in ("label", "description"))
-                or type(feature["default"]) is not bool or feature["requires"] != dependencies[feature["id"]]):
+                or type(feature["default"]) is not bool or not isinstance(feature["requires"], list) or any(name not in ids for name in feature["requires"])):
             raise ImageError("Invalid image feature definition")
+    catalog = config["moduleRuntime"]["catalog"]
+    if {item["id"] for item in catalog} != set(ids) or len(catalog) != len(ids): raise ImageError("Module catalog must match feature definitions")
+    for item in catalog:
+        if set(item) != {"id", "entry", "resources", "config"} or not isinstance(item["resources"], list): raise ImageError("Invalid module definition")
+        if any(not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_]+\.py", name) for name in [item["entry"], *item["resources"]]): raise ImageError("Invalid module filename")
+        if item["config"] is not None and not isinstance(item["config"], dict): raise ImageError("Invalid module defaults")
+    for key in ("maxPendingRequests", "maxErrorCharacters", "workerStackBytes"):
+        if type(config["moduleRuntime"][key]) is not int or config["moduleRuntime"][key] <= 0: raise ImageError("Invalid module limit")
     return config
 
 
@@ -131,7 +141,7 @@ def validate_request(value, config):
         raise ImageError("Use a features list and Wi-Fi settings")
     features = value.get("features")
     if (not isinstance(features, list) or any(not isinstance(x, str) for x in features)
-            or len(set(features)) != len(features) or set(features) - SUPPORTED_FEATURES):
+            or len(set(features)) != len(features) or set(features) - feature_ids(config)):
         raise ImageError("Select supported features without duplicates")
     features = list(set(features) | REQUIRED_FEATURES)
     for feature in config["features"]:
@@ -156,10 +166,8 @@ def validate_request(value, config):
             wiring.validate(supplied, value["wifi"]["transport"] if value["wifi"] else None, runtime)
         except ValueError as error:
             raise ImageError(str(error)) from None
-        if supplied["sensor"]["enabled"] != ("mcp9808" in features) or supplied["fan"]["enabled"] != ("fan" in features):
+        if supplied["sensor"]["enabled"] and "mcp9808" not in features or supplied["fan"]["enabled"] and "fan" not in features:
             raise ImageError("Wiring must match the selected functions")
-    if "mcp9808" in features and "i2c" in features:
-        raise ImageError("Choose MCP9808 monitoring or raw I²C logging")
     if "fan" in features:
         for pin in ((supplied["fan"]["pwm"], supplied["fan"]["tach"]) if supplied else (config["fan"]["gpio"], config["fan"]["tachGpio"])):
             if pin is None:
@@ -273,38 +281,63 @@ def installed_state(installed, config):
             **({"wiring": installed["wiring"]["wiring"]} if installed.get("wiring") else {})}
 
 
-def application_files(features, connections, config, install_id):
+def application_files(features, connections, config, install_id, transport):
     _, setup = helpers(config)
     module = setup.provisioner()
     runtime = json.loads(module.STREAM_SETTINGS.read_text())
-    runtime["maxDataBytes"] = json.loads((module.FIRMWARE.parents[2] / "settings.json").read_text())["i2c"]["maxDataBytes"]
-    files = {"app.py": (FIRMWARE / "main.py").read_bytes(), "image_status.py": (FIRMWARE / "image_status.py").read_bytes(),
-             "fan.py": (FIRMWARE / "fan.py").read_bytes(), "mcp9808.py": (FIRMWARE / "mcp9808.py").read_bytes(),
-             "pin_config.py": (FIRMWARE / "pin_config.py").read_bytes(), "ota.py": (FIRMWARE / "ota.py").read_bytes()}
+    hub_settings = json.loads((module.FIRMWARE.parents[2] / "settings.json").read_text())
+    runtime["maxDataBytes"] = hub_settings["i2c"]["maxDataBytes"]
+    sources = {"wifi.py": module.FIRMWARE, "esp8285.py": module.ESP_FIRMWARE, "stream.py": module.STREAM_FIRMWARE}
+    capture_runtime = json.loads(json.dumps(runtime))
+    if connections["sensor"]["enabled"]:
+        for bus in capture_runtime["buses"]:
+            if bus["id"] == connections["sensor"]["bus"]:
+                bus["sda"], bus["scl"] = connections["sensor"]["sda"], connections["sensor"]["scl"]
+    profiles = {"wifi": dict(runtime), "i2c": capture_runtime, "temperature": dict(config["telemetry"]),
+        "health": {"intervalSeconds": config["healthIntervalSeconds"], "lowHeapBytes": runtime["lowHeapBytes"]},
+        "ota": dict(config["ota"]),
+        "fan": {**config["fan"], **connections["fan"]},
+        "mcp9808": {**connections["sensor"], **{key: runtime[key] for key in ("frequencyHz", "timeoutUs")},
+            "sampleMilliseconds": config["telemetry"]["sampleMilliseconds"]}}
+    profiles["fan"].pop("gpio")
+    profiles["fan"].pop("tachGpio")
+    catalog = {entry["id"]: entry for entry in config["moduleRuntime"]["catalog"]}
+    files = {name: (FIRMWARE / name).read_bytes() for name in ("image_status.py", "module_runtime.py", "module_update.py", "ota.py")}
+    files["app.py"] = (FIRMWARE / "main.py").read_bytes()
+    modules = {}
+    for name in features:
+        definition = catalog[name]
+        package = [definition["entry"], *definition["resources"]]
+        if name == "wifi" and transport == "native": package.remove("esp8285.py")
+        digest = hashlib.sha256()
+        for filename in package:
+            data = (sources[filename] if filename in sources else FIRMWARE / filename).read_bytes()
+            files[filename] = data
+            digest.update(filename.encode() + data)
+        modules[name] = {"directory": None, "version": digest.hexdigest(), "enabled": True,
+            "revision": 0, "config": {"retrySeconds": runtime["retrySeconds"], "retryMaxSeconds": runtime["retryMaxSeconds"],
+                **(definition["config"] if definition["config"] is not None else profiles[name])}}
     values = {"image.json": {"features": features, "installId": install_id}, "wiring.json": {"revision": 0, "wiring": connections},
-              "image_settings.json": config["telemetry"], "fan_settings.json": config["fan"], "ota_settings.json": config["ota"],
-              "sensor_runtime.json": {key: runtime[key] for key in ("frequencyHz", "timeoutUs")}}
-    if "health" in features:
-        files["health.py"] = module.FIRMWARE.read_bytes()
-        values["stream.json"] = runtime
-        if "i2c" in features:
-            files["stream.py"] = module.STREAM_FIRMWARE.read_bytes()
-    for name, value in values.items():
-        files[name] = (json.dumps(value) + "\n").encode()
+        "image_settings.json": config["telemetry"], "ota_settings.json": config["ota"],
+        "modules.json": {"modules": modules}, "module_settings.json": {"catalog": catalog,
+            "maxPendingRequests": config["moduleRuntime"]["maxPendingRequests"], "maxErrorCharacters": config["moduleRuntime"]["maxErrorCharacters"],
+            "retrySeconds": runtime["retrySeconds"], "retryMaxSeconds": runtime["retryMaxSeconds"],
+            "pollMilliseconds": runtime["idleMilliseconds"], "reportMilliseconds": config["telemetry"]["sampleMilliseconds"],
+            "activationMilliseconds": config["ota"]["bootConfirmationMilliseconds"], "consoleResumeMilliseconds": config["pollMilliseconds"], "maxModuleDataBytes": config["moduleRuntime"]["maxModuleDataBytes"], "maxMessageBytes": config["moduleRuntime"]["maxReportBytes"], "workerStackBytes": config["moduleRuntime"]["workerStackBytes"], "dataDirectory": config["moduleRuntime"]["dataDirectory"]}}
+    for name, value in values.items(): files[name] = (json.dumps(value) + "\n").encode()
+
     return files, runtime
 
 
 def bundle(value, config, install_id, transport):
-    if not isinstance(value, dict) or set(value) != {"features", "wiring"} or not isinstance(value["features"], list):
+    if not isinstance(value, dict) or set(value) != {"features", "wiring", "module"} or not isinstance(value["features"], list):
         raise ImageError("Use image features and wiring")
     features = value["features"]
-    if any(not isinstance(feature, str) for feature in features) or len(set(features)) != len(features) or set(features) - SUPPORTED_FEATURES or not {"health", "wifi", "ota"}.issubset(features):
+    if any(not isinstance(feature, str) for feature in features) or len(set(features)) != len(features) or set(features) - feature_ids(config) or not {"health", "wifi", "ota"}.issubset(features):
         raise ImageError("OTA images require supported functions, health, Wi-Fi and OTA")
     for feature in config["features"]:
         if feature["id"] in features and not set(feature["requires"]).issubset(features):
             raise ImageError("Select the required image functions")
-    if "i2c" in features and "mcp9808" in features:
-        raise ImageError("Choose raw I²C logging or MCP9808 monitoring")
     _, setup = helpers(config)
     runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
     connections = wiring.validate(value["wiring"], transport, runtime)
@@ -313,10 +346,20 @@ def bundle(value, config, install_id, transport):
     if "i2c" in features and connections["fan"]["enabled"] and any(pin in (bus["sda"], bus["scl"]) for pin in (connections["fan"]["pwm"], connections["fan"]["tach"]) if pin is not None for bus in runtime["buses"]):
         raise ImageError("PWM or tach overlaps an imaged I²C bus")
     ordered = [feature["id"] for feature in config["features"] if feature["id"] in features]
-    files, _ = application_files(ordered, connections, config, install_id)
-    if transport == "esp8285":
-        files["esp8285.py"] = setup.provisioner().ESP_FIRMWARE.read_bytes()
+    files, _ = application_files(ordered, connections, config, install_id, transport)
+    target = value["module"]
+    if target is not None:
+        if target not in feature_ids(config): raise ImageError("Select a supported module")
+        profiles, _ = application_files([target], connections, config, install_id, transport)
+        descriptor = json.loads(profiles["modules.json"])["modules"][target]
+        descriptor["id"] = target
+        definition = next(item for item in config["moduleRuntime"]["catalog"] if item["id"] == target)
+        names = [definition["entry"], *definition["resources"]]
+        if transport == "native" and target == "wifi": names.remove("esp8285.py")
+        files = {name: profiles[name] for name in names}
+        files["module.json"] = (json.dumps(descriptor) + "\n").encode()
     return {"files": [{"name": name, "data": data.hex()} for name, data in sorted(files.items())]}
+
 
 
 def prepare(output, request, config, device_config=None, certificate=None):
@@ -329,45 +372,37 @@ def prepare(output, request, config, device_config=None, certificate=None):
     image = {"features": request["features"], "installId": uuid.uuid4().hex}
     runtime = json.loads(module.STREAM_SETTINGS.read_text())
     connections = request.get("wiring") or wiring.defaults(config, runtime)
-    connections["sensor"]["enabled"] = "mcp9808" in request["features"]
-    connections["fan"]["enabled"] = "fan" in request["features"]
+    connections["sensor"]["enabled"] = "mcp9808" in request["features"] and connections["sensor"]["enabled"]
+    connections["fan"]["enabled"] = "fan" in request["features"] and connections["fan"]["enabled"]
     try:
         wiring.validate(connections, request["wifi"]["transport"] if request["wifi"] else None, runtime)
     except ValueError as error:
         raise ImageError(str(error)) from None
     private_json(output / "wiring.json", {"revision": 0, "wiring": connections})
-    private_json(output / "sensor_runtime.json", {k: runtime[k] for k in ("frequencyHz", "timeoutUs")})
-    shutil.copyfile(FIRMWARE / "mcp9808.py", output / "mcp9808.py")
-    shutil.copyfile(FIRMWARE / "pin_config.py", output / "pin_config.py")
-    transport = None
+    transport = request["wifi"]["transport"]
     private_json(output / IMAGE_FILE, image)
     private_json(output / "image_settings.json", config["telemetry"])
     shutil.copyfile(FIRMWARE / "boot_main.py", output / "main.py")
     shutil.copyfile(FIRMWARE / "image_boot.py", output / "image_boot.py")
     private_json(output / "image_boot.json", {"active": ".", "previous": None, "pending": False, "attempted": False, "transfer": None, "failure": None, "imageId": None, "diagnostic": None})
     private_json(output / "ota_boot_settings.json", {key: config["ota"][key] for key in ("bootConfirmationMilliseconds", "chunkBytes")})
-    application, runtime = application_files(image["features"], connections, config, image["installId"])
+    application, runtime = application_files(image["features"], connections, config, image["installId"], transport)
     for name, data in application.items():
         (output / name).write_bytes(data)
     shutil.copyfile(FIRMWARE / "image_status.py", output / "image_status.py")
 
     if "wifi" in request["features"]:
         runtime = json.loads(module.STREAM_SETTINGS.read_text())
-        runtime["maxDataBytes"] = json.loads((module.FIRMWARE.parents[2] / "settings.json").read_text())["i2c"]["maxDataBytes"]
+        hub_settings = json.loads((module.FIRMWARE.parents[2] / "settings.json").read_text())
+        runtime["maxDataBytes"] = hub_settings["i2c"]["maxDataBytes"]
         selected = request["wifi"]
         transport = selected["transport"]
         private_json(output / DEVICE_CONFIG_FILE, {"wifi_ssid": selected["ssid"],
                      "wifi_password": selected["password"], "wifi_transport": selected["transport"],
                      **({"runtime": runtime} if "health" not in request["features"] else {}),
                      **(device_config or {})})
-        if selected["transport"] == "esp8285":
-            shutil.copyfile(module.ESP_FIRMWARE, output / "esp8285.py")
-        if "health" in request["features"]:
-            shutil.copyfile(module.FIRMWARE, output / "health.py")
-            if "i2c" in request["features"]:
-                shutil.copyfile(module.STREAM_FIRMWARE, output / "stream.py")
-            if certificate is not None:
-                module.private_write(output / "health_ca.der", certificate)
+        if certificate is not None:
+            module.private_write(output / "health_ca.der", certificate)
     diagram_config = {**config, "sensor": {"bus": connections["sensor"]["bus"], "address": connections["sensor"]["address"]}, "fan": {**config["fan"], "gpio": connections["fan"]["pwm"],
                                       "tachGpio": connections["fan"]["tach"]}}
     diagram_runtime = runtime
@@ -398,24 +433,25 @@ class Host:
     def bootstrap(self, directory):
         self.env = self.wifi.install_tools(directory / "tools")
 
-    def usb(self, port, *args):
+    def usb(self, port, *args, timeout=None):
         result = subprocess.run([sys.executable, "-m", "mpremote", "connect", port, *args],
-                                env=self.env, capture_output=True, timeout=self.config["usbTimeoutSeconds"])
+                                env=self.env, capture_output=True, timeout=timeout or self.config["usbTimeoutSeconds"])
         if result.returncode:
             raise ImageError("USB operation failed; check board access and console responsiveness")
         return result.stdout
 
     def inspect(self, port):
         output = self.usb(port, "resume", "exec", f"""import machine,binascii,json,os
-files=os.listdir()
+files=os.listdir("/")
 config_file={DEVICE_CONFIG_FILE!r} if {DEVICE_CONFIG_FILE!r} in files else {WIFI_CONFIG_FILE!r} if {WIFI_CONFIG_FILE!r} in files else None
-c=json.load(open(config_file)) if config_file else {{}}
-boot=json.load(open('image_boot.json')) if 'image_boot.json' in files else None
+c=json.load(open("/"+config_file)) if config_file else {{}}
+boot=json.load(open('/image_boot.json')) if 'image_boot.json' in files else None
 active=boot['active'] if boot else '.'
-app_files=os.listdir(active)
-image=json.load(open(active+'/'+{IMAGE_FILE!r})) if {IMAGE_FILE!r} in app_files else None
+base="/" if active=="." else "/"+active
+app_files=os.listdir(base)
+image=json.load(open(base+'/'+{IMAGE_FILE!r})) if {IMAGE_FILE!r} in app_files else None
 features=image['features'] if image else None
-print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id()).decode(),'config':c,'configFile':config_file,'features':features,'files':app_files,'boot':boot,'installId':image['installId'] if image else None,'wiring':json.load(open(active+'/wiring.json')) if 'wiring.json' in app_files else None}}))
+print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id()).decode(),'config':c,'configFile':config_file,'features':features,'files':app_files,'boot':boot,'installId':image['installId'] if image else None,'wiring':json.load(open(base+'/wiring.json')) if 'wiring.json' in app_files else None,'modules':json.load(open(base+'/modules.json')) if 'modules.json' in app_files else None}}))
 """)
         for line in output.splitlines():
             if line.startswith(MARKER):
@@ -481,6 +517,7 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
     def reimage(self, target, request, directory, emit):
         self.bootstrap(directory)
         old_config = {}
+        self.module_versions = {}
         uid = target["uniqueId"]
         existing = self.wifi.ports()
         if uid:
@@ -490,6 +527,11 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
             self.console_port = target["port"]
             self.console_uid = uid
             old_config = inspected["config"]
+            if request.get("wiring") is None and inspected.get("wiring"):
+                retained = json.loads(json.dumps(inspected["wiring"]["wiring"]))
+                retained["sensor"]["enabled"] = retained["sensor"]["enabled"] and "mcp9808" in request["features"]
+                retained["fan"]["enabled"] = retained["fan"]["enabled"] and "fan" in request["features"]
+                request = {**request, "wiring": retained}
             if request["wifi"] is not None and request["wifi"]["password"] is None:
                 saved = installed_wifi(inspected)
                 if saved is None or any(saved[key] != request["wifi"][key] for key in ("ssid", "transport")):
@@ -541,6 +583,7 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
         device_config = self.credential(uid, installed) if "health" in request["features"] else None
         output = directory / "prepared"
         image = prepare(output, request, self.config, device_config, self.root)
+        self.module_versions = {name: spec["version"] for name, spec in json.loads((output/"modules.json").read_text())["modules"].items()}
         self.stage(emit, "installing", "Erasing the selected filesystem and installing startup functions")
         self.usb(port, "resume", "exec", "import vfs,rp2; vfs.umount('/'); bdev=rp2.Flash(); "
                  "vfs.VfsLfs2.mkfs(bdev,progsize=256); vfs.mount(vfs.VfsLfs2(bdev,progsize=256),'/')")
@@ -641,6 +684,12 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
                         current = image_state.get("current") or {}
                         if image_state.get("supported") and current.get("installId") == image["installId"] and current.get("bootId") == observed["bootId"]:
                             passed("ota", "The installed OTA agent reported this boot", {"installId": image["installId"], "bootId": observed["bootId"]})
+                    for name in ("fan", "mcp9808"):
+                        key = "fan" if name == "fan" else "sensor"
+                        if name not in remaining or request.get("wiring", {}).get(key, {}).get("enabled", True): continue
+                        module = next((item for item in status.get("modules", []) if item["id"] == name), None)
+                        if module and module["ready"] and module["version"] == getattr(self, "module_versions", {}).get(name):
+                            passed(name, "Module installed; hardware is not configured", {"moduleVersion":module["version"],"state":module["state"]})
                     external = status.get("mcp9808")
                     if "mcp9808" in remaining and type(external) in (int, float) and math.isfinite(external):
                         passed("mcp9808", "An MCP9808 temperature sample arrived after reset", {"celsius": external})
@@ -722,6 +771,7 @@ def inspect_state(target_id, config, host=None):
         directory = ROOT / config["runDirectory"]
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         host = host or Host(config)
+        installed = None
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             host.bootstrap(Path(temporary))
             try:
@@ -732,71 +782,73 @@ def inspect_state(target_id, config, host=None):
             finally:
                 connected = host.wifi.ports().get(target["uniqueId"])
                 if connected:
-                    host.usb(host.wifi.stable_port(target["uniqueId"], connected), "resume", "reset")
+                    port = host.wifi.stable_port(target["uniqueId"], connected)
+                    if installed is not None and installed.get("modules"):
+                        host.usb(port, "resume", "exec", "import module_runtime; module_runtime.current.resume_console()")
+                    else:
+                        host.usb(port, "resume", "reset")
 
 
 def configure(target_id, value, config, host=None):
-    """Save wiring on one runtime Pico while preserving its imaged functions and files."""
     with usb_lock(config):
         target = next((item for item in discover(config, private=True) if item["id"] == target_id), None)
         if target is None or target["mode"] != "runtime" or not target["available"]:
             raise ImageError("Select an accessible USB runtime Pico")
+        host = host or Host(config)
         directory = ROOT / config["runDirectory"]
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        host = host or Host(config)
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             host.bootstrap(Path(temporary))
-            reset_done = False
-            try:
-                installed = host.inspect(target["port"])
-                if installed["uniqueId"] != target["uniqueId"]:
-                    raise ImageError("Selected USB identity changed; refresh the inventory")
-                if installed.get("boot") and (installed["boot"]["pending"] or installed["boot"]["transfer"] is not None):
-                    raise ImageError("An image update is active on this Pico")
-                if not installed.get("boot") or not installed.get("wiring"):
-                    raise ImageError("Image this Pico with the current firmware before configuring connections")
-                _, setup = helpers(config)
-                runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
-                wifi = installed_wifi(installed)
-                try:
-                    desired = wiring.validate(value, wifi["transport"] if wifi else config["defaultWifiTransport"], runtime)
-                except ValueError as error:
-                    raise ImageError(str(error)) from None
-                features = installed["features"]
-                if "i2c" in features and desired["fan"]["enabled"] and any(pin in (bus["sda"], bus["scl"]) for pin in (desired["fan"]["pwm"], desired["fan"]["tach"]) if pin is not None for bus in runtime["buses"]):
-                    raise ImageError("PWM or tach overlaps an imaged I²C bus")
-                if (desired["sensor"]["enabled"] and "mcp9808" not in features) or (desired["fan"]["enabled"] and "fan" not in features):
-                    raise ImageError("Configure only functions imaged on this Pico")
-                saved = {"revision": 0, "wiring": desired}
-                install_id = uuid.uuid4().hex
-                host.usb(target["port"], "resume", "exec", f"""import json,os
-boot=json.load(open('image_boot.json'))
-os.chdir(boot['active'])
-image=json.load(open({IMAGE_FILE!r}))
-if image['features'] != {features!r}: raise ValueError('Installed features changed')
-image['installId']={install_id!r}
-wiring=json.loads({json.dumps(saved)!r})
-with open('wiring.json.new','w') as output: json.dump(wiring,output); output.flush()
-with open('image.json.new','w') as output: json.dump(image,output); output.flush()
-os.rename('wiring.json.new','wiring.json')
-os.rename('image.json.new','image.json')
-os.sync()
-""")
-                checked = host.inspect(target["port"])
-                if checked["uniqueId"] != installed["uniqueId"] or checked["features"] != features or checked["wiring"] != saved:
-                    raise ImageError("The Pico did not confirm its saved wiring")
-                connected = host.wifi.ports().get(target["uniqueId"])
-                if not connected:
-                    raise ImageError("The Pico disconnected before hardware verification")
-                port = host.wifi.stable_port(target["uniqueId"], connected)
-                host.usb(port, "resume", "reset")
-                reset_done = True
-                hardware = host.observe_configuration(port, target["uniqueId"], install_id, features, desired)
-                return {**installed_state(checked, config), "hardware": hardware}
-            finally:
-                connected = host.wifi.ports().get(target["uniqueId"])
-                if connected and not reset_done:
-                    host.usb(host.wifi.stable_port(target["uniqueId"], connected), "resume", "reset")
+            installed = host.inspect(target["port"])
+            if installed.get("boot") and (installed["boot"]["pending"] or installed["boot"]["transfer"] is not None): raise ImageError("An image update is active")
+            if installed["uniqueId"] != target["uniqueId"] or not installed.get("modules"):
+                raise ImageError("USB image the modular runtime before configuring this Pico")
+            _, setup = helpers(config)
+            runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
+            wifi = installed_wifi(installed)
+            desired = wiring.validate(value, wifi["transport"] if wifi else config["defaultWifiTransport"], runtime)
+            features = installed["features"]
+            if desired["sensor"]["enabled"] and "mcp9808" not in features or desired["fan"]["enabled"] and "fan" not in features:
+                raise ImageError("Configure only installed modules")
+            host.authenticate()
+            device_id = installed["config"]["id"]
+            configuration = host.client.request("/api/devices/" + device_id + "/configuration", desired, method="PUT")["configuration"]
+            response = {"revision": configuration["revision"], "wiring": configuration["wiring"]}
+            output = host.usb(target["port"], "resume", "exec", f"""import module_runtime,json,time
+kernel=module_runtime.current
+if kernel is None: raise ValueError('The modular runtime is not running')
+boot_id=kernel.status.boot_id
+try:
+ kernel.accept_wiring(json.loads({json.dumps(response)!r}))
+ deadline=time.ticks_add(time.ticks_ms(), {config['verificationSeconds'] * 1000})
+ def matches():
+  actual=kernel.status.hardware()
+  wanted=json.loads({json.dumps(desired)!r})
+  for name,kind,key in [('fan','pwm','fan'),('mcp9808','sensor','sensor')]:
+   spec=kernel.specs.get(name)
+   if spec is None or not spec['enabled']: continue
+   if wanted[key]['enabled']:
+    observed=actual[kind]
+    if observed is None: return False
+    if name=='fan' and (observed['gpio']!=wanted[key]['pwm'] or observed['tachGpio']!=wanted[key]['tach']): return False
+    if name=='mcp9808' and any(observed[field]!=wanted[key][field] for field in ['bus','sda','scl','address']): return False
+  return True
+ while kernel.status.saved_wiring['revision'] != {response['revision']} or not matches():
+  if time.ticks_diff(deadline,time.ticks_ms())<=0: raise ValueError('Module configuration deadline exceeded')
+  time.sleep_ms(kernel.settings['pollMilliseconds'])
+ print('JOMAA_CONFIG:'+json.dumps({{'bootId':kernel.status.boot_id,'hardware':kernel.status.hardware(),'modules':kernel.metadata()}}))
+ if kernel.status.boot_id != boot_id: raise ValueError('The Pico restarted')
+except Exception as error:
+ print('JOMAA_CONFIG:'+json.dumps({{'error':str(error)}}))
+finally:
+ kernel.resume_console()
+""", timeout=config["inspectionTimeoutSeconds"])
+            for line in output.splitlines():
+                if line.startswith(b"JOMAA_CONFIG:"):
+                    observed = json.loads(line[len(b"JOMAA_CONFIG:"):])
+                    if observed.get("error"): raise ImageError(observed["error"])
+                    return {**installed_state(installed, config), "wiring": desired, "hardware": observed["hardware"], "bootId": observed["bootId"]}
+            raise ImageError("The Pico did not report its module configuration")
 
 
 def execute(target_id, request, config, emit, host=None):

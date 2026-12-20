@@ -1,7 +1,7 @@
 # Raw I²C capture settings
 
 `stream.json` configures active reads of attached I²C devices. Sampling runs on the Pico's second core while the first core sends captures and health reports over verified HTTPS. Each bus has a bounded pending buffer. A full buffer counts discarded samples in `dropped`; empty intervals need no data buffer. Uploads reuse their sequence until acknowledged.
-Health and capture uploads share one verified TLS connection. Each response is fully consumed before the next request; errors close the connection and trigger a retry.
+Health and capture uploads share one verified TLS connection. Each response is fully consumed before the next request. Transport failures close the connection and use Wi-Fi backoff; rejected module requests return to their owning task without reconnecting the radio.
 
 | Setting                   | Meaning                                                                                                                                              |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,4 +59,4 @@ Radio startup reuses the configured Wi-Fi association and waits for a usable add
 | `radioResetMilliseconds`   | Pause after resetting the radio.                                           |
 | `radioCloseTimeoutSeconds` | Deadline for closing the radio TCP connection.                             |
 
-Wi-Fi reporting and I²C capture run in separate concurrent workers. The Wi-Fi worker connects, synchronizes the clock and sends its first health report before loading the capture worker. I²C bus setup, scans and reads run in the capture worker. Each worker maintains its own retry delay using `retrySeconds` and `retryMaxSeconds`; I²C failures do not close the Wi-Fi connection. Pending captures use bounded per-bus buffers, and the Wi-Fi worker uploads them over its verified connection. Capture failures are reported as degraded health.
+Wi-Fi runs on the main core. Health, I²C, PWM, MCP9808, internal temperature and OTA each run as a separately supervised asynchronous task on the peripheral core. The Wi-Fi worker connects and sends its authenticated module report before starting peripheral tasks. I²C sampling and uploads are separate owned subtasks, so sampling continues during network backoff. Each module has its own configuration and retry state; failures do not restart peer tasks or reconnect the radio. Module updates preserve configuration and stopped state. Full runtime imaging restarts the Pico.

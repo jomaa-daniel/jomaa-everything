@@ -43,7 +43,7 @@ class PinoutTests(unittest.TestCase):
         self.assertIn("tach input on **GP14** (pin 19)", table)
 
     def test_every_image_function_has_a_pinout_policy(self):
-        self.assertEqual(images.SUPPORTED_FEATURES, {"wifi", "i2c", "fan", "health", "temperature", "mcp9808", "ota"},
+        self.assertEqual(images.feature_ids(images.load_config()), {"wifi", "i2c", "fan", "health", "temperature", "mcp9808", "ota"},
                          "Cover each new function's header use or internal wiring in the image diagram")
 
     def test_hardware_functions_do_not_depend_on_an_image(self):

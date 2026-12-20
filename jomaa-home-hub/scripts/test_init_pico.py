@@ -56,7 +56,7 @@ class ProvisioningTests(unittest.TestCase):
         self.assertEqual(config["hub_host"], "hub.jomaa.org")
         self.assertEqual(config["wifi_password"], "test-password")
         self.assertEqual(output.stat().st_mode & 0o777, 0o700)
-        for name in ("main.py", "device_config.json", "health_ca.der", "stream.py", "stream.json"):
+        for name in ("main.py", "device_config.json", "health_ca.der", "stream.py", "module_runtime.py", "modules.json", "wifi.py"):
             self.assertEqual((output / name).stat().st_mode & 0o777, 0o600)
         self.assertNotIn("a" * 64, printed.getvalue())
         self.assertNotIn("test-password", printed.getvalue())
@@ -161,29 +161,35 @@ class FirmwareProtocolTests(unittest.TestCase):
             client.close()
             self.assertTrue(stream.closed)
 
-    def test_native_reporting_sets_the_clock_before_sending_health(self):
-        class Stop(BaseException):
-            pass
+    def test_native_wifi_sets_the_clock_before_starting_module_transport(self):
         ntp = unittest.mock.Mock()
         wlan = unittest.mock.Mock()
         wlan.isconnected.return_value = True
         wlan.ifconfig.return_value = ("192.0.2.1",)
-        capture = unittest.mock.Mock()
-        capture.stopped = False
+        manager = unittest.mock.Mock()
+        manager.metadata.return_value = {}
+        manager.processed_commands = {}
+        manager.try_worker.side_effect = lambda: manager.start()
+        manager.next_request.return_value = None
         client = unittest.mock.Mock()
-        client.post.side_effect = Stop
-        config = {"interval_seconds": 15, "runtime": json.loads(init_pico.STREAM_SETTINGS.read_text())}
-        with patch.dict(sys.modules, {"ntptime": ntp}), \
-                patch.object(firmware.time, "ticks_ms", return_value=0, create=True), \
-                patch.object(firmware.time, "ticks_add", side_effect=lambda a,b:a+b, create=True), \
-                patch.object(firmware.time, "ticks_diff", side_effect=lambda a,b:a-b, create=True), \
-                patch.object(firmware.time, "sleep", side_effect=Stop), \
-                patch.object(firmware.gc, "mem_free", return_value=100000, create=True), \
-                self.assertRaises(Stop):
-            firmware.send_loop(config, False, None, wlan, client)
-        ntp.settime.assert_called_once()
+        def post(payload, action):
+            ntp.settime.assert_called_once()
+            manager.start.assert_not_called()
+            return {"commands": []}
+        client.post.side_effect = post
+        runtime = json.loads(init_pico.STREAM_SETTINGS.read_text())
+        context = unittest.mock.Mock()
+        context.config, context.runtime = runtime, manager
+        context.enabled.side_effect = [True, False]
+        with patch.dict(sys.modules, {"module_runtime": unittest.mock.Mock(), "image_boot": unittest.mock.Mock(root_file=lambda name:name), "ntptime":ntp,
+                "network":unittest.mock.Mock(WLAN=lambda *args:wlan, STA_IF=0)}), \
+                patch('builtins.open',return_value=io.StringIO(json.dumps({"wifi_transport":"native","wifi_ssid":"fixture","wifi_password":"", "ca_file":"fixture.der"}))), \
+                patch.object(firmware,'tls_context',return_value=None), patch.object(firmware,'HTTPSClient',return_value=client), \
+                patch.object(firmware.time,'ticks_ms',return_value=0,create=True), \
+                patch.object(firmware.time,'sleep_ms',create=True):
+            firmware.run(context)
+        manager.start.assert_called_once()
         client.post.assert_called_once()
-        self.assertEqual(client.post.call_args.args[1], "health")
 
     def test_cert_failure_never_sends_credential_and_http_errors_are_retried(self):
         stream = self.stream(b"")

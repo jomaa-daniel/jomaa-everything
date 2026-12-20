@@ -10,6 +10,7 @@ import { releaseRoot } from "../settings.js";
 import { openFixture, wifiId } from "./pico-backend-fixture.js";
 
 interface RuntimeResult {
+  diagnostics?: string[];
   active: string;
   pending: boolean;
   reset: boolean;
@@ -49,7 +50,11 @@ async function runtime(root: string, phase: string): Promise<RuntimeResult> {
       }
       const result = output.split("\n").findLast((line) => line.startsWith("RESULT:"));
       if (!result) reject(new Error("Firmware simulator returned no result"));
-      else resolve(parseJson(result.slice("RESULT:".length)) as RuntimeResult);
+      else
+        resolve({
+          ...(parseJson(result.slice("RESULT:".length)) as RuntimeResult),
+          diagnostics: output.split("\n").filter((line) => line.includes("failed")),
+        });
     });
   });
 }
@@ -106,7 +111,7 @@ test("Browser updates image functions over HTTPS and actual firmware applies PWM
   assert.ok(
     booted.features.includes("fan") && booted.features.includes("mcp9808") && booted.features.includes("temperature"),
   );
-  assert.equal(booted.firmware, "jomaa-pico-health/1.7.0");
+  assert.equal(booted.firmware, "jomaa-pico-health/1.8.0");
   await page.locator("#image-status", { hasText: "Image verified" }).waitFor();
   assert.equal(fixture.store().images.state(wifiId).run?.status, "verified");
   await page.locator("#sensor-fields").waitFor();
@@ -118,7 +123,7 @@ test("Browser updates image functions over HTTPS and actual firmware applies PWM
   await page.getByRole("button", { name: "Save connections", exact: true }).click();
   await page.locator("#apply-status", { hasText: "queued" }).waitFor();
   fixture.advanceTime();
-  assert.equal((await runtime(root, "run")).reset, true);
+  assert.equal((await runtime(root, "run")).reset, false);
   fixture.advanceTime();
   const configured = await runtime(root, "run");
   assert.equal(configured.nativePwmPin, 22);
@@ -146,8 +151,13 @@ test("Raw I2C capture runs concurrently with Wi-Fi and persists native sensor by
   fixture.advanceTime();
   const booted = await runtime(root, "run");
   assert.equal(booted.installId, queued.id);
-  assert.equal(booted.firmware, "jomaa-pico-health/1.7.0");
+  assert.equal(booted.firmware, "jomaa-pico-health/1.8.0");
   assert.equal(booted.pending, false);
+  assert.equal(
+    fixture.store().images.state(wifiId).run?.status,
+    "verified",
+    JSON.stringify({ run: fixture.store().images.state(wifiId).run, diagnostics: booted.diagnostics }),
+  );
   assert.ok(booted.features.includes("i2c"));
   await fixture.page.locator("#image-status", { hasText: "Image verified" }).waitFor();
   const response = await fixture.page.request.get(fixture.origin + `/api/devices/${wifiId}/i2c`);
@@ -224,8 +234,116 @@ test("An unconfirmed boot reports its startup error after restoring the previous
   assert.equal(restored.pending, false);
   assert.match(
     fixture.store().images.state(wifiId).run?.message ?? "",
-    /Request health: OSError: TLS startup connection failed/,
+    /Request modules\/report: OSError: TLS startup connection failed/,
   );
   await fixture.page.locator("#image-status", { hasText: "TLS startup connection failed" }).waitFor();
   assert.equal(readFileSync(join(root, "device_config.json"), "utf8"), credentials);
+});
+
+test("Module controls preserve peer tasks and stopped configuration through a package update", async (t) => {
+  const fixture = await openFixture(t, { width: 1440, height: 1000 });
+  const root = await prepare(fixture);
+  await queue(fixture, ["i2c", "fan"]);
+  fixture.advanceTime();
+  assert.equal((await runtime(root, "run")).reset, true);
+  fixture.advanceTime();
+  const booted = await runtime(root, "run");
+  assert.ok(booted.features.includes("fan"));
+  assert.ok(
+    fixture.store().configurations.get(wifiId)?.features.includes("fan"),
+    "Configuration did not report the newly installed fan: " + JSON.stringify(booted.diagnostics),
+  );
+  await fixture.page.locator("#image-status", { hasText: "Image verified" }).waitFor();
+  await fixture.page.getByLabel("Use PWM connection").check();
+  await fixture.page.getByRole("button", { name: "Save connections", exact: true }).click();
+  fixture.advanceTime();
+  const serving = runtime(root, "serve");
+  try {
+    await fixture.page.locator("#apply-status", { hasText: "Revision 1 applied" }).waitFor();
+    interface State {
+      id: string;
+      instanceId: string | null;
+      enabled: boolean;
+      state: string;
+      config: Record<string, unknown>;
+    }
+    interface Report {
+      bootId: string;
+      modules: State[];
+    }
+    const read = async () => {
+      const response = await fixture.page.request.get(fixture.origin + `/api/devices/${wifiId}/modules`);
+      assert.equal(response.status(), 200);
+      return (parseJson(await response.text()) as { report: Report }).report;
+    };
+    const wait = async (predicate: (report: Report) => boolean) => {
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline) {
+        const report = await read();
+        if (predicate(report)) return report;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error("Module command did not reach its target");
+    };
+    const baseline = await wait((report) => report.modules.find((item) => item.id === "fan")?.state === "running");
+    const peers = baseline.modules.filter((item) => item.id !== "fan");
+    const unchanged = (report: Report) => {
+      assert.equal(report.bootId, baseline.bootId);
+      for (const peer of peers)
+        assert.equal(report.modules.find((item) => item.id === peer.id)?.instanceId, peer.instanceId);
+    };
+    const fan = fixture.page.locator('.module-card[data-module="fan"]');
+    await fan.getByRole("button", { name: "Restart PWM fan control", exact: true }).click();
+    const restarted = await wait(
+      (report) =>
+        report.modules.find((item) => item.id === "fan")?.instanceId !==
+          baseline.modules.find((item) => item.id === "fan")?.instanceId &&
+        report.modules.find((item) => item.id === "fan")?.state === "running",
+    );
+    unchanged(restarted);
+    await fan.getByRole("button", { name: "Configure PWM fan control", exact: true }).click();
+    await fan.getByLabel("Frequency (Hz)").fill("30000");
+    await fan.getByRole("button", { name: "Save PWM fan control configuration", exact: true }).click();
+    unchanged(
+      await wait((report) => report.modules.find((item) => item.id === "fan")?.config["frequencyHz"] === 30000),
+    );
+    await fan.getByRole("button", { name: "Stop PWM fan control", exact: true }).click();
+    unchanged(await wait((report) => report.modules.find((item) => item.id === "fan")?.enabled === false));
+    await fan.getByRole("button", { name: "Update PWM fan control", exact: true }).click();
+    await fixture.page.locator("#image-status", { hasText: "verified" }).waitFor();
+    const updated = await wait(
+      (report) =>
+        report.modules.find((item) => item.id === "fan")?.enabled === false &&
+        fixture.store().images.state(wifiId).run?.status === "verified" &&
+        fixture.store().images.state(wifiId).run?.manifest.module?.id === "fan",
+    );
+    unchanged(updated);
+    assert.equal(updated.modules.find((item) => item.id === "fan")?.config["frequencyHz"], 30000);
+    await fan.getByRole("button", { name: "Start PWM fan control", exact: true }).click();
+    unchanged(
+      await wait(
+        (report) =>
+          report.modules.find((item) => item.id === "fan")?.enabled === true &&
+          report.modules.find((item) => item.id === "fan")?.state === "running",
+      ),
+    );
+    await fan.locator(".module-state").filter({ hasText: "running" }).waitFor();
+    await fixture.page
+      .locator('.module-card[data-module="fan"] .module-queued')
+      .filter({ hasText: /^$/ })
+      .waitFor({ state: "attached" });
+    const previewDirectory = process.env["PICO_TEST_SCREENSHOT_DIRECTORY"];
+    if (previewDirectory) {
+      await fixture.page.locator("#module-panel").screenshot({ path: join(previewDirectory, "modules-desktop.png") });
+      await fixture.page.setViewportSize({ width: 390, height: 844 });
+      await fixture.page.locator("#module-panel").screenshot({ path: join(previewDirectory, "modules-mobile.png") });
+    }
+    const captures = await fixture.page.request.get(fixture.origin + `/api/devices/${wifiId}/i2c`);
+    assert.equal(captures.status(), 200);
+    const logs = parseJson(await captures.text()) as { logs: { bootId: string; data: string }[] };
+    assert.ok(logs.logs.some((log) => log.bootId === baseline.bootId && log.data.includes("480006000102030405")));
+  } finally {
+    writeFileSync(join(root, "runtime.stop"), "stop");
+    await serving;
+  }
 });

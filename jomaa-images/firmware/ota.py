@@ -8,19 +8,18 @@ import image_boot
 
 PROTOCOL_VERSION = 1
 REPORT_ACTION = "image/report"
-FILE_ACTION = "image/file"
+from module_runtime import FILE_ACTION
 SETTINGS_FILE = "ota_settings.json"
 
 
 class OtaImage:
-    def __init__(self):
-        with open(image_boot.file(SETTINGS_FILE)) as source:
-            self.settings = json.load(source)
+    def __init__(self, settings):
+        self.settings = dict(settings)
         self.sequence = 0
         self.due = time.ticks_ms()
 
-    def _report(self, client, status, capture, ip, phase, update_id=None, downloaded=0, message=None):
-        response = client.post({"protocol": PROTOCOL_VERSION, "sequence": self.sequence,
+    async def _report(self, client, status, capture, ip, phase, update_id=None, downloaded=0, message=None):
+        response = await client.post({"protocol": PROTOCOL_VERSION, "sequence": self.sequence,
             "installId": status.image["installId"], "bootId": status.boot_id,
             "features": status.image["features"], "hardware": status.hardware(),
             "checks": status.checks(capture, ip), "phase": phase,
@@ -28,7 +27,7 @@ class OtaImage:
         self.sequence += 1
         return response
 
-    def exchange(self, client, status, capture, ip):
+    async def exchange(self, client, status, capture, ip):
         now = time.ticks_ms()
         if time.ticks_diff(now, self.due) < 0:
             return
@@ -36,7 +35,7 @@ class OtaImage:
         phase = "booting" if boot["pending"] else "failed" if boot["failure"] else "ready"
         update_id = boot["imageId"] if boot["pending"] else boot["failure"]["imageId"] if boot["failure"] else None
         message = boot["failure"]["message"] if boot["failure"] else None
-        response = self._report(client, status, capture, ip, phase, update_id, message=message)
+        response = await self._report(client, status, capture, ip, phase, update_id, message=message)
         if boot["pending"] and response.get("confirm") is True:
             image_boot.confirm(update_id)
         if phase == "failed":
@@ -44,11 +43,11 @@ class OtaImage:
         manifest = response.get("manifest")
         if manifest is not None:
             try:
-                self._download(client, status, capture, ip, manifest)
+                await self._download(client, status, capture, ip, manifest)
             except Exception as error:
                 message = "%s: %s" % (type(error).__name__, error)
                 image_boot.fail(manifest["id"], message)
-                self._report(client, status, capture, ip, "failed", manifest["id"], message=message)
+                await self._report(client, status, capture, ip, "failed", manifest["id"], message=message)
                 image_boot.clear_failure()
         self.due = time.ticks_add(now, self.settings["pollMilliseconds"])
 
@@ -69,16 +68,16 @@ class OtaImage:
             if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
                 raise ValueError("Invalid image file digest")
             total += item["size"]
-        if not {"app.py", "image.json", "wiring.json", "ota.py", "ota_settings.json"}.issubset(names) or total > self.settings["maxBundleBytes"] or value.get("totalBytes") != total:
+        if not {"app.py", "module_runtime.py", "module_update.py", "modules.json", "module_settings.json", "image_status.py", "image.json", "wiring.json", "ota.py", "ota_settings.json"}.issubset(names) or total > self.settings["maxBundleBytes"] or value.get("totalBytes") != total:
             raise ValueError("Incomplete or oversized image")
         return value
 
     def _cleanup(self, keep):
-        for name in os.listdir():
-            if not name.startswith("ota_") or not image_boot.valid_id(name[4:]) or name in keep:
+        for name in os.listdir(image_boot.root_file("")):
+            if not name.startswith("ota_") or not image_boot.valid_id(name[4:]) or image_boot.root_file(name) in keep:
                 continue
             try:
-                with open(name + "/ota_manifest.json") as source:
+                with open(image_boot.root_file(name + "/ota_manifest.json")) as source:
                     manifest = json.load(source)
                 if manifest["id"] != name[4:]:
                     continue
@@ -86,18 +85,23 @@ class OtaImage:
                     if not image_boot.valid_name(item["name"]):
                         continue
                     for filename in (item["name"], item["name"] + ".part"):
-                        try: os.remove(name + "/" + filename)
+                        try: os.remove(image_boot.root_file(name + "/" + filename))
                         except OSError: pass
-                os.remove(name + "/ota_manifest.json")
-                os.rmdir(name)
+                os.remove(image_boot.root_file(name + "/ota_manifest.json"))
+                os.rmdir(image_boot.root_file(name))
             except (OSError, ValueError, KeyError):
                 pass
 
-    def _download(self, client, status, capture, ip, value):
+    async def _download(self, client, status, capture, ip, value):
         manifest = self._manifest(value)
         boot = image_boot.state()
-        folder = "ota_" + manifest["id"]
-        self._cleanup({boot["active"], boot["previous"]})
+        folder = image_boot.root_file("ota_" + manifest["id"])
+        keep = {image_boot.root_file(slot) for slot in (boot["active"], boot["previous"]) if slot is not None}
+        for slot in (boot["active"], boot["previous"]):
+            if slot is None: continue
+            with open(image_boot.root_file(slot + "/modules.json")) as source: modules = json.load(source)["modules"]
+            keep.update(spec["directory"] for spec in modules.values() if spec["directory"] is not None)
+        self._cleanup(keep)
         image_boot.begin(manifest["id"])
         try:
             os.mkdir(folder)
@@ -117,7 +121,7 @@ class OtaImage:
                         raise ValueError("Image download deadline exceeded")
                     status.tick(ip)
                     try:
-                        chunk = client.post({"imageId": manifest["id"], "name": item["name"], "offset": offset}, FILE_ACTION)
+                        chunk = await client.post({"imageId": manifest["id"], "name": item["name"], "offset": offset}, FILE_ACTION)
                     except Exception as error:
                         raise RuntimeError("Downloading %s at offset %d: %s: %s" % (item["name"], offset, type(error).__name__, error))
                     data = chunk.get("data")
@@ -134,13 +138,13 @@ class OtaImage:
             if binascii.hexlify(digest.digest()).decode() != item["sha256"]:
                 raise ValueError("Image checksum mismatch: " + item["name"])
             os.rename(folder + "/" + item["name"] + ".part", folder + "/" + item["name"])
-            self._report(client, status, capture, ip, "downloading", manifest["id"], downloaded)
+            await self._report(client, status, capture, ip, "downloading", manifest["id"], downloaded)
         with open(folder + "/ota_manifest.json", "w") as output:
             json.dump(manifest, output)
             output.flush()
         os.sync()
-        response = self._report(client, status, capture, ip, "staged", manifest["id"], downloaded)
+        response = await self._report(client, status, capture, ip, "staged", manifest["id"], downloaded)
         if response.get("activate") is not True:
             raise ValueError("The hub did not authorize image activation")
-        client.close()
-        image_boot.activate(manifest["id"])
+        await client.close_network()
+        await client.activate_image(manifest["id"])

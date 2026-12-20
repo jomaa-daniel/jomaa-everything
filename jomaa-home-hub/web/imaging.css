@@ -368,3 +368,76 @@
 #image-status:not(:empty) {
   margin-top: 20px;
 }
+
+#module-panel {
+  margin-top: 24px;
+}
+.module-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+}
+.module-card {
+  border: 1px solid var(--border-quiet);
+  padding: 16px;
+  min-width: 0;
+}
+.module-card h4 {
+  margin: 0 0 12px;
+}
+.module-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.module-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.module-form label {
+  display: grid;
+  gap: 6px;
+}
+.module-form input,
+.module-form select {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.module-form input[type="checkbox"] {
+  width: 18px;
+  justify-self: start;
+}
+.module-actions .module-remove {
+  flex-basis: auto;
+  margin-top: 12px;
+  border-color: var(--error);
+  color: var(--error);
+}
+.module-actions .module-remove::before {
+  content: "× ";
+}
+.module-version {
+  display: block;
+  margin-bottom: 12px;
+}
+.module-queued {
+  color: var(--accent);
+}
+@media (max-width: 600px) {
+  .module-actions button,
+  .module-form button {
+    min-height: 44px;
+  }
+}
+
+.module-danger-actions {
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+}
+.module-danger-actions .module-remove {
+  margin-top: 0;
+}

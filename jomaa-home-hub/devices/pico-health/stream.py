@@ -1,5 +1,4 @@
 """Continuous active I²C reads with bounded per-bus buffers."""
-import _thread
 import binascii
 import time
 
@@ -11,7 +10,6 @@ SCAN_ERROR = 2
 class CaptureBuffer:
     def __init__(self, settings):
         self.limit = settings["maxDataBytes"]
-        self.lock = _thread.allocate_lock()
         self.pending = {}
         self.sequences = {}
         for bus in settings["buses"]:
@@ -22,23 +20,18 @@ class CaptureBuffer:
         return {"startUs": start, "endUs": start, "data": bytearray(), "dropped": 0}
 
     def append(self, bus, end, data, dropped):
-        with self.lock:
-            frame = self.pending[bus]
-            frame["endUs"] = end
-            frame["dropped"] += dropped
-            if len(frame["data"]) + len(data) <= self.limit:
-                frame["data"].extend(data)
-            elif data:
-                frame["dropped"] += 1
+        frame = self.pending[bus]
+        frame["endUs"] = end
+        frame["dropped"] += dropped
+        if len(frame["data"]) + len(data) <= self.limit: frame["data"].extend(data)
+        elif data: frame["dropped"] += 1
 
     def take(self, bus, boot_id):
-        with self.lock:
-            frame = self.pending[bus]
-            if frame["endUs"] <= frame["startUs"]:
-                return None
-            self.pending[bus] = self._empty(frame["endUs"])
-            sequence = self.sequences[bus]
-            self.sequences[bus] += 1
+        frame = self.pending[bus]
+        if frame["endUs"] <= frame["startUs"]: return None
+        self.pending[bus] = self._empty(frame["endUs"])
+        sequence = self.sequences[bus]
+        self.sequences[bus] += 1
         frame["data"] = binascii.hexlify(frame["data"]).decode()
         frame.update({"bootId": boot_id, "sequence": sequence, "bus": bus})
         return frame
@@ -91,44 +84,3 @@ class I2CCapture:
                     data.extend(bytes((address, READ_ERROR_LENGTH >> 8, READ_ERROR_LENGTH & 255, READ_ERROR)))
                     dropped += 1
             self.buffer.append(bus_id, elapsed_us, data, dropped)
-
-    def start(self):
-        self.running = True
-        self.finished = False
-        try:
-            _thread.start_new_thread(self._run, ())
-        except Exception:
-            self.running = False
-            self.finished = True
-            raise
-
-    def _run(self):
-        elapsed = 0
-        last = time.ticks_us()
-        retry = self.settings["retrySeconds"]
-        try:
-            while self.running:
-                try:
-                    now = time.ticks_us()
-                    elapsed += time.ticks_diff(now, last)
-                    last = now
-                    self.sample(max(1, elapsed))
-                    self.stopped = False
-                    retry = self.settings["retrySeconds"]
-                    time.sleep_ms(self.settings["sampleMilliseconds"])
-                except Exception as error:
-                    self.stopped = True
-                    print("I2C capture failed (%s); retrying in %ds" % (type(error).__name__, retry))
-                    due = time.ticks_add(time.ticks_ms(), retry * 1000)
-                    while self.running and time.ticks_diff(due, time.ticks_ms()) > 0:
-                        time.sleep_ms(self.settings["idleMilliseconds"])
-                    retry = min(self.settings["retryMaxSeconds"], retry * 2)
-        finally:
-            self.running = False
-            self.stopped = True
-            self.finished = True
-
-    def stop(self):
-        self.running = False
-        while not self.finished:
-            time.sleep_ms(self.settings["idleMilliseconds"])

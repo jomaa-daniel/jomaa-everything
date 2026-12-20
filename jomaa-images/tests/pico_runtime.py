@@ -1,5 +1,9 @@
 """Run the Pico application with MCU emulation and the real HTTPS transport."""
 import argparse
+import builtins
+import _thread
+import asyncio
+import re
 import binascii
 import importlib
 import json
@@ -14,6 +18,12 @@ import time as real_time
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parents[1]
+asyncio.new_event_loop().close()
+async def sleep_ms(value): await asyncio.sleep(value / 1000)
+asyncio.sleep_ms = sleep_ms
+IMAGE_REPORTS = 0
+CORRUPTED = False
+CLOCK = None
 
 
 class ResetRequested(BaseException):
@@ -41,12 +51,22 @@ class Clock:
             real_time.sleep(value / 1000)
             return
         self.cycles += 1
-        self.now += 5000
+        self.now += 50
         real_time.sleep(0.02)
-        if self.cycles >= 2:
+        boot = sys.modules.get("image_boot")
+        done = False
+        if PHASE == "serve": done = Path("runtime.stop").exists()
+        elif boot is not None:
+            state = boot.state()
+            done = IMAGE_REPORTS >= 2 and not state["pending"] and state["transfer"] is None
+        if done or self.cycles >= 1000:
             self.finished = True
             raise Finished()
     def sleep(self, value):
+        if PHASE == "transport-error":
+            self.now += value * 1000
+            real_time.sleep(0.01)
+            return
         if PHASE != "startup-error":
             raise RuntimeFailed("Firmware entered network retry")
         self.cycles += 1
@@ -57,13 +77,14 @@ class Clock:
 
 class Pin:
     IN, PULL_UP, IRQ_FALLING = range(3)
-    def __init__(self, gpio, *args): self.gpio = gpio
+    def __init__(self, gpio, *args, **kwargs): self.gpio = gpio
     def irq(self, **args): self.irq_settings = args
 
 
 class PWM:
     def __init__(self, pin, freq, duty_u16): self.pin, self.frequency, self.duty = pin, freq, duty_u16
     def freq(self): return self.frequency
+    def deinit(self): pass
     def duty_u16(self, value=None):
         if value is not None: self.duty = value
         return self.duty
@@ -76,6 +97,7 @@ class ADC:
 
 class I2C:
     def __init__(self, bus, sda, scl, **args): self.id, self.sda, self.scl = bus, sda, scl
+    def deinit(self): pass
     def scan(self): return [0x48]
     def readfrom(self, address, length): return bytes(range(length))
     def readfrom_mem(self, address, register, length):
@@ -98,6 +120,7 @@ def reset():
         state = boot.state()
         if state["pending"] and status.image["installId"] != state["imageId"] and Stream.active:
             raise RuntimeFailed("OTA activation attempted with an open TLS connection")
+    if CLOCK is not None: CLOCK.finished = True
     raise ResetRequested()
 
 
@@ -129,9 +152,17 @@ class Stream:
         self.connection = connection
         self.file = connection.makefile("rwb", buffering=0)
         Stream.active.add(self)
-    def read(self, length): return self.file.read(length)
+    def read(self, length):
+        global CORRUPTED
+        data = self.file.read(length)
+        if PHASE == "corrupt" and not CORRUPTED and re.search(br'("data"\s*:\s*")([0-9a-f])', data):
+            data = re.sub(br'("data"\s*:\s*")([0-9a-f])', lambda match: match[1] + (b"0" if match[2] != b"0" else b"1"), data, count=1)
+            CORRUPTED = True
+        return data
     def readline(self): return self.file.readline()
     def write(self, data):
+        global IMAGE_REPORTS
+        if b"/image/report HTTP" in data: IMAGE_REPORTS += 1
         if PHASE == "transport-error" and b"/image/file HTTP" in data:
             raise OSError("incomplete HTTP write")
         return self.file.write(data)
@@ -162,22 +193,22 @@ def install(root):
     _, setup = images.helpers(config)
     runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
     import wiring
-    files, _ = images.application_files(features, wiring.defaults(config, runtime), config, "d"*32)
+    files, _ = images.application_files(features, wiring.defaults(config, runtime), config, "d"*32, "native")
     for name, data in files.items(): (root/name).write_bytes(data)
     shutil.copyfile(HERE/"firmware/image_boot.py", root/"image_boot.py")
     shutil.copyfile(HERE/"firmware/boot_main.py", root/"main.py")
     (root/"image_boot.json").write_text(json.dumps({"active":".","previous":None,"pending":False,"attempted":False,"transfer":None,"failure":None,"imageId":None,"diagnostic":None}))
     (root/"ota_boot_settings.json").write_text(json.dumps({key:config["ota"][key] for key in ("bootConfirmationMilliseconds","chunkBytes")}))
-    health = root/"health.py"
-    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.7.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
+    health = root/"wifi.py"
+    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.8.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--phase", choices=("install","run","corrupt","unconfirmed","transport-error","startup-error"), required=True)
+    parser.add_argument("--phase", choices=("install","run","corrupt","unconfirmed","transport-error","startup-error","serve"), required=True)
     args = parser.parse_args()
-    global PHASE
+    global PHASE, CLOCK
     PHASE = args.phase
     root = args.root.resolve()
     if args.phase == "install":
@@ -186,7 +217,19 @@ def main():
         return
     os.chdir(root)
     sys.path.insert(0, str(root))
+    original_open, original_mkdir, original_rename, original_remove, original_listdir = builtins.open, os.mkdir, os.rename, os.remove, os.listdir
+    def fs(path):
+        value = os.fspath(path)
+        if value.startswith("/") and not value.startswith(str(root)): return str(root / value.lstrip("/"))
+        return path
+    builtins.open = lambda path, *args, **kwargs: original_open(fs(path), *args, **kwargs)
+    os.mkdir = lambda path, *args, **kwargs: original_mkdir(fs(path), *args, **kwargs)
+    os.rename = lambda left,right: original_rename(fs(left), fs(right))
+    os.remove = lambda path: original_remove(fs(path))
+    os.listdir = lambda path=".": original_listdir(fs(path))
+    _thread.stack_size = lambda value: 0
     clock = Clock()
+    CLOCK = clock
     import gc
     gc.mem_free = lambda: 128000
     sys.modules.update({"machine":SimpleNamespace(Pin=Pin,PWM=PWM,ADC=ADC,I2C=I2C,Timer=Timer,
@@ -206,17 +249,6 @@ def main():
         except ResetRequested:
             reset_seen = True
     else:
-        if args.phase == "corrupt":
-            import health
-            original = health.HTTPSClient.post
-            corrupted = [False]
-            def post(client, payload, action):
-                response = original(client, payload, action)
-                if action == "image/file" and not corrupted[0]:
-                    response["data"] = ("0" if response["data"][0] != "0" else "1") + response["data"][1:]
-                    corrupted[0] = True
-                return response
-            health.HTTPSClient.post = post
         try:
             image_boot.run()
         except ResetRequested:
@@ -234,16 +266,20 @@ def main():
     status = sys.modules.get("image_status")
     result = {"active":state["active"],"pending":state["pending"],"attempted":state["attempted"],"reset":reset_seen,
               "features":image["features"],"installId":image["installId"],"failure":state["failure"]}
-    if status is not None:
-        result["hardware"] = status.hardware()
-        result["celsius"] = status.sensor_celsius
-        result["firmware"] = sys.modules["health"].FIRMWARE
-        if status.fan is not None:
-            result["nativePwmPin"] = status.fan.pwm.pin.gpio
-            result["nativeDutyU16"] = status.fan.pwm.duty_u16()
-            result["percentCurrent"] = status.fan.state()["percentCurrent"]
-        if status.sensor is not None:
-            result["nativeI2CPins"] = [status.sensor.bus.id,status.sensor.bus.sda.gpio,status.sensor.bus.scl.gpio]
+    if status is not None and status.runtime is not None:
+        snapshot = status.runtime.final_snapshot
+        result["hardware"] = snapshot["hardware"]
+        result["celsius"] = snapshot["sensor"].get("celsius")
+        result["firmware"] = status.runtime.firmware
+        result["modules"] = snapshot["modules"]
+        fan = snapshot["fan"]
+        if fan.get("hardware") is not None:
+            result["nativePwmPin"] = fan["hardware"]["gpio"]
+            result["nativeDutyU16"] = fan["hardware"]["dutyU16"]
+            result["percentCurrent"] = fan["report"]["percentCurrent"]
+        if snapshot["sensor"].get("hardware") is not None:
+            sensor = snapshot["sensor"]["hardware"]
+            result["nativeI2CPins"] = [sensor["bus"],sensor["sda"],sensor["scl"]]
     print("RESULT:"+json.dumps(result))
 
 

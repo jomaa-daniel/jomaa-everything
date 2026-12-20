@@ -93,7 +93,7 @@ class PicoFiles {
 class UsbPico implements PicoImager {
   configureCalls = 0;
   flashCalls = 0;
-  restarts = 0;
+  moduleRestarts = 0;
   private pause: Promise<void> = Promise.resolve();
   private started: (() => void) | null = null;
   constructor(readonly files: PicoFiles) {}
@@ -124,7 +124,7 @@ class UsbPico implements PicoImager {
     await this.pause;
     this.files.write("wiring.json", { revision: 0, wiring });
     this.files.write("image.json", { ...this.files.image, installId: "c".repeat(32) });
-    this.restarts++;
+    this.moduleRestarts++;
     return this.files.state();
   }
   flash(): Promise<void> {
@@ -171,7 +171,7 @@ class HttpsClient {
 /** Sends authenticated device reports through the real HTTPS API. */
 class WifiPico {
   private token = "";
-  restarts = 0;
+  moduleRestarts = 0;
   constructor(
     readonly files: PicoFiles,
     private readonly client: HttpsClient,
@@ -217,6 +217,33 @@ class WifiPico {
     await this.report();
   }
   async report(claimedRevision = this.files.connections.revision) {
+    const modules = this.files.image.features.map((id) => ({
+      id,
+      version: "c".repeat(64),
+      enabled: true,
+      revision: 0,
+      config: { retrySeconds: 5, retryMaxSeconds: 60 },
+      instanceId: "d".repeat(32),
+      state: "running",
+      error: null,
+      ready: true,
+      data: {},
+    }));
+    const moduleReport = await this.client.post(
+      `/api/devices/${wifiId}/modules/report`,
+      {
+        installId: this.files.image.installId,
+        bootId: "a".repeat(16),
+        ip: "192.0.2.44",
+        firmware: "jomaa-pico-health/integration",
+        modules,
+        lastUpdate: null,
+        processedCommands: {},
+        commandErrors: {},
+      },
+      this.token,
+    );
+    assert.equal(moduleReport.status, 200);
     const response = await this.client.post(
       `/api/devices/${wifiId}/configuration/report`,
       {
@@ -256,7 +283,7 @@ class WifiPico {
   }
   apply(command: { revision: number; wiring: PicoWiring }) {
     this.files.write("wiring.json", command);
-    this.restarts++;
+    this.moduleRestarts++;
   }
   removeFanImage() {
     this.files.write("image.json", { features: ["health", "wifi", "mcp9808"], installId: "b".repeat(32) });
