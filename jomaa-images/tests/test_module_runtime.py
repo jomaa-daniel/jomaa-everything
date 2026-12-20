@@ -102,14 +102,17 @@ class ModuleRuntimeTests(unittest.TestCase):
         self.assertTrue(peer.started)
 
     def test_a_faulty_module_backs_off_without_stopping_its_peer(self):
-        self.wait(lambda:'alpha' in self.runtime.contexts and 'beta' in self.runtime.contexts)
+        self.wait(lambda:all(self.runtime.contexts.get(name) is not None and self.runtime.contexts[name].started for name in ['alpha','beta']))
         peer=self.runtime.contexts['alpha']
-        count=self.runtime.counters.get('alpha',0)
-        (self.root/'beta.py').write_text('async def run(context):\n raise OSError("sensor failed")\n')
+        replacement=self.root/'beta.py.new'
+        replacement.write_text('async def run(context):\n raise OSError("sensor failed")\n')
+        replacement.replace(self.root/'beta.py')
         self.runtime.accept_commands([{'module':'beta','action':'restart','revision':1}])
-        self.wait(lambda:self.runtime.contexts['beta'].phase=='backoff' and self.runtime.counters['alpha']>count+5)
-        self.assertIs(peer,self.runtime.contexts['alpha'])
+        self.wait(lambda:self.runtime.processed_commands.get('beta')==1 and self.runtime.contexts['beta'].phase=='backoff')
         self.assertIn('sensor failed',self.runtime.contexts['beta'].error)
+        count=self.runtime.counters.get('alpha',0)
+        self.wait(lambda:self.runtime.counters['alpha']>count+5)
+        self.assertIs(peer,self.runtime.contexts['alpha'])
 
     def test_message_queue_is_bounded_and_cancelled_requests_are_discarded(self):
         self.wait(lambda:'alpha' in self.runtime.contexts)
