@@ -58,3 +58,5 @@ Radio startup reuses the configured Wi-Fi association and waits for a usable add
 | `radioJoinTimeoutSeconds`  | Deadline for the radio's association command.                              |
 | `radioResetMilliseconds`   | Pause after resetting the radio.                                           |
 | `radioCloseTimeoutSeconds` | Deadline for closing the radio TCP connection.                             |
+
+Background capture starts after the first verified health report. Wi-Fi and clock setup complete before sampling starts. Capture failures are reported as degraded health.
