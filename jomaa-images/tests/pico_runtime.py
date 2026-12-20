@@ -38,7 +38,13 @@ class Clock:
         self.cycles += 1
         self.now += 5000
         if self.cycles >= 2: raise Finished()
-    def sleep(self, value): raise RuntimeFailed("Firmware entered network retry")
+    def sleep(self, value):
+        if PHASE != "startup-error":
+            raise RuntimeFailed("Firmware entered network retry")
+        self.cycles += 1
+        self.now += value * 1000
+        if self.cycles >= 2:
+            raise Finished()
 
 
 class Pin:
@@ -118,7 +124,10 @@ class TLSContext:
     @verify_mode.setter
     def verify_mode(self, value): self.context.verify_mode = value
     def load_verify_locations(self, **args): self.context.load_verify_locations(**args)
-    def wrap_socket(self, raw, **args): return Stream(self.context.wrap_socket(raw, **args))
+    def wrap_socket(self, raw, **args):
+        if PHASE == "startup-error" and sys.modules["image_boot"].state()["pending"]:
+            raise OSError("TLS startup connection failed")
+        return Stream(self.context.wrap_socket(raw, **args))
 
 
 def install(root):
@@ -133,16 +142,16 @@ def install(root):
     for name, data in files.items(): (root/name).write_bytes(data)
     shutil.copyfile(HERE/"firmware/image_boot.py", root/"image_boot.py")
     shutil.copyfile(HERE/"firmware/boot_main.py", root/"main.py")
-    (root/"image_boot.json").write_text(json.dumps({"active":".","previous":None,"pending":False,"attempted":False,"transfer":None,"failure":None,"imageId":None}))
+    (root/"image_boot.json").write_text(json.dumps({"active":".","previous":None,"pending":False,"attempted":False,"transfer":None,"failure":None,"imageId":None,"diagnostic":None}))
     (root/"ota_boot_settings.json").write_text(json.dumps({key:config["ota"][key] for key in ("bootConfirmationMilliseconds","chunkBytes")}))
     health = root/"health.py"
-    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.2.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
+    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.3.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--phase", choices=("install","run","corrupt","unconfirmed","transport-error"), required=True)
+    parser.add_argument("--phase", choices=("install","run","corrupt","unconfirmed","transport-error","startup-error"), required=True)
     args = parser.parse_args()
     global PHASE
     PHASE = args.phase
@@ -190,6 +199,11 @@ def main():
             reset_seen = True
         except Finished:
             pass
+        if args.phase == "startup-error" and image_boot.state()["pending"]:
+            try:
+                Timer.latest.args["callback"](Timer.latest)
+            except ResetRequested:
+                reset_seen = True
     state = image_boot.state()
     active = root if state["active"] == "." else root/state["active"]
     image = json.loads((active/"image.json").read_text())

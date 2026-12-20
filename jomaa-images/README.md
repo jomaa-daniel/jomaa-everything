@@ -144,3 +144,5 @@ that an external fan/sensor is physically connected.
 
 The limits in `ota` are described in [config.md](config.md). The bootstrap's boot
 confirmation deadline is installed during USB imaging.
+
+Pending boots record their startup stage and last error. A rollback reports these details to the dashboard. The bootstrap clears temporary checksum buffers before loading the application.

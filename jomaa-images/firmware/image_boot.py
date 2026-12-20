@@ -1,4 +1,5 @@
 """Select an application slot and roll back a boot that was not confirmed."""
+import gc
 import hashlib
 import json
 import machine
@@ -10,6 +11,7 @@ SETTINGS_FILE = "ota_boot_settings.json"
 FILENAME_CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."
 FORBIDDEN = {"main.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "device_config.json", "wifi_config.json", "health_ca.der"}
 _timer = None
+UNCONFIRMED_MESSAGE = "The new image did not confirm its boot"
 
 
 def valid_id(value):
@@ -47,12 +49,28 @@ def save(value):
     os.sync()
 
 
+def record_startup(stage=None, error=None):
+    value = state()
+    if not value["pending"]:
+        return
+    previous = value["diagnostic"]
+    diagnostic = dict(previous) if previous is not None else {"stage": "Starting application", "error": None}
+    if stage is not None:
+        diagnostic["stage"] = stage
+    if error is not None:
+        diagnostic["error"] = "%s: %s: %s" % (diagnostic["stage"], type(error).__name__, error)
+    if diagnostic != previous:
+        value["diagnostic"] = diagnostic
+        save(value)
+
+
 def begin(image_id):
     value = state()
     if value["pending"] or value["transfer"] is not None:
         raise ValueError("Another image update is active")
     value["transfer"] = image_id
     value["failure"] = None
+    value["diagnostic"] = None
     save(value)
 
 
@@ -66,6 +84,7 @@ def fail(image_id, message):
 def clear_failure():
     value = state()
     value["failure"] = None
+    value["diagnostic"] = None
     save(value)
 
 
@@ -74,7 +93,7 @@ def activate(image_id):
     if value["transfer"] != image_id or not valid_id(image_id):
         raise ValueError("Image activation does not match the transfer")
     value.update(previous=value["active"], active="ota_" + image_id, imageId=image_id,
-                 pending=True, attempted=False, transfer=None, failure=None)
+                 pending=True, attempted=False, transfer=None, failure=None, diagnostic=None)
     save(value)
     machine.reset()
 
@@ -86,6 +105,7 @@ def confirm(image_id):
         value["pending"] = False
         value["attempted"] = False
         value["failure"] = None
+        value["diagnostic"] = None
         save(value)
         if _timer is not None:
             _timer.deinit()
@@ -118,21 +138,31 @@ def start():
     global _active, _timer
     value = state()
     if value["pending"] and value["attempted"]:
+        diagnostic = value["diagnostic"]
+        message = UNCONFIRMED_MESSAGE
+        if diagnostic is not None:
+            message += "; last stage: " + diagnostic["stage"]
+            if diagnostic["error"] is not None:
+                message += "; last error: " + diagnostic["error"]
         value.update(active=value["previous"], previous=None, pending=False, attempted=False,
-                     failure={"imageId": value["imageId"], "message": "The new image did not confirm its boot"})
+                     failure={"imageId": value["imageId"], "message": message}, diagnostic=None)
         save(value)
     elif value["transfer"] is not None:
         fail(value["transfer"], "The image download was interrupted")
         value = state()
     _active = value["active"]
     if value["pending"]:
+        record_startup("Verifying application files")
         try:
             verify_slot(_active)
-        except Exception:
+        except Exception as error:
+            record_startup(error=error)
+            value = state()
             value["attempted"] = True
             save(value)
             machine.reset()
             return
+        value = state()
         value["attempted"] = True
         save(value)
         with open(SETTINGS_FILE) as source:
@@ -144,12 +174,15 @@ def start():
 
 
 def run():
-    start()
     try:
+        start()
+        gc.collect()
+        record_startup("Loading application")
         import app
         app.run()
-    except Exception:
+    except Exception as error:
         value = state()
         if value["pending"] and value["previous"] is not None:
+            record_startup(error=error)
             machine.reset()
         raise
