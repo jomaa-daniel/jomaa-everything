@@ -344,7 +344,7 @@ def prepare(output, request, config, device_config=None, certificate=None):
     private_json(output / "image_settings.json", config["telemetry"])
     shutil.copyfile(FIRMWARE / "boot_main.py", output / "main.py")
     shutil.copyfile(FIRMWARE / "image_boot.py", output / "image_boot.py")
-    private_json(output / "image_boot.json", {"active": ".", "previous": None, "pending": False, "attempted": False, "transfer": None, "failure": None, "imageId": None})
+    private_json(output / "image_boot.json", {"active": ".", "previous": None, "pending": False, "attempted": False, "transfer": None, "failure": None, "imageId": None, "diagnostic": None})
     private_json(output / "ota_boot_settings.json", {key: config["ota"][key] for key in ("bootConfirmationMilliseconds", "chunkBytes")})
     application, runtime = application_files(image["features"], connections, config, image["installId"])
     for name, data in application.items():

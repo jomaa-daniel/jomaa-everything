@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.2.0"
+FIRMWARE = "jomaa-pico-health/1.3.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -25,10 +25,11 @@ def _read_exact(stream, count):
 
 class HTTPSClient:
     """Verified TLS connection shared by length-framed health and capture requests."""
-    def __init__(self, config, tls, radio=None):
+    def __init__(self, config, tls, radio, record_startup):
         self.config = config
         self.tls = tls
         self.radio = radio
+        self.record_startup = record_startup
         self.raw = None
         self.stream = None
 
@@ -42,6 +43,8 @@ class HTTPSClient:
 
     def post(self, payload, action):
         try:
+            if self.record_startup is not None:
+                self.record_startup("Request " + action)
             if self.stream is None:
                 self._connect()
             if self.radio is not None:
@@ -136,7 +139,7 @@ class HTTPSClient:
 
 
 def post_json(config, tls, payload, action, radio=None):
-    client = HTTPSClient(config, tls, radio)
+    client = HTTPSClient(config, tls, radio, None)
     try:
         return client.post(payload, action)
     finally:
@@ -190,7 +193,7 @@ def report_loop(config, tls, capture, telemetry=None, apply_wifi=False):
         wlan.active(True)
     else:
         raise ValueError("unsupported Wi-Fi transport")
-    client = HTTPSClient(config, tls, radio)
+    client = HTTPSClient(config, tls, radio, telemetry.startup if telemetry is not None else None)
     try:
         send_loop(config, capture, radio, wlan, client, telemetry, apply_wifi)
     finally:
@@ -222,6 +225,8 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
         last_tick = now
         try:
             if not connected:
+                if telemetry is not None:
+                    telemetry.startup("Connecting Wi-Fi")
                 if apply_wifi or not wlan.isconnected():
                     if radio:
                         radio.connect()
@@ -236,6 +241,8 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                 ip = wlan.ifconfig()[0]
                 connected = True
             if not clock_ready:
+                if telemetry is not None:
+                    telemetry.startup("Synchronizing clock")
                 if radio:
                     radio.sync_clock()
                 else:
@@ -295,6 +302,8 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
             else:
                 time.sleep_ms(runtime["idleMilliseconds"])
         except Exception as error:
+            if telemetry is not None:
+                telemetry.startup(error=error)
             # Never print config, tokens, network credentials, or HTTP headers.
             print("Report failed (%s); retrying in %ds" % (type(error).__name__, retry))
             try:

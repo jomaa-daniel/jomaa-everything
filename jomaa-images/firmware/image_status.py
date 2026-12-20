@@ -39,6 +39,10 @@ if wiring["fan"]["enabled"]:
     from fan import Fan
     fan = Fan(boot_id, image["installId"], wiring["fan"])
 
+def startup(stage=None, error=None):
+    image_boot.record_startup(stage, error)
+
+
 def resource(name):
     return image_boot.file(name)
 

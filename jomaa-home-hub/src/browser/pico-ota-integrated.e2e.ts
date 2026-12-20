@@ -106,7 +106,7 @@ test("Browser updates image functions over HTTPS and actual firmware applies PWM
   assert.ok(
     booted.features.includes("fan") && booted.features.includes("mcp9808") && booted.features.includes("temperature"),
   );
-  assert.equal(booted.firmware, "jomaa-pico-health/1.2.0");
+  assert.equal(booted.firmware, "jomaa-pico-health/1.3.0");
   await page.locator("#image-status", { hasText: "Image verified" }).waitFor();
   assert.equal(fixture.store().images.state(wifiId).run?.status, "verified");
   await page.locator("#sensor-fields").waitFor();
@@ -185,5 +185,28 @@ test("A failed OTA transport reports its cause and keeps the active image", asyn
     /Downloading app\.py at offset 0: OSError: incomplete HTTP write/,
   );
   await fixture.page.locator("#image-status", { hasText: "OSError: incomplete HTTP write" }).waitFor();
+  assert.equal(readFileSync(join(root, "device_config.json"), "utf8"), credentials);
+});
+
+test("An unconfirmed boot reports its startup error after restoring the previous image", async (t) => {
+  const fixture = await openFixture(t, { width: 390, height: 844 });
+  const root = await prepare(fixture);
+  const credentials = readFileSync(join(root, "device_config.json"), "utf8");
+  await queue(fixture);
+  fixture.advanceTime();
+  await runtime(root, "run");
+  fixture.advanceTime();
+  const pending = await runtime(root, "startup-error");
+  assert.equal(pending.pending, true);
+  assert.equal(pending.reset, true);
+  fixture.advanceTime();
+  const restored = await runtime(root, "run");
+  assert.equal(restored.active, ".");
+  assert.equal(restored.pending, false);
+  assert.match(
+    fixture.store().images.state(wifiId).run?.message ?? "",
+    /Request health: OSError: TLS startup connection failed/,
+  );
+  await fixture.page.locator("#image-status", { hasText: "TLS startup connection failed" }).waitFor();
   assert.equal(readFileSync(join(root, "device_config.json"), "utf8"), credentials);
 });
