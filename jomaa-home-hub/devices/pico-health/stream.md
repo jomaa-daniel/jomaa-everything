@@ -23,17 +23,38 @@ Health and capture uploads share one verified TLS connection. Each response is f
 | `scanMilliseconds`        | Interval between address scans on each configured bus.                                                                                               |
 | `readBytes`               | Bytes requested from each responding address per sampling pass. The sensor's protocol determines whether it needs a register or measurement command. |
 | `uploadMilliseconds`      | Minimum delay between capture uploads; networking can make it longer.                                                                                |
-| `idleMilliseconds`        | Main loop delay while waiting for a report deadline.                                                                                                 |
+| `idleMilliseconds`        | Delay while waiting for a report deadline or AT command reply.                                                                                       |
 | `retrySeconds`            | Initial delay after a failed network report.                                                                                                         |
 | `retryMaxSeconds`         | Maximum delay after consecutive network failures.                                                                                                    |
-| `joinTimeoutMilliseconds` | Native Wi-Fi connection deadline.                                                                                                                    |
-| `joinPollMilliseconds`    | Native Wi-Fi connection check interval.                                                                                                              |
+| `joinTimeoutMilliseconds` | Deadline for a Wi-Fi connection to receive an address.                                                                                               |
+| `joinPollMilliseconds`    | Interval between Wi-Fi address checks.                                                                                                               |
 | `lowHeapBytes`            | Free heap threshold that marks a health report degraded.                                                                                             |
-| `socketTimeoutSeconds`    | Native socket request timeout.                                                                                                                       |
+| `socketTimeoutSeconds`    | Native socket request and radio TCP connection timeout.                                                                                              |
 | `requestTimeoutSeconds`   | Deadline for each request on the external radio TCP stream, including the initial TLS handshake.                                                     |
-| `maxResponseBytes`        | Maximum response body and HTTP headers accepted by the Pico.                                                                                         |
+| `maxResponseBytes`        | Maximum HTTP body, headers or AT command response accepted by the Pico.                                                                              |
 | `maxStatusLineBytes`      | Maximum HTTP status line accepted by the Pico.                                                                                                       |
 
 Provisioning reads `i2c.maxDataBytes` from the hub's committed `settings.json` and includes it as `maxDataBytes` in the installed stream settings. This bounds each pending bus buffer and matches the receiver's request contract.
 
 Each successful read contributes its address byte, a two-byte big-endian data length, and the unmodified sensor bytes to the capture. The reserved length `0xffff` is followed by an error code: read failure or scan failure. These records indicate failed capture, and increment `dropped`. A capture with no responding addresses has an empty data string. The live device view shows the complete hexadecimal capture; `i2c_logs` retains a lossless compressed representation.
+
+| Setting                    | Meaning                                                                |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `ntpHost`                  | NTP server used by native Wi-Fi and the external radio.                |
+| `clockTimeoutMilliseconds` | Deadline for the radio to obtain a valid clock when none is available. |
+| `clockPollMilliseconds`    | Interval between radio clock checks.                                   |
+| `clockMinYear`             | Earliest accepted radio clock year.                                    |
+| `clockMaxYear`             | Latest accepted radio clock year.                                      |
+
+Radio startup reuses the configured Wi-Fi association and waits for a usable address. Clock setup uses a valid radio clock immediately; it configures SNTP only when the current clock is unavailable.
+
+| Setting                    | Meaning                                                                    |
+| -------------------------- | -------------------------------------------------------------------------- |
+| `atCommandTimeoutSeconds`  | Default deadline for an AT command reply.                                  |
+| `tcpPollMilliseconds`      | Delay while the UART stream waits for readable or writable TCP data.       |
+| `escapeGuardMilliseconds`  | UART quiet interval before and after the transparent-mode escape sequence. |
+| `escapeDrainMilliseconds`  | Pause before draining the escape command response.                         |
+| `promptDrainMilliseconds`  | Pause before draining the TCP send prompt.                                 |
+| `radioJoinTimeoutSeconds`  | Deadline for the radio's association command.                              |
+| `radioResetMilliseconds`   | Pause after resetting the radio.                                           |
+| `radioCloseTimeoutSeconds` | Deadline for closing the radio TCP connection.                             |

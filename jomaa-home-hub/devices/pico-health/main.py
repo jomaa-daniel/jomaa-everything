@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.3.0"
+FIRMWARE = "jomaa-pico-health/1.4.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -247,7 +247,7 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                     radio.sync_clock()
                 else:
                     import ntptime
-                    ntptime.host = config.get("ntp_host", "pool.ntp.org")
+                    ntptime.host = runtime["ntpHost"]
                     ntptime.settime()
                 clock_ready = True
             if pending is None and time.ticks_diff(time.ticks_ms(), health_due) >= 0:
