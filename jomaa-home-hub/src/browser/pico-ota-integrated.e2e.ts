@@ -106,7 +106,7 @@ test("Browser updates image functions over HTTPS and actual firmware applies PWM
   assert.ok(
     booted.features.includes("fan") && booted.features.includes("mcp9808") && booted.features.includes("temperature"),
   );
-  assert.equal(booted.firmware, "jomaa-pico-health/1.4.0");
+  assert.equal(booted.firmware, "jomaa-pico-health/1.5.0");
   await page.locator("#image-status", { hasText: "Image verified" }).waitFor();
   assert.equal(fixture.store().images.state(wifiId).run?.status, "verified");
   await page.locator("#sensor-fields").waitFor();

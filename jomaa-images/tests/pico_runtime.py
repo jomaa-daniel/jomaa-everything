@@ -81,7 +81,14 @@ class Timer:
     def deinit(self): self.active = False
 
 
-def reset(): raise ResetRequested()
+def reset():
+    boot = sys.modules.get("image_boot")
+    status = sys.modules.get("image_status")
+    if boot is not None and status is not None:
+        state = boot.state()
+        if state["pending"] and status.image["installId"] != state["imageId"] and Stream.active:
+            raise RuntimeFailed("OTA activation attempted with an open TLS connection")
+    raise ResetRequested()
 
 
 class WLAN:
@@ -107,14 +114,21 @@ class PicoFilename(str):
 
 
 class Stream:
-    def __init__(self, connection): self.connection = connection; self.file = connection.makefile("rwb", buffering=0)
+    active = set()
+    def __init__(self, connection):
+        self.connection = connection
+        self.file = connection.makefile("rwb", buffering=0)
+        Stream.active.add(self)
     def read(self, length): return self.file.read(length)
     def readline(self): return self.file.readline()
     def write(self, data):
         if PHASE == "transport-error" and b"/image/file HTTP" in data:
             raise OSError("incomplete HTTP write")
         return self.file.write(data)
-    def close(self): self.file.close(); self.connection.close()
+    def close(self):
+        self.file.close()
+        self.connection.close()
+        Stream.active.discard(self)
 
 
 class TLSContext:
@@ -145,7 +159,7 @@ def install(root):
     (root/"image_boot.json").write_text(json.dumps({"active":".","previous":None,"pending":False,"attempted":False,"transfer":None,"failure":None,"imageId":None,"diagnostic":None}))
     (root/"ota_boot_settings.json").write_text(json.dumps({key:config["ota"][key] for key in ("bootConfirmationMilliseconds","chunkBytes")}))
     health = root/"health.py"
-    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.4.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
+    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.5.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
 
 
 def main():

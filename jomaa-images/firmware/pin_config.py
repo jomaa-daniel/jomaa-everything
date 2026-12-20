@@ -32,5 +32,6 @@ class PinConfiguration:
                 output.flush()
             os.rename(image_boot.file(WIRING_FILE + ".new"), image_boot.file(WIRING_FILE))
             os.sync()
+            client.close()
             machine.reset()
         self.due = time.ticks_add(now, status.settings["sampleMilliseconds"])
