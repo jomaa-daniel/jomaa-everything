@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIRMWARE = Path(__file__).with_name("firmware")
 CONFIG_FILE = Path(__file__).with_name("config.json")
 MARKER = b"JOMAA_IMAGE:"
+REQUIRED_FEATURES = {"health", "wifi", "ota"}
 SUPPORTED_FEATURES = {"health", "wifi", "temperature", "i2c", "fan", "mcp9808", "ota"}
 MAX_PERCENT = 100
 MAX_GPIO = 28
@@ -127,16 +128,17 @@ def load_config(path=CONFIG_FILE):
 
 def validate_request(value, config):
     if not isinstance(value, dict) or not {"features", "wifi"}.issubset(value) or set(value) - {"features", "wifi", "wiring"}:
-        raise ImageError("Use a features list and Wi-Fi settings or null")
+        raise ImageError("Use a features list and Wi-Fi settings")
     features = value.get("features")
-    if (not isinstance(features, list) or not features or any(not isinstance(x, str) for x in features)
+    if (not isinstance(features, list) or any(not isinstance(x, str) for x in features)
             or len(set(features)) != len(features) or set(features) - SUPPORTED_FEATURES):
-        raise ImageError("Select at least one supported feature without duplicates")
+        raise ImageError("Select supported features without duplicates")
+    features = list(set(features) | REQUIRED_FEATURES)
     for feature in config["features"]:
         if feature["id"] in features and not set(feature["requires"]).issubset(features):
             raise ImageError("Select the required features for " + feature["label"])
     if ("wifi" in features) != (value["wifi"] is not None):
-        raise ImageError("Wi-Fi settings are required only for Wi-Fi images")
+        raise ImageError("Wi-Fi settings are required for every Pico image")
     if "wifi" in features:
         wifi = value["wifi"]
         if (not isinstance(wifi, dict) or set(wifi) != {"ssid", "password", "transport"}

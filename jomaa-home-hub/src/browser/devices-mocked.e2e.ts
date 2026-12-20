@@ -328,7 +328,7 @@ test("USB refresh discovers newly attached boards, and explicit Wi-Fi choices re
   await page.locator("#pico-run-status", { hasText: "Imaging in progress" }).waitFor();
   assert.deepEqual(usb.flashes, [
     {
-      features: ["wifi", "health"],
+      features: ["wifi", "health", "ota"],
       wifi: { ssid: "Fixture network", password: "fixture-password", transport: "native" },
     },
   ]);

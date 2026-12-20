@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { Fields } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
+export const requiredImageFeatures = ["health", "wifi", "ota"] as const;
+
 export const picoHeader = [
   0,
   1,

@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
 import { imageConfigFile } from "../picos.js";
 import {
+  requiredImageFeatures,
   hardwareMatches,
   picoHardware,
   picoWiring,
@@ -86,16 +87,21 @@ function settings() {
     } satisfies ImageSettings,
   };
 }
-function imageFeatures(value: readonly unknown[]): string[] {
+function imageFeatures(value: readonly unknown[], includeSystem = false): string[] {
   const catalog = wiringCatalog().features;
   if (
-    !value.length ||
+    (!includeSystem && !value.length) ||
     value.some((id) => typeof id !== "string" || !catalog.some((feature) => feature.id === id)) ||
     new Set(value).size !== value.length
   )
     throw new HealthError(400, "Select supported image functions without duplicates");
-  const features = catalog.filter((feature) => value.includes(feature.id)).map((feature) => feature.id);
-  if (!["health", "wifi", "ota"].every((id) => features.includes(id)))
+  const features = catalog
+    .filter(
+      (feature) =>
+        value.includes(feature.id) || (includeSystem && requiredImageFeatures.some((id) => feature.id === id)),
+    )
+    .map((feature) => feature.id);
+  if (!requiredImageFeatures.every((id) => features.includes(id)))
     throw new HealthError(400, "Wireless images require health, Wi-Fi and OTA support");
   if (
     catalog.some((feature) => features.includes(feature.id) && !feature.requires.every((id) => features.includes(id)))
@@ -229,6 +235,7 @@ export class PicoImages {
     if (this.busy(id)) throw new HealthError(409, "An image update is already active");
     const features = imageFeatures(
       new Fields(value, "image request").only("features").required("features").list("features"),
+      true,
     );
     const wiring: PicoWiring = {
       sensor: { ...current.wiring.sensor, enabled: features.includes("mcp9808") && current.wiring.sensor.enabled },

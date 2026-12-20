@@ -1,3 +1,5 @@
+export const requiredImageFeatures = ["health", "wifi", "ota"];
+
 const initialState = () => ({
   signedIn: false,
   targets: [],
@@ -56,7 +58,8 @@ export function canFlash(state) {
   const { panel } = state;
   return (
     canEdit(state) &&
-    panel.selected.size > 0 &&
+    requiredImageFeatures.every((id) => panel.selected.has(id)) &&
+    Boolean((panel.reuseWifi && panel.savedWifi) || panel.ssid.trim()) &&
     state.targets.some((target) => target.id === panel.target.id && target.available)
   );
 }
@@ -214,6 +217,7 @@ export class PicoController {
         (previous, feature) => (enabled(feature) ? choose(features, previous, feature.id, true) : previous),
         new Set(),
       );
+      for (const id of requiredImageFeatures) selected.add(id);
       this.#panel({
         phase: "ready",
         selected,
@@ -231,7 +235,8 @@ export class PicoController {
 
   select(id, checked) {
     const panel = this.#state.panel;
-    if (canEdit(this.#state)) this.#panel({ selected: choose(panel.features, panel.selected, id, checked) });
+    if (canEdit(this.#state) && !requiredImageFeatures.includes(id))
+      this.#panel({ selected: choose(panel.features, panel.selected, id, checked) });
   }
 
   setWifi({ reuseWifi, ssid, transport }) {

@@ -163,8 +163,8 @@ class FanTests(unittest.TestCase):
             self.assertEqual(json.loads((output / "fan_settings.json").read_text()), self.config["fan"])
             self.assertTrue((output / "fan.py").exists())
             for features in (["fan"], ["fan", "wifi"]):
-                with self.assertRaises(images.ImageError):
-                    images.validate_request({**request, "features": features}, self.config)
+                selected = images.validate_request({**request, "features": features}, self.config)
+                self.assertTrue({"health", "wifi", "ota", "fan"}.issubset(selected["features"]))
             for gpio, extra_features in ((0, []), (1, []), (4, ["i2c"]), (7, ["i2c"])):
                 with self.subTest(gpio=gpio), self.assertRaises(images.ImageError):
                     images.validate_request({**request, "features": request["features"] + extra_features},
@@ -177,6 +177,7 @@ class FanTests(unittest.TestCase):
                     "machine": self.machine,
                     "time": self.firmware["time"],
                     "pin_config": SimpleNamespace(PinConfiguration=lambda: None),
+                    "ota": SimpleNamespace(OtaImage=lambda: None),
                     "image_boot": SimpleNamespace(file=lambda name: name),
                     "fan": SimpleNamespace(Fan=self.firmware["Fan"])}), contextlib.redirect_stdout(io.StringIO()):
                 status = runpy.run_path(str(HERE / "firmware/image_status.py"))

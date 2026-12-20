@@ -131,6 +131,8 @@ def render(config=None, runtime=None, selected=None, transport=None):
         options, views = [], []
         for size in range(len(ids), 0, -1):
             for choice in combinations(ids, size):
+                if not {"health", "wifi", "ota"}.issubset(choice):
+                    continue
                 if "i2c" in choice and "mcp9808" in choice:
                     continue
                 if any(not set(f["requires"]).issubset(choice) for f in features if f["id"] in choice):

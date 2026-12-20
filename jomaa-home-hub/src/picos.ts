@@ -4,7 +4,14 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { picoWiring, wiringFeatures, picoHardware, type PicoHardware, type PicoWiring } from "./pico-wiring.js";
+import {
+  requiredImageFeatures,
+  picoWiring,
+  wiringFeatures,
+  picoHardware,
+  type PicoHardware,
+  type PicoWiring,
+} from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -138,24 +145,30 @@ export function imageSettings(): ImageSettings {
 }
 
 export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
-  const f = new Fields(value, "image request")
-    .only("features", "wifi", "wiring", "hardware")
-    .required("features", "wifi");
+  const f = new Fields(value, "image request").only("features", "wifi", "wiring").required("features", "wifi");
   const features = f.list("features");
   if (
-    !features.length ||
     features.some((id) => typeof id !== "string" || !catalog.some((x) => x.id === id)) ||
     new Set(features).size !== features.length
   )
     throw new PicoError(400, "Select supported features without duplicates");
   for (const feature of catalog) {
-    if (features.includes(feature.id) && !feature.requires.every((id) => features.includes(id)))
+    if (
+      features.includes(feature.id) &&
+      !feature.requires.every(
+        (id) => features.includes(id) || requiredImageFeatures.some((required) => required === id),
+      )
+    )
       throw new PicoError(400, `Select required features for ${feature.label}`);
   }
-  const ordered = catalog.filter((x) => features.includes(x.id)).map((x) => x.id);
+  if (requiredImageFeatures.some((id) => !catalog.some((feature) => feature.id === id)))
+    throw new PicoError(503, "The image catalog is missing required connectivity and update functions");
+  const ordered = catalog
+    .filter((x) => features.includes(x.id) || requiredImageFeatures.some((id) => x.id === id))
+    .map((x) => x.id);
   const supplied = f.value("wifi");
-  if (features.includes("wifi") !== (supplied !== null))
-    throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
+  if (ordered.includes("wifi") !== (supplied !== null))
+    throw new PicoError(400, "Wi-Fi settings are required for every Pico image");
   const wifi = supplied === null ? null : wifiSettings(supplied);
   if (!f.has("wiring")) return { features: ordered, wifi };
   let wiring: PicoWiring;
@@ -429,7 +442,9 @@ export class ImageCommand implements PicoImager {
     return this.readState(await this.command(["configure", "--target", targetId], null, wiring));
   }
   private readState(value: unknown): PicoState {
-    const f = new Fields(value, "Pico state").only("features", "wifi", "wiring").required("features", "wifi");
+    const f = new Fields(value, "Pico state")
+      .only("features", "wifi", "wiring", "hardware")
+      .required("features", "wifi");
     const features = f.list("features");
     if (features.some((x) => typeof x !== "string") || new Set(features).size !== features.length)
       throw new PicoError(503, "Invalid installed image features");

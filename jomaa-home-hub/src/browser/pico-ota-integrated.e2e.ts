@@ -66,6 +66,14 @@ async function prepare(fixture: Awaited<ReturnType<typeof openFixture>>) {
 }
 async function queue(fixture: Awaited<ReturnType<typeof openFixture>>) {
   const page = fixture.page;
+  assert.equal(
+    await page
+      .locator(
+        '#image-features input[value="ota"], #image-features input[value="health"], #image-features input[value="wifi"]',
+      )
+      .count(),
+    0,
+  );
   await page.locator('#image-features input[value="fan"]').check();
   await page.locator('#image-features input[value="mcp9808"]').check();
   await page.locator('#image-features input[value="temperature"]').check();

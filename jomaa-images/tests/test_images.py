@@ -52,14 +52,14 @@ class ImagesTests(unittest.TestCase):
 
     def test_preparation_installs_only_selected_modules_and_private_config(self):
         output = self.path / "temperature"
-        image = images.prepare(output, {"features": ["temperature"], "wifi": None}, self.config)
-        self.assertEqual(image["features"], ["temperature"])
+        image = images.prepare(output, {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.config)
+        self.assertEqual(image["features"], ["health", "wifi", "temperature", "ota"])
         self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json",
-                                                            "image_settings.json", "pinout.html", "wiring.json", "sensor_runtime.json", "mcp9808.py", "pin_config.py", "app.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "fan.py", "fan_settings.json", "ota.py", "ota_settings.json"})
+                                                            "image_settings.json", "pinout.html", "wiring.json", "sensor_runtime.json", "mcp9808.py", "pin_config.py", "app.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "fan.py", "fan_settings.json", "ota.py", "ota_settings.json", "health.py", "device_config.json", "stream.json"})
         request = {"features": ["wifi", "health"], "wifi": {"ssid": "test-network", "password": "private-fixture", "transport": "esp8285"}}
         output = self.path / "health"
         image = images.prepare(output, request, self.config)
-        self.assertEqual(image["features"], ["health", "wifi"])
+        self.assertEqual(image["features"], ["health", "wifi", "ota"])
         self.assertTrue((output / "health.py").exists())
         self.assertFalse((output / "stream.py").exists())
         self.assertNotIn("private-fixture", (output / "image.json").read_text())
@@ -163,6 +163,9 @@ class ImagesTests(unittest.TestCase):
         host.inspect = Mock(return_value=installed)
         host.mount = Mock(return_value=self.path)
         host.verify = Mock()
+        host.authenticate = Mock()
+        host.credential = Mock(return_value={"id": "pico-fixture"})
+        host.baseline = Mock(return_value={})
         erased = []
         def usb(port, *args):
             if args[0:2] == ("resume", "exec"):
@@ -354,14 +357,14 @@ class ImagesTests(unittest.TestCase):
         target = {"id": "runtime-fixture", "uniqueId": uid, "port": "fixture-port", "mode": "runtime"}
         with patch.object(images, "discover", side_effect=[[target], [bootsel]]), self.assertRaises(images.ImageError):
             host.reimage(target,
-                         {"features": ["temperature"], "wifi": None}, self.path, lambda value: None)
+                         {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.path, lambda value: None)
         host.usb.assert_not_called()
         host.inspect.assert_called_once_with("fixture-port")
 
     def test_disconnected_target_has_no_usb_operations(self):
         host = Mock()
         with patch.object(images, "ROOT", self.path), patch.object(images, "discover", return_value=[]), self.assertRaises(images.ImageError):
-            images.execute("gone", {"features": ["temperature"], "wifi": None}, self.config, lambda value: None, host)
+            images.execute("gone", {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.config, lambda value: None, host)
         host.reimage.assert_not_called()
 
     def test_offline_device_does_not_pass_from_earlier_reports(self):

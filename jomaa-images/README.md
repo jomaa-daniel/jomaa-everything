@@ -33,7 +33,7 @@ python3 jomaa-images/images.py prepare --output NEW_PRIVATE_DIRECTORY
 python3 jomaa-images/images.py flash --target TARGET_ID
 ```
 
-Preparation and flashing read one JSON request from stdin, such as `{"features":["temperature"],"wifi":null}`. Wi-Fi images set `wifi` to an object with `ssid`, `password` and `transport` (`esp8285` or `native`); pass credentials through private input, never command-line arguments. Flashing accepts a null `password` to reuse the selected runtime Pico's saved password, with a matching network and transport; an empty string explicitly selects an open network. Saved settings are read and validated before firmware writing or filesystem erasure. `--config FILE` chooses host settings. Preparation opens no USB devices and requires explicit credentials. Flashing performs erasure; it emits structured stage, check and final-result events. Discovery, catalog and state emit one JSON object; state excludes passwords and device tokens.
+Preparation and flashing read one JSON request from stdin, such as `{"features":["temperature"],"wifi":{"ssid":"network","password":"","transport":"native"}}`. Every image includes health, Wi-Fi and OTA; requests specify additional application functions. Set `wifi` to an object with `ssid`, `password` and `transport` (`esp8285` or `native`); pass credentials through private input, never command-line arguments. Flashing accepts a null `password` to reuse the selected runtime Pico's saved password, with a matching network and transport; an empty string explicitly selects an open network. Saved settings are read and validated before firmware writing or filesystem erasure. `--config FILE` chooses host settings. Preparation opens no USB devices and requires explicit credentials. Flashing performs erasure; it emits structured stage, check and final-result events. Discovery, catalog and state emit one JSON object; state excludes passwords and device tokens.
 
 ## Pin diagrams
 
@@ -81,7 +81,7 @@ These commands print self-contained HTML without opening USB or requesting crede
 | `python3 jomaa-images/images.py hardware` | Fixed Pico W-2023 wiring and alternate RP2040 pin functions, independent of image settings. |
 | `python3 jomaa-images/images.py pinout` | Interactive preview of feature combinations and radio types. Select the board and features to see which pins the image uses. |
 
-The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` and `fan.tachGpio` supply the PWM output and optional tachometer input and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. An image without Wi-Fi uses `defaultWifiTransport` to illustrate the board. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
+The preview and prepared sheet use the same renderer. The feature catalog supplies names and dependencies, `fan.gpio` and `fan.tachGpio` supply the PWM output and optional tachometer input and the [stream settings](../jomaa-home-hub/devices/pico-health/stream.md) supply `buses` and `espUart`. The preview includes health, Wi-Fi and OTA in every image. The ESP8285 wiring stays reserved even when the radio is idle. The preview marks overlapping assignments and differences between configured radio pins and board wiring.
 
 Run `python3 jomaa-images/diagrams.py` from the repository root to refresh the README pin tables, images, PDFs and interactive file together. Rendering requires Google Chrome and the Python `playwright` package. The imaging tests check the published files against the current settings and templates using only the Python standard library.
 
@@ -119,8 +119,7 @@ Tests use synthetic USB inventories, streams and hub records. They do not flash 
 
 ## Over-the-air application imaging
 
-Image the **Over-the-air imaging** function over USB once to install the root
-bootstrap and update agent. Health and Wi-Fi are prerequisites. From **Devices →
+Every new image includes the root bootstrap, OTA agent, health and Wi-Fi automatically. Re-image an existing Pico over USB once to install them; no OTA checkbox is needed. From **Devices →
 Imaging → Configure Pico connections**, choose a Wi-Fi Pico and select the functions
 in **Update application firmware over Wi-Fi**. Health, Wi-Fi and OTA remain enabled
 so the board can receive its image and report startup. MicroPython/UF2 and the root

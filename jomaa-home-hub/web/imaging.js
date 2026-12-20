@@ -1,3 +1,4 @@
+import { requiredImageFeatures } from "/manage/pico-controller.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 
@@ -387,7 +388,7 @@ function renderFeatureStatus() {
       setText(line, change);
       $(line).hidden = !change;
     }
-    $(prefix + "-fields").hidden = !hasFeature(id);
+    $(prefix + "-fields").hidden = inspecting || !hasFeature(id);
     $(prefix + "-fields").disabled = !hasFeature(id) || !configurable();
     $(prefix + "-not-imaged").hidden = hasFeature(id);
     setText(
@@ -558,7 +559,7 @@ function render() {
     );
     if (signals.some(([id]) => id === previousSignal)) $("signal").value = previousSignal;
   }
-  $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
+  $("diagram-cell").hidden = inspecting || (!hasFeature("mcp9808") && !hasFeature("fan"));
   $("wiring-fields").disabled = busy;
   $("signal").disabled = busy || !configurable();
   const issue = inspecting ? "" : validation();
@@ -785,40 +786,42 @@ function renderImage() {
   if (signature !== imageCatalogSignature) {
     imageCatalogSignature = signature;
     $("image-features").replaceChildren(
-      ...catalog.features.map((feature) => {
-        const label = element("label", ""),
-          checkbox = element("input", ""),
-          text = element("span", "");
-        label.className = "image-feature";
-        checkbox.type = "checkbox";
-        checkbox.value = feature.id;
-        text.append(element("strong", feature.label), element("small", feature.description ?? ""));
-        label.append(checkbox, text);
-        checkbox.addEventListener("change", () => {
-          const visit = (id, checked) => {
-            if (checked) {
-              imageSelection.add(id);
-              for (const required of catalog.features.find((item) => item.id === id)?.requires ?? [])
-                visit(required, true);
-            } else {
-              imageSelection.delete(id);
-              for (const dependent of catalog.features)
-                if (dependent.requires.includes(id) && imageSelection.has(dependent.id)) visit(dependent.id, false);
-            }
-          };
-          visit(feature.id, checkbox.checked);
-          if (checkbox.checked && feature.id === "i2c") imageSelection.delete("mcp9808");
-          if (checkbox.checked && feature.id === "mcp9808") imageSelection.delete("i2c");
-          renderImage();
-        });
-        return label;
-      }),
+      ...catalog.features
+        .filter((feature) => !requiredImageFeatures.includes(feature.id))
+        .map((feature) => {
+          const label = element("label", ""),
+            checkbox = element("input", ""),
+            text = element("span", "");
+          label.className = "image-feature";
+          checkbox.type = "checkbox";
+          checkbox.value = feature.id;
+          text.append(element("strong", feature.label), element("small", feature.description ?? ""));
+          label.append(checkbox, text);
+          checkbox.addEventListener("change", () => {
+            const visit = (id, checked) => {
+              if (checked) {
+                imageSelection.add(id);
+                for (const required of catalog.features.find((item) => item.id === id)?.requires ?? [])
+                  visit(required, true);
+              } else {
+                imageSelection.delete(id);
+                for (const dependent of catalog.features)
+                  if (dependent.requires.includes(id) && imageSelection.has(dependent.id)) visit(dependent.id, false);
+              }
+            };
+            visit(feature.id, checkbox.checked);
+            if (checkbox.checked && feature.id === "i2c") imageSelection.delete("mcp9808");
+            if (checkbox.checked && feature.id === "mcp9808") imageSelection.delete("i2c");
+            renderImage();
+          });
+          return label;
+        }),
     );
   }
-  for (const required of ["health", "wifi", "ota"]) imageSelection.add(required);
+  for (const required of requiredImageFeatures) imageSelection.add(required);
   for (const checkbox of $("image-features").querySelectorAll("input")) {
     checkbox.checked = imageSelection.has(checkbox.value);
-    checkbox.disabled = ["health", "wifi", "ota"].includes(checkbox.value);
+    checkbox.disabled = requiredImageFeatures.includes(checkbox.value);
   }
   const supported = selected.image?.supported && selected.image.current?.phase === "ready";
   $("image-options").disabled = imageBusy() || !supported || !selected.available;
@@ -829,7 +832,7 @@ function renderImage() {
     !selected.image?.supported
       ? hasFeature("ota")
         ? "Waiting for the OTA agent to report its current boot."
-        : "Connect this Pico over USB and image the Over-the-air imaging function once to enable wireless updates."
+        : "Re-image this Pico over USB once to install OTA support. It is included automatically in every new image."
       : dirty()
         ? "Save or discard connection edits before updating the image."
         : imageBusy()

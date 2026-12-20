@@ -68,7 +68,7 @@
 | `features[].label` | Checkbox label. |
 | `features[].description` | Function description shown beside the checkbox. |
 | `features[].requires` | Prerequisite function IDs. |
-| `features[].default` | Initial checkbox state when installed settings are unavailable, such as in BOOTSEL mode. |
+| `features[].default` | Initial application checkbox state when installed settings are unavailable, such as in BOOTSEL mode. Health, Wi-Fi and OTA are always included and have no checkbox. |
 
 Firmware source and trusted digest are read from the existing bench tool's firmware settings. I²C pins, sampling and transport limits are read from the existing Pico stream settings; the receiver's byte limit is read from the hub settings. A runtime image uses the selected physical radio; a Pico W firmware label does not identify an external radio.
 
