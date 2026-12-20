@@ -9,6 +9,7 @@ import shutil
 import socket
 import ssl as real_ssl
 import sys
+import threading
 import time as real_time
 from types import SimpleNamespace
 
@@ -30,14 +31,21 @@ class RuntimeFailed(BaseException):
 class Clock:
     now = 0
     cycles = 0
+    finished = False
     def ticks_ms(self): return self.now
     def ticks_us(self): return self.now * 1000
     def ticks_diff(self, a, b): return a-b
     def ticks_add(self, a, b): return a+b
     def sleep_ms(self, value):
+        if threading.current_thread() is not threading.main_thread() or self.finished:
+            real_time.sleep(value / 1000)
+            return
         self.cycles += 1
         self.now += 5000
-        if self.cycles >= 2: raise Finished()
+        real_time.sleep(0.02)
+        if self.cycles >= 2:
+            self.finished = True
+            raise Finished()
     def sleep(self, value):
         if PHASE != "startup-error":
             raise RuntimeFailed("Firmware entered network retry")
@@ -68,6 +76,8 @@ class ADC:
 
 class I2C:
     def __init__(self, bus, sda, scl, **args): self.id, self.sda, self.scl = bus, sda, scl
+    def scan(self): return [0x48]
+    def readfrom(self, address, length): return bytes(range(length))
     def readfrom_mem(self, address, register, length):
         if address != 0x18 or length != 2: raise OSError("Unexpected sensor address")
         return {6: b"\x00\x54", 7: b"\x04\x00", 5: b"\x01\x98"}[register]
@@ -159,7 +169,7 @@ def install(root):
     (root/"image_boot.json").write_text(json.dumps({"active":".","previous":None,"pending":False,"attempted":False,"transfer":None,"failure":None,"imageId":None,"diagnostic":None}))
     (root/"ota_boot_settings.json").write_text(json.dumps({key:config["ota"][key] for key in ("bootConfirmationMilliseconds","chunkBytes")}))
     health = root/"health.py"
-    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.6.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
+    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.7.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
 
 
 def main():

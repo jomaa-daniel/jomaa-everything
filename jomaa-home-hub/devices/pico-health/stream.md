@@ -59,4 +59,4 @@ Radio startup reuses the configured Wi-Fi association and waits for a usable add
 | `radioResetMilliseconds`   | Pause after resetting the radio.                                           |
 | `radioCloseTimeoutSeconds` | Deadline for closing the radio TCP connection.                             |
 
-Background capture starts after the first verified health report. Wi-Fi and clock setup complete before sampling starts. Capture failures are reported as degraded health.
+Wi-Fi reporting and I²C capture run in separate concurrent workers. The Wi-Fi worker connects, synchronizes the clock and sends its first health report before loading the capture worker. I²C bus setup, scans and reads run in the capture worker. Each worker maintains its own retry delay using `retrySeconds` and `retryMaxSeconds`; I²C failures do not close the Wi-Fi connection. Pending captures use bounded per-bus buffers, and the Wi-Fi worker uploads them over its verified connection. Capture failures are reported as degraded health.

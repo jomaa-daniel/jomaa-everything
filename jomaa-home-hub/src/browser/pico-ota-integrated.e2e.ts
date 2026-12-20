@@ -64,7 +64,7 @@ async function prepare(fixture: Awaited<ReturnType<typeof openFixture>>) {
   await fixture.page.locator("#image-start").waitFor();
   return root;
 }
-async function queue(fixture: Awaited<ReturnType<typeof openFixture>>) {
+async function queue(fixture: Awaited<ReturnType<typeof openFixture>>, features = ["fan", "mcp9808", "temperature"]) {
   const page = fixture.page;
   assert.equal(
     await page
@@ -74,9 +74,9 @@ async function queue(fixture: Awaited<ReturnType<typeof openFixture>>) {
       .count(),
     0,
   );
-  await page.locator('#image-features input[value="fan"]').check();
-  await page.locator('#image-features input[value="mcp9808"]').check();
-  await page.locator('#image-features input[value="temperature"]').check();
+  for (const feature of features) {
+    await page.locator(`#image-features input[value="${feature}"]`).check();
+  }
   page.once("dialog", (dialog) => {
     void dialog.accept();
   });
@@ -106,7 +106,7 @@ test("Browser updates image functions over HTTPS and actual firmware applies PWM
   assert.ok(
     booted.features.includes("fan") && booted.features.includes("mcp9808") && booted.features.includes("temperature"),
   );
-  assert.equal(booted.firmware, "jomaa-pico-health/1.6.0");
+  assert.equal(booted.firmware, "jomaa-pico-health/1.7.0");
   await page.locator("#image-status", { hasText: "Image verified" }).waitFor();
   assert.equal(fixture.store().images.state(wifiId).run?.status, "verified");
   await page.locator("#sensor-fields").waitFor();
@@ -135,6 +135,25 @@ test("Browser updates image functions over HTTPS and actual firmware applies PWM
   assert.equal(fixture.store().fan.get(wifiId).percentCurrent, 50);
   assert.equal(readFileSync(join(root, "device_config.json"), "utf8"), credentials);
   assert.equal(readFileSync(join(root, "notes.txt"), "utf8"), notes);
+});
+
+test("Raw I2C capture runs concurrently with Wi-Fi and persists native sensor bytes after OTA", async (t) => {
+  const fixture = await openFixture(t, { width: 1440, height: 1000 });
+  const root = await prepare(fixture);
+  const queued = await queue(fixture, ["i2c"]);
+  fixture.advanceTime();
+  assert.equal((await runtime(root, "run")).reset, true);
+  fixture.advanceTime();
+  const booted = await runtime(root, "run");
+  assert.equal(booted.installId, queued.id);
+  assert.equal(booted.firmware, "jomaa-pico-health/1.7.0");
+  assert.equal(booted.pending, false);
+  assert.ok(booted.features.includes("i2c"));
+  await fixture.page.locator("#image-status", { hasText: "Image verified" }).waitFor();
+  const response = await fixture.page.request.get(fixture.origin + `/api/devices/${wifiId}/i2c`);
+  assert.equal(response.status(), 200);
+  const result = parseJson(await response.text()) as { logs: { data: string; dropped: number }[] };
+  assert.ok(result.logs.some((log) => log.data.includes("480006000102030405") && log.dropped === 0));
 });
 
 test("Firmware rejects a corrupt OTA download without replacing the running image or credentials", async (t) => {
