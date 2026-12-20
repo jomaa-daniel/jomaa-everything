@@ -92,7 +92,10 @@ class Stream:
     def __init__(self, connection): self.connection = connection; self.file = connection.makefile("rwb", buffering=0)
     def read(self, length): return self.file.read(length)
     def readline(self): return self.file.readline()
-    def write(self, data): return self.file.write(data)
+    def write(self, data):
+        if PHASE == "transport-error" and b"/image/file HTTP" in data:
+            raise OSError("incomplete HTTP write")
+        return self.file.write(data)
     def close(self): self.file.close(); self.connection.close()
 
 
@@ -127,8 +130,10 @@ def install(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--phase", choices=("install","run","corrupt","unconfirmed"), required=True)
+    parser.add_argument("--phase", choices=("install","run","corrupt","unconfirmed","transport-error"), required=True)
     args = parser.parse_args()
+    global PHASE
+    PHASE = args.phase
     root = args.root.resolve()
     if args.phase == "install":
         install(root)

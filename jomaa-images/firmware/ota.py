@@ -46,7 +46,7 @@ class OtaImage:
             try:
                 self._download(client, status, capture, ip, manifest)
             except Exception as error:
-                message = str(error) if isinstance(error, ValueError) else "The image download did not complete"
+                message = "%s: %s" % (type(error).__name__, error)
                 image_boot.fail(manifest["id"], message)
                 self._report(client, status, capture, ip, "failed", manifest["id"], message=message)
                 image_boot.clear_failure()
@@ -116,7 +116,10 @@ class OtaImage:
                     if time.ticks_diff(time.ticks_ms(), started) > self.settings["downloadSeconds"] * 1000:
                         raise ValueError("Image download deadline exceeded")
                     status.tick(ip)
-                    chunk = client.post({"imageId": manifest["id"], "name": item["name"], "offset": offset}, FILE_ACTION)
+                    try:
+                        chunk = client.post({"imageId": manifest["id"], "name": item["name"], "offset": offset}, FILE_ACTION)
+                    except Exception as error:
+                        raise RuntimeError("Downloading %s at offset %d: %s: %s" % (item["name"], offset, type(error).__name__, error))
                     data = chunk.get("data")
                     if chunk.get("imageId") != manifest["id"] or chunk.get("name") != item["name"] or chunk.get("offset") != offset or not isinstance(data, str) or len(data) % 2 or len(data) > self.settings["chunkBytes"] * 2:
                         raise ValueError("Invalid image file chunk")
