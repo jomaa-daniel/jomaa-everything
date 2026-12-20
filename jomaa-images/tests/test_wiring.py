@@ -76,11 +76,13 @@ class WiringTests(unittest.TestCase):
             module = runpy.run_path(str(HERE / "firmware/pin_config.py"))
             config = module["PinConfiguration"]()
             status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "mcp9808", "fan"]}, sensor_celsius=24.5, sensor_error=None, hardware=lambda: {"pwm": None, "sensor": None}, settings={"sampleMilliseconds":1000})
-            client = SimpleNamespace(post=Mock(return_value=desired))
+            client = SimpleNamespace(post=Mock(return_value=desired), close=Mock())
+            machine.reset.side_effect = lambda: self.assertTrue(client.close.called)
             config.exchange(client, status)
         os.rename.assert_called_once_with("wiring.json.new", "wiring.json")
         os.sync.assert_called_once()
         machine.reset.assert_called_once()
+        client.close.assert_called_once()
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 0)
 
 

@@ -142,4 +142,5 @@ class OtaImage:
         response = self._report(client, status, capture, ip, "staged", manifest["id"], downloaded)
         if response.get("activate") is not True:
             raise ValueError("The hub did not authorize image activation")
+        client.close()
         image_boot.activate(manifest["id"])
