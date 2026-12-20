@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.5.0"
+FIRMWARE = "jomaa-pico-health/1.6.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -172,8 +172,6 @@ def run(capture_enabled=True, telemetry=None, apply_wifi=False):
     else:
         capture = None
     try:
-        if capture is not None:
-            capture.start()
         report_loop(config, tls, capture, telemetry, apply_wifi)
     finally:
         if capture is not None:
@@ -211,6 +209,7 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
     last_tick = time.ticks_ms()
     pending = None
     pending_capture = None
+    capture_started = capture is None or bool(capture.running)
     health_due = time.ticks_ms()
     upload_due = health_due
     bus_ids = [bus["id"] for bus in runtime["buses"]] if capture is not None else []
@@ -260,14 +259,14 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                            "uptimeSeconds": uptime_ms // 1000, "freeHeapBytes": heap,
                            "ip": ip,
                            "status": "degraded" if heap < runtime["lowHeapBytes"] or
-                           (capture is not None and capture.stopped) else "healthy"}
+                           (capture is not None and capture_started and capture.stopped) else "healthy"}
                 try:
                     pending["rssi"] = wlan.status("rssi")
                 except (OSError, ValueError, AttributeError):
                     pass
                 if heap < runtime["lowHeapBytes"]:
                     pending["message"] = "Low free heap"
-                elif capture is not None and capture.stopped:
+                elif capture is not None and capture_started and capture.stopped:
                     pending["message"] = "I2C capture stopped"
             if pending is not None:
                 result = client.post(pending, "health")
@@ -277,6 +276,11 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                 sequence += 1
                 health_due = time.ticks_add(time.ticks_ms(), interval * 1000)
                 retry = runtime["retrySeconds"]
+                if not capture_started:
+                    capture_started = True
+                    if telemetry is not None:
+                        telemetry.startup("Starting I2C capture")
+                    capture.start()
                 print("Health report acknowledged")
             if telemetry is not None and telemetry.configuration is not None:
                 telemetry.configuration.exchange(client, telemetry)

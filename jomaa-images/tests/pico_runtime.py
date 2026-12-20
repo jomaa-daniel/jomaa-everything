@@ -159,7 +159,7 @@ def install(root):
     (root/"image_boot.json").write_text(json.dumps({"active":".","previous":None,"pending":False,"attempted":False,"transfer":None,"failure":None,"imageId":None,"diagnostic":None}))
     (root/"ota_boot_settings.json").write_text(json.dumps({key:config["ota"][key] for key in ("bootConfirmationMilliseconds","chunkBytes")}))
     health = root/"health.py"
-    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.5.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
+    health.write_text(health.read_text().replace('FIRMWARE = "jomaa-pico-health/1.6.0"', 'FIRMWARE = "jomaa-pico-health/old-fixture"'))
 
 
 def main():
