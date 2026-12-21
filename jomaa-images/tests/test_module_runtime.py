@@ -1,4 +1,5 @@
 """Independent task lifecycles and bounded inter-core message transport."""
+import ast
 import asyncio
 import importlib.util
 import json
@@ -14,6 +15,16 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parents[1]
 async def sleep_ms(value): await asyncio.sleep(value / 1000)
 asyncio.sleep_ms = sleep_ms
+
+
+class FirmwareSyntaxTests(unittest.TestCase):
+    def test_micropython_list_literals(self):
+        for source in (HERE / "firmware").glob("*.py"):
+            with self.subTest(source=source.name):
+                for node in ast.walk(ast.parse(source.read_text())):
+                    if isinstance(node, ast.List) and isinstance(node.ctx, ast.Load):
+                        self.assertFalse(any(isinstance(item, ast.Starred) for item in node.elts),
+                                         f"MicroPython rejects list unpacking on line {node.lineno}")
 
 
 class ModuleRuntimeTests(unittest.TestCase):

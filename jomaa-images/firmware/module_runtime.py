@@ -72,7 +72,7 @@ class Context:
         if not image_boot.valid_name(filename): raise ValueError("Invalid resource filename")
         if self.name != "kernel":
             definition = self.runtime.settings["catalog"][self.name]
-            if filename not in [definition["entry"], *definition["resources"]]: raise ValueError("Resource belongs to another module")
+            if filename != definition["entry"] and filename not in definition["resources"]: raise ValueError("Resource belongs to another module")
         directory = self.spec["directory"]
         return image_boot.file(filename) if directory is None else directory + "/" + filename
 
