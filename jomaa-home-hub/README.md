@@ -72,7 +72,7 @@ Connect sensor VDD to 3V3. Use the external supply for fan power. Connect fan GN
 sensor ground and the supply common ground to separate Pico GND pins. The power wires document physical connections
 and stay in the browser. Use a driver for PWM and 3.3 V tach feedback.
 
-Use the zoom controls to make room for extra parts. **Add diagram parts** includes
+Use the zoom controls to make room for extra parts. The pinned **Add parts** palette includes
 DC and USB-C PD supplies, buck and boost converters, inline switches, extra fans,
 I²C OLEDs and potentiometers. Enter the negotiated PD output or supply rating,
 converter output and fan nameplate voltage and current. The diagram checks
@@ -94,8 +94,7 @@ seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²
 pins and overlapping active connections are rejected by the UI and server. PWM
 uses the existing four-wire fan driver and optional tachometer input.
 
-The installed features are read-only. Only installed peripherals can be added.
-The connection summaries distinguish reported wiring, queued changes and drafts.
+Use **Power supply** for the fan and other loads. An incomplete draft stays editable. Only valid signal assignments can be saved to hardware.
 
 USB configuration saves wiring and restarts the selected runtime Pico while
 preserving its feature list, network credentials and other files. It needs

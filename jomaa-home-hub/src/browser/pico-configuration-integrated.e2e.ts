@@ -380,7 +380,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
   await page.locator(`[data-target="usb:${usbTarget.id}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.ok(await page.locator("#fan-fields").isHidden());
-  assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not imaged/);
+  assert.ok(await page.locator("#add-fan").isHidden());
   const originalFiles = usb.files.savedFiles();
   const originalFeatures = usb.files.image.features;
   await page.locator('[data-signal="sda"]').click();
@@ -411,7 +411,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
     held.release();
   }
   assert.equal((await savedResponse).status(), 200);
-  await page.locator("#apply-status", { hasText: "Connections saved on the Pico" }).waitFor();
+  await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
   assert.equal(usb.files.connections.wiring.sensor.sda, 8);
   assert.equal(usb.restarts, 1);
   assert.equal(usb.flashCalls, 0);
@@ -449,7 +449,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   const { page, wifi, origin } = fixture;
   await page.locator(`[data-target="wifi:${wifiId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
-  assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not configured/);
+  assert.ok(await page.locator("#add-fan").isVisible());
   await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-gpio="8"]').click();
@@ -457,7 +457,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator('[data-signal="pwm"]').click();
   await page.locator('[data-gpio="22"]').click();
   await page.getByRole("button", { name: "Save connections", exact: true }).click();
-  await page.locator("#sensor-queued", { hasText: "Queued revision 1" }).waitFor();
+  await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
   const queued = fixture.store().configurations.get(wifiId);
   assert.ok(queued);
   assert.equal(queued.revision, 1);
@@ -471,13 +471,13 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.deepEqual(command, { revision: 1, wiring: queued.wiring });
   await wifi.report(command.revision);
   assert.equal(fixture.store().configurations.get(wifiId)?.appliedRevision, 0);
-  assert.match((await page.locator("#apply-status").textContent()) ?? "", /queued/);
+  assert.match((await page.locator("#apply-status").textContent()) ?? "", /Saving to Pico/);
   wifi.apply(command);
   await wifi.report();
-  await page.locator("#apply-status", { hasText: "Revision 1 applied" }).waitFor();
+  await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
   assert.equal(fixture.store().configurations.get(wifiId)?.appliedRevision, 1);
-  assert.match((await page.locator("#sensor-status").textContent()) ?? "", /GP8/);
-  assert.match((await page.locator("#fan-status").textContent()) ?? "", /PWM GP22/);
+  assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
+  assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
   assert.equal(wifi.restarts, 1);
   await page.goto("about:blank");
   fixture.restartBackend();
@@ -564,10 +564,10 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   assert.ok(await page.locator("#save").isHidden());
   assert.ok(await page.locator("#debug-panel").isHidden());
   await page.locator("#fan-fields .sim-output", { hasText: "1200 RPM" }).waitFor();
-  await page.locator('[data-port="supply-ground"]').click();
+  await page.locator('.extra[data-kind="supply"] [data-port][data-kind="GND"]').click();
   await page.locator("#fan-fields .sim-output", { hasText: "Missing common ground" }).waitFor();
   assert.doesNotMatch(await page.locator("#sim-fans").innerText(), /RPM/);
-  await page.locator('[data-port="supply-ground"]').click();
+  await page.locator('.extra[data-kind="supply"] [data-port][data-kind="GND"]').click();
   await page.locator('[data-source="8"]').click();
   await page.locator("#fan-fields .sim-output", { hasText: "1200 RPM" }).waitFor();
   await page.locator("#splice-tools summary").click();
