@@ -1,4 +1,4 @@
-"""Verified Wi-Fi transport for independently supervised Pico modules."""
+"""MicroPython Pico Wi-Fi health reporter. Requires verified TLS support."""
 import binascii
 import gc
 import json
@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.8.0"
+FIRMWARE = "jomaa-pico-health/1.9.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -23,17 +23,12 @@ def _read_exact(stream, count):
     return data
 
 
-class ApplicationResponseError(OSError):
-    pass
-
-
 class HTTPSClient:
     """Verified TLS connection shared by length-framed health and capture requests."""
-    def __init__(self, config, tls, radio, record_startup):
+    def __init__(self, config, tls, radio=None):
         self.config = config
         self.tls = tls
         self.radio = radio
-        self.record_startup = record_startup
         self.raw = None
         self.stream = None
 
@@ -47,8 +42,6 @@ class HTTPSClient:
 
     def post(self, payload, action):
         try:
-            if self.record_startup is not None:
-                self.record_startup("Request " + action)
             if self.stream is None:
                 self._connect()
             if self.radio is not None:
@@ -69,17 +62,14 @@ class HTTPSClient:
                     raise OSError("incomplete HTTP write")
                 offset += written
             status, response_headers, response = self._response()
-            if response_headers.get("connection", "").lower() == "close": self.close()
             if status not in (200, 201):
-                raise ApplicationResponseError("hub rejected report (%d)" % status)
+                raise OSError("hub rejected report (%d)" % status)
             result = json.loads(response)
             if result.get("ok") is not True:
-                raise ApplicationResponseError("hub did not acknowledge report")
+                raise OSError("hub did not acknowledge report")
             if response_headers.get("connection", "").lower() == "close":
                 self.close()
             return result
-        except ApplicationResponseError:
-            raise
         except Exception:
             self.close()
             raise
@@ -146,12 +136,11 @@ class HTTPSClient:
 
 
 def post_json(config, tls, payload, action, radio=None):
-    client = HTTPSClient(config, tls, radio, None)
+    client = HTTPSClient(config, tls, radio)
     try:
         return client.post(payload, action)
     finally:
-        try: client.close()
-        except OSError: pass
+        client.close()
 
 
 def post_health(config, tls, payload, radio=None):
@@ -167,102 +156,152 @@ def tls_context(config):
     return ctx
 
 
-
-def run(context):
-    from module_runtime import ACTIVATE_ACTION, CLOSE_ACTION
-    import image_boot
-    with open(image_boot.root_file("device_config.json")) as source:
+def run(capture_enabled=True, telemetry=None, apply_wifi=False):
+    with open("device_config.json") as source:
         config = json.load(source)
-    config["ca_file"] = image_boot.root_file(config["ca_file"])
-    config["runtime"] = context.config
-    runtime = context.config
-    context.runtime.firmware = FIRMWARE
+    with open(STREAM_SETTINGS_FILE) as source:
+        config["runtime"] = json.load(source)
     tls = tls_context(config)
-    radio = None
-    if config["wifi_transport"] == "esp8285":
-        radio = context.load("esp8285.py")["ESP8285"](config)
-        wlan = radio
+    if capture_enabled:
+        from stream import I2CCapture
+        capture = I2CCapture(config["runtime"])
     else:
+        capture = None
+    try:
+        if capture is not None:
+            capture.start()
+        report_loop(config, tls, capture, telemetry, apply_wifi)
+    finally:
+        if capture is not None:
+            capture.stop()
+
+
+def report_loop(config, tls, capture, telemetry=None, apply_wifi=False):
+    radio = None
+    transport = config["wifi_transport"]
+    if transport == "esp8285":
+        from esp8285 import ESP8285
+        radio = ESP8285(config)
+        wlan = radio
+    elif transport == "native":
         import network
         wlan = network.WLAN(network.STA_IF)
         wlan.active(True)
-    client = HTTPSClient(config, tls, radio, context.status.startup)
-    connected, clock_ready = False, False
-    retry = runtime["retrySeconds"]
-    worker_report_due = time.ticks_ms()
+    else:
+        raise ValueError("unsupported Wi-Fi transport")
+    client = HTTPSClient(config, tls, radio)
     try:
-        while context.enabled():
-            context.runtime.tick_clock()
-            request = None
-            try:
-                if not connected:
-                    context.status.startup("Connecting Wi-Fi")
-                    if radio is not None:
+        send_loop(config, capture, radio, wlan, client, telemetry, apply_wifi)
+    finally:
+        client.close()
+
+
+def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=False):
+    runtime = config["runtime"]
+    boot_id = telemetry.boot_id if telemetry is not None else binascii.hexlify(os.urandom(16)).decode()
+    sequence = 0
+    interval = config["interval_seconds"]
+    retry = runtime["retrySeconds"]
+    clock_ready = False
+    uptime_ms = 0
+    last_tick = time.ticks_ms()
+    pending = None
+    pending_capture = None
+    health_due = time.ticks_ms()
+    upload_due = health_due
+    bus_ids = [bus["id"] for bus in runtime["buses"]] if capture is not None else []
+    next_bus = 0
+    connected = False
+    ip = None
+    while True:
+        if telemetry is not None:
+            telemetry.tick(ip)
+        now = time.ticks_ms()
+        uptime_ms += time.ticks_diff(now, last_tick)
+        last_tick = now
+        try:
+            if not connected:
+                if apply_wifi or not wlan.isconnected():
+                    if radio:
                         radio.connect()
                     else:
                         wlan.disconnect()
                         wlan.connect(config["wifi_ssid"], config["wifi_password"])
-                        started = time.ticks_ms()
+                        start = time.ticks_ms()
                         while not wlan.isconnected():
-                            if time.ticks_diff(time.ticks_ms(), started) >= runtime["joinTimeoutMilliseconds"]:
+                            if time.ticks_diff(time.ticks_ms(), start) > runtime["joinTimeoutMilliseconds"]:
                                 raise OSError("Wi-Fi connection timed out")
                             time.sleep_ms(runtime["joinPollMilliseconds"])
-                    ip = wlan.ifconfig()[0]
-                    if not clock_ready:
-                        context.status.startup("Synchronizing clock")
-                        if radio is not None: radio.sync_clock()
-                        else:
-                            import ntptime
-                            ntptime.host = runtime["ntpHost"]
-                            ntptime.settime()
-                        clock_ready = True
-                    context.runtime.ip = ip
-                    report = context.runtime.metadata()
-                    report["processedCommands"] = dict(context.runtime.processed_commands)
-                    response = client.post(report, "modules/report")
-                    context.runtime.accept_commands(response["commands"])
-                    context.ready({"ip": ip})
-                    connected = True
-                    retry = runtime["retrySeconds"]
-                context.runtime.try_worker()
-                if not context.runtime.started and time.ticks_diff(time.ticks_ms(), worker_report_due) >= 0:
-                    report = context.runtime.metadata()
-                    report["processedCommands"] = dict(context.runtime.processed_commands)
-                    response = client.post(report, "modules/report")
-                    context.runtime.accept_commands(response["commands"])
-                    worker_report_due = time.ticks_add(time.ticks_ms(), context.runtime.settings["reportMilliseconds"])
-                try: context.status.tick(context.runtime.ip)
-                except Exception as error: print("Console report failed (%s)" % type(error).__name__)
-                request = context.runtime.next_request()
-                if request is None:
-                    time.sleep_ms(runtime["idleMilliseconds"])
-                    continue
-                if request["action"] == ACTIVATE_ACTION:
-                    client.close()
-                    import image_boot
-                    image_boot.activate(request["payload"]["id"])
-                elif request["action"] == CLOSE_ACTION:
-                    client.close()
-                    context.runtime.answer(request, {})
+                ip = wlan.ifconfig()[0]
+                connected = True
+            if not clock_ready:
+                if radio:
+                    radio.sync_clock()
                 else:
-                    response = client.post(request["payload"], request["action"])
-                    context.runtime.answer(request, response)
+                    import ntptime
+                    ntptime.host = config.get("ntp_host", "pool.ntp.org")
+                    ntptime.settime()
+                clock_ready = True
+            if pending is None and time.ticks_diff(time.ticks_ms(), health_due) >= 0:
+                now = time.ticks_ms()
+                uptime_ms += time.ticks_diff(now, last_tick)
+                last_tick = now
+                gc.collect()
+                heap = gc.mem_free()
+                pending = {"bootId": boot_id, "sequence": sequence, "firmware": FIRMWARE,
+                           "uptimeSeconds": uptime_ms // 1000, "freeHeapBytes": heap,
+                           "ip": ip,
+                           "status": "degraded" if heap < runtime["lowHeapBytes"] or
+                           (capture is not None and capture.stopped) else "healthy"}
+                try:
+                    pending["rssi"] = wlan.status("rssi")
+                except (OSError, ValueError, AttributeError):
+                    pass
+                if heap < runtime["lowHeapBytes"]:
+                    pending["message"] = "Low free heap"
+                elif capture is not None and capture.stopped:
+                    pending["message"] = "I2C capture stopped"
+            if pending is not None:
+                result = client.post(pending, "health")
+                interval = max(MIN_HEALTH_INTERVAL_SECONDS,
+                               min(MAX_HEALTH_INTERVAL_SECONDS, int(result["nextIntervalSeconds"])))
+                pending = None
+                sequence += 1
+                health_due = time.ticks_add(time.ticks_ms(), interval * 1000)
                 retry = runtime["retrySeconds"]
-            except ApplicationResponseError as error:
-                if request is None: raise
-                context.runtime.answer(request, error=str(error))
-            except Exception as error:
-                context.status.startup(error=error)
-                if request is not None:
-                    context.runtime.answer(request, error=str(error))
-                try: client.close()
-                except OSError: pass
-                connected = False
-                context.phase = "backoff"
-                context.error = (type(error).__name__ + ": " + str(error))[:context.runtime.settings["maxErrorCharacters"]]
-                print("Wi-Fi failed (%s); retrying in %ds" % (type(error).__name__, retry))
-                time.sleep(retry)
-                retry = min(runtime["retryMaxSeconds"], retry * 2)
-    finally:
-        try: client.close()
-        except OSError: pass
+                print("Health report acknowledged")
+            if telemetry is not None and telemetry.configuration is not None:
+                telemetry.configuration.exchange(client, telemetry)
+            if telemetry is not None and telemetry.fan is not None:
+                telemetry.fan.exchange(client)
+            if capture is not None and (pending_capture is not None or time.ticks_diff(time.ticks_ms(), upload_due) >= 0):
+                if pending_capture is None:
+                    for _ in bus_ids:
+                        bus = bus_ids[next_bus]
+                        next_bus = (next_bus + 1) % len(bus_ids)
+                        pending_capture = capture.buffer.take(bus, boot_id)
+                        if pending_capture is not None:
+                            break
+                if pending_capture is not None:
+                    client.post(pending_capture, "i2c")
+                    pending_capture = None
+                    upload_due = time.ticks_add(time.ticks_ms(), runtime["uploadMilliseconds"])
+                    retry = runtime["retrySeconds"]
+                else:
+                    time.sleep_ms(runtime["idleMilliseconds"])
+            else:
+                time.sleep_ms(runtime["idleMilliseconds"])
+        except Exception as error:
+            # Never print config, tokens, network credentials, or HTTP headers.
+            print("Report failed (%s); retrying in %ds" % (type(error).__name__, retry))
+            try:
+                client.close()
+            except OSError:
+                pass
+            connected = False
+            time.sleep(retry)
+            retry = min(runtime["retryMaxSeconds"], retry * 2)
+
+
+if __name__ == "__main__":
+    run()

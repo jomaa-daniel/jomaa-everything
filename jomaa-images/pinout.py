@@ -61,8 +61,6 @@ def assignments(selected, transport, runtime, fan):
 
 def diagram(selected, transport, runtime, config):
     hardware = selected is None
-    if not hardware and "mcp9808" in selected and "i2c" not in selected:
-        runtime = {**runtime, "buses": [bus for bus in runtime["buses"] if bus["id"] == config["sensor"]["bus"]]}
     uses = {} if hardware else assignments(selected, transport, runtime, config["fan"])
     board = "RP2040 Pico W-2023" if transport == "esp8285" else "Pico W · native Wi-Fi"
 
@@ -103,8 +101,6 @@ def diagram(selected, transport, runtime, config):
             notes.append(f'Fan PWM requests {config["fan"]["frequencyHz"]:,} Hz. Use a driver, a separate fan supply and common ground.')
         if "temperature" in selected:
             notes.append("Temperature uses the internal sensor and needs no header pins.")
-        if "ota" in selected:
-            notes.append("OTA imaging uses the authenticated Wi-Fi connection and needs no extra pins.")
         if "health" in selected:
             notes.append("Health reporting uses the Wi-Fi connection and needs no additional pins.")
         if "wifi" not in selected:
@@ -131,10 +127,6 @@ def render(config=None, runtime=None, selected=None, transport=None):
         options, views = [], []
         for size in range(len(ids), 0, -1):
             for choice in combinations(ids, size):
-                if not {"health", "wifi", "ota"}.issubset(choice):
-                    continue
-                if "i2c" in choice and "mcp9808" in choice:
-                    continue
                 if any(not set(f["requires"]).issubset(choice) for f in features if f["id"] in choice):
                     continue
                 radios = (default, other) if "wifi" in choice else (default,)

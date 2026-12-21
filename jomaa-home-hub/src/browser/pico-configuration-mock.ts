@@ -14,7 +14,6 @@ export function configurationMock({
     fan: { ...settings.defaults.fan, enabled: false },
   };
   let configuration = {
-    hardwareVerified: true,
     installId: "a".repeat(32),
     features: ["wifi", "health", "mcp9808", "fan"],
     uniqueId: "0123456789abcdef",
@@ -30,36 +29,6 @@ export function configurationMock({
   return {
     name: "Pico device configuration",
     routes: [
-      {
-        path: /^\/api\/devices\/[^/]+\/modules$/,
-        method: "GET",
-        respond: () => ({
-          json: {
-            report: {
-              commandErrors: {},
-              modules: configuration.features.map((id) => ({
-                id,
-                version: "a".repeat(64),
-                enabled: true,
-                revision: 0,
-                instanceId: "b".repeat(32),
-                state: "running",
-                error: null,
-                ready: true,
-                data: {},
-                config: { retrySeconds: 5, retryMaxSeconds: 60 },
-              })),
-            },
-            commands: [],
-            catalog: settings.features,
-          },
-        }),
-      },
-      {
-        path: /^\/api\/devices\/[^/]+\/image$/,
-        method: "GET",
-        respond: () => ({ json: { supported: false, current: null, run: null, history: [] } }),
-      },
       {
         path: "/api/devices/picos",
         method: "GET",

@@ -1,4 +1,3 @@
-import { moduleReportBytes } from "./pico-modules.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { refusal, type Access } from "../accounts.js";
 import { isHTTPS, LoginLimiter, clientIP } from "../limiter.js";
@@ -18,12 +17,7 @@ export class HealthHttp {
   static capability(req: IncomingMessage): "devices" | null | undefined {
     const path = new URL(req.url ?? "/", "http://hub").pathname;
     if (path !== "/api/devices" && !path.startsWith("/api/devices/")) return undefined;
-    if (
-      req.method === "POST" &&
-      /^\/api\/devices\/[^/]+\/(health|i2c|fan\/report|configuration\/report|modules\/report|image\/(report|file))$/.test(
-        path,
-      )
-    )
+    if (req.method === "POST" && /^\/api\/devices\/[^/]+\/(health|i2c|fan\/report|configuration\/report)$/.test(path))
       return null;
     return "devices";
   }
@@ -50,10 +44,7 @@ export class HealthHttp {
     const url = new URL(req.url ?? "/", "http://hub");
     if (url.pathname !== "/api/devices" && !url.pathname.startsWith("/api/devices/")) return false;
     res.setHeader("Cache-Control", "no-store");
-    const ping =
-      /^\/api\/devices\/([^/]+)\/(health|i2c|fan\/report|configuration\/report|modules\/report|image\/(report|file))$/.exec(
-        url.pathname,
-      );
+    const ping = /^\/api\/devices\/([^/]+)\/(health|i2c|fan\/report|configuration\/report)$/.exec(url.pathname);
     if (ping && (ping[2] === "health" || req.method === "POST")) {
       if (req.method !== "POST") throw new HealthError(405, "method not allowed");
       // Forwarded HTTPS is trusted only from the existing local tunnel (limiter.ts).
@@ -68,14 +59,8 @@ export class HealthHttp {
         this.#limiter.fail(client);
         throw err;
       }
-      if (ping[2] === "modules/report") {
-        json(res, 200, { ok: true, ...this.store.modules.report(id, await body(req, moduleReportBytes())) });
-      } else if (ping[2] === "image/report") {
-        json(res, 200, { ok: true, ...this.store.images.report(id, await body(req)) });
-      } else if (ping[2] === "image/file") {
-        json(res, 200, { ok: true, ...this.store.images.file(id, await body(req)) });
-      } else if (ping[2] === "configuration/report") {
-        json(res, 200, { ok: true, ...this.store.configurations.report(id, await body(req)) });
+      if (ping[2] === "configuration/report") {
+        json(res, 200, this.store.configurations.report(id, await body(req)));
       } else if (ping[2] === "fan/report") {
         json(res, 200, this.store.fan.record(id, await body(req)));
       } else if (ping[2] === "i2c") {
@@ -129,42 +114,15 @@ export class HealthHttp {
         ...wiringCatalog(),
         devices: this.store
           .list()
-          .filter(
-            (device) =>
-              device.latest?.firmware.startsWith("jomaa-pico-health/") || this.store.modules.get(device.id) !== null,
-          )
+          .filter((device) => device.latest?.firmware.startsWith("jomaa-pico-health/"))
           .map((device) => ({
             id: device.id,
             name: device.name,
             status: device.status,
-            ip: this.store.modules.get(device.id)?.ip ?? device.latest?.ip ?? null,
+            ip: device.latest?.ip ?? null,
             configuration: this.store.configurations.get(device.id),
-            image: this.store.images.state(device.id),
           })),
       });
-      return true;
-    }
-    const image = /^\/api\/devices\/([^/]+)\/image$/.exec(url.pathname);
-    if (image) {
-      const id = decodeURIComponent(image[1] ?? "");
-      if (req.method === "GET") json(res, 200, this.store.images.state(id));
-      else if (req.method === "POST") json(res, 202, { run: await this.store.images.start(id, await body(req)) });
-      else throw new HealthError(405, "method not allowed");
-      return true;
-    }
-    const module = /^\/api\/devices\/([^/]+)\/modules(?:\/([^/]+))?$/.exec(url.pathname);
-    if (module) {
-      const id = decodeURIComponent(module[1] ?? ""),
-        name = decodeURIComponent(module[2] ?? "");
-      if (req.method === "GET" && !name)
-        json(res, 200, {
-          report: this.store.modules.get(id),
-          commands: this.store.modules.pending(id),
-          catalog: wiringCatalog().features,
-        });
-      else if (req.method === "POST" && name)
-        json(res, 202, await this.store.modules.control(id, name, await body(req)));
-      else throw new HealthError(405, "method not allowed");
       return true;
     }
     const configuration = /^\/api\/devices\/([^/]+)\/configuration$/.exec(url.pathname);

@@ -1,25 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
-import {
-  picoWiring,
-  wiringFeatures,
-  wiringCatalog,
-  picoHardware,
-  hardwareMatches,
-  type PicoHardware,
-  type PicoWiring,
-} from "../pico-wiring.js";
+import { picoWiring, wiringFeatures, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { HealthError, type ManagedDevice } from "./store.js";
 
 interface Configuration {
-  hardware: PicoHardware;
-  hardwareVerified: boolean;
   features: string[];
   installId: string;
   uniqueId: string;
   transport: string;
   revision: number;
-  appliedRevision: number | null;
+  appliedRevision: number;
   wiring: PicoWiring;
   reportedWiring: PicoWiring;
   celsius: number | null;
@@ -30,8 +20,6 @@ export class PicoConfigurations {
   constructor(
     private readonly db: DatabaseSync,
     private readonly device: (id: string) => ManagedDevice,
-    private readonly imageBusy: (id: string) => boolean,
-    private readonly frequency: (id: string) => number | undefined,
   ) {
     db.exec(
       "CREATE TABLE IF NOT EXISTS pico_configuration (device_id TEXT PRIMARY KEY REFERENCES credentials(id) ON DELETE CASCADE, value TEXT NOT NULL)",
@@ -50,7 +38,6 @@ export class PicoConfigurations {
   }
   write(id: string, value: unknown) {
     const device = this.device(id);
-    if (this.imageBusy(id)) throw new HealthError(409, "A firmware image update is active; wait for it to complete");
     if (device.status !== "online" && device.status !== "degraded")
       throw new HealthError(409, "This Pico is offline. Refresh after it reconnects.");
     const current = this.get(id);
@@ -67,17 +54,7 @@ export class PicoConfigurations {
   }
   report(id: string, value: unknown) {
     const f = new Fields(value, "Pico configuration report")
-      .only(
-        "features",
-        "installId",
-        "uniqueId",
-        "transport",
-        "appliedRevision",
-        "wiring",
-        "celsius",
-        "sensorError",
-        "hardware",
-      )
+      .only("features", "installId", "uniqueId", "transport", "appliedRevision", "wiring", "celsius", "sensorError")
       .required(
         "features",
         "installId",
@@ -87,7 +64,6 @@ export class PicoConfigurations {
         "wiring",
         "celsius",
         "sensorError",
-        "hardware",
       );
     const featureIds = f.list("features");
     const catalog = wiringCatalog().features;
@@ -97,7 +73,8 @@ export class PicoConfigurations {
     )
       throw new HealthError(400, "Invalid installed Pico features");
     const features = featureIds.filter((id): id is string => typeof id === "string");
-    if (!features.includes("wifi")) throw new HealthError(400, "Wi-Fi configuration requires the Wi-Fi module");
+    if (!features.includes("health") || !features.includes("wifi"))
+      throw new HealthError(400, "Wi-Fi configuration requires an imaged health reporter");
     const installId = f.string("installId");
     const uniqueId = f.string("uniqueId");
     const transport = f.string("transport");
@@ -123,8 +100,6 @@ export class PicoConfigurations {
     } catch {
       throw new HealthError(400, "Invalid reported wiring");
     }
-    const hardware = picoHardware(f.value("hardware"));
-    const hardwareVerified = hardwareMatches(wiring, hardware, this.frequency(id));
     const saved = this.get(id);
     const current = saved?.installId === installId ? saved : null;
     if (
@@ -135,17 +110,14 @@ export class PicoConfigurations {
     )
       throw new HealthError(409, "Pico configuration identity or revision does not match");
     const acknowledged =
-      hardwareVerified &&
-      (!current || (appliedRevision === current.revision && JSON.stringify(wiring) === JSON.stringify(current.wiring)));
+      !current || (appliedRevision === current.revision && JSON.stringify(wiring) === JSON.stringify(current.wiring));
     const configuration = this.save(id, {
-      hardware,
-      hardwareVerified,
       features,
       installId,
       uniqueId,
       transport,
       revision: current?.revision ?? appliedRevision,
-      appliedRevision: acknowledged ? appliedRevision : (current?.appliedRevision ?? null),
+      appliedRevision: acknowledged ? appliedRevision : current.appliedRevision,
       wiring: current?.wiring ?? wiring,
       reportedWiring: wiring,
       celsius,

@@ -24,7 +24,6 @@ const unavailableTarget = {
 const features: Feature[] = [
   { id: "wifi", label: "Wi-Fi", description: "Connects to a network.", requires: [], default: false },
   { id: "health", label: "Health check", description: "Reports health.", requires: ["wifi"], default: false },
-  { id: "ota", label: "Over-the-air imaging", description: "OTA", requires: ["health", "wifi"], default: true },
   { id: "temperature", label: "Temperature reading", description: "Reads the sensor.", requires: [], default: false },
 ];
 const installed: PicoState = {

@@ -39,7 +39,7 @@ Four-wire fan · PWM output to driver on **GP15** (pin 20), tach input on **GP14
 | --- | --- |
 | [Hardware schematic (PDF)](jomaa-images/diagrams/hardware.pdf) | Fixed Wi-Fi wiring and the functions each pin supports on the RP2040 Pico W-2023. |
 | [Interactive image pinout (HTML)](jomaa-images/diagrams/images.html) | Choose a board and image features to see their pin assignments. Download the raw file and open it in a browser. |
-| [Combined Pico wiring (PDF)](jomaa-images/diagrams/all-features.pdf) | Printable MCP9808, fan and OTA wiring reference for the W-2023. |
+| [All features enabled (PDF)](jomaa-images/diagrams/all-features.pdf) | Printable wiring reference for the W-2023 with every image feature enabled. |
 
 ## Checks
 
