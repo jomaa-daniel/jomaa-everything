@@ -42,7 +42,7 @@ class FanTests(unittest.TestCase):
         clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a-b,
                                 ticks_add=lambda a, b: a+b)
         self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, disable_irq=lambda: True, enable_irq=self.assertTrue)
-        with patch.dict(sys.modules, {"machine": self.machine, "time": clock, "image_boot": SimpleNamespace(file=lambda name: name)}):
+        with patch.dict(sys.modules, {"machine": self.machine, "time": clock}):
             self.firmware = runpy.run_path(str(HERE / "firmware/fan.py"))
 
     def fan(self, **settings):
@@ -163,8 +163,8 @@ class FanTests(unittest.TestCase):
             self.assertEqual(json.loads((output / "fan_settings.json").read_text()), self.config["fan"])
             self.assertTrue((output / "fan.py").exists())
             for features in (["fan"], ["fan", "wifi"]):
-                selected = images.validate_request({**request, "features": features}, self.config)
-                self.assertTrue({"health", "wifi", "ota", "fan"}.issubset(selected["features"]))
+                with self.assertRaises(images.ImageError):
+                    images.validate_request({**request, "features": features}, self.config)
             for gpio, extra_features in ((0, []), (1, []), (4, ["i2c"]), (7, ["i2c"])):
                 with self.subTest(gpio=gpio), self.assertRaises(images.ImageError):
                     images.validate_request({**request, "features": request["features"] + extra_features},
@@ -177,8 +177,6 @@ class FanTests(unittest.TestCase):
                     "machine": self.machine,
                     "time": self.firmware["time"],
                     "pin_config": SimpleNamespace(PinConfiguration=lambda: None),
-                    "ota": SimpleNamespace(OtaImage=lambda: None),
-                    "image_boot": SimpleNamespace(file=lambda name: name),
                     "fan": SimpleNamespace(Fan=self.firmware["Fan"])}), contextlib.redirect_stdout(io.StringIO()):
                 status = runpy.run_path(str(HERE / "firmware/image_status.py"))
                 self.assertEqual(status["fan"].state()["percentCurrent"], self.config["fan"]["startupPercent"])

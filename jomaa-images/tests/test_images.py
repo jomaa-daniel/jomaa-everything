@@ -52,14 +52,14 @@ class ImagesTests(unittest.TestCase):
 
     def test_preparation_installs_only_selected_modules_and_private_config(self):
         output = self.path / "temperature"
-        image = images.prepare(output, {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.config)
-        self.assertEqual(image["features"], ["health", "wifi", "temperature", "ota"])
+        image = images.prepare(output, {"features": ["temperature"], "wifi": None}, self.config)
+        self.assertEqual(image["features"], ["temperature"])
         self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json",
-                                                            "image_settings.json", "pinout.html", "wiring.json", "sensor_runtime.json", "mcp9808.py", "pin_config.py", "app.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "fan.py", "fan_settings.json", "ota.py", "ota_settings.json", "health.py", "device_config.json", "stream.json"})
+                                                            "image_settings.json", "pinout.html", "wiring.json", "sensor_runtime.json", "mcp9808.py", "pin_config.py"})
         request = {"features": ["wifi", "health"], "wifi": {"ssid": "test-network", "password": "private-fixture", "transport": "esp8285"}}
         output = self.path / "health"
         image = images.prepare(output, request, self.config)
-        self.assertEqual(image["features"], ["health", "wifi", "ota"])
+        self.assertEqual(image["features"], ["health", "wifi"])
         self.assertTrue((output / "health.py").exists())
         self.assertFalse((output / "stream.py").exists())
         self.assertNotIn("private-fixture", (output / "image.json").read_text())
@@ -163,9 +163,6 @@ class ImagesTests(unittest.TestCase):
         host.inspect = Mock(return_value=installed)
         host.mount = Mock(return_value=self.path)
         host.verify = Mock()
-        host.authenticate = Mock()
-        host.credential = Mock(return_value={"id": "pico-fixture"})
-        host.baseline = Mock(return_value={})
         erased = []
         def usb(port, *args):
             if args[0:2] == ("resume", "exec"):
@@ -227,31 +224,10 @@ class ImagesTests(unittest.TestCase):
         clock = SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
         data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"sensor": {"enabled": False}, "fan": {"enabled": False}}}}
         def fake_open(name, *args, **kwargs): return io.StringIO(json.dumps(data[name]))
-        with patch.dict(sys.modules, {"machine": machine, "time": clock, "image_boot": SimpleNamespace(file=lambda name: name)}), patch("builtins.open", fake_open), contextlib.redirect_stdout(io.StringIO()):
+        with patch.dict(sys.modules, {"machine": machine, "time": clock}), patch("builtins.open", fake_open), contextlib.redirect_stdout(io.StringIO()):
             status = runpy.run_path(str(HERE / "firmware/image_status.py"))
             status["tick"]()
         machine.ADC.assert_not_called()
-
-    def test_usb_configuration_requires_new_boot_peripheral_readback(self):
-        config = {**self.config, "usbTimeoutSeconds": 1}
-        host = images.Host(config)
-        _, setup = images.helpers(config)
-        import wiring
-        connections = wiring.defaults(config, json.loads(setup.provisioner().STREAM_SETTINGS.read_text()))
-        connections["fan"].update(enabled=True, pwm=22)
-        hardware = {"pwm": {"gpio": 22, "frequencyHz": self.config["fan"]["frequencyHz"], "dutyU16": 0, "tachGpio": 14}, "sensor": None}
-        uid, install_id, features = "0123456789abcdef", "a"*32, ["health", "wifi", "fan"]
-        for gpio in (22, 15):
-            frame = {"uniqueId": uid, "installId": install_id, "features": features, "wiring": connections,
-                     "hardware": {**hardware, "pwm": {**hardware["pwm"], "gpio": gpio}}}
-            console = SimpleNamespace(in_waiting=1, read=Mock(return_value=images.MARKER+json.dumps(frame).encode()+b"\n"))
-            serial = MagicMock(); serial.Serial.return_value.__enter__.return_value = console
-            with patch.dict(sys.modules, {"serial": serial}), patch.object(images.time, "monotonic", side_effect=[0, .5, 2]):
-                if gpio == 22:
-                    self.assertEqual(host.observe_configuration("port", uid, install_id, features, connections), hardware)
-                else:
-                    with self.assertRaisesRegex(images.ImageError, "did not confirm"):
-                        host.observe_configuration("port", uid, install_id, features, connections)
 
     def verify(self, features, statuses, client=None, baseline=None):
         config = {**self.config, "verificationSeconds": 1, "pollMilliseconds": 1}
@@ -357,14 +333,14 @@ class ImagesTests(unittest.TestCase):
         target = {"id": "runtime-fixture", "uniqueId": uid, "port": "fixture-port", "mode": "runtime"}
         with patch.object(images, "discover", side_effect=[[target], [bootsel]]), self.assertRaises(images.ImageError):
             host.reimage(target,
-                         {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.path, lambda value: None)
+                         {"features": ["temperature"], "wifi": None}, self.path, lambda value: None)
         host.usb.assert_not_called()
         host.inspect.assert_called_once_with("fixture-port")
 
     def test_disconnected_target_has_no_usb_operations(self):
         host = Mock()
         with patch.object(images, "ROOT", self.path), patch.object(images, "discover", return_value=[]), self.assertRaises(images.ImageError):
-            images.execute("gone", {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.config, lambda value: None, host)
+            images.execute("gone", {"features": ["temperature"], "wifi": None}, self.config, lambda value: None, host)
         host.reimage.assert_not_called()
 
     def test_offline_device_does_not_pass_from_earlier_reports(self):

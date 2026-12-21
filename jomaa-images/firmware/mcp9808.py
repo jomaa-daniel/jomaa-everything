@@ -10,14 +10,10 @@ DEVICE_ID = 0x04
 
 class MCP9808:
     def __init__(self, settings, runtime):
-        self.settings = settings
         self.address = settings["address"]
         self.bus = machine.I2C(settings["bus"], sda=machine.Pin(settings["sda"]),
                                scl=machine.Pin(settings["scl"]), freq=runtime["frequencyHz"],
                                timeout=runtime["timeoutUs"])
-
-    def hardware(self):
-        return {key: self.settings[key] for key in ("bus", "sda", "scl", "address")}
 
     def read(self):
         manufacturer = self.bus.readfrom_mem(self.address, MANUFACTURER_REGISTER, 2)

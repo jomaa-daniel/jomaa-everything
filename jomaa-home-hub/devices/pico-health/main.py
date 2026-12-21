@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.5.0"
+FIRMWARE = "jomaa-pico-health/1.9.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -25,11 +25,10 @@ def _read_exact(stream, count):
 
 class HTTPSClient:
     """Verified TLS connection shared by length-framed health and capture requests."""
-    def __init__(self, config, tls, radio, record_startup):
+    def __init__(self, config, tls, radio=None):
         self.config = config
         self.tls = tls
         self.radio = radio
-        self.record_startup = record_startup
         self.raw = None
         self.stream = None
 
@@ -43,8 +42,6 @@ class HTTPSClient:
 
     def post(self, payload, action):
         try:
-            if self.record_startup is not None:
-                self.record_startup("Request " + action)
             if self.stream is None:
                 self._connect()
             if self.radio is not None:
@@ -139,7 +136,7 @@ class HTTPSClient:
 
 
 def post_json(config, tls, payload, action, radio=None):
-    client = HTTPSClient(config, tls, radio, None)
+    client = HTTPSClient(config, tls, radio)
     try:
         return client.post(payload, action)
     finally:
@@ -162,8 +159,7 @@ def tls_context(config):
 def run(capture_enabled=True, telemetry=None, apply_wifi=False):
     with open("device_config.json") as source:
         config = json.load(source)
-    stream_file = telemetry.resource(STREAM_SETTINGS_FILE) if telemetry is not None else STREAM_SETTINGS_FILE
-    with open(stream_file) as source:
+    with open(STREAM_SETTINGS_FILE) as source:
         config["runtime"] = json.load(source)
     tls = tls_context(config)
     if capture_enabled:
@@ -193,7 +189,7 @@ def report_loop(config, tls, capture, telemetry=None, apply_wifi=False):
         wlan.active(True)
     else:
         raise ValueError("unsupported Wi-Fi transport")
-    client = HTTPSClient(config, tls, radio, telemetry.startup if telemetry is not None else None)
+    client = HTTPSClient(config, tls, radio)
     try:
         send_loop(config, capture, radio, wlan, client, telemetry, apply_wifi)
     finally:
@@ -225,8 +221,6 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
         last_tick = now
         try:
             if not connected:
-                if telemetry is not None:
-                    telemetry.startup("Connecting Wi-Fi")
                 if apply_wifi or not wlan.isconnected():
                     if radio:
                         radio.connect()
@@ -241,13 +235,11 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                 ip = wlan.ifconfig()[0]
                 connected = True
             if not clock_ready:
-                if telemetry is not None:
-                    telemetry.startup("Synchronizing clock")
                 if radio:
                     radio.sync_clock()
                 else:
                     import ntptime
-                    ntptime.host = runtime["ntpHost"]
+                    ntptime.host = config.get("ntp_host", "pool.ntp.org")
                     ntptime.settime()
                 clock_ready = True
             if pending is None and time.ticks_diff(time.ticks_ms(), health_due) >= 0:
@@ -282,8 +274,6 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                 telemetry.configuration.exchange(client, telemetry)
             if telemetry is not None and telemetry.fan is not None:
                 telemetry.fan.exchange(client)
-            if telemetry is not None and telemetry.ota is not None:
-                telemetry.ota.exchange(client, telemetry, capture, ip)
             if capture is not None and (pending_capture is not None or time.ticks_diff(time.ticks_ms(), upload_due) >= 0):
                 if pending_capture is None:
                     for _ in bus_ids:
@@ -302,8 +292,6 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
             else:
                 time.sleep_ms(runtime["idleMilliseconds"])
         except Exception as error:
-            if telemetry is not None:
-                telemetry.startup(error=error)
             # Never print config, tokens, network credentials, or HTTP headers.
             print("Report failed (%s); retrying in %ds" % (type(error).__name__, retry))
             try:

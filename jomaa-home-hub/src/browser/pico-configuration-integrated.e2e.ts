@@ -1,6 +1,373 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { openFixture, usbTarget, wifiId } from "./pico-backend-fixture.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request, type Server } from "node:https";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { chromium, type Browser } from "playwright-core";
+import { Accounts } from "../accounts.js";
+import { Api } from "../api.js";
+import { Clicks } from "../clicks.js";
+import { HealthStore } from "../health/store.js";
+import { Hub } from "../hub.js";
+import { parseJson } from "../json.js";
+import { silentLog } from "../log.js";
+import type { MatterAdmin } from "../matter/nodes.js";
+import { catalog } from "../nodes.js";
+import { imageSettings, PicoRuns, type PicoImager, type PicoState, type PicoTarget } from "../picos.js";
+import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
+
+const matter: MatterAdmin = {
+  ready: false,
+  nodes: () => [],
+  discover: () => Promise.reject(new Error("Unexpected Matter discovery")),
+  register: () => Promise.reject(new Error("Unexpected Matter registration")),
+  rename: () => Promise.reject(new Error("Unexpected Matter rename")),
+  commission: () => Promise.reject(new Error("Unexpected Matter commissioning")),
+  setWiFiCredentials: () => Promise.resolve(),
+  setThreadDataset: () => Promise.resolve(),
+  removeNode: () => Promise.reject(new Error("Unexpected Matter removal")),
+};
+
+const usbTarget: PicoTarget = {
+  id: "runtime-usb-integration",
+  name: "USB integration Pico",
+  uniqueId: "fedcba9876543210",
+  mode: "runtime",
+  description: "Simulated USB Pico",
+  available: true,
+  unavailableReason: null,
+};
+const wifiId = "wifi-integration";
+const password = "pico integration owner password";
+const initialWiring = (): PicoWiring => {
+  const defaults = wiringCatalog().defaults;
+  return { ...defaults, sensor: { ...defaults.sensor, enabled: true } };
+};
+const readFixture = (file: string): unknown => parseJson(readFileSync(file, "utf8"));
+
+/** Stores the simulated Pico's image, wiring, credentials and user file on disk. */
+class PicoFiles {
+  constructor(
+    readonly directory: string,
+    features: string[],
+  ) {
+    mkdirSync(directory);
+    this.write("image.json", { features, installId: "a".repeat(32) });
+    this.write("wiring.json", { revision: 0, wiring: initialWiring() });
+    this.write("device_config.json", {
+      wifi_ssid: "Fixture network",
+      wifi_password: "private-device-fixture",
+      wifi_transport: "native",
+    });
+    writeFileSync(join(directory, "notes.txt"), "Keep this Pico file.");
+  }
+  write(name: string, value: unknown) {
+    writeFileSync(join(this.directory, name), JSON.stringify(value));
+  }
+  get image() {
+    return readFixture(join(this.directory, "image.json")) as { features: string[]; installId: string };
+  }
+  get connections() {
+    return readFixture(join(this.directory, "wiring.json")) as { revision: number; wiring: PicoWiring };
+  }
+  state(): PicoState {
+    const config = readFixture(join(this.directory, "device_config.json")) as {
+      wifi_ssid: string;
+      wifi_transport: "native";
+    };
+    return {
+      features: this.image.features,
+      wiring: this.connections.wiring,
+      wifi: { ssid: config.wifi_ssid, transport: config.wifi_transport },
+    };
+  }
+  savedFiles() {
+    return ["device_config.json", "notes.txt"].map((name) => readFileSync(join(this.directory, name), "utf8"));
+  }
+}
+
+/** Simulates USB operations at the production PicoImager boundary. */
+class UsbPico implements PicoImager {
+  configureCalls = 0;
+  flashCalls = 0;
+  restarts = 0;
+  private pause: Promise<void> = Promise.resolve();
+  private started: (() => void) | null = null;
+  constructor(readonly files: PicoFiles) {}
+  discover() {
+    return Promise.resolve([usbTarget]);
+  }
+  catalog(): ReturnType<PicoImager["catalog"]> {
+    return Promise.reject(new Error("Unexpected imaging catalog request"));
+  }
+  state(id: string) {
+    assert.equal(id, usbTarget.id);
+    return Promise.resolve(this.files.state());
+  }
+  holdNextSave() {
+    let release!: () => void;
+    this.pause = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      this.started = resolve;
+    });
+    return { started, release };
+  }
+  async configure(id: string, wiring: PicoWiring) {
+    assert.equal(id, usbTarget.id);
+    this.configureCalls++;
+    this.started?.();
+    await this.pause;
+    this.files.write("wiring.json", { revision: 0, wiring });
+    this.files.write("image.json", { ...this.files.image, installId: "c".repeat(32) });
+    this.restarts++;
+    return this.files.state();
+  }
+  flash(): Promise<void> {
+    this.flashCalls++;
+    return Promise.reject(new Error("Configuration must not flash a Pico"));
+  }
+}
+
+class HttpsClient {
+  constructor(
+    readonly origin: string,
+    private readonly ca: Buffer,
+  ) {}
+  post(path: string, value: unknown, token?: string): Promise<{ status: number; body: unknown }> {
+    return new Promise((resolve, reject) => {
+      const req = request(
+        new URL(path, this.origin),
+        {
+          method: "POST",
+          ca: this.ca,
+          agent: false,
+          headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("error", reject);
+          res.on("end", () => {
+            try {
+              resolve({ status: res.statusCode ?? 0, body: parseJson(Buffer.concat(chunks).toString("utf8")) });
+            } catch (error) {
+              reject(error instanceof Error ? error : new Error(String(error)));
+            }
+          });
+        },
+      );
+      req.setTimeout(10000, () => req.destroy(new Error("Fixture HTTPS request timed out")));
+      req.on("error", reject);
+      req.end(JSON.stringify(value));
+    });
+  }
+}
+
+/** Sends authenticated device reports through the real HTTPS API. */
+class WifiPico {
+  private token = "";
+  restarts = 0;
+  constructor(
+    readonly files: PicoFiles,
+    private readonly client: HttpsClient,
+  ) {}
+  async enroll(admin: string) {
+    const issued = await this.client.post(
+      "/api/devices/enroll",
+      { id: wifiId, name: "Wi-Fi integration Pico", intervalSeconds: 15 },
+      admin,
+    );
+    assert.equal(issued.status, 201);
+    const value = issued.body as { token: string };
+    assert.equal(typeof value.token, "string");
+    this.token = value.token;
+    const heartbeat = await this.client.post(
+      `/api/devices/${wifiId}/health`,
+      {
+        bootId: "a".repeat(16),
+        sequence: 0,
+        firmware: "jomaa-pico-health/integration",
+        uptimeSeconds: 1,
+        freeHeapBytes: 128000,
+        ip: "192.0.2.44",
+        status: "healthy",
+      },
+      this.token,
+    );
+    assert.equal(heartbeat.status, 201);
+    await this.report();
+  }
+  async report(claimedRevision = this.files.connections.revision) {
+    const response = await this.client.post(
+      `/api/devices/${wifiId}/configuration/report`,
+      {
+        features: this.files.image.features,
+        installId: this.files.image.installId,
+        uniqueId: "0123456789abcdef",
+        transport: "native",
+        appliedRevision: claimedRevision,
+        wiring: this.files.connections.wiring,
+        celsius: 24.5,
+        sensorError: null,
+      },
+      this.token,
+    );
+    assert.equal(response.status, 200);
+    return response.body as { revision: number; wiring: PicoWiring };
+  }
+  apply(command: { revision: number; wiring: PicoWiring }) {
+    this.files.write("wiring.json", command);
+    this.restarts++;
+  }
+  removeFanImage() {
+    this.files.write("image.json", { features: ["health", "wifi", "mcp9808"], installId: "b".repeat(32) });
+    this.files.write("wiring.json", {
+      revision: 0,
+      wiring: { ...this.files.connections.wiring, fan: { ...this.files.connections.wiring.fan, enabled: false } },
+    });
+  }
+}
+
+async function openFixture(t: TestContext, viewport: { width: number; height: number }, accountLogin = false) {
+  const directory = mkdtempSync(join(tmpdir(), "pico-integrated-"));
+  const resources: { server?: Server; browser?: Browser; health?: HealthStore; accounts?: Accounts; clicks?: Clicks } =
+    {};
+  t.after(async () => {
+    const { server, browser, health, accounts, clicks } = resources;
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server) {
+          const closing = new Promise<void>((resolve, reject) => {
+            server.close((error) => {
+              if (error) reject(error);
+              else resolve();
+            });
+          });
+          server.closeAllConnections();
+          await closing;
+        }
+      } finally {
+        health?.close();
+        accounts?.close();
+        clicks?.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  });
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=DNS:localhost,IP:127.0.0.1",
+      "-keyout",
+      join(directory, "key.pem"),
+      "-out",
+      join(directory, "cert.pem"),
+    ],
+    { stdio: "ignore" },
+  );
+  const ca = readFileSync(join(directory, "cert.pem"));
+  const accounts = (resources.accounts = new Accounts(join(directory, "accounts.sqlite")));
+  const clicks = (resources.clicks = new Clicks(":memory:"));
+  let health = (resources.health = new HealthStore(join(directory, "health.sqlite")));
+  const usb = new UsbPico(new PicoFiles(join(directory, "usb"), ["health", "wifi", "mcp9808"]));
+  const makeApi = () => {
+    return new Api(new Hub(), matter, password, accounts, clicks, silentLog, {
+      health,
+      layoutPath: null,
+      organization: null,
+      secrets: null,
+      picos: new PicoRuns(usb, imageSettings(), null),
+    });
+  };
+  let api = makeApi();
+  const requests: { method: string; path: string; status: number }[] = [];
+  const server = (resources.server = createServer(
+    { key: readFileSync(join(directory, "key.pem")), cert: ca },
+    (req, res) => {
+      res.on("finish", () =>
+        requests.push({
+          method: req.method ?? "",
+          path: new URL(req.url ?? "/", "https://fixture").pathname,
+          status: res.statusCode,
+        }),
+      );
+      api.handle(req, res);
+    },
+  ));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const client = new HttpsClient(origin, ca);
+  const login = await client.post("/api/login", { password });
+  assert.equal(login.status, 200);
+  const wifi = new WifiPico(new PicoFiles(join(directory, "wifi"), ["health", "wifi", "mcp9808", "fan"]), client);
+  await wifi.enroll((login.body as { token: string }).token);
+  if (accountLogin) {
+    const { token } = accounts.createInvite();
+    await accounts.join(token, "pico-user", "pico integration guest password");
+    accounts.setGrants("pico-user", [{ node: catalog.defaultNode, scopes: ["devices"] }]);
+  }
+  const browser = (resources.browser = await chromium.launch({
+    channel: process.env["PICO_TEST_BROWSER_CHANNEL"] ?? "chrome",
+    headless: true,
+  }));
+  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true });
+  const external: string[] = [];
+  await context.route("**/*", (route) => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    external.push(route.request().url());
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  t.after(() => {
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  });
+  await page.goto(origin + "/manage/imaging");
+  if (accountLogin) await page.locator("#username").fill("pico-user");
+  await page.locator("#password").fill(accountLogin ? "pico integration guest password" : password);
+  const signingIn = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/login",
+  );
+  await page.locator("#login-form button").click();
+  const signedIn = await signingIn;
+  assert.equal(signedIn.status(), 200, await signedIn.text());
+  await page.locator("#pico-select").waitFor();
+  return {
+    page,
+    origin,
+    usb,
+    wifi,
+    requests,
+    store() {
+      return health;
+    },
+    restartBackend() {
+      health.close();
+      health = resources.health = new HealthStore(join(directory, "health.sqlite"));
+      api = makeApi();
+    },
+  };
+}
 
 test("Browser saves USB wiring through the real backend and preserves installed features and files", async (t) => {
   const fixture = await openFixture(t, { width: 1440, height: 1000 }, true);

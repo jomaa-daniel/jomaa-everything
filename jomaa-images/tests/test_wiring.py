@@ -72,17 +72,16 @@ class WiringTests(unittest.TestCase):
             if name == "wiring.json": return io.StringIO(json.dumps(saved))
             if name == "device_config.json": return io.StringIO(json.dumps({"wifi_transport": "esp8285"}))
             return output
-        with patch.dict(sys.modules, {"machine": machine, "time": clock, "os": os, "image_boot": SimpleNamespace(file=lambda name: name)}), patch("builtins.open", open_file):
+        with patch.dict(sys.modules, {"machine": machine, "time": clock, "os": os}), patch("builtins.open", open_file):
             module = runpy.run_path(str(HERE / "firmware/pin_config.py"))
             config = module["PinConfiguration"]()
-            status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "mcp9808", "fan"]}, sensor_celsius=24.5, sensor_error=None, hardware=lambda: {"pwm": None, "sensor": None}, settings={"sampleMilliseconds":1000})
+            status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "mcp9808", "fan"]}, sensor_celsius=24.5, sensor_error=None, settings={"sampleMilliseconds":1000})
             client = SimpleNamespace(post=Mock(return_value=desired), close=Mock())
-            machine.reset.side_effect = lambda: self.assertTrue(client.close.called)
             config.exchange(client, status)
         os.rename.assert_called_once_with("wiring.json.new", "wiring.json")
         os.sync.assert_called_once()
-        machine.reset.assert_called_once()
         client.close.assert_called_once()
+        machine.reset.assert_called_once()
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 0)
 
 
@@ -100,7 +99,7 @@ class UsbConfigurationTests(unittest.TestCase):
             files = {"image.json": {"installId": "a"*32, "features": ["wifi", "health", "mcp9808"]},
                      "wiring.json": {"revision": 0, "wiring": connections},
                      "device_config.json": {"wifi_ssid": "fixture", "wifi_password": "private-fixture", "wifi_transport": "native"},
-                     "notes.txt": "keep my file", "image_boot.json": {"active": ".", "pending": False, "transfer": None}}
+                     "notes.txt": "keep my file"}
             class File:
                 def __init__(self, name): self.name, self.text = name, ""
                 def write(self, value): self.text += value
@@ -111,19 +110,18 @@ class UsbConfigurationTests(unittest.TestCase):
                 if mode == "w": return File(name)
                 import io
                 return io.StringIO(json.dumps(files[name]))
-            os = SimpleNamespace(rename=lambda source, destination: files.__setitem__(destination, files.pop(source)), sync=lambda: None, listdir=lambda: list(files), chdir=lambda path: None)
+            os = SimpleNamespace(rename=lambda source, destination: files.__setitem__(destination, files.pop(source)), sync=lambda: None)
             host = Mock()
             host.wifi.ports.return_value = {uid: "selected-port"}
             host.wifi.stable_port.return_value = "selected-port"
             def inspect(port):
                 return {"uniqueId": uid, "features": files["image.json"]["features"], "wiring": files["wiring.json"],
-                        "config": files["device_config.json"], "configFile": images.DEVICE_CONFIG_FILE, "files": list(files), "boot": files["image_boot.json"]}
+                        "config": files["device_config.json"], "configFile": images.DEVICE_CONFIG_FILE, "files": list(files)}
             def usb(port, *args):
                 if args[:2] == ("resume", "exec"):
                     with patch.dict(sys.modules, {"os": os}): exec(args[2], {"open": open_file})
             host.inspect.side_effect = inspect
             host.usb.side_effect = usb
-            host.observe_configuration.return_value = {"pwm": None, "sensor": {key: desired["sensor"][key] for key in ("bus", "sda", "scl", "address")}}
             with patch.object(images, "ROOT", Path(temp)), patch.object(images, "discover", return_value=[target]):
                 result = images.configure("selected", desired, config, host)
                 self.assertEqual(set(result["features"]), {"wifi", "health", "mcp9808"})
@@ -139,18 +137,3 @@ class UsbConfigurationTests(unittest.TestCase):
                 with self.assertRaisesRegex(images.ImageError, "only functions imaged"):
                     images.configure("selected", unsupported, config, host)
                 self.assertFalse(any(call.args[1:3] == ("resume", "exec") for call in host.usb.call_args_list))
-
-
-class ApplicationFilenameTests(unittest.TestCase):
-    def test_filenames_validate_without_micropython_character_methods(self):
-        import io
-        from pico_runtime import PicoFilename
-        state = {"active": ".", "previous": None}
-        with patch.dict(sys.modules, {"machine": SimpleNamespace()}), patch("builtins.open", lambda *args: io.StringIO(json.dumps(state))):
-            module = runpy.run_path(str(HERE / "firmware/image_boot.py"))
-        for name, allowed in [("app.py", True), ("ota_settings.json", True), ("Driver2.py", True),
-                              ("main.py", False), ("device_config.json", False), ("../app.py", False),
-                              ("dir/app.py", False), ("café.py", False), ("app.txt", False), (None, False), (b"app.py", False)]:
-            with self.subTest(name=name):
-                value = PicoFilename(name) if isinstance(name, str) else name
-                self.assertEqual(module["valid_name"](value), allowed)

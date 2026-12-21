@@ -150,7 +150,7 @@ class FirmwareProtocolTests(unittest.TestCase):
         tls = unittest.mock.Mock()
         tls.wrap_socket.return_value = stream
         with patch.object(firmware.socket, "socket") as raw, patch.object(firmware.socket, "getaddrinfo", return_value=[(0, 0, 0, "", ("127.0.0.1", 443))]):
-            client = firmware.HTTPSClient(config, tls, None, None)
+            client = firmware.HTTPSClient(config, tls)
             self.assertTrue(client.post({"health": 1}, "health")["ok"])
             self.assertFalse(stream.closed)
             self.assertTrue(client.post({"data": ""}, "i2c")["ok"])

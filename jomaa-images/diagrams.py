@@ -36,7 +36,7 @@ def documents():
     config = images.load_config()
     _, setup = images.helpers(config)
     runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
-    selected = [feature["id"] for feature in config["features"] if feature["id"] != "i2c"]
+    selected = [feature["id"] for feature in config["features"]]
     sheets = {
         "hardware": pinout.render(),
         "all-features": pinout.render(config, runtime, selected, "esp8285"),

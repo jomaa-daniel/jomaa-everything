@@ -68,23 +68,6 @@
 | `features[].label` | Checkbox label. |
 | `features[].description` | Function description shown beside the checkbox. |
 | `features[].requires` | Prerequisite function IDs. |
-| `features[].default` | Initial application checkbox state when installed settings are unavailable, such as in BOOTSEL mode. Health, Wi-Fi and OTA are always included and have no checkbox. |
+| `features[].default` | Initial checkbox state when installed settings are unavailable, such as in BOOTSEL mode. |
 
 Firmware source and trusted digest are read from the existing bench tool's firmware settings. I²C pins, sampling and transport limits are read from the existing Pico stream settings; the receiver's byte limit is read from the hub settings. A runtime image uses the selected physical radio; a Pico W firmware label does not identify an external radio.
-
-## Over-the-air imaging
-
-| Setting | Meaning |
-| --- | --- |
-| `ota` | Application image download, activation and retention limits. |
-| `ota.chunkBytes` | Maximum raw bytes sent in one authenticated image-file response. Hex encoding must fit the Pico HTTPS response limit. |
-| `ota.maxFileBytes` | Maximum bytes in one managed application file. |
-| `ota.maxBundleBytes` | Maximum total application image bytes. |
-| `ota.maxFiles` | Maximum managed files in one image manifest. |
-| `ota.downloadSeconds` | Device download deadline before retaining the current image. |
-| `ota.bootConfirmationMilliseconds` | New-image boot confirmation deadline installed in the immutable USB bootstrap settings. |
-| `ota.verificationSeconds` | Hub deadline for a queued image to report a verified startup. |
-| `ota.pollMilliseconds` | Minimum interval between device image reports and download checks. |
-| `ota.historyLimit` | Maximum retained image runs per Pico. |
-
-OTA preserves the root bootstrap, device credentials, trusted CA and user files. It updates managed application modules and settings in separate slots. Replacing MicroPython/UF2 or the bootstrap requires USB imaging.
