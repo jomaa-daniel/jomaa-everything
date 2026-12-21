@@ -651,3 +651,168 @@
     grid-area: 2/2;
   }
 }
+
+#board-scroll {
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  max-width: 100%;
+}
+#canvas {
+  margin-inline: 0;
+  min-width: max(100%, calc(100% * var(--zoom, 1)));
+  grid-template-rows: minmax(425px, auto) minmax(425px, auto);
+}
+#pico-board {
+  justify-self: center;
+  width: 100%;
+  max-width: 390px;
+}
+#canvas .part {
+  justify-self: center;
+  width: 100%;
+  max-width: 315px;
+}
+.zoom-tools,
+#palette {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.zoom-tools button {
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+}
+#parts-drawer {
+  margin: 10px 0;
+  font-size: 13px;
+}
+#parts-drawer summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 8px 0;
+}
+#palette button {
+  font-size: 13px;
+}
+#extensions {
+  grid-column: 1/-1;
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 56px 64px;
+  align-items: center;
+  margin-block: 24px;
+}
+#extensions:empty {
+  display: none;
+}
+#canvas .extra {
+  background: #303e52;
+  border: 2px solid #80a5c1;
+}
+#canvas .extra:is([data-kind="supply"], [data-kind="pd"]) {
+  border-color: #c0926b;
+  background: #493b33;
+}
+#canvas .extra:is([data-kind="buck"], [data-kind="boost"]) {
+  background: #39324b;
+  border-color: #ad91d4;
+}
+#canvas .extra:is([data-kind="oled"], [data-kind="fan"]) {
+  background: #243d41;
+  border-color: #719da9;
+}
+#canvas .extra[data-kind="switch"] {
+  background: #414031;
+  border-color: #bead6c;
+}
+#canvas .ratings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(85px, 100%), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+#canvas label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+#canvas input {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  font-size: 13px;
+  padding-inline: 6px;
+}
+#canvas .reading {
+  font-size: 12px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+#canvas .reading:empty {
+  display: none;
+}
+#canvas .erase,
+#canvas .toggle {
+  font-size: 12px;
+  margin-top: 10px;
+}
+#canvas .toggle {
+  width: 100%;
+  margin-bottom: 10px;
+}
+#canvas .toggle[aria-pressed="true"] {
+  background: #284a3d;
+  color: #b5e7b0;
+}
+#canvas .usb-c {
+  display: block;
+  border: 3px solid #9eacbc;
+  border-radius: 20px;
+  width: 72px;
+  padding: 2px;
+  margin: 10px auto;
+  background: #20242d;
+}
+#canvas .oled-screen {
+  background: #07131b;
+  color: #8fdefb;
+  margin: 10px auto;
+  border: 4px double #52737a;
+  padding: 18px 6px;
+}
+#canvas [data-wire$="-ground"] {
+  --wire: #d2dde8;
+}
+#canvas [data-wire$="-input"],
+#canvas [data-wire$="-vcc"],
+#canvas [data-wire$="-high"] {
+  --wire: #ffac6a;
+}
+#canvas [data-wire$="-sda"],
+#canvas [data-wire$="-wiper"] {
+  --wire: var(--sda);
+}
+#canvas [data-wire$="-scl"] {
+  --wire: var(--scl);
+}
+#canvas [data-wire$="-pwm"] {
+  --wire: var(--pwm);
+}
+#canvas [data-wire$="-tach"] {
+  --wire: var(--tach);
+}
+@media (max-width: 850px) {
+  #canvas {
+    grid-template-rows: auto auto auto;
+  }
+  #extensions {
+    grid-row: 4;
+  }
+  #canvas .part {
+    font-size: 12px;
+  }
+  #canvas .ratings {
+    font-size: 11px;
+  }
+}
