@@ -601,7 +601,19 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   await split.locator('[data-source$="-branch"]').click();
   assert.ok(await split.locator("[data-port]").isDisabled());
   await fans.last().locator('[data-port][data-kind="external"]').click();
+  const firstReturn = fans.first().locator('[data-port][data-kind="return"]');
+  const secondReturn = fans.last().locator('[data-port][data-kind="return"]');
+  await supply.locator('[data-source][data-kind="return"]').click();
+  await firstReturn.click();
+  assert.match(await supply.innerText(), /0.75 A fan load/);
+  await p.locator("[data-mode=parallel]").click();
+  await p.locator(`[data-splice="${await firstReturn.getAttribute("data-port")}"]`).click();
+  await p.locator('[data-rail="return"] [data-source$="-branch"]').click();
+  await secondReturn.click();
   assert.match(await supply.innerText(), /1.5 A fan load.*Over current/);
+  await secondReturn.click();
+  assert.match(await supply.innerText(), /0.75 A fan load/);
+  assert.doesNotMatch(await supply.innerText(), /Over current/);
   await p.locator(".toggle").click();
   assert.match(await fans.last().innerText(), /Switch open/);
   await p.locator("[data-mode=parallel]").click();
@@ -610,7 +622,7 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   await p.locator(".extra[data-kind=oled] [data-kind=sda]").click();
   await p.reload();
   await p.locator("[data-trunk=sda]").waitFor();
-  assert.equal(await p.locator("#wire-traces path").count(), 8);
+  assert.equal(await p.locator("#wire-traces path").count(), 10);
   assert.match(await fans.first().innerText(), /Switch open/);
   await split.locator(".erase").click();
   assert.match(await fans.first().innerText(), /Switch open/);

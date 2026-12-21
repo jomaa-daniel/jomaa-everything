@@ -257,7 +257,7 @@ export function updateReadings(parts, target, gpioFor) {
         if (!volts || !amps) info = "Set the source ratings";
         else info = `${volts} V · ${amps} A max`;
         if (off) info = "Switch open";
-        if (!off && draw && kind === "fan") loads.set(supply, (loads.get(supply) ?? 0) + draw);
+        if (!off && back === supply && draw && kind === "fan") loads.set(supply, (loads.get(supply) ?? 0) + draw);
         if (kind === "fan") {
           if (volts && out && volts !== out) issues.push("Fan voltage mismatch.");
           if (amps && draw && draw > amps) issues.push("Fan exceeds current rating.");
