@@ -9,6 +9,7 @@ import { HealthError, type HealthStore } from "./store.js";
 import { settings } from "../settings.js";
 import { wiringCatalog } from "../pico-wiring.js";
 import { requestBody } from "../request-body.js";
+import { PicoDebug } from "./pico-debug.js";
 import { Connectivity } from "./connectivity.js";
 
 /** Serves device health to sessions with the devices scope, while pings use only device credentials. */
@@ -23,6 +24,7 @@ export class HealthHttp {
   }
 
   readonly #limiter = new LoginLimiter();
+  readonly #debug: PicoDebug;
   readonly #connectivity: Connectivity;
   constructor(
     private readonly store: HealthStore,
@@ -31,6 +33,7 @@ export class HealthHttp {
     private readonly hub: Hub,
     private readonly organization: Organization | null,
   ) {
+    this.#debug = new PicoDebug(store);
     this.#connectivity = new Connectivity(hub);
   }
 
@@ -60,7 +63,13 @@ export class HealthHttp {
         throw err;
       }
       if (ping[2] === "configuration/report") {
-        json(res, 200, { ok: true, ...this.store.configurations.report(id, await body(req)) });
+        const { debug, ...report } = await body(req);
+        const command = this.store.configurations.report(id, report);
+        json(res, 200, {
+          ok: true,
+          ...command,
+          debug: this.#debug.report(id, debug, String(report["installId"]), command.revision),
+        });
       } else if (ping[2] === "fan/report") {
         json(res, 200, this.store.fan.record(id, await body(req)));
       } else if (ping[2] === "i2c") {
@@ -123,6 +132,12 @@ export class HealthHttp {
             configuration: this.store.configurations.get(device.id),
           })),
       });
+      return true;
+    }
+    const debug = /^\/api\/devices\/([^/]+)\/debug$/.exec(url.pathname);
+    if (debug) {
+      if (req.method !== "POST") throw new HealthError(405, "method not allowed");
+      json(res, 200, this.#debug.view(decodeURIComponent(debug[1] ?? "")));
       return true;
     }
     const configuration = /^\/api\/devices\/([^/]+)\/configuration$/.exec(url.pathname);

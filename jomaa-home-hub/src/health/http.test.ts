@@ -222,6 +222,45 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.equal(store.configurations.get("pico-api")?.appliedRevision, 1);
     assert.equal((await call("/api/devices/picos", "GET", undefined, guest)).status, 200);
 
+    const debugPath = "/api/devices/pico-api/debug";
+    assert.equal((await call(debugPath, "POST", {}, token)).status, 401);
+    assert.equal((await call(debugPath, "POST", {}, guest, false, { Origin: "https://attacker.invalid" })).status, 403);
+    assert.equal((await call(debugPath, "GET", undefined, admin)).status, 405);
+    assert.equal((await call(debugPath, "POST", {}, guest)).status, 200);
+    const debugReport = async (debug?: unknown) =>
+      call(configurationPath + "/report", "POST", { ...configurationReport, appliedRevision: 1, debug }, token);
+    const session = (await debugReport()).body["debug"];
+    assert.equal(typeof session, "string");
+    const sample = [0, 50, 408, 25.5, null, 0, 25000, 2, 0];
+    const batch = {
+      session,
+      bootId: ping.bootId,
+      samples: [sample, [1, 100, null, null, "No response", 65535, 25000, 4, 1]],
+    };
+    assert.equal((await debugReport({ ...batch, samples: [[0, 1]] })).status, 400);
+    await debugReport({ ...batch, bootId: "old" });
+    assert.deepEqual((await call(debugPath, "POST", {}, admin)).body["samples"], []);
+    await debugReport(batch);
+    await debugReport(batch);
+    const observed = (await call(debugPath, "POST", {}, guest)).body;
+    assert.equal(observed["rpm"], 1200);
+    assert.deepEqual(observed["samples"], [
+      { sequence: 0, elapsed: 50, raw: 408, celsius: 25.5, error: null, percent: 100, hz: 25000, edges: 2, level: 0 },
+      {
+        sequence: 1,
+        elapsed: 100,
+        raw: null,
+        celsius: null,
+        error: "No response",
+        percent: 0,
+        hz: 25000,
+        edges: 4,
+        level: 1,
+      },
+    ]);
+    await debugReport({ ...batch, samples: [[4, 250, ...sample.slice(2)]] });
+    assert.equal((await call(debugPath, "POST", {}, admin)).body["skipped"], 2);
+
     const fanPath = "/api/devices/pico-api/fan";
     assert.equal((await call(fanPath, "GET", undefined, admin)).status, 404);
     assert.equal((await call(fanPath + "/report", "POST", fanReport, admin)).status, 401);

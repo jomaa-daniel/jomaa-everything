@@ -16,10 +16,12 @@ class Tachometer:
         self.pulses_per_revolution = pulses_per_revolution
         self.pin = machine.Pin(gpio, machine.Pin.IN, machine.Pin.PULL_UP)
         self.count = 0
+        self.edges = 0
         self.start = time.ticks_ms()
         self.pin.irq(trigger=machine.Pin.IRQ_FALLING, handler=self._edge, hard=True)
 
     def _edge(self, pin):
+        self.edges = 0 if self.edges == MAX_IRQ_COUNT else self.edges + 1
         if self.count < MAX_IRQ_COUNT:
             self.count += 1
 

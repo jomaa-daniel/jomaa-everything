@@ -40,6 +40,12 @@
 | `discovery.bootselLabel` | BOOTSEL filesystem label required for discovery and mount authorization. |
 | `discovery.blockCommand` | Command returning block paths, labels and mountpoints as lsblk JSON. |
 | `discovery.mountCommand` | Noninteractive mount command, followed by the selected block device path. |
+| `debug` | Live GPIO diagnostics, active while the dashboard requests samples. |
+| `debug.sampleMilliseconds` | Target interval between Pico samples. |
+| `debug.reportMilliseconds` | Interval between buffered uploads and dashboard reads during a capture. |
+| `debug.bufferSamples` | Maximum samples held for a batch. New samples displace the oldest while the link is busy. |
+| `debug.windowSamples` | Maximum samples kept in hub memory and shown on the dashboard. |
+| `debug.leaseMilliseconds` | Time before the hub and board independently stop a capture without renewal. |
 | `telemetry` | Installed USB observations and internal temperature sensor calibration. |
 | `telemetry.sampleMilliseconds` | Minimum interval between USB observations and temperature samples, and the Wi-Fi-only connection check interval. |
 | `telemetry.idleMilliseconds` | Main loop delay for an image without health reporting. |

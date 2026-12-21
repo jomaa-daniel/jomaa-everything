@@ -101,6 +101,24 @@ selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
 saved wiring when the installed image has it. Defaults come from the imaging
 component's settings and the configured Pico stream bus.
 
+### Live pin readings
+
+Select the Wi-Fi connection at `/manage/imaging` and choose **Start debug**.
+The charts use the connections reported by the Pico. Save a draft and wait for
+the applied revision before testing different pins. **Sample log** shows the
+timestamped MCP9808 ambient register and temperature, I²C failures, PWM
+duty and frequency, and tach input level and edge counts. RPM uses the
+pulse count across the visible time window. A flat tach trace can mean a
+stopped fan or disconnected feedback. PWM readings come from the controller.
+Use an oscilloscope to check the electrical waveform.
+
+The browser renews the capture via `POST /api/devices/{id}/debug` with Devices
+access. The Pico sends bounded batches with its authenticated wiring reports.
+The hub keeps a rolling window in memory for the current boot and wiring
+revision. **Stop debug**, switching Picos or hiding the page ends viewing.
+Sampling expires when no viewer renews it. The [debug settings](../jomaa-images/config.md)
+control timing and buffer sizes. Install the debug-capable image over USB.
+
 ## USB Pico imaging
 
 The Devices page's Imaging tab includes a USB Picos card.

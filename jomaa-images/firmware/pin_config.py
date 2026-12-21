@@ -1,4 +1,4 @@
-"""Persist wiring commands received on the Pico's authenticated hub connection."""
+"""Exchange wiring and bounded live samples on the authenticated hub connection."""
 import json
 import machine
 import os
@@ -13,6 +13,71 @@ class PinConfiguration:
         with open(WIRING_FILE) as source:
             self.saved = json.load(source)
         self.due = time.ticks_ms()
+        self.timer = None
+        self.session = None
+        self.samples = []
+        self.pending = None
+
+    @property
+    def capturing(self):
+        return self.timer is not None
+
+    def stop(self):
+        if self.timer is not None:
+            self.timer.deinit()
+        self.timer = self.pending = None
+        self.samples = []
+
+    def renew(self, session, status):
+        if session != self.session:
+            self.stop()
+            self.session = session
+            self.sequence = 0
+            self.elapsed = 0
+            self.last = time.ticks_ms()
+        if session is None:
+            return
+        self.settings = status.settings["debug"]
+        now = time.ticks_ms()
+        self.deadline = time.ticks_add(now, self.settings["leaseMilliseconds"])
+        if self.capturing:
+            return
+        self.status = status
+        self.timer = machine.Timer(-1)
+        self.timer.init(period=self.settings["sampleMilliseconds"], mode=machine.Timer.PERIODIC,
+                        callback=self.sample, hard=False)
+
+    def sample(self, timer):
+        if timer is not self.timer:
+            return
+        now = time.ticks_ms()
+        if time.ticks_diff(now, self.deadline) >= 0:
+            self.stop()
+            return
+        self.elapsed += time.ticks_diff(now, self.last)
+        self.last = now
+        status = self.status
+        raw = celsius = error = duty = frequency = edges = level = None
+        if status.sensor is not None:
+            try:
+                celsius = status.sensor.read()
+                raw = status.sensor.raw
+            except OSError:
+                error = "No response"
+            except ValueError:
+                error = "Unexpected device"
+            status.sensor_celsius, status.sensor_error = celsius, error
+        if status.fan is not None:
+            fan = status.fan
+            duty = fan.pwm.duty_u16()
+            frequency = fan.pwm.freq()
+            if fan.tach is not None:
+                edges = fan.tach.edges
+                level = fan.tach.pin.value()
+        if len(self.samples) >= self.settings["bufferSamples"]:
+            self.samples.pop(0)
+        self.samples.append((self.sequence, self.elapsed, raw, celsius, error, duty, frequency, edges, level))
+        self.sequence += 1
 
     def exchange(self, client, status):
         now = time.ticks_ms()
@@ -20,17 +85,31 @@ class PinConfiguration:
             return
         with open("device_config.json") as source:
             device = json.load(source)
-        response = client.post({"features": status.image["features"], "installId": status.image["installId"], "uniqueId": status.unique_id, "transport": device["wifi_transport"],
-                                "appliedRevision": self.saved["revision"], "wiring": self.saved["wiring"],
-                                "celsius": status.sensor_celsius, "sensorError": status.sensor_error}, REPORT_ACTION)
-        if type(response["revision"]) is not int or response["revision"] < self.saved["revision"]:
+        report = {"features": status.image["features"], "installId": status.image["installId"],
+                  "uniqueId": status.unique_id, "transport": device["wifi_transport"],
+                  "appliedRevision": self.saved["revision"], "wiring": self.saved["wiring"],
+                  "celsius": status.sensor_celsius, "sensorError": status.sensor_error}
+        if self.capturing:
+            if self.pending is None and self.samples:
+                batch, self.samples = self.samples, []
+                self.pending = {"session": self.session, "bootId": status.boot_id, "samples": batch}
+            if self.pending is not None:
+                report["debug"] = self.pending
+        response = client.post(report, REPORT_ACTION)
+        self.pending = None
+        revision = response["revision"]
+        if type(revision) is not int or revision < self.saved["revision"]:
             raise ValueError("Invalid wiring revision")
-        if response["revision"] != self.saved["revision"]:
+        if revision != self.saved["revision"]:
+            self.stop()
             with open(WIRING_FILE + ".new", "w") as output:
-                json.dump(response, output)
+                json.dump({"revision": revision, "wiring": response["wiring"]}, output)
                 output.flush()
             os.rename(WIRING_FILE + ".new", WIRING_FILE)
             os.sync()
             client.close()
             machine.reset()
-        self.due = time.ticks_add(now, status.settings["sampleMilliseconds"])
+            return
+        self.renew(response["debug"], status)
+        interval = self.settings["reportMilliseconds"] if self.capturing else status.settings["sampleMilliseconds"]
+        self.due = time.ticks_add(now, interval)

@@ -21,5 +21,6 @@ class MCP9808:
         if (manufacturer[0] << 8 | manufacturer[1]) != MANUFACTURER_ID or device[0] != DEVICE_ID:
             raise ValueError("No MCP9808 at the selected address")
         raw = self.bus.readfrom_mem(self.address, AMBIENT_REGISTER, 2)
-        value = (raw[0] << 8 | raw[1]) & 0x1fff
+        self.raw = raw[0] << 8 | raw[1]
+        value = self.raw & 0x1fff
         return (value & 0x0fff) / 16 - (256 if value & 0x1000 else 0)

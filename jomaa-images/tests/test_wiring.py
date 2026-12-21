@@ -54,6 +54,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(sensor.read(), 25.5)
         responses[5] = b"\x1f\x58"
         self.assertEqual(sensor.read(), -10.5)
+        self.assertEqual(sensor.raw, 0x1f58)
         responses[6] = b"\x00\x00"
         with self.assertRaises(ValueError):
             sensor.read()
@@ -83,6 +84,53 @@ class WiringTests(unittest.TestCase):
         client.close.assert_called_once()
         machine.reset.assert_called_once()
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 0)
+
+
+    def test_debug_buffer_retries_expires_and_keeps_raw_samples(self):
+        import io
+        from unittest.mock import Mock
+        now = 0
+        clock = SimpleNamespace(ticks_ms=lambda: now, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
+        timer = Mock()
+        machine = SimpleNamespace(Timer=Mock(return_value=timer))
+        debug = self.config["debug"]
+        settings = {**self.config["telemetry"], "debug": debug}
+        status = SimpleNamespace(settings=settings, sensor_celsius=None, sensor_error=None,
+            sensor=SimpleNamespace(read=Mock(return_value=25.5), raw=0x0198),
+            fan=SimpleNamespace(pwm=SimpleNamespace(duty_u16=lambda:1000, freq=lambda:25000),
+                                tach=SimpleNamespace(edges=8, pin=SimpleNamespace(value=lambda:1))),
+            boot_id="f"*32, unique_id="0123456789abcdef", image={"installId":"a"*32, "features":["health","wifi","fan","mcp9808"]})
+        command = {"revision":0, "wiring":self.wiring, "debug":"capture"}
+        def open_file(name):
+            return io.StringIO(json.dumps(command if name=="wiring.json" else {"wifi_transport":"esp8285"}))
+        client = SimpleNamespace(post=Mock(return_value=command))
+        with patch.dict(sys.modules, {"machine": machine, "time": clock}), patch("builtins.open", open_file):
+            module = runpy.run_path(str(HERE / "firmware/pin_config.py"))
+            config = module["PinConfiguration"]()
+            config.exchange(client, status)
+            self.assertTrue(config.capturing)
+            tick = timer.init.call_args.kwargs["callback"]
+            for _ in range(debug["bufferSamples"]+2):
+                now += debug["sampleMilliseconds"]
+                tick(timer)
+            self.assertEqual(len(config.samples), debug["bufferSamples"])
+            self.assertEqual(config.samples[0][0],2)
+            self.assertEqual(config.samples[0][2:],(0x0198,25.5,None,1000,25000,8,1))
+            client.post.side_effect=OSError("network")
+            with self.assertRaises(OSError): config.exchange(client,status)
+            pending = client.post.call_args.args[0]["debug"]
+            status.sensor.read.side_effect = OSError("missing sensor")
+            now += debug["sampleMilliseconds"]
+            tick(timer)
+            self.assertEqual(config.samples[0][2:5], (None,None,"No response"))
+            client.post.side_effect=None
+            config.exchange(client,status)
+            self.assertEqual(client.post.call_args.args[0]["debug"],pending)
+            now += debug["leaseMilliseconds"]
+            tick(timer)
+            self.assertFalse(config.capturing)
+            timer.deinit.assert_called_once()
+            self.assertEqual(config.samples,[])
 
 
 class UsbConfigurationTests(unittest.TestCase):

@@ -47,6 +47,13 @@
     "referenceSensorVolts": 0.706,
     "voltsPerCelsius": 0.001721
   },
+  "debug": {
+    "sampleMilliseconds": 50,
+    "reportMilliseconds": 500,
+    "bufferSamples": 24,
+    "windowSamples": 120,
+    "leaseMilliseconds": 6000
+  },
   "sensor": {"bus": 0, "address": 24},
   "fan": {
     "gpio": 15,

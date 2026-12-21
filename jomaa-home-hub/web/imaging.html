@@ -61,6 +61,68 @@
           <p id="features-empty" hidden>
             This image has no MCP9808 or PWM function. Install one over USB to configure its pins.
           </p>
+          <section id="debug-panel" hidden aria-labelledby="debug-title">
+            <div class="toolbar">
+              <h3 id="debug-title">Live pin readings</h3>
+              <button type="button" id="debug-toggle" aria-pressed="false" aria-controls="debug-view">
+                Start debug
+              </button>
+            </div>
+            <p id="debug-note" class="muted">
+              Monitor the wiring applied on the Pico over Wi-Fi. Unsaved changes stay on the drawing board.
+            </p>
+            <div id="debug-view" hidden>
+              <p id="debug-state" role="status"></p>
+              <div class="traces">
+                <section id="sensor-stream">
+                  <h4>MCP9808 · I²C</h4>
+                  <div id="debug-sensor-pins"></div>
+                  <strong id="debug-temperature"></strong>
+                  <div id="debug-register"></div>
+                  <svg
+                    id="sensor-plot"
+                    viewBox="0 0 420 96"
+                    role="img"
+                    aria-label="Temperature history in Celsius"
+                  ></svg>
+                </section>
+                <section id="fan-stream">
+                  <h4>4-pin fan · PWM and tach</h4>
+                  <div id="debug-fan-pins"></div>
+                  <strong id="debug-duty"></strong>
+                  <div id="debug-rpm"></div>
+                  <div id="fan-key" hidden><span>PWM duty</span> · <span>Tach pulses per sample</span></div>
+                  <svg
+                    id="fan-plot"
+                    viewBox="0 0 420 96"
+                    role="img"
+                    aria-label="PWM duty and tach pulses per sample"
+                  ></svg>
+                </section>
+              </div>
+              <div id="debug-stats"></div>
+              <details id="debug-details">
+                <summary>Sample log</summary>
+                <div class="debug-log">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Sample</th>
+                        <th>Time (ms)</th>
+                        <th>Raw I²C</th>
+                        <th>°C</th>
+                        <th>PWM</th>
+                        <th>Hz</th>
+                        <th>Tach edges</th>
+                        <th>Tach level</th>
+                      </tr>
+                    </thead>
+                    <tbody id="debug-rows"></tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+          </section>
           <form id="wiring-form">
             <fieldset id="wiring-fields">
               <div id="diagram-cell">
