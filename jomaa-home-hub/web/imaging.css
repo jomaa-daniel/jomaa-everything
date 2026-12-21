@@ -96,8 +96,9 @@
   font-size: 13px;
 }
 #canvas {
+  --pitch: 18px;
   background:
-    radial-gradient(#425162 1px, transparent 1px) 0 0/18px 18px,
+    radial-gradient(#425162 1px, transparent 1px) 0 0 / var(--pitch) var(--pitch),
     #202733;
   border: 1px solid var(--border-quiet);
   position: relative;
@@ -174,14 +175,6 @@
   grid-template-rows: repeat(20, minmax(36px, 1fr));
   min-width: 0;
 }
-#left-pins,
-.fan {
-  --side: left;
-}
-#right-pins,
-.sensor {
-  --side: right;
-}
 .tui-page .pin-bank button,
 .tui-page .terminal {
   position: relative;
@@ -230,11 +223,11 @@
   box-sizing: border-box;
 }
 #left-pins button::after,
-.fan .terminal::after {
+.part[data-side="left"] .terminal::after {
   left: -8px;
 }
 #right-pins button::after,
-.sensor .terminal::after {
+.part[data-side="right"] .terminal::after {
   right: -8px;
 }
 #canvas [data-wire="sda"] {
@@ -358,6 +351,7 @@
   stroke-width: 3.5;
   fill: none;
   stroke-linecap: round;
+  stroke-linejoin: miter;
   filter: drop-shadow(0 2px 1px #101620);
 }
 #wire-traces .preview {
@@ -399,6 +393,7 @@
 }
 @media (max-width: 850px) {
   #canvas {
+    --pitch: 12px;
     grid-template-columns: 54% 37%;
     column-gap: 9%;
     padding-inline: 12px;
@@ -409,14 +404,9 @@
   }
   .part.sensor {
     grid-area: 1/2;
-    --side: left;
   }
   .part.fan {
     grid-area: 3/2;
-  }
-  .sensor .terminal::after {
-    left: -8px;
-    right: auto;
   }
   .part {
     padding: 8px;
@@ -444,7 +434,7 @@
     margin-inline: -8px;
     grid-template-columns: 55% 38%;
     column-gap: 7%;
-    padding-inline: 9px;
+    padding-inline: 14px;
   }
   .tui-page .pin-bank button,
   .tui-page .terminal {
@@ -539,6 +529,7 @@
   stroke: var(--accent);
   stroke-width: 2;
   stroke-linecap: round;
+  stroke-linejoin: miter;
   fill: none;
 }
 .traces .duty {
@@ -620,12 +611,8 @@
 }
 #canvas .supply {
   grid-area: 1/3;
-  --side: left;
   background: #493b33;
   border: 2px solid #c0926b;
-}
-#canvas .supply .terminal::after {
-  left: -8px;
 }
 #canvas [data-wire="vdd"] {
   --wire: #ff9cab;

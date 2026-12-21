@@ -656,64 +656,129 @@ function renderDiagram() {
   drawWires();
 }
 
-function endpoint(button) {
+function facePico(board) {
+  const center = board.left + board.width / 2;
+  for (const part of parts) {
+    if (part === $("pico-board") || part.hidden) continue;
+    const box = part.getBoundingClientRect();
+    const side = box.left + box.width / 2 < center ? "right" : "left";
+    if (part.dataset.side !== side) part.dataset.side = side;
+  }
+}
+
+function endpoint(button, origin) {
   const box = button.getBoundingClientRect();
-  const origin = $("wire-traces").getBoundingClientRect();
-  const left = getComputedStyle(button).getPropertyValue("--side").trim() === "left";
+  const left = Boolean(button.closest('#left-pins, .part[data-side="left"]'));
   return {
     x: (left ? box.left : box.right) - origin.left,
     y: box.top + box.height / 2 - origin.top,
     left,
-    height: box.height,
   };
 }
-function wire(from, to, signal) {
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  const mid = (from.x + to.x) / 2;
-  if (signal === "fan-power" || signal === "fan-ground") {
-    const channel =
-      Math.min(from.x, to.x) -
-      Math.min(
-        signal === "fan-power" ? 32 : 15,
-        Math.max(
-          0,
-          from.x - $("pico-board").getBoundingClientRect().right + $("wire-traces").getBoundingClientRect().left - 6,
-        ),
-        Math.min(from.x, to.x),
-      );
-    path.setAttribute("d", `M${from.x},${from.y} C${channel} ${from.y} ${channel} ${to.y} ${to.x} ${to.y}`);
-  } else if (signal && from.left === to.left) {
-    // Reach the far bank through the gap above the pin labels.
-    const board = $("pico-board").getBoundingClientRect();
-    const near = (to.left ? board.right : board.left) - $("wire-traces").getBoundingClientRect().left;
-    const channel = (near + from.x) / 2;
-    const y = to.y - to.height / 2;
-    const turn = to.x + (to.left ? -1 : 1) * Math.min(7, Math.abs(from.x - near) / 3);
-    path.setAttribute(
-      "d",
-      `M${from.x} ${from.y} C${channel} ${from.y} ${channel} ${y} ${near} ${y} H${to.x} Q${turn} ${y} ${turn} ${y + 7} V${to.y - 7} Q${turn} ${to.y} ${to.x} ${to.y}`,
-    );
-  } else path.setAttribute("d", `M${from.x},${from.y} C${mid},${from.y} ${mid},${to.y} ${to.x},${to.y}`);
-  path.dataset.wire = signal ?? "";
-  path.setAttribute("class", signal ? (signals.includes(signal) ? signalGroup(signal) : "power") + "-wire" : "preview");
-  $("wire-traces").append(path);
+
+// Each cell is a background dot. Wires share the grid and prefer unused tracks.
+function wireGrid(origin) {
+  const scale = origin.width / parseFloat(getComputedStyle($("wire-traces")).width);
+  const pitch = parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch")) * scale;
+  const columns = Math.max(1, Math.round(origin.width / pitch));
+  const rows = Math.max(1, Math.round(origin.height / pitch));
+  const cells = columns * rows;
+  const occupied = new Uint8Array(cells);
+  const used = new Uint8Array(cells);
+  const dot = (index) => (index + 0.5) * pitch;
+  const column = (cell) => cell % columns;
+  const row = (cell) => Math.floor(cell / columns);
+  const clamp = (n, count) => Math.max(0, Math.min(count - 1, n));
+  for (const part of [...parts, canvas.querySelector(".usb-port")]) {
+    if (!part.offsetWidth) continue;
+    const box = part.getBoundingClientRect();
+    const first = Math.ceil((box.left - origin.left) / pitch - 0.5);
+    const last = Math.floor((box.right - origin.left) / pitch - 0.5);
+    for (let y = 0; y < rows; y++) {
+      if (dot(y) < box.top - origin.top || dot(y) > box.bottom - origin.top) continue;
+      occupied.fill(1, y * columns + Math.max(0, first), y * columns + Math.min(columns, last + 1));
+    }
+  }
+  function anchor(point) {
+    const x = point.x / pitch - 0.5;
+    const start = point.left === undefined ? Math.round(x) : point.left ? Math.floor(x - 0.35) : Math.ceil(x + 0.35);
+    return clamp(Math.floor(point.y / pitch), rows) * columns + clamp(start, columns);
+  }
+  // A* on four neighbours. Crossing a wire costs more than bending around it.
+  function route(start, end) {
+    const distance = (cell) => Math.abs(column(cell) - column(end)) + Math.abs(row(cell) - row(end));
+    const cost = new Float64Array(cells).fill(Infinity);
+    const parent = new Int32Array(cells).fill(-1);
+    const buckets = [];
+    let priority = distance(start);
+    cost[start] = 0;
+    buckets[priority] = [start];
+    while (priority < buckets.length) {
+      const current = buckets[priority]?.pop();
+      if (current === undefined) {
+        priority++;
+        continue;
+      }
+      if (cost[current] + distance(current) !== priority) continue;
+      if (current === end) break;
+      for (const next of [current - 1, current + 1, current - columns, current + columns]) {
+        if (next < 0 || next >= cells || Math.abs(column(next) - column(current)) > 1) continue;
+        const bend = parent[current] !== -1 && next - current !== current - parent[current];
+        const score = cost[current] + 1 + (bend ? 3 : 0) + (used[next] ? 6 : 0) + (occupied[next] ? columns + rows : 0);
+        if (score >= cost[next]) continue;
+        cost[next] = score;
+        parent[next] = current;
+        (buckets[score + distance(next)] ??= []).push(next);
+      }
+    }
+    const track = [];
+    for (let cell = end; cell !== -1; cell = parent[cell]) {
+      used[cell] = 1;
+      track.push(cell);
+    }
+    return track.reverse();
+  }
+  return (from, to) => {
+    const track = route(anchor(from), anchor(to));
+    let d = `M${from.x} ${from.y} H${dot(column(track[0]))} V${dot(row(track[0]))}`;
+    for (let i = 1; i < track.length; i++) {
+      const step = track[i] - track[i - 1];
+      if (track[i + 1] - track[i] === step) continue;
+      d += Math.abs(step) === 1 ? ` H${dot(column(track[i]))}` : ` V${dot(row(track[i]))}`;
+    }
+    return d + ` V${to.y} H${to.x}`;
+  };
 }
+
 let drag = null;
 function drawWires() {
-  $("wire-traces").replaceChildren();
+  const svg = $("wire-traces");
+  svg.replaceChildren();
   if (!selected || !wiring || !diagram || !canvas.offsetWidth) return;
-  const { width, height } = $("wire-traces").getBoundingClientRect();
-  $("wire-traces").setAttribute("viewBox", `0 0 ${width} ${height}`);
+  facePico($("pico-board").getBoundingClientRect());
+  const origin = svg.getBoundingClientRect();
+  svg.setAttribute("viewBox", `0 0 ${origin.width} ${origin.height}`);
+  const route = wireGrid(origin);
+  function wire(start, end, signal) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", route(endpoint(start, origin), end));
+    path.dataset.wire = signal ?? "";
+    path.setAttribute(
+      "class",
+      signal ? (signals.includes(signal) ? signalGroup(signal) : "power") + "-wire" : "preview",
+    );
+    svg.append(path);
+  }
   for (const terminal of terminals) {
     const id = terminal.dataset.signal;
     const pin = pins.get(assigned(id));
-    if (pin && terminal.offsetWidth) wire(endpoint(terminal), endpoint(pin), id);
+    if (pin && terminal.offsetWidth) wire(terminal, endpoint(pin, origin), id);
   }
   for (const port of ports) {
     const source = powerTarget(port);
-    if (source && source.offsetWidth) wire(endpoint(port), endpoint(source), port.dataset.port);
+    if (source && source.offsetWidth) wire(port, endpoint(source, origin), port.dataset.port);
   }
-  if (drag?.point) wire(endpoint(drag.start), drag.point);
+  if (drag?.point) wire(drag.start, drag.point);
 }
 function space(part) {
   const grip = part.querySelector(".grip");
