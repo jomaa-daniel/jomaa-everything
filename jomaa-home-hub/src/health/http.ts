@@ -9,6 +9,7 @@ import { HealthError, type HealthStore } from "./store.js";
 import { settings } from "../settings.js";
 import { wiringCatalog } from "../pico-wiring.js";
 import { requestBody } from "../request-body.js";
+import { simulate } from "./pico-simulator.js";
 import { PicoDebug } from "./pico-debug.js";
 import { Connectivity } from "./connectivity.js";
 
@@ -117,6 +118,11 @@ export class HealthHttp {
         }
         if (originHost !== req.headers.host) throw new HealthError(403, "cross-site request refused");
       }
+    }
+    if (url.pathname === "/api/devices/picos/simulate") {
+      if (req.method !== "POST") throw new HealthError(405, "method not allowed");
+      json(res, 200, await simulate(await body(req)));
+      return true;
     }
     if (url.pathname === "/api/devices/picos" && req.method === "GET") {
       json(res, 200, {

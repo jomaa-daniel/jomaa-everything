@@ -57,6 +57,15 @@ export interface PicoWiring {
 
 export function wiringCatalog() {
   const config = JSON.parse(readFileSync(new URL("jomaa-images/config.json", releaseRoot), "utf8")) as {
+    simulation: {
+      minCelsius: number;
+      maxCelsius: number;
+      idleCelsius: number;
+      fullCelsius: number;
+      maxRpm: number;
+      maxFans: number;
+      inputDelayMilliseconds: number;
+    };
     sensor: { bus: number; address: number };
     fan: { gpio: number; tachGpio: number | null };
     pollMilliseconds: number;
@@ -69,9 +78,12 @@ export function wiringCatalog() {
     buses: { id: number; sda: number; scl: number }[];
     espUart: { tx: number; rx: number };
   };
+  const { minCelsius, maxCelsius, idleCelsius, fullCelsius, maxRpm, maxFans, inputDelayMilliseconds } =
+    config.simulation;
   const bus = runtime.buses.find((item) => item.id === config.sensor.bus);
   if (!bus) throw new Error("MCP9808 default bus is not configured");
   return {
+    simulation: { minCelsius, maxCelsius, idleCelsius, fullCelsius, maxRpm, maxFans, inputDelayMilliseconds },
     features: config.features,
     defaultWifiTransport: config.defaultWifiTransport,
     header: picoHeader,

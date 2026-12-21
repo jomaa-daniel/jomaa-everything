@@ -47,6 +47,17 @@
     "referenceSensorVolts": 0.706,
     "voltsPerCelsius": 0.001721
   },
+  "simulation": {
+    "command": ["python3", "-I", "jomaa-images/simulator.py"],
+    "maxConcurrent": 2,
+    "maxFans": 12,
+    "minCelsius": -40,
+    "maxCelsius": 125,
+    "idleCelsius": 20,
+    "fullCelsius": 60,
+    "maxRpm": 2400,
+    "inputDelayMilliseconds": 160
+  },
   "debug": {
     "sampleMilliseconds": 50,
     "reportMilliseconds": 500,

@@ -1,0 +1,202 @@
+"""Run a Pico image against virtual MCP9808 registers, GPIOs, PWM and tach interrupts."""
+import contextlib
+import gc
+import importlib.util
+import io
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import images
+import wiring
+
+
+class Pin:
+    IN, PULL_UP, IRQ_FALLING = range(3)
+
+    def __init__(self, gpio, *args):
+        self.gpio = gpio
+
+    def irq(self, *, trigger, handler, hard):
+        self.edge = handler
+
+
+class PWM:
+    def __init__(self, pin, freq, duty_u16):
+        self.pin, self.frequency, self.duty = pin, freq, duty_u16
+
+    def duty_u16(self, value=None):
+        if value is not None:
+            self.duty = value
+        return self.duty
+
+    def freq(self):
+        return self.frequency
+
+
+class SensorBus:
+    def __init__(self, bus, sda, scl, freq, timeout):
+        self.bus, self.sda, self.scl = bus, sda.gpio, scl.gpio
+
+    def readfrom_mem(self, address, register, length):
+        from mcp9808 import (AMBIENT_REGISTER, DEVICE_ID, DEVICE_REGISTER,
+                             MANUFACTURER_ID, MANUFACTURER_REGISTER)
+        sensor = inputs["wiring"]["sensor"]
+        if not inputs["sensorPowered"] or (address, self.bus, self.sda, self.scl) != (
+                sensor["address"], sensor["bus"], sensor["sda"], sensor["scl"]):
+            raise OSError("No response")
+        value = {MANUFACTURER_REGISTER: MANUFACTURER_ID, DEVICE_REGISTER: DEVICE_ID << 8,
+                 AMBIENT_REGISTER: round(inputs["temperature"] * 16) & 0x1fff}[register]
+        return value.to_bytes(length, "big")
+
+
+class Finished(BaseException):
+    """The firmware has reported the result of the simulated command."""
+
+
+class VirtualHub:
+    def __init__(self):
+        self.percent = inputs["percent"]
+
+    def post(self, payload, action):
+        if action == "health":
+            return {"nextIntervalSeconds": config["healthIntervalSeconds"]}
+        if action == "configuration/report":
+            if inputs["automatic"]:
+                measured = payload["celsius"]
+                if measured is None:
+                    self.percent = 100
+                else:
+                    low = model["idleCelsius"]
+                    span = model["fullCelsius"] - low
+                    self.percent = max(0, min(100, round(100 * (measured - low) / span)))
+            return {"revision": 0, "debug": None}
+        if action == "fan/report":
+            return {"command": {"revision": 1, "percentSetting": self.percent}}
+        raise ValueError("Unexpected firmware action")
+
+    def close(self):
+        pass
+
+
+class FanBank:
+    """Each output uses the firmware's Fan implementation and tach interrupt handler."""
+    def __init__(self, status):
+        from fan import Fan
+        self.drivers = [Fan(status.boot_id, status.image["installId"], item) for item in inputs["fans"]]
+
+    def state(self):
+        return [driver.state() for driver in self.drivers]
+
+    def exchange(self, client):
+        for driver in self.drivers:
+            driver.exchange(client)
+
+    def advance(self, milliseconds):
+        for driver, item in zip(self.drivers, inputs["fans"]):
+            rpm = driver.state()["percentCurrent"] * model["maxRpm"] / 100 if item["powered"] else 0
+            if driver.tach:
+                pulses = round(rpm * driver.tach.pulses_per_revolution * milliseconds / 60000)
+                for _ in range(pulses):
+                    driver.tach.pin.edge(driver.tach.pin)
+
+
+def run():
+    global inputs, config, model
+    inputs = json.load(sys.stdin)
+    config = images.load_config()
+    model = config["simulation"]
+    _, setup = images.helpers(config)
+    module = setup.provisioner()
+    runtime = json.loads(module.STREAM_SETTINGS.read_text())
+    wire = wiring.validate(inputs["wiring"], config["defaultWifiTransport"], runtime)
+    if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
+            or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
+            or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
+            or type(inputs["automatic"]) is not bool or type(inputs["sensorPowered"]) is not bool
+            or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
+        raise ValueError("Invalid simulation inputs")
+    for fan in inputs["fans"]:
+        if type(fan["powered"]) is not bool:
+            raise ValueError("Invalid fan supply")
+        wiring.validate({"sensor":wire["sensor"],"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
+                        config["defaultWifiTransport"],runtime)
+    if not model["idleCelsius"] < model["fullCelsius"]:
+        raise ValueError("Invalid fan curve")
+
+    def block_network(event, args):
+        if event.startswith("socket."):
+            raise PermissionError("Simulator networking is disabled")
+
+    sys.addaudithook(block_network)
+    spec = importlib.util.spec_from_file_location("health", module.FIRMWARE)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    sys.modules["health"] = health
+    sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, unique_id=lambda:bytes(8),
+                                             disable_irq=lambda:0, enable_irq=lambda _:None)
+    sys.path.insert(0, str(images.FIRMWARE.resolve()))
+    now = 0
+    time.ticks_ms = lambda:now
+    time.ticks_add = lambda a,b:a+b
+    time.ticks_diff = lambda a,b:a-b
+    gc.mem_free = lambda:runtime["lowHeapBytes"]
+    hub = VirtualHub()
+    radio = SimpleNamespace(connect=lambda:None, ifconfig=lambda:(None,), sync_clock=lambda:None)
+    health.tls_context = lambda _:None
+
+    def report_loop(device, tls, capture, telemetry, apply_wifi):
+        health.send_loop(device, capture, radio, radio, hub, telemetry, apply_wifi)
+
+    health.report_loop = report_loop
+    with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+        def save(name, value):
+            Path(name).write_text(json.dumps(value))
+        save(images.IMAGE_FILE, {"installId":"simulation","features":["health","wifi"]})
+        save(images.DEVICE_CONFIG_FILE, {"interval_seconds":config["healthIntervalSeconds"],
+                                         "wifi_transport":config["defaultWifiTransport"]})
+        save("wiring.json", {"revision":0,"wiring":wire})
+        save("image_settings.json", config["telemetry"])
+        save("sensor_runtime.json", runtime)
+        save("fan_settings.json", config["fan"])
+        save(health.STREAM_SETTINGS_FILE, runtime)
+        import main
+        status = main.status
+        fans = FanBank(status)
+        status.fan = fans
+
+        def advance(_):
+            nonlocal now
+            if now:
+                raise Finished()
+            now = config["fan"]["pollMilliseconds"]
+            fans.advance(now)
+
+        time.sleep_ms = advance
+        time.sleep = lambda _:sys.exit("Unexpected firmware retry")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                main.run()
+        except Finished:
+            pass
+        readings = []
+        for state, item in zip(fans.state(), inputs["fans"]):
+            tach = state.get("tach")
+            rpm = (round(tach["pulses"] * 60000 / tach["pulsesPerRevolution"] / tach["elapsedMilliseconds"])
+                   if tach else None)
+            readings.append({"percent":state["percentCurrent"],"hz":state["frequencyHz"],"pwm":state["gpio"],
+                             "powered":item["powered"],"rpm":rpm,
+                             "motorRpm":round(state["percentCurrent"]*model["maxRpm"]/100) if item["powered"] else 0})
+        print(json.dumps({"firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
+                          "raw":status.sensor.raw if status.sensor_celsius is not None else None,
+                          "error":status.sensor_error,"percent":hub.percent,"fans":readings}))
+
+
+if __name__ == "__main__":
+    run()

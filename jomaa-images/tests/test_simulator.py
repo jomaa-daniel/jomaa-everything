@@ -1,0 +1,36 @@
+"""Exercise the actual USB firmware with simulated registers, timer and pins."""
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
+
+
+class SimulatorTests(unittest.TestCase):
+    def simulate(self, **changes):
+        payload = {"wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
+                              "fan": {"enabled": True, "pwm": 15, "tach": 14}},
+                   "fans": [{"powered": True, "pwm": 15, "tach": 14}, {"powered": False, "pwm": 22, "tach": None}],
+                   "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30, **changes}
+        return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
+                                                  input=json.dumps(payload), text=True))
+
+    def test_register_decode_and_temperature_response(self):
+        cold = self.simulate(temperature=-10.5)
+        self.assertEqual((cold["raw"], cold["temperature"]), (0x1f58, -10.5))
+        self.assertEqual(cold["fans"][0]["percent"], 0)
+        hot = self.simulate(temperature=70)
+        self.assertEqual(hot["fans"][0]["rpm"], CONFIG["simulation"]["maxRpm"])
+        self.assertEqual(hot["fans"][1]["motorRpm"], 0)
+        self.assertIsNone(hot["fans"][1]["rpm"])
+
+    def test_manual_and_sensor_failure(self):
+        result = self.simulate(automatic=False)
+        self.assertEqual(result["fans"][0]["percent"], 30)
+        self.assertEqual(result["fans"][0]["rpm"], 720)
+        missing = self.simulate(sensorPowered=False)
+        self.assertIsNone(missing["temperature"])
+        self.assertIsNotNone(missing["error"])
+        self.assertEqual(missing["fans"][0]["percent"], 100)
