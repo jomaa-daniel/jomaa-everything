@@ -224,6 +224,30 @@ class FirmwareProtocolTests(unittest.TestCase):
         radio.open_tcp.return_value.write.assert_not_called()
         radio.open_tcp.return_value.close.assert_called_once()
 
+    def test_radio_reconnect_releases_tls_buffers_at_handshake_and_bounds_writes(self):
+        runtime = json.loads(init_pico.STREAM_SETTINGS.read_text())
+        config = {"hub_host": "hub.example", "hub_port": 443, "id": "pico-test", "token": "a" * 64, "runtime": runtime}
+        radio, tls = unittest.mock.Mock(), unittest.mock.Mock()
+        first, second = unittest.mock.Mock(), self.stream(b'HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{"ok":true}')
+        first.write.side_effect = OSError("connection lost")
+        def wrap(raw, **kwargs):
+            if tls.wrap_socket.call_count == 1: return first
+            first.close.assert_called_once()
+            return second
+        tls.wrap_socket.side_effect = wrap
+        client = firmware.HTTPSClient(config, tls, radio, None)
+        with self.assertRaisesRegex(OSError, "connection lost"):
+            client.post({}, "health")
+        radio.open_tcp.return_value.close.assert_called_once()
+        first.close.assert_not_called()
+        limit = runtime["espUart"]["txBufferBytes"]
+        payload = {"data": "x" * (limit * 2)}
+        self.assertTrue(client.post(payload, "i2c")["ok"])
+        self.assertLessEqual(max(second.write_sizes), limit)
+        self.assertEqual(json.loads(second.sent.split(b"\r\n\r\n")[1]), payload)
+        client.close()
+        self.assertTrue(second.closed)
+
     def test_uart_stream_waits_for_data_and_times_out_without_data(self):
         machine = unittest.mock.Mock()
         spec = importlib.util.spec_from_file_location("pico_esp_transport", init_pico.ESP_FIRMWARE)

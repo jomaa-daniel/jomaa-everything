@@ -36,6 +36,13 @@ class HTTPSClient:
         self.record_startup = record_startup
         self.raw = None
         self.stream = None
+        self.retired = None
+
+    def _release_tls(self):
+        if self.retired is not None:
+            try: self.retired.close()
+            except OSError: pass
+            self.retired = None
 
     def _connect(self):
         host, port = self.config["hub_host"], self.config["hub_port"]
@@ -43,6 +50,7 @@ class HTTPSClient:
         if self.radio is None:
             self.raw.settimeout(self.config["runtime"]["socketTimeoutSeconds"])
             self.raw.connect(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)[0][-1])
+        self._release_tls()
         gc.collect()
         self.stream = self.tls.wrap_socket(self.raw, server_hostname=host)
 
@@ -66,24 +74,23 @@ class HTTPSClient:
             for part in (headers.encode(), encoded):
                 remaining = memoryview(part)
                 while remaining:
-                    written = self.stream.write(remaining)
+                    chunk = remaining[:self.config["runtime"]["espUart"]["txBufferBytes"]] if self.radio is not None else remaining
+                    written = self.stream.write(chunk)
                     if not written:
                         raise OSError("incomplete HTTP write")
                     remaining = remaining[written:]
             status, response_headers, response = self._response()
-            if response_headers.get("connection", "").lower() == "close": self.close()
+            if response_headers.get("connection", "").lower() == "close": self.close(reconnecting=True)
             if status not in (200, 201):
                 raise ApplicationResponseError("hub rejected report (%d)" % status)
             result = json.loads(response)
             if result.get("ok") is not True:
                 raise ApplicationResponseError("hub did not acknowledge report")
-            if response_headers.get("connection", "").lower() == "close":
-                self.close()
             return result
         except ApplicationResponseError:
             raise
         except Exception:
-            self.close()
+            self.close(reconnecting=True)
             raise
 
     def _response(self):
@@ -135,13 +142,17 @@ class HTTPSClient:
             raise OSError("HTTP response requires length framing")
         return status, headers, response
 
-    def close(self):
+    def close(self, reconnecting=False):
         raw, stream = self.raw, self.stream
         self.raw = None
         self.stream = None
         try:
-            if stream is not None:
-                stream.close()
+            if reconnecting and self.radio is not None:
+                # Keep TLS buffers allocated until the replacement TCP connection is ready.
+                if stream is not None: self.retired = stream
+            else:
+                self._release_tls()
+                if stream is not None: stream.close()
         finally:
             if raw is not None:
                 raw.close()
@@ -257,7 +268,7 @@ def run(context):
                 context.status.startup(error=error)
                 if request is not None:
                     context.runtime.answer(request, error=str(error))
-                try: client.close()
+                try: client.close(reconnecting=True)
                 except OSError: pass
                 connected = False
                 context.phase = "backoff"
