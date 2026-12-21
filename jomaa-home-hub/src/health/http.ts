@@ -60,7 +60,7 @@ export class HealthHttp {
         throw err;
       }
       if (ping[2] === "configuration/report") {
-        json(res, 200, this.store.configurations.report(id, await body(req)));
+        json(res, 200, { ok: true, ...this.store.configurations.report(id, await body(req)) });
       } else if (ping[2] === "fan/report") {
         json(res, 200, this.store.fan.record(id, await body(req)));
       } else if (ping[2] === "i2c") {

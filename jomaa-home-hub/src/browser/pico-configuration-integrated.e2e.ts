@@ -218,7 +218,9 @@ class WifiPico {
       this.token,
     );
     assert.equal(response.status, 200);
-    return response.body as { revision: number; wiring: PicoWiring };
+    const value = response.body as { ok: boolean; revision: number; wiring: PicoWiring };
+    assert.equal(value.ok, true);
+    return { revision: value.revision, wiring: value.wiring };
   }
   apply(command: { revision: number; wiring: PicoWiring }) {
     this.files.write("wiring.json", command);
