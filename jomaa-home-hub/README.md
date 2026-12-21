@@ -122,6 +122,29 @@ selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
 saved wiring when the installed image has it. Defaults come from the imaging
 component's settings and the configured Pico stream bus.
 
+### Simulate a Pico
+
+Choose **Open simulator** for a prewired example, or select a Pico and choose
+**Simulate a copy** to try its drawing separately. A virtual board stays in
+this browser. **Load example** resets it. Turn the mock temperature slider,
+select manual PWM or change connections to rerun the application. The simulator
+shows the MCP9808 register, decoded temperature, fan command, and motor and tach
+speeds. Physical device saves and live debug are unavailable in this mode.
+
+The Devices-authorized `POST /api/devices/picos/simulate` runs the fixed Pico
+application in a short-lived host Python process. A virtual clock advances
+through a fan reporting interval. The firmware reads a simulated I²C register,
+exchanges commands with a simulated hub, writes PWM and counts tach interrupts.
+Each edit starts a new run. The automatic fan curve belongs to the virtual
+hub. Its endpoints and ideal full-speed RPM come from the
+[simulation settings](../jomaa-images/config.md). Missing temperature feedback
+requests full duty in automatic mode.
+
+The model assumes a linear motor response and nominal ratings when left blank.
+Power and signal leads, switches, and incompatible ratings affect the result.
+The OLED and potentiometer are diagram components. The simulation does not
+emulate an RP2040 processor, negotiate USB-C power or verify electrical safety.
+
 ### Live pin readings
 
 Select the Wi-Fi connection at `/manage/imaging` and choose **Start debug**.

@@ -6,6 +6,7 @@ import {
   writeSettings,
   createsLoop,
   updateReadings,
+  poweredFan,
 } from "/manage/circuit.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
@@ -68,7 +69,8 @@ const savedWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.reportedWiring ?? null) : (installed?.wiring ?? null);
 const desiredWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.wiring ?? null) : (installed?.wiring ?? null);
-const dirty = () => Boolean(wiring && desiredWiring() && !equal(wiring, desiredWiring()));
+const virtual = () => selected?.connection === "simulator";
+const dirty = () => Boolean(!virtual() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
 const configurable = () =>
   Boolean(!inspecting && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")));
 function setText(id, message) {
@@ -79,6 +81,7 @@ function notice(message, error = false) {
   $("notice").className = error ? "error" : "";
 }
 function endSession() {
+  stopSimulation();
   stopDebug();
   signedIn = false;
   requests.reset();
@@ -136,8 +139,15 @@ async function refresh() {
         available: ["online", "degraded"].includes(target.status),
       })),
     ];
-    if (!selected) {
+    $("open-simulator").disabled = busy;
+    if (virtual()) {
+      render();
+    } else if (!selected) {
       const key = remembered();
+      if (key === "simulator") {
+        openSimulator();
+        return;
+      }
       const match = targets.find((target) => target.key === key);
       if (match) await choose(match);
     } else {
@@ -173,7 +183,7 @@ function renderTargets() {
   $("devices-empty").hidden = targets.length > 0;
   const list = $("pico-list");
   const entries = [...targets];
-  if (selected && !targets.some((t) => t.key === selected.key)) entries.push(selected);
+  if (!virtual() && selected && !targets.some((t) => t.key === selected.key)) entries.push(selected);
   list.replaceChildren(
     ...entries.map((target) => {
       const row = element("li", "");
@@ -201,11 +211,13 @@ function renderTargets() {
 async function choose(target) {
   if (busy) return;
   stopDebug();
+  stopSimulation();
   const request = requests.begin("selection");
   requests.cancel("poll");
   clearTimeout(timer);
   choice = drag = null;
   selected = target;
+  showMode();
   installed = null;
   wiring = target ? structuredClone(catalog.defaults) : null;
   inspecting = Boolean(target);
@@ -494,6 +506,7 @@ canvas.addEventListener("input", (event) => {
   diagram.settings[part.id] = readSettings(part);
   saveDiagram();
   updateReadings(parts, powerTarget, gpioFor);
+  if (virtual()) queueSimulation();
 });
 const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
 function setZoom(value) {
@@ -528,7 +541,7 @@ function loadDiagram() {
   moving = null;
   let saved;
   try {
-    saved = JSON.parse(localStorage.getItem(key));
+    saved = virtual() ? simulationDrawing : JSON.parse(localStorage.getItem(key));
   } catch {
     saved = null;
   }
@@ -557,7 +570,7 @@ function loadDiagram() {
 }
 function saveDiagram() {
   try {
-    localStorage.setItem(diagramKey, JSON.stringify(diagram));
+    localStorage.setItem(diagramKey, JSON.stringify(virtual() ? { ...diagram, wiring } : diagram));
   } catch {
     setText(
       "layout-note",
@@ -751,6 +764,7 @@ function renderDiagram() {
     source.title = port ? "Disconnect " + port.getAttribute("aria-label") : source.getAttribute("aria-label");
   }
   updateReadings(parts, powerTarget, gpioFor);
+  if (virtual()) queueSimulation();
   for (const part of parts) {
     if (!part.dataset.trunk) continue;
     const linked = assigned(part.dataset.trunk) !== null;
@@ -1157,7 +1171,9 @@ function render() {
   if (!dirty()) imageChanged = false;
   $("configuration").hidden = false;
   $("selected-device").textContent = `${selected.name} / ${selected.ip || selected.uniqueId || selected.id}`;
-  $("connection-kind").textContent = selected.connection === "usb" ? "USB" : "Wi-Fi";
+  $("connection-kind").textContent = virtual() ? "SIMULATION" : selected.connection === "usb" ? "USB" : "Wi-Fi";
+  $("simulate-copy").disabled = busy || inspecting || !savedWiring();
+  $("open-simulator").disabled = busy;
   setText(
     "selection-status",
     inspecting
@@ -1244,7 +1260,15 @@ async function poll() {
 }
 $("wiring-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (busy || !configurable() || !dirty() || validation() || (selected.connection === "usb" && activeRunId)) return;
+  if (
+    virtual() ||
+    busy ||
+    !configurable() ||
+    !dirty() ||
+    validation() ||
+    (selected.connection === "usb" && activeRunId)
+  )
+    return;
   const request = requests.begin("save"),
     targetKey = selected.key;
   requests.cancel("poll");
@@ -1333,6 +1357,7 @@ async function start() {
 }
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
+    diagramKey = null;
     leaving = false;
     selected = wiring = installed = null;
     busy = inspecting = false;
@@ -1341,6 +1366,7 @@ window.addEventListener("pageshow", (event) => {
   }
 });
 window.addEventListener("pagehide", () => {
+  stopSimulation();
   stopDebug();
   requests.reset();
   clearTimeout(timer);
@@ -1530,3 +1556,198 @@ $("debug-toggle").onclick = () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopDebug();
 });
+
+let simulationDrawing;
+let simulationTimer;
+function showMode() {
+  const sim = virtual();
+  $("simulator").hidden = !sim;
+  $("simulate-copy").hidden = sim;
+  document.querySelector(".feature-summary").hidden = sim;
+  document.querySelector(".configuration-actions").hidden = sim;
+  $("connections").hidden = sim;
+  $("open-simulator").setAttribute("aria-pressed", String(sim));
+  setText(
+    "layout-note",
+    sim
+      ? "Simulator only. Connect power, ground and signal pins. Edits rerun the firmware."
+      : "Drag parts to move them. Positions and power wires are saved in this browser. Save connections sends signal changes to the Pico.",
+  );
+  setText("configuration-title", sim ? "02 / Simulate connections" : "02 / Configure connections");
+}
+function stopSimulation() {
+  clearTimeout(simulationTimer);
+  requests.cancel("simulate");
+  for (const node of canvas.querySelectorAll(".sim-output")) node.remove();
+  for (const rotor of canvas.querySelectorAll(".rotor")) rotor.style.removeProperty("--rotation");
+}
+function example() {
+  const initial = structuredClone(catalog.defaults);
+  initial.sensor.enabled = initial.fan.enabled = true;
+  const headers = (label) => catalog.header.flatMap((name, i) => (name === label ? [String(i + 1)] : []));
+  const [sensorGround, common] = headers(ground);
+  return {
+    wiring: initial,
+    power: {
+      vdd: headers(sensorSupply)[0],
+      "sensor-ground": sensorGround,
+      "supply-ground": common,
+      "fan-power": "external",
+      "fan-ground": "return",
+    },
+  };
+}
+function openSimulator(copy = false, reset = false) {
+  if (busy || !catalog) return;
+  if (!copy && dirty() && !confirm("Discard unsaved hardware changes and open the simulator?")) return;
+  if (
+    copy &&
+    dirty() &&
+    !confirm("Copy this draft to the simulator? Leaving the hardware view discards its unsaved edits.")
+  )
+    return;
+  if ((copy || reset) && !confirm("Replace the saved simulator drawing? Physical wiring stays unchanged.")) return;
+  if (copy) simulationDrawing = structuredClone({ ...diagram, wiring });
+  else {
+    simulationDrawing = null;
+    if (!reset)
+      try {
+        simulationDrawing = JSON.parse(localStorage.getItem(JSON.stringify([storageKey, "diagram", "simulator"])));
+      } catch {
+        simulationDrawing = null;
+      }
+    if (!simulationDrawing?.wiring) simulationDrawing = example();
+  }
+  stopDebug();
+  stopSimulation();
+  requests.reset();
+  clearTimeout(timer);
+  $("refresh").disabled = false;
+  diagramKey = null;
+  selected = { key: "simulator", id: "Host Python", name: "Simulated Pico", connection: "simulator", available: true };
+  remember(selected.key);
+  wiring = structuredClone(simulationDrawing.wiring);
+  installed = { features: ["mcp9808", "fan"], wiring, wifi: { transport: catalog.defaultWifiTransport } };
+  choice = drag = null;
+  inspecting = imageChanged = false;
+  inspectionError = "";
+  setText("apply-status", "");
+  setText("apply-error", "");
+  showMode();
+  renderTargets();
+  const profile = catalog.simulation;
+  $("sim-temp").min = profile.minCelsius;
+  $("sim-temp").max = profile.maxCelsius;
+  $("sim-temp").value = (profile.idleCelsius + profile.fullCelsius) / 2;
+  $("sim-mode").value = "auto";
+  render();
+  $("simulator").scrollIntoView({ block: "nearest" });
+}
+function queueSimulation() {
+  if (!virtual()) return;
+  saveDiagram();
+  clearTimeout(simulationTimer);
+  requests.cancel("simulate");
+  const profile = catalog.simulation;
+  const auto = $("sim-mode").value === "auto";
+  $("sim-manual").hidden = auto;
+  setText("sim-degrees", $("sim-temp").value + " °C");
+  setText("sim-percent", $("sim-duty").value + "%");
+  setText(
+    "sim-curve",
+    auto
+      ? `Simulated hub · 0% at ${profile.idleCelsius} °C to 100% at ${profile.fullCelsius} °C. Missing sensor requests full speed.`
+      : "Simulated hub · manual duty. Fan speed is a linear model.",
+  );
+  setText("sim-state", "Running firmware…");
+  simulationTimer = setTimeout(runSimulation, profile.inputDelayMilliseconds);
+}
+function simOutput(part, text) {
+  const output = part.querySelector(".sim-output") ?? element("p", "");
+  output.className = "sim-output";
+  output.textContent = text;
+  if (!output.isConnected) part.append(output);
+}
+async function runSimulation() {
+  if (!virtual()) return;
+  stopSimulation();
+  for (const id of ["sim-command", "sim-reading", "sim-fans"]) setText(id, "—");
+  const problem = validation();
+  if (problem) {
+    setText("sim-state", problem);
+    return;
+  }
+  const active = parts.filter((part) => part.dataset.kind === "fan" && !part.hidden);
+  const fans = [];
+  const driven = [];
+  for (const part of active) {
+    const main = part === $("fan-fields");
+    const pwm = main ? wiring.fan.pwm : gpioFor(part.querySelector('[data-kind="pwm"]'));
+    const tach = main ? wiring.fan.tach : gpioFor(part.querySelector('[data-kind="tach"]'));
+    if (pwm === null) {
+      simOutput(part, "Connect PWM to run");
+      continue;
+    }
+    driven.push(part);
+    fans.push({ pwm, tach, powered: poweredFan(part, powerTarget) });
+  }
+  if (fans.length > catalog.simulation.maxFans) {
+    setText("sim-state", `Connect up to ${catalog.simulation.maxFans} simulated fans.`);
+    return;
+  }
+  const sensorPowered =
+    wiring.sensor.enabled &&
+    Boolean(
+      powerTarget(canvas.querySelector('[data-port="vdd"]')) &&
+      powerTarget(canvas.querySelector('[data-port="sensor-ground"]')),
+    );
+  const body = {
+    wiring,
+    fans,
+    sensorPowered,
+    temperature: Number($("sim-temp").value),
+    automatic: $("sim-mode").value === "auto",
+    percent: Number($("sim-duty").value),
+  };
+  const req = requests.begin("simulate");
+  try {
+    const result = await client.request(devicesPath + "/picos/simulate", { method: "POST", body, signal: req.signal });
+    if (!req.isCurrent() || !virtual()) return;
+    const temperature =
+      result.raw === null
+        ? result.error
+          ? "No response"
+          : "No sensor"
+        : `${result.temperature} °C · ${rawText(result)}`;
+    setText("sim-reading", temperature);
+    setText("sim-command", result.percent + "% PWM");
+    setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
+    if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
+    if (result.fans.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
+    result.fans.forEach((fan, index) => {
+      const part = driven[index];
+      const rotor = part.querySelector(".rotor");
+      if (fan.motorRpm > 0) rotor.style.setProperty("--rotation", 60 / fan.motorRpm + "s");
+      simOutput(
+        part,
+        fan.powered
+          ? `${fan.percent}% · ${fan.hz} Hz · ${fan.motorRpm} RPM · tach ${fan.rpm ?? "unwired"}`
+          : "Stopped · check power, return and ratings",
+      );
+    });
+    setText("sim-state", `Ran ${result.firmware} · virtual hardware · ideal motor model`);
+    drawWires();
+  } catch (err) {
+    if (req.isCurrent()) {
+      if ([401, 403].includes(err.status)) fail(err);
+      else setText("sim-state", err.message);
+    }
+  } finally {
+    req.finish();
+  }
+}
+$("open-simulator").onclick = () => openSimulator();
+$("simulate-copy").onclick = () => openSimulator(true);
+$("sim-example").onclick = () => openSimulator(false, true);
+$("sim-run").onclick = runSimulation;
+$("simulator").oninput = queueSimulation;

@@ -287,3 +287,22 @@ export function updateReadings(parts, target, gpioFor) {
     if (overloaded) note.classList.add("warning");
   }
 }
+
+// A powered load needs a complete pair of leads back to the same source.
+export function poweredFan(fan, target) {
+  const seen = new Set();
+  let load = fan;
+  while (load) {
+    if (seen.has(load) || load.querySelector(".reading.warning")) return false;
+    seen.add(load);
+    const input = powerInput(load);
+    if (!input) return Boolean(load.querySelector("[data-source]"));
+    const { source, off } = trace(upstream(load, target), target);
+    if (!source || off) return false;
+    const negative = load.querySelector('[data-port="fan-ground"],[data-kind="return"][data-port]');
+    const back = negative && trace(target(negative)?.closest(".part"), target).source;
+    if (source !== back) return false;
+    load = source;
+  }
+  return false;
+}

@@ -854,3 +854,64 @@
 #canvas [data-wire$="-branch"] {
   --wire: #bfdbff;
 }
+#simulator {
+  border: 1px solid var(--accent);
+  background: var(--field);
+  padding: 16px;
+  margin-block: 14px;
+}
+#simulator .toolbar {
+  margin: 0;
+}
+#simulator h3 {
+  margin: 0 auto 0 0;
+}
+.sim-controls,
+.sim-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.sim-controls label,
+.sim-results div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.sim-results div {
+  border-left: 3px solid var(--accent);
+  background: var(--raised);
+  padding: 12px;
+}
+.sim-results strong,
+.sim-output,
+#connection-kind {
+  color: var(--accent);
+}
+.sim-output {
+  border-top: 1px solid currentColor;
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+#simulator output {
+  color: var(--success);
+}
+#simulator input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+#sim-curve,
+#sim-state {
+  font-size: 13px;
+}
+@keyframes virtual-fan {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rotor[style*="--rotation"] {
+    animation: virtual-fan var(--rotation) linear infinite;
+    clip-path: circle(44%);
+  }
+}

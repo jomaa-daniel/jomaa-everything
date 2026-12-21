@@ -39,7 +39,7 @@
         <section class="imaging-devices" aria-labelledby="devices-title">
           <div class="detail-heading">
             <h2 id="devices-title">01 / Select a Pico</h2>
-            <span class="muted">USB + Wi-Fi</span>
+            <button type="button" id="open-simulator" disabled>Open simulator</button>
           </div>
           <ul id="pico-list" aria-label="Pico connections"></ul>
           <p id="devices-empty" hidden>No Picos connected. Connect one over USB or enroll a Wi-Fi Pico with the hub.</p>
@@ -51,6 +51,7 @@
               <p id="selected-device" class="muted"></p>
             </div>
             <span id="connection-kind"></span>
+            <button type="button" id="simulate-copy">Simulate a copy</button>
           </div>
           <p id="selection-status" role="status" aria-live="polite"></p>
           <button id="retry-inspection" type="button" hidden>Retry reading</button>
@@ -61,6 +62,37 @@
           <p id="features-empty" hidden>
             This image has no MCP9808 or PWM function. Install one over USB to configure its pins.
           </p>
+          <section id="simulator" hidden aria-label="Pico simulator">
+            <div class="toolbar">
+              <h3>Virtual Pico</h3>
+              <button type="button" id="sim-example">Load example</button>
+              <button type="button" class="primary" id="sim-run">Run firmware</button>
+            </div>
+            <p class="muted">
+              Runs the Pico application with simulated I²C, PWM and tach feedback. No commands reach your hardware.
+            </p>
+            <div class="sim-controls">
+              <label
+                >Mock MCP9808 <output id="sim-degrees"></output><input type="range" id="sim-temp" step="0.25"
+              /></label>
+              <label
+                >Fan control<select id="sim-mode">
+                  <option value="auto">Temperature curve</option>
+                  <option value="manual">Manual PWM</option>
+                </select></label
+              >
+              <label id="sim-manual" hidden
+                >Fan duty <output id="sim-percent"></output><input type="range" id="sim-duty"
+              /></label>
+            </div>
+            <p id="sim-curve" class="muted"></p>
+            <div class="sim-results">
+              <div><small>Sensor register</small><strong id="sim-reading">—</strong></div>
+              <div><small>Fan command</small><strong id="sim-command">—</strong></div>
+              <div><small>Virtual fans</small><strong id="sim-fans">—</strong></div>
+            </div>
+            <p id="sim-state" role="status"></p>
+          </section>
           <section id="debug-panel" hidden aria-labelledby="debug-title">
             <div class="toolbar">
               <h3 id="debug-title">Live pin readings</h3>
