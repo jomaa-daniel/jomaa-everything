@@ -80,6 +80,14 @@ ratings and shows the switch state. It cannot negotiate a physical PD profile,
 measure current or set a real regulator. OLEDs use matching I²C pins and
 potentiometer wipers use ADC inputs. Extra parts are saved locally.
 
+**Splice a wire** lets you choose a wire on the board or from the list.
+A series joint keeps a single path. A parallel joint adds a branch.
+For a second load, branch the supply and the return separately. Insert a
+switch or converter on a positive power lead. Connect converter returns
+to the correct sides. The diagram totals the fan current on each supply.
+It does not model converter losses or inrush. I²C and PWM branches share
+the signal. Tach outputs and analog wipers cannot be joined in parallel.
+
 The MCP9808 monitor reads its ambient temperature register, verifies its device
 identity and reports Celsius. Select its SDA/SCL pins and
 seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²C
