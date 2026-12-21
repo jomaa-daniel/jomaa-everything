@@ -104,7 +104,8 @@
   isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(290px, 32%) minmax(0, 1fr);
-  grid-template-rows: 1fr 1fr;
+  grid-template-rows: auto auto;
+  min-height: 980px;
   align-items: center;
   padding: 38px 3% 25px;
   column-gap: 8%;
@@ -119,14 +120,14 @@
   position: relative;
   display: grid;
   grid-template-columns: 1fr 21% 1fr;
-  align-self: stretch;
+  align-self: center;
   background: linear-gradient(105deg, #18483f, #12362f);
   border: 2px solid #589686;
   border-radius: 10px;
   padding: 14px 0;
   box-shadow: 0 8px 24px #0005;
 }
-.usb-port {
+.tui-page .usb-port.grip {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -206,11 +207,14 @@
   font-weight: 400;
   font-size: 10px;
 }
+#canvas button[data-source],
+#canvas button[data-port],
 #canvas button[data-gpio],
 #canvas button[data-signal] {
   touch-action: none;
   user-select: none;
 }
+#canvas button[data-source]::after,
 #canvas button[data-gpio]::after,
 .terminal::after {
   content: "";
@@ -311,14 +315,7 @@
   justify-content: center;
   border-top-color: #ffffff28;
 }
-.terminal.fixed {
-  color: var(--muted);
-  font-weight: 400;
-}
-.terminal.fixed::after {
-  border-color: #9ca8b5;
-  border-radius: 2px;
-}
+
 #sensor-settings {
   display: flex;
   flex-wrap: wrap;
@@ -407,7 +404,7 @@
     padding-inline: 12px;
   }
   #pico-board {
-    grid-area: 1/1/3/2;
+    grid-area: 1/1/4/2;
     grid-template-columns: 1fr 12% 1fr;
   }
   .part.sensor {
@@ -415,7 +412,7 @@
     --side: left;
   }
   .part.fan {
-    grid-area: 2/2;
+    grid-area: 3/2;
   }
   .sensor .terminal::after {
     left: -8px;
@@ -582,4 +579,88 @@
 .debug-log th {
   position: sticky;
   top: 0;
+}
+
+#layout-note,
+#power-guide {
+  font-size: 13px;
+}
+#canvas .grip {
+  cursor: grab;
+  touch-action: none;
+  font-weight: bold;
+  user-select: none;
+}
+#canvas .part .grip {
+  font-size: inherit;
+  min-height: 32px;
+  width: 100%;
+  padding: 3px;
+  border-color: transparent;
+  background: #0002;
+  overflow-wrap: anywhere;
+}
+#canvas .moving {
+  z-index: 3;
+  outline: 2px solid var(--accent);
+}
+#canvas .moving .grip {
+  cursor: grabbing;
+}
+#canvas .part,
+#pico-board {
+  user-select: none;
+  position: relative;
+  cursor: grab;
+}
+#canvas .rotor,
+#canvas .breakout,
+#canvas .board-core {
+  touch-action: none;
+}
+#canvas .supply {
+  grid-area: 1/3;
+  --side: left;
+  background: #493b33;
+  border: 2px solid #c0926b;
+}
+#canvas .supply .terminal::after {
+  left: -8px;
+}
+#canvas [data-wire="vdd"] {
+  --wire: #ff9cab;
+}
+#canvas [data-wire="fan-power"] {
+  --wire: #ffac6a;
+}
+#canvas [data-wire$="-ground"] {
+  --wire: #d2dde8;
+}
+#wire-traces [data-wire$="-ground"] {
+  stroke-dasharray: 6 4;
+}
+#canvas button[data-source]::after,
+#canvas button[data-port]::after {
+  border-radius: 2px;
+}
+#canvas button[data-source]:not([data-wire=""]),
+#canvas button[data-port]:not([data-wire=""]) {
+  background: #102229b3;
+}
+#canvas button.eligible::after {
+  border-color: var(--success);
+}
+#canvas .part h3 {
+  margin: 0 0 6px;
+}
+#canvas button {
+  scroll-margin-block: 120px;
+}
+@media (max-width: 850px) {
+  #canvas {
+    grid-template-rows: auto auto auto;
+  }
+  #canvas .supply {
+    grid-area: 2/2;
+  }
 }

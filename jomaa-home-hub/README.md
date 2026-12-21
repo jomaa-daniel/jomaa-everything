@@ -59,13 +59,18 @@ Open **Devices → Imaging → Configure Pico connections** to use the full page
 remembers the last connection for your account and reopens it when available.
 Signing out of the page clears the selection.
 
-Add an MCP9808 board or a four-pin fan to the wiring board. Drag a wire between
-a terminal and a GPIO, or tap the two ends in either order. The first SDA or
-SCL connection selects the hardware I²C bus. The board highlights compatible
-pins for the other terminal. Connect PWM to the fan driver and optionally connect
-tach for speed readings. Power and ground labels are physical wiring guides.
-Select a connected terminal and choose **Disconnect** to remove a wire.
-**Save connections** applies the draft and restarts the Pico.
+Add an MCP9808 or four-pin fan. Tap any connected pin to remove its wire.
+Tap two free pins in either order or drag between them to connect. The first
+SDA or SCL pin sets the I²C bus. **Save connections** sends the signal
+changes to the Pico and restarts it.
+
+Drag a part by its handle or focus the handle and use the arrow keys.
+**Reset positions** restores the layout and keeps the wires. This browser
+remembers positions and power wires for each Pico and account.
+
+Connect sensor VDD to 3V3. Use the external supply for fan power. Connect fan GND directly to the supply return. Connect
+sensor ground and the supply common ground to separate Pico GND pins. The power wires document physical connections
+and stay in the browser. Use a driver for PWM and 3.3 V tach feedback.
 
 The MCP9808 monitor reads its ambient temperature register, verifies its device
 identity and reports Celsius. Select its SDA/SCL pins and
