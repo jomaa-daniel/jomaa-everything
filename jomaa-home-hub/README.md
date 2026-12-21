@@ -80,6 +80,7 @@ an image with wiring support; BOOTSEL boards must be imaged first. Wi-Fi saves
 use the same installed-feature restrictions. Raw I²C logging and MCP9808 remain
 separate image functions.
 
+Firmware installation requires USB. The Pico reads its GPIO settings from `wiring.json` on startup.
 Wi-Fi changes are persisted by the hub, delivered over the Pico's authenticated
 HTTPS reporting connection and saved on the board before it restarts. The page
 shows a queued revision until the Pico reports that revision with matching wiring.
@@ -97,32 +98,6 @@ Temperature readings and sensor errors come from device reports.
 selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
 saved wiring when the installed image has it. Defaults come from the imaging
 component's settings and the configured Pico stream bus.
-
-## Over-the-air Pico imaging
-
-Select a Wi-Fi Pico on the configuration page, then choose its image functions in
-**Update application firmware over Wi-Fi**. OTA support is included automatically in every USB image; existing boards need one USB re-image. The updater preserves health, Wi-Fi
-and OTA so it can download and confirm its new application. MicroPython/UF2 and
-the immutable bootstrap still require USB/BOOTSEL.
-
-The hub prepares trusted repository files. The Pico verifies their checksums in
-a separate slot, restarts, reports its requested functions and hardware, and
-commits activation after the hub acknowledges startup. A second report marks
-activation verified. Downloads and unconfirmed boots retain or restore the old
-image. Connection changes pause while an update is active. Newly added pin
-functions can be configured after the new image is verified.
-
-| Endpoint                              | Behavior                                                                                                            |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/devices/{id}/image`         | OTA capability, current device report and retained runs.                                                            |
-| `POST /api/devices/{id}/image`        | Queue selected application functions from trusted repository files; requires Devices access and same-origin checks. |
-| `POST /api/devices/{id}/image/report` | Credential-authenticated HTTPS startup, download progress and activation handshake.                                 |
-| `POST /api/devices/{id}/image/file`   | Credential-authenticated, bounded image-file chunks for this device's active run.                                   |
-
-The [OTA guide](../jomaa-images/README.md#over-the-air-application-imaging) describes
-staging, rollback and the distinction between peripheral readback and physical
-verification. Configuration acknowledgments include PWM/I²C readback; a saved
-pin assignment alone cannot mark a Wi-Fi configuration applied.
 
 ## USB Pico imaging
 
@@ -148,13 +123,13 @@ verification. The component's [README](../jomaa-images/README.md) describes
 USB permissions, TLS trust and the verification contracts; its
 [settings](../jomaa-images/config.md) configure host commands, limits and retention.
 
-| Endpoint                           | Behavior                                                                                                                                                                                                                                                            |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/picos`                   | Server USB targets with per-target imaging history, active run ID, and configured polling interval.                                                                                                                                                                 |
-| `GET /api/picos/catalog`           | Function IDs, labels, descriptions, defaults, dependencies and default radio.                                                                                                                                                                                       |
-| `GET /api/picos/{targetId}/state`  | Installed functions and saved network/radio, without passwords or device credentials.                                                                                                                                                                               |
-| `POST /api/picos/{targetId}/flash` | Starts a run for application `features` and mandatory `wifi`: `ssid`, `password` and `transport`. Health, Wi-Fi and OTA are included automatically. A null password reuses the matching runtime board's saved credentials before erasure. Returns the accepted run. |
-| `GET /api/picos/runs/{runId}`      | Safe run status and selected function results/evidence.                                                                                                                                                                                                             |
+| Endpoint                           | Behavior                                                                                                                                                                                                             |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/picos`                   | Server USB targets with per-target imaging history, active run ID, and configured polling interval.                                                                                                                  |
+| `GET /api/picos/catalog`           | Function IDs, labels, descriptions, defaults, dependencies and default radio.                                                                                                                                        |
+| `GET /api/picos/{targetId}/state`  | Installed functions and saved network/radio, without passwords or device credentials.                                                                                                                                |
+| `POST /api/picos/{targetId}/flash` | Starts a run for `features` and `wifi`: `ssid`, `password` and `transport`, or `null` without Wi-Fi. A null password reuses the matching runtime board's saved credentials before erasure. Returns the accepted run. |
+| `GET /api/picos/runs/{runId}`      | Safe run status and selected function results/evidence.                                                                                                                                                              |
 
 These routes require Devices access. Flash requests require the existing
 same-origin checks and permit neither executable nor device paths from the

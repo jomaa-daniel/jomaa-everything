@@ -161,7 +161,6 @@ test("An image change keeps a draft visible and clears the warning on save or di
   const defaults = wiringCatalog().defaults;
   const pins: PicoWiring = { ...defaults, sensor: { ...defaults.sensor, enabled: true } };
   let current = {
-    hardwareVerified: true,
     installId: "b".repeat(32),
     features: ["wifi", "health", "mcp9808"],
     uniqueId: "0123456789abcdef",

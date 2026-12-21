@@ -1,4 +1,3 @@
-import { requiredImageFeatures } from "/manage/pico-controller.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 
@@ -8,8 +7,6 @@ const requests = new RequestScope();
 const devicesPath = "/api/devices";
 const picosPath = "/api/picos";
 const configurationPath = (id) => `${devicesPath}/${encodeURIComponent(id)}/configuration`;
-const modulesPath = (id) => `${devicesPath}/${encodeURIComponent(id)}/modules`;
-const imagePath = (id) => `${devicesPath}/${encodeURIComponent(id)}/image`;
 const usbConfigurationPath = (id) => `${picosPath}/${encodeURIComponent(id)}/configuration`;
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -38,15 +35,6 @@ let signalsSignature = "";
 let inspectionError = "";
 let imageChanged = false;
 let leaving = false;
-let imageSubmitting = false;
-let imageSelection = new Set();
-let imageCatalogSignature = "";
-let moduleReport = null;
-let moduleCommands = [];
-let moduleTimer = null;
-let moduleEditing = null;
-const moduleInFlight = new Set();
-const moduleOperations = new Map();
 
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const features = () =>
@@ -57,20 +45,8 @@ const savedWiring = () =>
 const desiredWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.wiring ?? null) : (installed?.wiring ?? null);
 const dirty = () => Boolean(wiring && desiredWiring() && !equal(wiring, desiredWiring()));
-const imageBusy = () =>
-  imageSubmitting ||
-  (["queued", "downloading", "booting"].includes(selected?.image?.run?.status) &&
-    !selected.image.run.manifest.module) ||
-  ["downloading", "staged", "booting"].includes(selected?.image?.current?.phase);
 const configurable = () =>
-  Boolean(
-    !inspecting &&
-    !imageBusy() &&
-    (selected?.connection !== "wifi" || moduleReport !== null) &&
-    selected?.available &&
-    savedWiring() &&
-    (hasFeature("mcp9808") || hasFeature("fan")),
-  );
+  Boolean(!inspecting && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")));
 function setText(id, message) {
   if ($(id).textContent !== message) $(id).textContent = message;
 }
@@ -82,7 +58,6 @@ function endSession() {
   signedIn = false;
   requests.reset();
   clearTimeout(timer);
-  clearTimeout(moduleTimer);
   selected = wiring = installed = null;
   targets = [];
   busy = inspecting = false;
@@ -100,8 +75,7 @@ function fail(error) {
 function pending(configuration) {
   return (
     configuration &&
-    (configuration.hardwareVerified !== true ||
-      configuration.appliedRevision !== configuration.revision ||
+    (configuration.appliedRevision !== configuration.revision ||
       !equal(configuration.reportedWiring, configuration.wiring))
   );
 }
@@ -201,14 +175,6 @@ async function choose(target) {
   requests.cancel("poll");
   clearTimeout(timer);
   selected = target;
-  moduleReport = null;
-  setText("module-status", "");
-  setText("module-error", "");
-  moduleEditing = null;
-  clearTimeout(moduleTimer);
-  requests.cancel("modules");
-  imageSelection = new Set();
-  imageSubmitting = false;
   installed = null;
   wiring = target ? structuredClone(catalog.defaults) : null;
   inspecting = Boolean(target);
@@ -225,17 +191,9 @@ async function choose(target) {
   render();
   try {
     if (target.connection === "wifi") {
-      const [result, image] = await Promise.all([
-        client.request(configurationPath(target.id), { signal: request.signal }),
-        client.request(imagePath(target.id), { signal: request.signal }),
-      ]);
+      const result = await client.request(configurationPath(target.id), { signal: request.signal });
       if (!request.isCurrent()) return;
-      selected = { ...target, configuration: result.configuration, image };
-      imageSelection = new Set(
-        image.run && ["queued", "downloading", "booting"].includes(image.run.status)
-          ? image.run.features
-          : (result.configuration?.features ?? []),
-      );
+      selected = { ...target, configuration: result.configuration };
       if (result.configuration) wiring = structuredClone(result.configuration.wiring);
     } else if (target.mode === "runtime" && target.available && !activeRunId) {
       const state = await client.request(`${picosPath}/${encodeURIComponent(target.id)}/state`, {
@@ -248,10 +206,7 @@ async function choose(target) {
     inspecting = false;
     render();
     updateApplyStatus();
-    if (target.connection === "wifi") {
-      schedulePoll();
-      void pollModules();
-    }
+    if (target.connection === "wifi" && selected.configuration) schedulePoll();
   } catch (error) {
     if (request.isCurrent()) {
       inspecting = false;
@@ -337,11 +292,8 @@ function status(id) {
     if (!saved) return "Unknown · wiring unavailable";
     const connection = id === "mcp9808" ? saved.sensor : saved.fan;
     if (!connection.enabled) return "Not configured";
-    if (selected.connection === "wifi" && selected.configuration?.hardwareVerified !== true)
-      return "Saved · peripheral readback has not been confirmed";
     return `Configured · ${connectionSummary(id, saved)}`;
   }
-  if (id === "ota") return selected.image?.supported ? "OTA agent ready" : "OTA agent has not reported";
   if (id === "wifi")
     return installed?.wifi
       ? `Configured · ${installed.wifi.ssid}`
@@ -411,7 +363,7 @@ function renderFeatureStatus() {
       setText(line, change);
       $(line).hidden = !change;
     }
-    $(prefix + "-fields").hidden = inspecting || !hasFeature(id);
+    $(prefix + "-fields").hidden = !hasFeature(id);
     $(prefix + "-fields").disabled = !hasFeature(id) || !configurable();
     $(prefix + "-not-imaged").hidden = hasFeature(id);
     setText(
@@ -582,7 +534,7 @@ function render() {
     );
     if (signals.some(([id]) => id === previousSignal)) $("signal").value = previousSignal;
   }
-  $("diagram-cell").hidden = inspecting || (!hasFeature("mcp9808") && !hasFeature("fan"));
+  $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
   $("wiring-fields").disabled = busy;
   $("signal").disabled = busy || !configurable();
   const issue = inspecting ? "" : validation();
@@ -624,7 +576,7 @@ function render() {
     activeRunId && selected.connection === "usb"
       ? "A USB imaging operation is active. Wait for it to finish."
       : dirty()
-        ? "Unsaved connection changes. Saving restarts only the modules whose connections changed."
+        ? "Unsaved connection changes. Saving preserves the installed features and restarts the Pico."
         : "Configure connections for the installed image. Its features remain unchanged.";
   const configuration = selected.configuration;
   setText(
@@ -633,7 +585,6 @@ function render() {
       (configuration?.celsius != null ? `${configuration.celsius.toFixed(2)} °C / reported by MCP9808` : ""),
   );
   renderDiagram();
-  renderImage();
 }
 function schedulePoll() {
   clearTimeout(timer);
@@ -644,14 +595,11 @@ async function poll() {
   const request = requests.begin("poll"),
     targetKey = selected.key;
   try {
-    const [{ configuration }, image] = await Promise.all([
-      client.request(configurationPath(selected.id), { signal: request.signal }),
-      client.request(imagePath(selected.id), { signal: request.signal }),
-    ]);
+    const { configuration } = await client.request(configurationPath(selected.id), { signal: request.signal });
     if (!request.isCurrent() || selected?.key !== targetKey) return;
     const replaced = configuration?.installId !== selected.configuration?.installId,
       unsaved = dirty();
-    selected = { ...selected, configuration, image };
+    selected = { ...selected, configuration };
     if (replaced && configuration) {
       if (unsaved) imageChanged = true;
       else wiring = structuredClone(configuration.wiring);
@@ -801,482 +749,3 @@ window.addEventListener("beforeunload", (event) => {
     event.returnValue = "";
   }
 });
-
-function renderImage() {
-  renderModules();
-  $("image-update").hidden = selected?.connection !== "wifi";
-  if (selected?.connection !== "wifi") return;
-  const signature = JSON.stringify(catalog.features);
-  if (signature !== imageCatalogSignature) {
-    imageCatalogSignature = signature;
-    $("image-features").replaceChildren(
-      ...catalog.features
-        .filter((feature) => !requiredImageFeatures.includes(feature.id))
-        .map((feature) => {
-          const label = element("label", ""),
-            checkbox = element("input", ""),
-            text = element("span", "");
-          label.className = "image-feature";
-          checkbox.type = "checkbox";
-          checkbox.value = feature.id;
-          text.append(element("strong", feature.label), element("small", feature.description ?? ""));
-          label.append(checkbox, text);
-          checkbox.addEventListener("change", () => {
-            const visit = (id, checked) => {
-              if (checked) {
-                imageSelection.add(id);
-                for (const required of catalog.features.find((item) => item.id === id)?.requires ?? [])
-                  visit(required, true);
-              } else {
-                imageSelection.delete(id);
-                for (const dependent of catalog.features)
-                  if (dependent.requires.includes(id) && imageSelection.has(dependent.id)) visit(dependent.id, false);
-              }
-            };
-            visit(feature.id, checkbox.checked);
-            renderImage();
-          });
-          return label;
-        }),
-    );
-  }
-  for (const required of requiredImageFeatures) imageSelection.add(required);
-  for (const checkbox of $("image-features").querySelectorAll("input")) {
-    checkbox.checked = imageSelection.has(checkbox.value);
-    checkbox.disabled = requiredImageFeatures.includes(checkbox.value);
-  }
-  const supported =
-    selected.image?.supported &&
-    selected.image.current?.phase === "ready" &&
-    moduleReport?.modules.some((module) => module.id === "ota" && module.enabled && module.ready);
-  $("image-options").disabled = imageBusy() || !supported || !selected.available;
-  $("image-start").disabled = imageBusy() || !supported || !selected.available || dirty();
-  $("image-start").textContent = imageSubmitting ? "Preparing image…" : "Update over Wi-Fi";
-  const otaReady = moduleReport?.modules.some((module) => module.id === "ota" && module.enabled && module.ready);
-  setText(
-    "image-support",
-    !moduleReport
-      ? "USB image the modular runtime once. Future application and module updates use Wi-Fi."
-      : !selected.image?.supported
-        ? hasFeature("ota")
-          ? "Waiting for the OTA agent to report its current boot."
-          : "Re-image this Pico over USB once to install OTA support. It is included automatically in every new image."
-        : !otaReady
-          ? `Full application imaging is off. ${!moduleReport.modules.some((module) => module.id === "ota") ? "Install" : moduleReport.modules.find((module) => module.id === "ota").enabled ? "Check or restart" : "Start"} the OTA module above; individual module updates remain available.`
-          : dirty()
-            ? "Save or discard connection edits before updating the image."
-            : imageBusy()
-              ? "The Pico is applying or confirming its image. Connection changes are paused."
-              : "Full images include Wi-Fi, health and OTA automatically. Manage individual modules above.",
-  );
-  const run = selected.image?.run;
-  setText(
-    "image-status",
-    run
-      ? `${run.status === "verified" ? "Image verified" : run.status === "failed" ? "Image update failed" : "Image update in progress"} · ${run.message}${run.downloadedBytes ? ` · ${run.downloadedBytes}/${run.manifest.totalBytes} bytes` : ""}`
-      : selected.image?.supported && otaReady
-        ? "OTA agent ready."
-        : "",
-  );
-  $("image-status").className = run?.status === "failed" ? "error" : run?.status === "verified" ? "status-imaged" : "";
-}
-$("image-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (selected?.connection !== "wifi" || imageBusy() || !selected.image?.supported || dirty()) return;
-  const chosen = catalog.features.filter((feature) => imageSelection.has(feature.id)).map((feature) => feature.id);
-  if (
-    !confirm(
-      `Update ${selected.name} with ${chosen.map((id) => catalog.features.find((feature) => feature.id === id)?.label).join(", ")}? The Pico will restart after downloading the image.`,
-    )
-  )
-    return;
-  const operation = requests.begin("image-update"),
-    key = selected.key;
-  imageSubmitting = true;
-  setText("image-error", "");
-  render();
-  try {
-    const { run } = await client.request(imagePath(selected.id), {
-      method: "POST",
-      body: { features: chosen },
-      signal: operation.signal,
-    });
-    if (!operation.isCurrent() || selected?.key !== key) return;
-    selected = { ...selected, image: { ...selected.image, run } };
-  } catch (error) {
-    if (operation.isCurrent()) {
-      setText("image-error", error.message);
-      if ([401, 403].includes(error.status)) fail(error);
-    }
-  } finally {
-    if (operation.isCurrent()) {
-      imageSubmitting = false;
-      render();
-      schedulePoll();
-    }
-    operation.finish();
-  }
-});
-
-const moduleFields = {
-  health: ["intervalSeconds", "lowHeapBytes"],
-  wifi: ["retrySeconds", "retryMaxSeconds", "joinTimeoutMilliseconds", "socketTimeoutSeconds", "ntpHost"],
-  temperature: ["sampleMilliseconds", "referenceVolts", "referenceCelsius", "referenceSensorVolts", "voltsPerCelsius"],
-  i2c: ["sampleMilliseconds", "scanMilliseconds", "uploadMilliseconds", "readBytes", "frequencyHz", "timeoutUs"],
-  fan: ["frequencyHz", "startupPercent", "pollMilliseconds", "pulsesPerRevolution"],
-  mcp9808: ["sampleMilliseconds", "frequencyHz", "timeoutUs"],
-  ota: ["pollMilliseconds", "downloadSeconds"],
-};
-const fieldLabels = {
-  intervalSeconds: "Report interval (seconds)",
-  lowHeapBytes: "Low memory threshold (bytes)",
-  retrySeconds: "Initial backoff (seconds)",
-  retryMaxSeconds: "Maximum backoff (seconds)",
-  joinTimeoutMilliseconds: "Wi-Fi join deadline (milliseconds)",
-  socketTimeoutSeconds: "Connection deadline (seconds)",
-  ntpHost: "Clock server",
-  sampleMilliseconds: "Sample interval (milliseconds)",
-  scanMilliseconds: "Scan interval (milliseconds)",
-  uploadMilliseconds: "Upload interval (milliseconds)",
-  readBytes: "Bytes per read",
-  frequencyHz: "Frequency (Hz)",
-  timeoutUs: "I²C deadline (microseconds)",
-  enabled: "Use connected hardware",
-  startupPercent: "Startup duty (%)",
-  pollMilliseconds: "Poll interval (milliseconds)",
-  pulsesPerRevolution: "Tach pulses per revolution",
-  downloadSeconds: "Download deadline (seconds)",
-  referenceVolts: "Reference voltage",
-  referenceCelsius: "Reference temperature (°C)",
-  referenceSensorVolts: "Reference sensor voltage",
-  voltsPerCelsius: "Voltage change per °C",
-};
-async function pollModules() {
-  if (!signedIn || selected?.connection !== "wifi") return;
-  const read = requests.begin("modules"),
-    key = selected.key;
-  try {
-    const result = await client.request(modulesPath(selected.id), { signal: read.signal });
-    if (!read.isCurrent() || selected?.key !== key) return;
-    moduleReport = result.report;
-    moduleCommands = result.commands;
-    render();
-    if ($("module-error").textContent.startsWith("Could not read module status:")) setText("module-error", "");
-    renderModules();
-  } catch (error) {
-    if (read.isCurrent()) {
-      if ([401, 403].includes(error.status)) fail(error);
-      else setText("module-error", `Could not read module status: ${error.message}`);
-    }
-  } finally {
-    read.finish();
-    clearTimeout(moduleTimer);
-    if (signedIn && selected?.key === key) moduleTimer = setTimeout(() => void pollModules(), catalog.pollMilliseconds);
-  }
-}
-async function moduleAction(id, action, config) {
-  if (selected?.connection !== "wifi") return;
-  const key = selected.key,
-    operationKey = `${key}:${id}`;
-  if (moduleInFlight.has(operationKey)) return;
-  const label = catalog.features.find((item) => item.id === id)?.label ?? id;
-  if (
-    action === "remove" ||
-    (action === "stop" && ["wifi", "ota"].includes(id)) ||
-    (moduleEditing === id && action !== "configure")
-  ) {
-    const warning =
-      id === "wifi"
-        ? "This disconnects the Pico. USB imaging is required to restore Wi-Fi."
-        : id === "ota"
-          ? "Full application imaging is disabled; individual module updates remain available."
-          : "Other modules keep running.";
-    if (
-      !confirm(
-        `${action[0].toUpperCase() + action.slice(1)} ${label}? ${warning}${moduleEditing === id ? " Unsaved module settings will be discarded." : ""}`,
-      )
-    )
-      return;
-  }
-  const request = requests.begin(`module-command:${operationKey}`);
-  moduleInFlight.add(operationKey);
-  moduleOperations.set(operationKey, { key, id, action, label, phase: "sending" });
-  renderModules();
-  try {
-    const result = await client.request(`${modulesPath(selected.id)}/${encodeURIComponent(id)}`, {
-      method: "POST",
-      body: { action, ...(config ? { config } : {}) },
-      signal: request.signal,
-    });
-    if (!request.isCurrent()) {
-      moduleOperations.set(operationKey, {
-        key,
-        id,
-        action,
-        label,
-        phase: "done",
-        error: "Result unknown; check module state.",
-      });
-      return;
-    }
-    if (selected?.key === key) {
-      if (moduleEditing === id) moduleEditing = null;
-      $("module-list").querySelector(`[data-module="${id}"] .module-form`)?.remove();
-    }
-    moduleOperations.set(operationKey, {
-      key,
-      id,
-      action,
-      label,
-      phase: "queued",
-      revision: result.command?.revision,
-      runId: result.run?.id,
-    });
-    if (selected?.key !== key) return;
-    await pollModules();
-    schedulePoll();
-  } catch (error) {
-    if (request.isCurrent()) {
-      moduleOperations.set(operationKey, { key, id, action, label, phase: "done", error: error.message });
-      if ([401, 403].includes(error.status)) fail(error);
-    }
-  } finally {
-    request.finish();
-    moduleInFlight.delete(operationKey);
-    if (selected?.key === key) {
-      renderModules();
-      const selector = `.module-card[data-module="${id}"] button[data-action="${action === "configure" ? "configure" : action}"]`;
-      if (
-        !document.activeElement ||
-        document.activeElement === document.body ||
-        document.activeElement.closest(".module-form")
-      )
-        $("module-list").querySelector(selector)?.focus();
-    }
-  }
-}
-function moduleForm(module, label) {
-  const form = element("form", "");
-  form.className = "module-form";
-  form.setAttribute("aria-label", `${label} configuration`);
-  const draft = structuredClone(module.config);
-  const pins = desiredWiring();
-  if (module.id === "fan" && pins) Object.assign(draft, pins.fan);
-  if (module.id === "mcp9808" && pins) Object.assign(draft, pins.sensor);
-  const add = (key, title, value, change) => {
-    const field = element("label", title),
-      input = element("input", "");
-    input.type = typeof value === "boolean" ? "checkbox" : typeof value === "number" ? "number" : "text";
-    if (input.type === "checkbox") input.checked = value;
-    else {
-      input.value = String(value);
-      if (input.type === "number") input.step = Number.isInteger(value) ? "1" : "any";
-    }
-    if (input.type !== "checkbox") input.required = true;
-    if (
-      input.type === "number" &&
-      (/(Seconds|Milliseconds|Bytes|Hz)$/.test(key) || key === "timeoutUs" || key === "pulsesPerRevolution")
-    )
-      input.min = "1";
-    if (key === "startupPercent") {
-      input.min = "0";
-      input.max = "100";
-    }
-    if (input.type === "checkbox") field.className = "module-checkbox";
-    input.addEventListener("input", () =>
-      change(input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value),
-    );
-    field.append(input);
-    form.append(field);
-  };
-  for (const key of new Set([
-    ...(moduleFields[module.id] ?? Object.keys(draft).filter((key) => typeof draft[key] !== "object")),
-    "retrySeconds",
-    "retryMaxSeconds",
-  ]))
-    add(key, fieldLabels[key] ?? key, draft[key], (value) => {
-      draft[key] = value;
-    });
-  if (module.id === "i2c")
-    for (const bus of draft.buses)
-      for (const key of ["sda", "scl"]) {
-        const field = element("label", `I²C${bus.id} ${key.toUpperCase()}`),
-          select = element("select", "");
-        for (const gpio of availablePins().filter(
-          (pin) => (key === "sda" ? pin % 2 === 0 : pin % 2 === 1) && Math.floor(pin / 2) % 2 === bus.id,
-        )) {
-          const option = element("option", `GP${gpio}`);
-          option.value = String(gpio);
-          select.append(option);
-        }
-        select.value = String(bus[key]);
-        select.addEventListener("change", () => {
-          bus[key] = Number(select.value);
-        });
-        field.append(select);
-        form.append(field);
-      }
-  if (["fan", "mcp9808"].includes(module.id)) form.append(element("p", "Choose pin connections in the diagram above."));
-  const save = element("button", "Save module configuration");
-  save.type = "submit";
-  save.className = "primary";
-  save.setAttribute("aria-label", `Save ${label} configuration`);
-  const cancel = element("button", "Cancel");
-  cancel.type = "button";
-  cancel.addEventListener("click", () => {
-    if (moduleEditing === module.id) moduleEditing = null;
-    form.remove();
-    renderModules();
-    $("module-list").querySelector(`[data-module="${module.id}"] button[data-action="configure"]`)?.focus();
-  });
-  form.append(save, cancel);
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (["fan", "mcp9808"].includes(module.id)) {
-      if (dirty()) {
-        setText("module-error", "Save or discard pin connection edits before saving module settings.");
-        return;
-      }
-      const pins = desiredWiring();
-      if (!pins) {
-        setText("module-error", "Wait for Pico configuration before saving module settings.");
-        return;
-      }
-      Object.assign(draft, module.id === "fan" ? pins.fan : pins.sensor);
-      if (
-        $("module-error").textContent.startsWith("Save or discard pin") ||
-        $("module-error").textContent.startsWith("Wait for Pico configuration")
-      )
-        setText("module-error", "");
-    }
-    void moduleAction(module.id, "configure", draft);
-  });
-  return form;
-}
-function renderModules() {
-  $("module-panel").hidden = selected?.connection !== "wifi";
-  if (selected?.connection !== "wifi") return;
-  if (!moduleReport) {
-    $("module-list").replaceChildren(element("p", "Image the module runtime to manage individual modules."));
-    return;
-  }
-  $("module-list")
-    .querySelectorAll(":scope > p")
-    .forEach((node) => node.remove());
-  const fullBusy = imageBusy();
-  for (const feature of catalog.features) {
-    let card = $("module-list").querySelector(`[data-module="${feature.id}"]`);
-    if (!card) {
-      card = element("article", "");
-      card.className = "module-card";
-      card.dataset.module = feature.id;
-      card.setAttribute("aria-label", feature.label);
-      const title = element("h4", feature.label),
-        state = element("p", ""),
-        version = element("small", ""),
-        error = element("p", ""),
-        queued = element("p", ""),
-        controls = element("div", "");
-      state.className = "module-state";
-      version.className = "module-version muted";
-      error.className = "module-fault error";
-      queued.className = "module-queued";
-      controls.className = "module-actions";
-      const progress = element("p", "");
-      progress.className = "module-progress";
-      progress.setAttribute("role", "status");
-      progress.setAttribute("aria-live", "polite");
-      error.setAttribute("role", "alert");
-      card.append(title, state, version, error, queued, progress, controls);
-      $("module-list").append(card);
-    }
-    const module = moduleReport.modules.find((item) => item.id === feature.id),
-      command = moduleCommands.find((item) => item.module === feature.id);
-    const state = card.querySelector(".module-state");
-    state.textContent = module
-      ? `${module.state === "running" ? "[x]" : "[ ]"} ${module.state}${module.enabled ? "" : " · disabled"}`
-      : "[ ] Not imaged";
-    state.className = `module-state ${module?.state === "running" ? "status-imaged" : module?.state === "backoff" ? "error" : "muted"}`;
-    card.querySelector(".module-version").textContent = module
-      ? `Code version ${module.version.slice(0, 8)} · configuration ${module.revision}`
-      : "";
-    card.querySelector(".module-fault").textContent = module?.error || moduleReport.commandErrors[feature.id] || "";
-    card.querySelector(".module-queued").textContent = command
-      ? `${command.action[0].toUpperCase() + command.action.slice(1)} queued · waiting for the Pico.`
-      : "";
-    const operationKey = `${selected.key}:${feature.id}`,
-      operation = moduleOperations.get(operationKey);
-    if (operation?.phase === "queued" && !moduleInFlight.has(operationKey)) {
-      if (operation.runId) {
-        const update = moduleReport.lastUpdate;
-        if (update?.id === operation.runId && ["verified", "failed"].includes(update.status)) {
-          operation.phase = "done";
-          operation.error = update.error || (update.status === "failed" ? "Update failed" : undefined);
-        }
-      } else if (!command) {
-        operation.phase = "done";
-        operation.error = moduleReport.commandErrors[feature.id];
-      }
-    }
-    const progress = card.querySelector(".module-progress");
-    progress.textContent = operation
-      ? `${operation.action[0].toUpperCase() + operation.action.slice(1)} ${operation.phase === "sending" ? "sending…" : operation.phase === "queued" ? "queued · waiting for the Pico." : operation.error ? `failed: ${operation.error}` : "complete."}`
-      : "";
-    progress.className = `module-progress ${operation?.error ? "error" : ""}`;
-    const controls = card.querySelector(".module-actions"),
-      actions = module ? [module.enabled ? "stop" : "start", "restart", "configure", "update", "remove"] : ["install"];
-    const activeAction = document.activeElement?.closest("button")?.dataset.action;
-    const ownedFocus = controls.contains(document.activeElement);
-    if (controls.dataset.actions !== actions.join()) {
-      controls.dataset.actions = actions.join();
-      controls.replaceChildren();
-      for (const action of actions) {
-        const text = action[0].toUpperCase() + action.slice(1),
-          button = element("button", text);
-        button.type = "button";
-        button.dataset.action = action;
-        button.setAttribute("aria-label", `${text} ${feature.label}`);
-        if (action === "remove") button.className = "module-remove danger";
-        button.addEventListener("click", () => {
-          if (action === "configure") {
-            if (["fan", "mcp9808"].includes(feature.id) && !desiredWiring()) {
-              setText("module-error", "Wait for Pico configuration before editing module settings.");
-              return;
-            }
-            if (moduleEditing === feature.id) return;
-            if (moduleEditing !== null) {
-              if (!confirm("Discard unsaved module configuration?")) return;
-              $("module-list")
-                .querySelectorAll(".module-form")
-                .forEach((form) => form.remove());
-            }
-            const current = moduleReport.modules.find((item) => item.id === feature.id);
-            const form = moduleForm(current, feature.label);
-            if ($("module-error").textContent.startsWith("Wait for Pico configuration")) setText("module-error", "");
-            moduleEditing = feature.id;
-            card.append(form);
-            form.querySelector("input, select")?.focus();
-          } else void moduleAction(feature.id, action);
-        });
-        if (action === "remove") {
-          const group = element("div", "");
-          group.className = "module-danger-actions";
-          group.append(button);
-          controls.append(group);
-        } else controls.append(button);
-      }
-      if (ownedFocus)
-        (controls.querySelector(`[data-action="${activeAction}"]`) ?? controls.querySelector("button"))?.focus();
-    }
-    const packageBusy =
-      ["queued", "downloading", "booting"].includes(selected.image?.run?.status) &&
-      selected.image.run.manifest.module?.id === feature.id;
-    for (const button of controls.querySelectorAll("button"))
-      button.disabled =
-        Boolean(command) ||
-        fullBusy ||
-        packageBusy ||
-        !selected.available ||
-        moduleInFlight.has(`${selected.key}:${feature.id}`);
-  }
-}

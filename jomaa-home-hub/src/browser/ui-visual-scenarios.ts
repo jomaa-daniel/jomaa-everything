@@ -96,14 +96,6 @@ export function visualModules(): MockModule[] {
         }),
         json("/api/picos/catalog", {
           features: [
-            { id: "health", label: "Health check", description: "Reports health", requires: ["wifi"], default: true },
-            {
-              id: "ota",
-              label: "Over-the-air imaging",
-              description: "Updates images",
-              requires: ["health", "wifi"],
-              default: true,
-            },
             { id: "wifi", label: "Wi-Fi", description: "Connect to the home network", requires: [], default: false },
             {
               id: "temperature",

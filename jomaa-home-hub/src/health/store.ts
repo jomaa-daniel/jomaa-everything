@@ -1,5 +1,3 @@
-import { PicoModules } from "./pico-modules.js";
-import { PicoImages } from "./pico-images.js";
 import { PicoConfigurations } from "./pico-configuration.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
@@ -63,8 +61,6 @@ export class HealthStore {
   readonly i2c: I2CStore;
   readonly fan: FanStore;
   readonly configurations: PicoConfigurations;
-  readonly modules: PicoModules;
-  readonly images: PicoImages;
   readonly retentionDays: number;
   now: () => number = Date.now;
 
@@ -108,7 +104,6 @@ export class HealthStore {
       );
       CREATE INDEX IF NOT EXISTS logs_device ON health_logs(device_id, id DESC);
       CREATE INDEX IF NOT EXISTS logs_received ON health_logs(received_at);
-      CREATE TABLE IF NOT EXISTS device_boot (device_id TEXT PRIMARY KEY REFERENCES credentials(id), boot_id TEXT NOT NULL);
       PRAGMA user_version=1;
       COMMIT;
     `);
@@ -122,37 +117,8 @@ export class HealthStore {
       this.#db,
       (id) => this.get(id),
       () => this.now(),
-      (id) => this.boot(id),
     );
-    this.configurations = new PicoConfigurations(
-      this.#db,
-      (id) => this.get(id),
-      (id) => this.images.configurationBusy(id),
-      (id) => {
-        const value = this.modules.get(id)?.modules.find((module) => module.id === "fan")?.config["frequencyHz"];
-        return typeof value === "number" ? value : undefined;
-      },
-    );
-    this.images = new PicoImages(
-      this.#db,
-      (id) => this.get(id),
-      (id) => this.configurations.get(id),
-      () => this.now(),
-      (id, wiring) => this.configurations.write(id, wiring),
-      (id) => this.boot(id),
-      (id) => this.modules.get(id),
-    );
-    this.modules = new PicoModules(
-      this.#db,
-      (id) => this.get(id),
-      (id, bootId) => {
-        this.contact(id, bootId);
-      },
-      this.images,
-      (id, interval) => {
-        this.update(id, { intervalSeconds: interval });
-      },
-    );
+    this.configurations = new PicoConfigurations(this.#db, (id) => this.get(id));
     this.prune();
   }
 
@@ -198,10 +164,7 @@ export class HealthStore {
       return { registered: false, duplicate: true, nextIntervalSeconds: device.intervalSeconds };
     }
     // A malfunctioning device cannot fill the disk with requests. Retries are idempotent above.
-    const lastReport = this.#db
-      .prepare("SELECT received_at FROM health_logs WHERE device_id=? ORDER BY id DESC LIMIT 1")
-      .get(id);
-    if (typeof lastReport?.["received_at"] === "number" && this.now() - lastReport["received_at"] < 5000) {
+    if (device.lastSeen !== null && this.now() - device.lastSeen < 5000) {
       throw new HealthError(429, "health reports must be at least five seconds apart");
     }
     const now = this.now();
@@ -226,25 +189,7 @@ export class HealthStore {
       this.#db.exec("ROLLBACK");
       throw err;
     }
-    this.contact(id, ping.bootId);
     return { registered: device.registeredAt === null, duplicate: false, nextIntervalSeconds: device.intervalSeconds };
-  }
-
-  boot(id: string): string | null {
-    const row = this.#db.prepare("SELECT boot_id FROM device_boot WHERE device_id=?").get(id);
-    return typeof row?.["boot_id"] === "string" ? row["boot_id"] : null;
-  }
-  contact(id: string, bootId: string): void {
-    this.get(id);
-    const now = this.now();
-    this.#db
-      .prepare("INSERT INTO device_boot VALUES(?,?) ON CONFLICT(device_id) DO UPDATE SET boot_id=excluded.boot_id")
-      .run(id, bootId);
-    this.#db
-      .prepare(
-        "INSERT INTO devices(id,registered_at,last_seen,latest) VALUES(?,?,?,'null') ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen",
-      )
-      .run(id, now, now);
   }
 
   list() {

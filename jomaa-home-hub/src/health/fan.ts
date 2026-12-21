@@ -135,7 +135,6 @@ export class FanStore {
     private readonly db: DatabaseSync,
     private readonly device: (id: string) => ManagedDevice,
     private readonly now: () => number,
-    private readonly boot: (id: string) => string | null,
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS fans (
       device_id TEXT PRIMARY KEY REFERENCES credentials(id),
@@ -160,11 +159,11 @@ export class FanStore {
   }
 
   forDevice(device: ManagedDevice): FanState | null {
-    if (device.status === "revoked") return null;
+    if (!device.latest || device.status === "revoked") return null;
     const row = this.db.prepare("SELECT * FROM fans WHERE device_id=?").get(device.id);
     if (!row) return null;
     const saved = JSON.parse(String(row["report"])) as FanReport;
-    if (this.boot(device.id) !== saved.bootId) return null;
+    if (device.latest.bootId !== saved.bootId) return null;
     const percentSetting = Number(row["percent_setting"]);
     const revision = Number(row["revision"]);
     const ageMilliseconds = Math.max(0, this.now() - Number(row["reported_at"]));
@@ -224,7 +223,8 @@ export class FanStore {
     const value = report(body);
     const device = this.device(id);
     if (device.status === "revoked") throw new HealthError(403, "device credential revoked");
-    if (this.boot(id) !== value.bootId) throw new HealthError(409, "Report contact from this boot before fan state");
+    if (device.latest?.bootId !== value.bootId)
+      throw new HealthError(409, "Send health from this boot before fan state");
     const row = this.db.prepare("SELECT * FROM fans WHERE device_id=?").get(id);
     const revision = row ? Number(row["revision"]) : 0;
     const percentSetting = row ? Number(row["percent_setting"]) : this.settings.startupPercent;
