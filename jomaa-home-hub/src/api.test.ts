@@ -1,4 +1,5 @@
 import { settings } from "./settings.js";
+import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { hubApi } from "./hub-api.js";
@@ -144,17 +145,18 @@ async function setup(): Promise<Env> {
   hub.addRoom(new Group("room", "Room", [a, b]));
   const url = await serve(
     hubApi({
-      hub,
-      matter,
+      hub: hub,
+      matter: matter,
       password: "hunter2",
-      accounts,
-      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      accounts: accounts,
       log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
       health: null,
       layoutPath: null,
       organization: null,
       secrets: null,
-      tailscale: null,
+      picos: null,
     }).handle,
   );
   const { status, body } = await call({ url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}');
@@ -230,16 +232,92 @@ test("the login cookie works", async () => {
   const fresh = await setup();
   const login = await call({ url: fresh.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}');
   const cookie = login.res.headers.get("set-cookie") ?? "";
-  assert.match(cookie, /^hub_auth=[0-9a-f]{64}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax$/);
+  assert.match(cookie, /^hub_auth=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax$/);
   const got = await call({ url: fresh.url, token: "" }, "GET", "/api/targets", undefined, {
     Cookie: cookie.split(";")[0] ?? "",
   });
   assert.equal(got.status, 200);
 });
 
-test("the token is derived from the password", async () => {
-  const { body } = await call({ url: e.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}');
-  assert.equal(body["token"], "2c21a219a581f92d5b4355f1c4a02542d0655fedca18b08c5f21bfdb3e94a50f");
+test("owner sessions are random, end at sign-out, and end when the hub password changes", async () => {
+  const fresh = await setup();
+  const signIn = async () =>
+    (await call({ url: fresh.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}')).body["token"] as string;
+  const phone = await signIn();
+  const laptop = await signIn();
+  assert.notEqual(phone, laptop, "owner sessions share a token");
+  assert.equal((await call({ url: fresh.url, token: phone }, "POST", "/api/logout")).status, 200);
+  assert.equal((await call({ url: fresh.url, token: phone }, "GET", "/api/targets")).status, 401, "sign-out kept it");
+  assert.equal((await call({ url: fresh.url, token: laptop }, "GET", "/api/targets")).status, 200);
+  const changed = await serve(
+    hubApi({
+      hub: new Hub(),
+      matter: fresh.matter,
+      password: "a new password",
+      accounts: fresh.accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: null,
+      layoutPath: null,
+      organization: null,
+      secrets: null,
+      picos: null,
+    }).handle,
+  );
+  assert.equal(
+    (await call({ url: changed, token: laptop }, "GET", "/api/session")).status,
+    401,
+    "old password's session",
+  );
+});
+
+test("plain HTTP through the tunnel is redirected or refused, and HTTPS gets HSTS", async () => {
+  const tunnel = (scheme: string) => ({
+    "CF-Connecting-IP": "203.0.113.5",
+    "CF-Visitor": JSON.stringify({ scheme }),
+    "X-Forwarded-Proto": "https",
+  });
+  const page = await fetch(e.url + "/manage?x=1", { headers: tunnel("http"), redirect: "manual" });
+  assert.equal(page.status, 308);
+  assert.equal(page.headers.get("location"), `https://${new URL(e.url).host}/manage?x=1`);
+  const login = await call({ url: e.url, token: "" }, "POST", "/api/login", '{"password":"hunter2"}', tunnel("http"));
+  assert.equal(login.status, 403, "password accepted over plain HTTP");
+  assert.equal(login.res.headers.get("set-cookie"), null);
+  const secure = await call(e, "GET", "/api/targets", undefined, tunnel("https"));
+  assert.equal(secure.status, 200);
+  assert.match(secure.res.headers.get("strict-transport-security") ?? "", /^max-age=\d+$/);
+  const direct = await call(e, "GET", "/api/targets");
+  assert.equal(direct.status, 200, "direct plain HTTP refused");
+  assert.equal(direct.res.headers.get("strict-transport-security"), null);
+  assert.equal(direct.res.headers.get("x-content-type-options"), "nosniff");
+});
+
+test("the Secrets API refuses requests through the tunnel", async () => {
+  const tunnel = { "CF-Connecting-IP": "203.0.113.5", "CF-Visitor": '{"scheme":"https"}' };
+  for (const [method, path] of [
+    ["GET", "/api/secrets"],
+    ["PUT", "/api/secrets"],
+    ["POST", "/api/secrets/reveal"],
+    ["POST", "/api/secrets/redeploy"],
+    ["GET", "/api/secrets/redeploy/1"],
+  ] as const) {
+    const through = await call(e, method, path, method === "GET" ? undefined : "{}", tunnel);
+    assert.equal(through.status, 403, `${method} ${path}`);
+  }
+  assert.equal((await call(e, "GET", "/api/secrets")).status, 503, "home network refused");
+});
+
+test("concurrent sign-in attempts share the limit", async () => {
+  const fresh = await setup();
+  const attempts = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      call({ url: fresh.url, token: "" }, "POST", "/api/login", JSON.stringify({ username: "nobody", password: "x" })),
+    ),
+  );
+  const statuses = attempts.map((attempt) => attempt.status);
+  assert.equal(statuses.filter((status) => status === 401).length, 5, statuses.join(","));
+  assert.equal(statuses.filter((status) => status === 429).length, 7, statuses.join(","));
 });
 
 test("a command fans out to the room", async () => {
@@ -469,6 +547,7 @@ test("tunnel clients are limited separately", async () => {
     (
       await call({ url: fresh.url, token: "" }, "POST", "/api/login", JSON.stringify({ password }), {
         "CF-Connecting-IP": ip,
+        "CF-Visitor": '{"scheme":"https"}',
       })
     ).status;
   for (let i = 0; i < 5; i++) {
@@ -482,7 +561,7 @@ const accountPassword = "correct horse battery";
 
 /** Creates an invite as the owner, joins with it, and signs in, returning the new account's session token. */
 async function joinAs(env: Env, username: string): Promise<string> {
-  const invite = await call(env, "POST", "/api/invites", "{}");
+  const invite = await call(env, "POST", "/api/invites", '{"grants":[]}');
   assert.equal(invite.status, 201);
   const token = invite.body["token"] as string;
   const anon = { url: env.url, token: "" };
@@ -491,7 +570,7 @@ async function joinAs(env: Env, username: string): Promise<string> {
   assert.equal(joined.status, 201);
   const account = joined.body["account"] as Json;
   assert.equal(account["username"], username);
-  assert.deepEqual(account["scopes"], []);
+  assert.deepEqual(account["grants"], []);
   assert.equal(joined.res.headers.get("set-cookie"), null, "joining leaves the browser's session alone");
   const login = await call(anon, "POST", "/api/login", JSON.stringify({ username, password: accountPassword }));
   const cookie = login.res.headers.get("set-cookie") ?? "";
@@ -502,16 +581,18 @@ async function joinAs(env: Env, username: string): Promise<string> {
 test("accounts with every scope still can't manage accounts or invites", async () => {
   const env = await setup();
   const session = { url: env.url, token: await joinAs(env, "trusted") };
-  const all = JSON.stringify({ scopes: ["lights", "devices", "manage"] });
+  const all = JSON.stringify({
+    grants: [{ node: catalog.defaultNode, scopes: ["lights", "devices", "manage", "cameras"] }],
+  });
   assert.equal(
-    (await call(env, "PUT", "/api/accounts/TRUSTED/scopes", all)).status,
+    (await call(env, "PUT", "/api/accounts/TRUSTED/grants", all)).status,
     200,
     "usernames in paths ignore case",
   );
   for (const [method, path, body] of [
-    ["PUT", "/api/accounts/trusted/scopes", all],
+    ["PUT", "/api/accounts/trusted/grants", all],
     ["GET", "/api/accounts", undefined],
-    ["POST", "/api/invites", "{}"],
+    ["POST", "/api/invites", '{"grants":[]}'],
     ["GET", "/api/invites", undefined],
   ] as const) {
     assert.equal((await call(session, method, path, body)).status, 403, `${method} ${path}`);
@@ -565,16 +646,26 @@ test("invited accounts start with no access and gain only granted scopes", async
   }
   assert.match((await call(session, "GET", "/api/targets")).body["error"] as string, /does not have access to Lights/);
 
-  const granted = await call(env, "PUT", "/api/accounts/guest/scopes", JSON.stringify({ scopes: ["lights"] }));
+  const granted = await call(
+    env,
+    "PUT",
+    "/api/accounts/guest/grants",
+    JSON.stringify({ grants: [{ node: catalog.defaultNode, scopes: ["lights"] }] }),
+  );
   assert.equal(granted.status, 200);
-  assert.deepEqual((granted.body["account"] as Json)["scopes"], ["lights"]);
+  assert.deepEqual((granted.body["account"] as Json)["grants"], [{ node: catalog.defaultNode, scopes: ["lights"] }]);
   assert.equal((await call(session, "GET", "/api/targets")).status, 200, "grant applies to the open session");
   assert.equal((await call(session, "POST", "/api/targets/room/command", JSON.stringify({ on: true }))).status, 200);
   assert.equal((await call(session, "GET", "/api/manage")).status, 403);
 
-  const unknown = await call(env, "PUT", "/api/accounts/guest/scopes", JSON.stringify({ scopes: ["admin"] }));
+  const unknown = await call(
+    env,
+    "PUT",
+    "/api/accounts/guest/grants",
+    JSON.stringify({ grants: [{ node: catalog.defaultNode, scopes: ["admin"] }] }),
+  );
   assert.equal(unknown.status, 400, "unknown scopes are refused");
-  assert.equal((await call(env, "PUT", "/api/accounts/guest/scopes", '{"scopes":[]}')).status, 200);
+  assert.equal((await call(env, "PUT", "/api/accounts/guest/grants", '{"grants":[]}')).status, 200);
   assert.equal((await call(session, "GET", "/api/targets")).status, 403, "revoking applies immediately");
 });
 
@@ -598,7 +689,7 @@ test("accounts sign in with a username, sign out, and lose their sessions when d
   };
   const listed = (await call(env, "GET", "/api/accounts")).body["accounts"] as Json[];
   assert.deepEqual(
-    listed.map((account) => [account["username"], account["scopes"]]),
+    listed.map((account) => [account["username"], account["grants"]]),
     [["visitor", []]],
   );
   assert.equal((await call(env, "DELETE", "/api/accounts/visitor")).status, 200);
@@ -609,8 +700,8 @@ test("accounts sign in with a username, sign out, and lose their sessions when d
 test("invites are single-use, revocable, and owner-only", async () => {
   const env = await setup();
   const anon = { url: env.url, token: "" };
-  assert.equal((await call(anon, "POST", "/api/invites", "{}")).status, 401);
-  const created = await call(env, "POST", "/api/invites", "{}");
+  assert.equal((await call(anon, "POST", "/api/invites", '{"grants":[]}')).status, 401);
+  const created = await call(env, "POST", "/api/invites", '{"grants":[]}');
   const token = created.body["token"] as string;
   const id = (created.body["invite"] as Json)["id"] as string;
   const pending = (await call(env, "GET", "/api/invites")).body["invites"] as Json[];
@@ -627,12 +718,16 @@ test("invites are single-use, revocable, and owner-only", async () => {
     403,
     "cross-site joins are refused",
   );
-  assert.equal((await join("first")).status, 201);
+  const joined = await join("first");
+  assert.equal(joined.status, 201);
+  assert.deepEqual(joined.body["destinations"], [], "accounts without access are not sent to controls");
   assert.equal((await join("second")).status, 404, "an invite works once");
   assert.equal((await call(anon, "POST", "/api/invites/check", JSON.stringify({ token }))).status, 404);
-  assert.deepEqual((await call(env, "GET", "/api/invites")).body["invites"], []);
+  const used = (await call(env, "GET", `/api/invites/${id}`)).body;
+  assert.equal((used["invite"] as Json)["status"], "used");
+  assert.equal(((used["invite"] as Json)["account"] as Json)["username"], "first");
 
-  const taken = (await call(env, "POST", "/api/invites", "{}")).body["token"] as string;
+  const taken = (await call(env, "POST", "/api/invites", '{"grants":[]}')).body["token"] as string;
   const duplicate = await call(
     anon,
     "POST",
@@ -643,20 +738,175 @@ test("invites are single-use, revocable, and owner-only", async () => {
   const kept = await call(anon, "POST", "/api/invites/check", JSON.stringify({ token: taken }));
   assert.equal(kept.status, 200, "a failed join keeps the invite");
 
-  const revoked = await call(env, "POST", "/api/invites", "{}");
+  const revoked = await call(env, "POST", "/api/invites", '{"grants":[]}');
   const revokedId = (revoked.body["invite"] as Json)["id"] as string;
   assert.equal((await call(env, "DELETE", `/api/invites/${revokedId}`)).status, 200);
   const check = await call(anon, "POST", "/api/invites/check", JSON.stringify({ token: revoked.body["token"] }));
   assert.equal(check.status, 404);
 });
 
+test("link inspection and expiration edits are owner-only and record page opens", async () => {
+  const env = await setup();
+  const anonymous = { url: env.url, token: "" };
+  const guest = { url: env.url, token: await joinAs(env, "guest-inspector") };
+  let now = Date.UTC(2026, 0, 1);
+  env.accounts.now = () => now;
+  const created = await call(env, "POST", "/api/invites", '{"grants":[]}');
+  const invite = created.body["invite"] as Json;
+  const id = invite["id"] as string;
+  const token = created.body["token"] as string;
+  const path = `/api/invites/${id}`;
+  const expiresAt = now + 86_400_000;
+  for (const [caller, status] of [
+    [anonymous, 401],
+    [guest, 403],
+  ] as const) {
+    assert.equal((await call(caller, "GET", path)).status, status);
+    assert.equal((await call(caller, "PATCH", path, JSON.stringify({ expiresAt }))).status, status);
+  }
+  assert.equal((await call(env, "GET", "/api/invites/missing")).status, 404);
+  assert.equal((await call(env, "PATCH", "/api/invites/missing", JSON.stringify({ expiresAt }))).status, 404);
+  assert.equal(
+    (await call(env, "PATCH", path, JSON.stringify({ expiresAt }), { Origin: "https://evil.example" })).status,
+    403,
+  );
+  for (const body of [
+    {},
+    { expiresAt: null },
+    { expiresAt: "tomorrow" },
+    { expiresAt: 1.5 },
+    { expiresAt: now },
+    { expiresAt, extra: true },
+  ])
+    assert.equal((await call(env, "PATCH", path, JSON.stringify(body))).status, 400);
+  assert.equal((await call(env, "PATCH", path, JSON.stringify({ expiresAt }))).status, 200);
+  const check = () => call(anonymous, "POST", "/api/invites/check", JSON.stringify({ token }));
+  const opened = await check();
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body["expiresAt"], expiresAt);
+  assert.equal(opened.body["account"], undefined, "public checks do not expose account information");
+  assert.equal(
+    (await call(anonymous, "POST", "/api/invites/check", JSON.stringify({ token }), { Origin: "https://evil.example" }))
+      .status,
+    403,
+  );
+  assert.equal((await call(env, "GET", path)).status, 200);
+  assert.equal(
+    env.accounts.inviteActivity(id).total,
+    1,
+    "owner inspection and rejected cross-site checks do not count",
+  );
+  now = expiresAt;
+  env.accounts.prune();
+  assert.equal((await check()).status, 404);
+  assert.equal(((await call(env, "GET", path)).body["invite"] as Json)["status"], "expired");
+  assert.equal((await call(env, "PATCH", path, JSON.stringify({ expiresAt: now + 86_400_000 }))).status, 200);
+  assert.equal((await check()).status, 200);
+  assert.equal(
+    (
+      await call(
+        anonymous,
+        "POST",
+        "/api/join",
+        JSON.stringify({ token, username: "linked-user", password: accountPassword }),
+      )
+    ).status,
+    201,
+  );
+  assert.equal((await check()).status, 404);
+  const detail = (await call(env, "GET", path)).body;
+  assert.equal((detail["invite"] as Json)["status"], "used");
+  assert.equal(((detail["invite"] as Json)["account"] as Json)["username"], "linked-user");
+  assert.equal((detail["activity"] as Json)["total"], 4);
+  assert.equal((await call(env, "PATCH", path, JSON.stringify({ expiresAt: now + 86_400_000 }))).status, 409);
+  assert.ok(!JSON.stringify(detail).includes(token));
+});
+
+test("only the owner edits unused link grants, and details identify the current account", async () => {
+  const env = await setup();
+  const anonymous = { url: env.url, token: "" };
+  const guest = { url: env.url, token: await joinAs(env, "grant-editor-guest") };
+  let now = Date.now();
+  env.accounts.now = () => now;
+  const { invite, token } = env.accounts.createInvite();
+  const path = `/api/invites/${invite.id}/grants`;
+  const grants = [{ node: catalog.defaultNode, scopes: ["lights"] }];
+  const body = JSON.stringify({ grants });
+  assert.equal((await call(anonymous, "PUT", path, body)).status, 401);
+  assert.equal((await call(guest, "PUT", path, body)).status, 403);
+  assert.equal((await call(env, "PUT", path, body, { Origin: "https://evil.example" })).status, 403);
+  for (const invalid of [
+    {},
+    { grants: null },
+    { grants, extra: true },
+    { grants: [{ node: "missing-home", scopes: ["lights"] }] },
+    { grants: [{ node: catalog.defaultNode, scopes: ["unknown"] }] },
+  ])
+    assert.equal((await call(env, "PUT", path, JSON.stringify(invalid))).status, 400);
+  assert.equal((await call(env, "PUT", "/api/invites/missing/grants", body)).status, 404);
+  assert.equal((await call(env, "PUT", path, body)).status, 200);
+  const snapshot = (await call(env, "GET", "/api/accounts")).body;
+  assert.deepEqual((snapshot["invites"] as Json[]).find((row) => row["id"] === invite.id)?.["grants"], grants);
+  assert.equal((await call(env, "GET", `/api/invites/${invite.id}`)).body["account"], null);
+  assert.equal(
+    (
+      await call(
+        anonymous,
+        "POST",
+        "/api/join",
+        JSON.stringify({ token, username: "link-account", password: accountPassword }),
+      )
+    ).status,
+    201,
+  );
+  assert.equal((await call(env, "PUT", path, body)).status, 409);
+  await call(
+    env,
+    "PUT",
+    "/api/accounts/link-account/grants",
+    JSON.stringify({ grants: [{ node: catalog.defaultNode, scopes: ["devices"] }] }),
+  );
+  const detail = (await call(env, "GET", `/api/invites/${invite.id}`)).body;
+  assert.deepEqual((detail["invite"] as Json)["grants"], grants, "the used link retains its original access");
+  assert.deepEqual((detail["account"] as Json)["grants"], [{ node: catalog.defaultNode, scopes: ["devices"] }]);
+  await call(env, "DELETE", "/api/accounts/link-account");
+  now += 1000;
+  await env.accounts.join(env.accounts.createInvite().token, "link-account", accountPassword);
+  assert.equal(
+    (await call(env, "GET", `/api/invites/${invite.id}`)).body["account"],
+    null,
+    "reusing a username does not associate its new account with the old link",
+  );
+  const revoked = env.accounts.createInvite();
+  env.accounts.revokeInvite(revoked.invite.id);
+  assert.equal((await call(env, "PUT", `/api/invites/${revoked.invite.id}/grants`, body)).status, 409);
+});
+
+test("only the owner reads the server's IPv4 addresses", async () => {
+  const fresh = await setup();
+  const host = await call(fresh, "GET", "/api/host");
+  assert.equal(host.status, 200);
+  assert.equal(host.res.headers.get("cache-control"), "no-store");
+  assert.equal(typeof host.body["hostname"], "string");
+  const addresses = host.body["addresses"] as { interface: string; address: string }[];
+  assert.ok(Array.isArray(addresses));
+  for (const entry of addresses) {
+    assert.match(entry.address, /^\d{1,3}(\.\d{1,3}){3}$/);
+    assert.notEqual(entry.address, "127.0.0.1");
+    assert.equal(typeof entry.interface, "string");
+  }
+  const guest = await joinAs(fresh, "visitor");
+  assert.equal((await call({ url: fresh.url, token: guest }, "GET", "/api/host")).status, 403);
+  assert.equal((await call({ url: fresh.url, token: "" }, "GET", "/api/host")).status, 401);
+});
+
 test("the owner session reports every scope", async () => {
   const body = (await call(e, "GET", "/api/session")).body;
-  assert.deepEqual(body, { owner: true, username: null, scopes: ["lights", "devices", "manage"] });
+  assert.deepEqual(body, { owner: true, username: null, scopes: ["lights", "devices", "manage", "cameras"] });
 });
 
 test("account pages are public", async () => {
-  for (const path of ["/invite", "/invite/app.js", "/join", "/join/app.js", "/permissions", "/permissions/app.js"]) {
+  for (const path of ["/accounts", "/accounts/app.js", "/join", "/join/app.js"]) {
     assert.equal((await fetch(e.url + path)).status, 200, path);
   }
   for (const path of ["/home/accounts.js", "/home/accounts.css"]) {
@@ -690,12 +940,13 @@ test("the prefetch list names every page with the files it loads, most-clicked f
   };
   const pages = await listed(anon);
   assert.deepEqual(pages.map((page) => page.path).sort(), [
+    "/accounts",
+    "/cameras",
     "/home",
-    "/invite",
     "/join",
     "/lights",
     "/manage",
-    "/permissions",
+    "/manage/imaging",
     "/secrets",
     "/tailscale",
   ]);
@@ -707,17 +958,27 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     "/home/ui.css",
     "/home/ui.js",
     "/home/prefetch.js",
+    "/home/host.js",
   ]);
-  assert.deepEqual(assets("/permissions"), [
+  assert.deepEqual(assets("/accounts"), [
     "/home/base.css",
     "/home/accounts.css",
-    "/permissions/app.js",
+    "/accounts/app.js",
     "/home/ui.css",
     "/home/ui.js",
     "/home/prefetch.js",
     "/home/accounts.js",
   ]);
-  assert.deepEqual(assets("/lights"), ["/lights/style.css", "/home/ui.css", "/home/ui.js", "/lights/app.js"]);
+  assert.deepEqual(assets("/lights"), [
+    "/lights/style.css",
+    "/lights/app.js",
+    "/home/nodes.js",
+    "/home/json-client.js",
+    "/home/request-scope.js",
+    "/lights/config.mjs",
+    "/lights/controller.mjs",
+    "/lights/hub-gateway.mjs",
+  ]);
   for (const page of pages) {
     const bodies = [
       await (await fetch(env.url + page.path)).text(),
@@ -760,12 +1021,22 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     ["/home", "/join"],
     "a signed-in account gets only the pages it can open",
   );
-  await call(env, "PUT", "/api/accounts/visitor/scopes", JSON.stringify({ scopes: ["lights"] }));
+  await call(
+    env,
+    "PUT",
+    "/api/accounts/visitor/grants",
+    JSON.stringify({ grants: [{ node: catalog.defaultNode, scopes: ["lights"] }] }),
+  );
   assert.deepEqual(
     (await listed(guest)).map((page) => page.path),
     ["/lights", "/home", "/join"],
   );
-  await call(env, "PUT", "/api/accounts/visitor/scopes", JSON.stringify({ scopes: ["devices"] }));
+  await call(
+    env,
+    "PUT",
+    "/api/accounts/visitor/grants",
+    JSON.stringify({ grants: [{ node: catalog.defaultNode, scopes: ["devices"] }] }),
+  );
   assert.ok(
     (await listed(guest)).some((page) => page.path === "/manage"),
     "health-only accounts discover the unified page",

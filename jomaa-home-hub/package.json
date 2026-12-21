@@ -10,12 +10,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-web.mjs",
     "start": "node dist/main.js",
-    "test": "npm run build && node --test --test-concurrency=1 \"dist/**/*.test.js\"",
+    "test": "npm run build && node --test --test-concurrency=1 \"dist/**/*.test.js\" \"web/*.test.js\" ../jomaa-static-pages/device-panel/app.test.cjs",
     "lint": "eslint .",
     "format": "prettier --write . ../jomaa-static-pages/device-panel",
     "format:check": "prettier --check . ../jomaa-static-pages/device-panel",
     "test:browser": "npm run build && node --test --test-concurrency=1 \"dist/browser/*.e2e.js\"",
-    "test:ui": "npm run build && node --test --test-concurrency=1 \"dist/browser/*.ui.e2e.js\""
+    "test:ui": "npm run build && node --test --test-concurrency=1 \"dist/browser/*.ui.e2e.js\"",
+    "test:browser:live": "npm run build && node --test --test-concurrency=1 dist/browser/live-house.smoke.js"
   },
   "dependencies": {
     "@matter-server/custom-clusters": "1.5.5",

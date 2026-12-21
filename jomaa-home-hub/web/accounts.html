@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Accounts · Jomaa Home</title>
+    <link rel="stylesheet" href="/home/base.css" />
+    <link rel="stylesheet" href="/home/accounts.css" />
+    <script type="module" src="/accounts/app.js"></script>
+    <link rel="stylesheet" href="/home/ui.css" />
+    <script type="module" src="/home/ui.js"></script>
+    <script type="module" src="/home/prefetch.js"></script>
+  </head>
+  <body class="tui-page accounts-page">
+    <header><a href="/home">Jomaa Home</a><button id="logout" hidden>Sign out</button></header>
+    <main>
+      <h1>Accounts and links</h1>
+      <p class="muted">Select a row to inspect a link or manage an account. Access changes save immediately.</p>
+      <p id="notice" role="status" aria-live="polite"></p>
+      <div id="page-loading" class="loading-skeleton" role="status">
+        <span class="sr-only">Loading accounts and links…</span>
+      </div>
+      <section id="login-section" hidden>
+        <form id="login-form" class="login">
+          <label for="password">Hub password</label
+          ><input id="password" type="password" autocomplete="current-password" required /><button class="primary">
+            Sign in
+          </button>
+        </form>
+      </section>
+      <p id="not-owner" hidden>Only the hub owner can manage accounts and links.</p>
+      <div id="content" hidden>
+        <div class="create-form"><button id="create" class="primary">Create link</button></div>
+        <p class="muted">Create a link, set its access in Details, then share it. Each link creates one account.</p>
+        <div class="entry-workspace">
+          <section aria-label="Accounts and links">
+            <div class="table-wrap">
+              <table id="entries-table">
+                <caption class="sr-only">
+                  Accounts and invite links
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Link</th>
+                    <th scope="col">Account</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Created</th>
+                    <th scope="col">Expires</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="entries" data-tui-nav="grid"></tbody>
+              </table>
+            </div>
+            <p id="entries-empty" class="muted" hidden>No links or accounts yet.</p>
+          </section>
+          <section id="details" class="tui-pane" aria-labelledby="details-heading" hidden>
+            <div class="actions">
+              <h2 id="details-heading">Details</h2>
+              <button id="refresh-details" type="button">Refresh</button>
+              <button id="close-details" type="button">Close details</button>
+            </div>
+            <div id="new-link" class="create-form" hidden>
+              <label for="link" class="sr-only">Invite link</label>
+              <input id="link" readonly />
+              <button id="copy" disabled>Copy link</button>
+            </div>
+            <p id="detail-notice" role="status" aria-live="polite"></p>
+            <div id="detail-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
+            <dl id="entry-facts"></dl>
+            <fieldset id="link-access" hidden>
+              <legend>Access included in this link</legend>
+              <div id="invite-grants" class="group-options" data-tui-nav="vertical"></div>
+              <p id="link-access-help" class="muted"></p>
+            </fieldset>
+            <fieldset id="account-access" hidden>
+              <legend>Account access</legend>
+              <div id="account-grants" class="group-options" data-tui-nav="vertical"></div>
+              <p class="muted">Changes apply to this account immediately.</p>
+            </fieldset>
+            <div id="link-details" hidden>
+              <form id="expiration-form">
+                <label for="invite-expiration">Expiration date and time</label>
+                <div class="create-form">
+                  <input id="invite-expiration" type="datetime-local" required />
+                  <button id="save-expiration" class="primary">Save expiration</button>
+                </div>
+                <p id="expiration-help" class="muted"></p>
+              </form>
+              <h3>Daily link opens</h3>
+              <p id="access-summary" class="muted"></p>
+              <div id="access-chart"></div>
+              <details>
+                <summary>View daily counts</summary>
+                <div class="table-wrap">
+                  <table>
+                    <caption class="sr-only">
+                      Daily link opens in UTC
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Date (UTC)</th>
+                        <th scope="col">Opens</th>
+                      </tr>
+                    </thead>
+                    <tbody id="access-days"></tbody>
+                  </table>
+                </div>
+              </details>
+              <p class="muted">Counts include repeat opens and attempts after a link is used, expired, or revoked.</p>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 // Request plumbing shared by the API and its feature modules.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Fields, JsonShapeError, parseJson } from "./json.js";
+import { requestBody } from "./request-body.js";
+import { Fields, parseJson } from "./json.js";
 import type { Principal } from "./principal.js";
 import type { AuthorizationService, Requirement } from "./authorization.js";
 
@@ -32,6 +33,7 @@ export interface Route {
   pattern: RegExp;
   handler: Handler;
   requires: Requirement;
+  responseLimit?: number | undefined;
 }
 
 /** A feature's routes; the API checks each route's requirement before running it. */
@@ -40,10 +42,28 @@ export interface FeatureModule {
 }
 
 /** A route whose {name} path segments become params. */
-export function route(method: string, path: string, requires: Requirement, handler: Handler): Route {
-  return { method, pattern: new RegExp("^" + path.replace(/\{\w+\}/g, "([^/]+)") + "$"), handler, requires };
+export function route(
+  method: string,
+  path: string,
+  requires: Requirement,
+  handler: Handler,
+  responseLimit?: number,
+): Route {
+  return {
+    method,
+    pattern: new RegExp(
+      "^" +
+        path
+          .split(/(\{\w+\})/)
+          .map((part) => (/^\{\w+\}$/.test(part) ? "([^/]+)" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+          .join("") +
+        "$",
+    ),
+    handler,
+    requires,
+    responseLimit,
+  };
 }
-
 /** A request on its way to a route: the caller is resolved and the path is parsed. */
 export interface RouteRequest {
   req: IncomingMessage;
@@ -113,23 +133,14 @@ export function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
 
 /** Reads a JSON object body of at most 64 KiB. */
 export async function readBody(req: IncomingMessage): Promise<Fields> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > maxBodyBytes) {
-      throw new JsonShapeError("too large");
-    }
-    chunks.push(chunk);
-  }
-  return new Fields(parseJson(Buffer.concat(chunks).toString("utf8")), "body");
+  return new Fields(parseJson((await requestBody(req, maxBodyBytes)).toString("utf8")), "body");
 }
 
 export function writeJSON(res: ServerResponse, status: number, v: unknown): void {
   if (res.headersSent) {
     return;
   }
-  res.writeHead(status, { "Content-Type": "application/json" });
+  res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(v) + "\n");
 }
 

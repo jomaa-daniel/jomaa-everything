@@ -14,6 +14,7 @@ class StatefulApiDispatcher : Dispatcher() {
         val color: String? = null,
         val plugOn: Boolean = false,
         val pairedCodes: List<String> = emptyList(),
+        val devices: Map<String, Boolean> = emptyMap(),
     )
 
     private val lock = Any()
@@ -51,11 +52,12 @@ class StatefulApiDispatcher : Dispatcher() {
 
         return when (request.method to path) {
             "GET" to "/api/targets" -> json(200, TARGETS)
-            "GET" to "/api/targets/living-room/state" -> json(200, stateJson(roomLight()))
-            "GET" to "/api/targets/desk-plug/state" -> json(200, stateJson(plugLight()))
+            "GET" to "/api/targets/living-room/state" -> json(200, stateJson(roomLight(), roomDevices()))
+            "GET" to "/api/targets/desk-plug/state" -> json(200, stateJson(plugLight(), "{}"))
             "POST" to "/api/targets/living-room/command" -> command(request) { body ->
                 room = room.copy(
                     on = if (body.has("on")) body.getBoolean("on") else room.on,
+                    devices = if (body.has("on")) room.devices.mapValues { body.getBoolean("on") } else room.devices,
                     brightness = if (body.has("brightness")) body.getInt("brightness") else room.brightness,
                     colorTemperaturePct = if (body.has("colorTemperaturePct")) body.getInt("colorTemperaturePct") else room.colorTemperaturePct,
                     color = when {
@@ -98,9 +100,16 @@ class StatefulApiDispatcher : Dispatcher() {
         return """{"on":${value.on},"brightness":${value.brightness},"colorTemperaturePct":${value.colorTemperaturePct}}"""
     }
 
+    private fun roomDevices(): String {
+        val value = snapshot()
+        return value.devices.entries.joinToString(",", "{", "}") { (id, on) ->
+            "\"$id\":{\"on\":$on,\"brightness\":${value.brightness},\"colorTemperaturePct\":${value.colorTemperaturePct}}"
+        }
+    }
+
     private fun plugLight() = """{"on":${snapshot().plugOn},"brightness":0,"colorTemperaturePct":0}"""
 
-    private fun stateJson(light: String) = """{"state":$light,"devices":{},"failed":{}}"""
+    private fun stateJson(light: String, devices: String) = """{"state":$light,"devices":$devices,"failed":{}}"""
 
     private fun json(status: Int, body: String) = MockResponse()
         .setResponseCode(status)

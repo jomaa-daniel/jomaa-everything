@@ -1,4 +1,12 @@
+html:has(> body.tui-page) {
+  --tui-surface: #2e3440;
+  background: var(--tui-surface);
+  color-scheme: dark;
+  min-height: 100%;
+}
 body.tui-page {
+  min-height: 100vh;
+  min-height: 100dvh;
   --border: #75829a;
   --border-quiet: #434c5e;
   --muted: #b5becd;
@@ -14,13 +22,19 @@ body.tui-page {
   --on-accent: #2e3440;
   --gutter: 2ch;
   --ink: #eceff4;
-  --surface: #2e3440;
+  --surface: var(--tui-surface);
+  --status-placement: footer;
   color-scheme: dark;
   color: var(--ink);
   background: var(--surface);
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 14px;
   line-height: 1.5;
+}
+.tui-page .hub-menu,
+.tui-page .page-status:empty,
+.tui-page .page-status:has(#notice:empty) {
+  display: none;
 }
 body.tui-page {
   margin: 0;
@@ -30,6 +44,30 @@ body.tui-page {
 }
 .tui-page * {
   box-sizing: border-box;
+}
+.loading-skeleton {
+  max-width: 100%;
+  margin-block: 1rem;
+}
+.loading-skeleton::after {
+  content: "";
+  display: block;
+  min-height: var(--loading-height, 10rem);
+  border: 1px solid var(--border-quiet);
+  background: repeating-linear-gradient(to bottom, var(--raised) 0 1.75rem, var(--surface) 1.75rem 2.5rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-skeleton::after {
+    animation: loading-pulse 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes loading-pulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .tui-page > header {
   height: auto;
@@ -111,6 +149,24 @@ body.tui-page {
   background: var(--accent);
   color: var(--on-accent);
   border-color: var(--accent);
+}
+
+.tui-page button.primary-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  text-decoration: none;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.tui-page button.primary-action:hover {
+  background: var(--accent-hover);
 }
 .tui-page button.primary:hover {
   background: var(--accent-hover);
@@ -251,8 +307,8 @@ body.tui-page {
   background: var(--surface);
   color: var(--ink);
   padding: 2ch;
-  max-height: calc(100dvh - 32px);
-  max-width: calc(100vw - 32px);
+  max-height: calc(100% - 32px);
+  max-width: calc(100% - 32px);
   overflow: auto;
 }
 .tui-page dialog::backdrop {
@@ -425,27 +481,6 @@ body.tui-page {
   background: var(--raised);
   border-color: var(--warning);
 }
-.organization-page #health-panel {
-  padding-top: 1lh;
-  min-width: 0;
-}
-.organization-page #health-panel table {
-  table-layout: auto;
-}
-.organization-page #health-panel #detail,
-.organization-page #health-panel #matter-detail {
-  border: 1px solid var(--border);
-  padding: 1lh 2ch;
-  margin-top: 1lh;
-}
-.organization-page #health-panel dl {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1lh 2ch;
-}
-.organization-page #health-panel .table-wrap {
-  max-width: 100%;
-}
 .organization-page .health-state.online {
   color: var(--success);
 }
@@ -456,22 +491,7 @@ body.tui-page {
 .organization-page .health-state.revoked {
   color: var(--error);
 }
-.organization-page #assignment-table-wrap th:first-child {
-  width: 34%;
-}
-.organization-page #assignment-table-wrap th:nth-child(2) {
-  width: 25%;
-}
-.organization-page #assignment-table-wrap th:nth-child(3) {
-  width: 25%;
-}
-.organization-page #assignment-table-wrap th:nth-child(4) {
-  width: 16%;
-}
 @media (max-width: 700px) {
-  .organization-page #health-panel dl {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .organization-page #assignment-rows td:nth-child(4) {
     grid-column: 1/-1;
   }
@@ -487,144 +507,78 @@ body.tui-page {
     padding: 9px 4px;
   }
 }
-.tui-page.lights-page {
-  --bg: var(--surface);
-  --card: var(--surface);
-  --line: var(--border-quiet);
-  --line-strong: var(--border);
-  --text: var(--ink);
-  --accent-ink: var(--on-accent);
-  --accent-text: var(--accent);
-  --danger-text: var(--error);
-  --online: var(--success);
-  --offline: var(--error);
-  --pending: var(--warning);
-  --radius: 0px;
-  --radius-lg: 0px;
-  --radius-sm: 0px;
-  --stack: 1lh;
-  --pad: 2ch;
-}
-.tui-page.lights-page .panel {
-  width: 100%;
-  max-width: 1000px;
-  height: auto;
-  min-height: 0;
-  padding-bottom: 150px;
-}
-.tui-page.lights-page .controller {
-  border: 1px solid var(--border);
-  border-radius: 0;
-  background: var(--surface);
-  padding: 1lh 2ch;
-}
-.tui-page.lights-page .rooms {
-  position: static;
-  background: var(--surface);
-  padding: 1lh 0;
-  border-radius: 0;
-}
-.tui-page.lights-page .room-btn {
-  border-radius: 0;
-  font-size: 13px;
-}
-.tui-page.lights-page .room-btn[aria-current="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.tui-page.lights-page .band {
-  border: 1px solid var(--border-quiet);
-  border-radius: 0;
-  background: var(--field);
-}
-.tui-page.lights-page .power {
-  width: 80px;
-  height: 60px;
-  border-radius: 0;
-}
-.tui-page.lights-page .swatch,
-.tui-page.lights-page .swatch-cell {
-  border-radius: 0;
-}
-.tui-page.lights-page .room-title {
-  font-size: 15px;
-  letter-spacing: 0;
-}
-.tui-page.lights-page input[type="range"] {
-  min-height: 36px;
-  padding: 0;
-  background: transparent;
-}
-.tui-page.lights-page .login-icon {
-  display: none;
-}
-.tui-page.lights-page .login-section {
-  border: 1px solid var(--border);
-  border-radius: 0;
-  background: var(--surface);
-}
 .tui-page #notice.error:not(.success) {
   color: var(--error);
 }
-.tui-page.lights-page .swatch,
-.tui-page.lights-page [data-pick] {
-  background: var(--swatch);
-}
 @media (max-width: 700px) {
+  body.tui-page {
+    --status-placement: inline;
+    font-size: 15px;
+  }
   .tui-page > header {
-    gap: 0.5lh 1ch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+  .tui-page > header > a {
+    font-size: 14px;
+  }
+  .tui-page .hub-menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .tui-page .hub-nav {
-    gap: 4px;
+    display: none;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: 8px;
+  }
+  .tui-page .hub-nav.is-open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tui-page > header > #logout {
+    grid-column: 3;
+    grid-row: 1;
   }
   .tui-page .hub-nav a {
-    font-size: 11px;
-    padding: 4px 5px;
+    display: flex;
+    align-items: center;
+    font-size: 15px;
+    padding: 10px 12px;
+    min-height: 44px;
   }
   .tui-page main {
     margin-top: 20px;
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
   }
-}
-.tui-page.lights-page .controls {
-  flex: none;
-}
-.tui-page.lights-page .band {
-  flex: none;
-  padding: 1lh 2ch;
-  min-height: 100px;
-}
-.tui-page.lights-page .slider-wrap {
-  flex: none;
-  height: 64px;
-}
-.tui-page.lights-page .swatches {
-  flex: none;
-  container-type: normal;
-  min-height: 48px;
-  align-items: center;
-}
-.tui-page.lights-page .swatch-cell {
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  aspect-ratio: 1;
-}
-.tui-page.lights-page .swatch {
-  padding: 0;
-  min-height: 0;
-}
-.tui-page.lights-page .room-btn {
-  min-height: 40px;
-}
-.tui-page.lights-page .power.on {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
-  box-shadow: none;
-}
-.tui-page.lights-page button,
-.tui-page.lights-page .dot {
-  transition: none;
+  .tui-page button {
+    min-height: 44px;
+  }
+  .tui-page input:not([type="checkbox"], [type="radio"]),
+  .tui-page select,
+  .tui-page textarea {
+    font-size: 16px;
+    min-height: 44px;
+    min-width: 0;
+  }
+  .tui-page .command-bar {
+    display: none;
+  }
+  .tui-page .page-status #notice:not(:empty) {
+    margin-block: 8px;
+    font-size: 15px;
+  }
+  .tui-page .page-status #notice:is(.error, .success):not(:empty) {
+    padding: 12px;
+    border: 1px solid var(--border-quiet);
+    background: var(--field);
+  }
+  .tui-page .heading .page-status #notice:not(.error, .success) {
+    margin: 0;
+    font-size: 12px;
+  }
 }
 @media (max-width: 700px) {
   .organization-page .device-toolbar {
@@ -673,4 +627,10 @@ body.tui-page {
 .tui-page :is(a, button, input, select, textarea, [tabindex]) {
   scroll-margin-top: 1lh;
   scroll-margin-bottom: 110px;
+}
+.tui-page .status.unknown::before {
+  background: var(--muted);
+}
+.organization-page .health-state.unknown {
+  color: var(--muted);
 }

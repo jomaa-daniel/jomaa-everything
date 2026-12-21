@@ -5,6 +5,25 @@ import { AuthorizationService } from "./authorization.js";
 import { HttpError, serveRoutes, type FeatureModule } from "./http.js";
 import type { Principal } from "./principal.js";
 
+import type { Accounts } from "./accounts.js";
+import { ownerPasswordTag } from "./users.js";
+
+export const fanReport = {
+  bootId: "abcdef0123456789",
+  installId: "b".repeat(32),
+  sequence: 0,
+  appliedRevision: null,
+  percentCurrent: 100,
+  gpio: 15,
+  frequencyHz: 25000,
+  inverted: true,
+};
+
+/** Starts an owner session for the hub password, as signing in does. */
+export function ownerSession(accounts: Accounts, password: string): string {
+  return accounts.createOwnerSession(ownerPasswordTag(password));
+}
+
 /** Starts an HTTP server on a free loopback port. It doesn't keep the test process alive. */
 export async function serve(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<string> {
   const server = createServer(handler);
@@ -21,7 +40,6 @@ export async function readBody(req: IncomingMessage): Promise<unknown> {
   }
   return JSON.parse(Buffer.concat(chunks).toString() || "null");
 }
-
 /** A response that keeps the text a route ends it with. */
 class RecordedResponse extends ServerResponse {
   text = "";

@@ -8,6 +8,8 @@ and reports failures when jerry, the hub, or the tunnel is down.
 browser ──▶ Cloudflare Worker (health.jomaa.org) ── https ──▶ jomaa.org, hub.jomaa.org,
                                                               ssh.jomaa.org, sarah.jomaa.org
                                                               ──▶ tunnel ──▶ jerry
+                                                 ── https ──▶ each enabled node's hostname
+                                                              ──▶ its tunnel ──▶ that node
 ```
 
 Every check goes through the public hostnames, the same path a browser,
@@ -19,6 +21,7 @@ phone app, Pico, or SSH client takes.
 | `jomaa.org` | Every probe path of the hub's path route in [`../jomaa-home-hub/deploy.json`](../jomaa-home-hub/deploy.json) reaches the hub: pages answer 200, `/` redirects, API paths answer the hub's sign-in refusal. Anything else, such as the tunnel's 404, fails. |
 | `ssh.jomaa.org` | A WebSocket through the tunnel's SSH route receives jerry's `SSH-2.0-` greeting. |
 | Static sites | Each site in `staticSites` in `config.json` serves its HTML index. A test keeps the list equal to the hostname directories in `jomaa-static-pages/`. |
+| Nodes | Each enabled node in [`../jomaa-deploy/nodes.json`](../jomaa-deploy/nodes.json) answers its service health check on its own hostname, through its own tunnel: `/healthz` reports ok with the Matter controller connected. A node without a public health route is degraded. |
 | Hub API | Signs in at `jomaa.org/api/login`, lists targets, reads the state of every room and of each device outside a room, reads device management, health reporters, Matter nodes, runs a Matter discovery scan, then signs out. |
 
 Each check is **working**, **degraded**, or **failing**. Degraded means the
@@ -43,7 +46,7 @@ This folder is the `health` deployment module, a command declared in
 [`deploy.json`](deploy.json). Every activation on jerry whose `check (health)`
 job succeeded runs `npm ci` and `scripts/deploy.mjs` in the new release, after
 the services, static sites and tunnel are in place. Before that, jomaa-deploy
-writes the live services and routes to `inventory.json` here, and the Worker
+writes the live services, routes and enabled nodes to `inventory.json` here, and the Worker
 bundles it; `inventory.d.json.ts` types the import and `parseInventory` in
 `src/checks.ts` validates it. Tests use `src/inventory.fixture.json` instead.
 A failed Worker deployment marks the `health` module failed without affecting

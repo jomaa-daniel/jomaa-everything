@@ -21,17 +21,9 @@ test("invalid settings name the setting", () => {
     sessionLifetimeDays: 1,
     sessionsPerAccount: 1,
     inviteLifetimeDays: 1,
-    passwordLength: { min: 1, max: 2 },
+    inviteChartDays: 1,
     busyTimeoutMs: 1,
-  };
-  const tailscale = {
-    python: "python3",
-    script: "../jomaa-tailscale/tailnet.py",
-    commandTimeoutSeconds: 1,
-    syncIntervalSeconds: 1,
-    observationMaxAgeSeconds: 1,
-    downloadUrl: "https://example.com/download",
-    adminUsersUrl: "https://example.com/admin/users",
+    passwordLength: { min: 1, max: 2 },
   };
   const secrets = {
     envFiles: ["app/.env", "other/.env"],
@@ -42,41 +34,57 @@ test("invalid settings name the setting", () => {
   const prefetch = { databaseFile: "clicks.sqlite", concurrency: 1 };
   assert.equal(
     parseSettings(
-      JSON.stringify({ accounts: valid, tailscale, prefetch, secrets, i2c: settings.i2c, health: settings.health }),
+      JSON.stringify({
+        accounts: valid,
+        prefetch,
+        secrets,
+        tailscale: settings.tailscale,
+        i2c: settings.i2c,
+        health: settings.health,
+        cameraConfigFile: settings.cameraConfigFile,
+        cameraMonitoringConfigFile: settings.cameraMonitoringConfigFile,
+      }),
     ).accounts.sessionsPerAccount,
     1,
   );
   const broken = (change: Record<string, unknown>) =>
     JSON.stringify({
       accounts: { ...valid, ...change },
-      tailscale,
       prefetch,
       secrets,
+      tailscale: settings.tailscale,
       i2c: settings.i2c,
       health: settings.health,
+      cameraConfigFile: settings.cameraConfigFile,
+      cameraMonitoringConfigFile: settings.cameraMonitoringConfigFile,
     });
   assert.throws(() => parseSettings(broken({ sessionLifetimeDays: 0 })), /accounts\.sessionLifetimeDays/);
+  assert.throws(() => parseSettings(broken({ inviteChartDays: 0 })), /accounts\.inviteChartDays/);
   assert.throws(() => parseSettings(broken({ passwordLength: { min: 20, max: 10 } })), /passwordLength\.max/);
   assert.throws(() => parseSettings(broken({ extra: 1 })), /unknown field "extra"/);
   const badPrefetch = (change: Record<string, unknown>) =>
     JSON.stringify({
       accounts: valid,
-      tailscale,
       prefetch: { ...prefetch, ...change },
       secrets,
+      tailscale: settings.tailscale,
       i2c: settings.i2c,
       health: settings.health,
+      cameraConfigFile: settings.cameraConfigFile,
+      cameraMonitoringConfigFile: settings.cameraMonitoringConfigFile,
     });
   assert.throws(() => parseSettings(badPrefetch({ concurrency: 0 })), /prefetch\.concurrency/);
   assert.throws(() => parseSettings(badPrefetch({ databaseFile: "" })), /prefetch\.databaseFile/);
   const badSecrets = (change: Record<string, unknown>) =>
     JSON.stringify({
       accounts: valid,
-      tailscale,
       prefetch,
       secrets: { ...secrets, ...change },
+      tailscale: settings.tailscale,
       i2c: settings.i2c,
       health: settings.health,
+      cameraConfigFile: settings.cameraConfigFile,
+      cameraMonitoringConfigFile: settings.cameraMonitoringConfigFile,
     });
   assert.throws(() => parseSettings(badSecrets({ envFiles: ["../outside/.env"] })), /secrets\.envFiles/);
   assert.throws(() => parseSettings(badSecrets({ envFiles: ["/etc/.env"] })), /secrets\.envFiles/);
@@ -92,10 +100,12 @@ test("the hub reads its deployment settings from the deployment's config.json", 
   const github = new Fields(deploy.value("github"), "github");
   assert.deepEqual(deploySettings, {
     repo: deploy.string("repo"),
+    nodesFile: deploy.string("nodesFile"),
     workflow: github.string("workflow"),
     githubApi: github.string("api"),
     githubTimeoutSeconds: github.int("timeoutSeconds"),
     hubPasswordMinLength: deploy.int("hubPasswordMinLength"),
+    hstsMaxAgeSeconds: deploy.int("hstsMaxAgeSeconds"),
   });
   assert.throws(() => parseDeploySettings(text.replace(/"workflow": "[^"]*"/, '"workflow": ""')), /github\.workflow/);
   assert.throws(() => parseDeploySettings(text.replace(/"repo": "[^"]*"/, '"repo": "no-owner"')), /repo/);

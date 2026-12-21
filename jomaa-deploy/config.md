@@ -14,6 +14,7 @@ GitHub Actions secret `JOMAA_DEPLOY_SECRET` holds the same value.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
+| `nodesFile` | repository path | Shared node catalog; see [nodes.md](nodes.md). |
 | `repo` | `OWNER/REPOSITORY` | Repository deployed from `main`, unless `--repo` or `JOMAA_DEPLOY_REPO` names another. |
 | `userAgent` | string | `User-Agent` of requests to GitHub, Cloudflare's downloads, the deployment receiver and health checks. |
 | `webhook` | object | The deployment receiver. |
@@ -31,6 +32,7 @@ GitHub Actions secret `JOMAA_DEPLOY_SECRET` holds the same value.
 | `healthRequestTimeoutSeconds` | seconds | Deadline of each health check request. |
 | `selfCheckTimeoutSeconds` | seconds | Deadline of the new release's `deploy.py self-check`, run before the `current` pointer moves to it. |
 | `hubPasswordMinLength` | characters | Minimum length of the hub's `HUB_PASSWORD`, checked by the installer. |
+| `hstsMaxAgeSeconds` | seconds | `max-age` of the `Strict-Transport-Security` header that the hub and the static server send on HTTPS responses through the tunnel. Tunnel requests over plain HTTP are redirected to HTTPS. |
 | `tunnel` | object | The locally managed Cloudflare tunnel. |
 | `tunnel.name` | string | Tunnel created or selected by the installer, unless `--tunnel-name` names another. |
 | `tunnel.unit` | unit name | systemd user unit that runs cloudflared. Services cannot use it. |
@@ -43,6 +45,7 @@ GitHub Actions secret `JOMAA_DEPLOY_SECRET` holds the same value.
 | `cloudflare.api` | URL | Cloudflare API base URL. |
 | `cloudflare.env` | path | Checkout environment file holding `CLOUDFLARE_API_TOKEN`. |
 | `cloudflare.timeoutSeconds` | seconds | Deadline of each Cloudflare API request, cut short by the ingress phase's `moduleTimeoutSeconds` budget. |
+| `cloudflare.pageSize` | count | DNS records requested per page when the gateway lists a zone's managed tunnel records to retire those of disabled or removed nodes. |
 | `github` | object | GitHub access. |
 | `github.api` | URL | GitHub API base URL, for workflow runs, their jobs and cloudflared releases. |
 | `github.remote` | URL | Base URL the receiver fetches `main` from, followed by `/OWNER/REPOSITORY.git`. |

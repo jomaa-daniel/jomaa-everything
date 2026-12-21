@@ -20,5 +20,13 @@
       "probes": ["/", "/home", "/home/style.css", "/lights", "/lights/app.js", "/api/manage", "/api/devices"]
     },
     { "hostname": "ssh.jomaa.org", "service": "ssh", "path": null, "probes": null }
+  ],
+  "nodes": [
+    {
+      "id": "second-home",
+      "name": "Second home",
+      "hostname": "second-home.jomaa.org",
+      "health": { "url": "http://127.0.0.1:8080/healthz", "json": { "ok": true, "matterConnected": true } }
+    }
   ]
 }

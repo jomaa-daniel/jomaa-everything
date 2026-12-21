@@ -72,6 +72,8 @@ enum class ColorPreset(val label: String, val rgb: Int) {
 /**
  * What the room should look like right now, as this app last set it. The hub
  * doesn't report color, so color and white are only known once picked here.
+ * devices holds whether each answering device is on, by id; unanswering holds
+ * the devices that didn't take the last command.
  */
 data class RoomState(
     val on: Boolean,
@@ -79,9 +81,22 @@ data class RoomState(
     val colorTemperaturePct: Int,
     val color: ColorPreset? = null,
     val white: Boolean = false,
+    val devices: Map<String, Boolean> = emptyMap(),
+    val unanswering: Set<String> = emptySet(),
 ) {
+    /**
+     * What the power button sends: on while any answering device is off, off
+     * once every answering device is on. Without device states it follows on.
+     */
+    val powerTurnsOn: Boolean
+        get() {
+            val answering = devices.filterKeys { it !in unanswering }.values
+            return if (answering.isEmpty()) !on else !answering.all { it }
+        }
+
     fun applying(changes: RoomChanges): RoomState = copy(
         on = changes.on ?: on,
+        devices = changes.on?.let { value -> devices.mapValues { value } } ?: devices,
         brightness = changes.brightness ?: brightness,
         colorTemperaturePct = changes.colorTemperaturePct ?: colorTemperaturePct,
         color = when {
@@ -96,8 +111,24 @@ data class RoomState(
         },
     )
 
+    /**
+     * The room after a command that the failed devices didn't take: those
+     * devices keep their state from before and count as unanswering. When no
+     * device took it, the room returns to before.
+     */
+    fun afterFailure(before: RoomState, failed: Set<String>): RoomState {
+        val unanswering = before.unanswering + failed
+        if (devices.isEmpty() || devices.keys.all { it in failed }) return before.copy(unanswering = unanswering)
+        val merged = devices + before.devices.filterKeys { it in failed }
+        return copy(on = merged.values.any { it }, devices = merged, unanswering = unanswering)
+    }
+
     companion object {
-        fun from(state: LightState) = RoomState(state.on, state.brightness, state.colorTemperaturePct)
+        fun from(state: LightState, devices: Map<String, Boolean>) =
+            RoomState(state.on, state.brightness, state.colorTemperaturePct, devices = devices)
+
+        fun from(response: StateResponse): RoomState? =
+            response.state?.let { from(it, response.devices.mapValues { (_, device) -> device.on }) }
     }
 }
 
@@ -211,7 +242,7 @@ object MatterSetupCode {
 }
 
 sealed class DevicePanelException(message: String) : Exception(message) {
-    data object InvalidServerUrl : DevicePanelException("Enter a valid hub address, like http://192.168.1.10:8080.")
+    data object InvalidServerUrl : DevicePanelException("Enter a valid hub address, like $EXAMPLE_SERVER_URL.")
     data object InvalidCredentials : DevicePanelException("Incorrect password.")
     data object AuthenticationRequired : DevicePanelException("Your session has ended. Sign in again.")
     data object Offline : DevicePanelException("Can't reach the hub. Check that you're on your home network.")

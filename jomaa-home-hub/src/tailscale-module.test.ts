@@ -1,3 +1,4 @@
+import { catalog } from "./nodes.js";
 // The /api/tailscale routes, dispatched straight to TailscaleModule with a
 // stub service: no server, no rest of the API.
 import assert from "node:assert/strict";
@@ -119,10 +120,8 @@ async function setup() {
   const accounts = new Accounts(":memory:", settings.accounts);
   await accounts.join(accounts.createInvite().token, "alice", "a long enough password");
   const member = new MemberPrincipal(
-    accounts.setScopes(
-      "alice",
-      scopes.map((scope) => scope.id),
-    ),
+    accounts.setGrants("alice", [{ node: catalog.defaultNode, scopes: scopes.map((scope) => scope.id) }]),
+    scopes.map((scope) => scope.id),
   );
   const tailscale = new StubTailscale();
   const module = new TailscaleModule(

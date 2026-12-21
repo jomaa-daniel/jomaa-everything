@@ -4,6 +4,7 @@
     "sessionLifetimeDays": 30,
     "sessionsPerAccount": 20,
     "inviteLifetimeDays": 7,
+    "inviteChartDays": 30,
     "passwordLength": {
       "min": 12,
       "max": 256
@@ -41,6 +42,11 @@
   "health": {
     "refreshSeconds": 15,
     "historyLimit": 50,
-    "discoveryRefreshSeconds": 2
-  }
+    "discoveryRefreshSeconds": 2,
+    "goveeStatusCacheSeconds": 60,
+    "goveeStatusConcurrency": 2,
+    "goveeStatusTimeoutSeconds": 10
+  },
+  "cameraConfigFile": "jomaa-cameras/config.json",
+  "cameraMonitoringConfigFile": "jomaa-frigate/config.json"
 }

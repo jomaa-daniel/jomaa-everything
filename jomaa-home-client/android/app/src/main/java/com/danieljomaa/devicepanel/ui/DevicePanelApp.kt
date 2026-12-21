@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.danieljomaa.devicepanel.data.ColorPreset
+import com.danieljomaa.devicepanel.data.EXAMPLE_SERVER_URL
 import com.danieljomaa.devicepanel.data.Target
 import com.danieljomaa.devicepanel.domain.MatterUiState
 import com.danieljomaa.devicepanel.domain.AuthenticationPhase
@@ -120,7 +121,7 @@ fun DevicePanelApp(viewModel: DevicePanelViewModel) {
                     AuthenticationPhase.SignedIn -> ControlScreen(
                         state = state,
                         select = viewModel::select,
-                        setPower = viewModel::setPower,
+                        pressPower = viewModel::pressPower,
                         setBrightness = viewModel::setBrightness,
                         setColor = viewModel::setColor,
                         setTemperature = viewModel::setTemperature,
@@ -181,7 +182,7 @@ private fun SignInScreen(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
                 label = { Text("Hub address") },
-                placeholder = { Text("http://192.168.1.10:8080") },
+                placeholder = { Text(EXAMPLE_SERVER_URL) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("serverUrlField"),
             )
@@ -216,7 +217,7 @@ private fun SignInScreen(
 private fun ControlScreen(
     state: DevicePanelUiState,
     select: (String) -> Unit,
-    setPower: (Boolean) -> Unit,
+    pressPower: () -> Unit,
     setBrightness: (Int) -> Unit,
     setColor: (ColorPreset) -> Unit,
     setTemperature: (Int) -> Unit,
@@ -277,7 +278,7 @@ private fun ControlScreen(
                 Button(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        setPower(!room.on)
+                        pressPower()
                     },
                     enabled = !state.powerBusy,
                     colors = ButtonDefaults.buttonColors(containerColor = Surface, contentColor = Color.White),

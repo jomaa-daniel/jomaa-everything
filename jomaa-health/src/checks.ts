@@ -32,11 +32,20 @@ export interface Health {
   json: Record<string, unknown>;
 }
 
-/** The live services and routes that jomaa-deploy writes to inventory.json before deploying the Worker. */
+/** An enabled node from the shared catalog and the health check it answers on its hostname, if any. */
+export interface Node {
+  id: string;
+  name: string;
+  hostname: string;
+  health: Health | null;
+}
+
+/** The live services, routes and enabled nodes that jomaa-deploy writes to inventory.json before deploying the Worker. */
 export interface Inventory {
   webhook: string;
   services: Map<string, Health | null>;
   routes: Route[];
+  nodes: Node[];
 }
 
 /** Network access used by the checks. */
@@ -122,13 +131,7 @@ export function parseInventory(value: unknown): Inventory {
   const fields = object(value, "inventory");
   const services = new Map<string, Health | null>();
   for (const [name, entry] of Object.entries(object(fields["services"], "services"))) {
-    const health = object(entry, `service ${name}`)["health"];
-    if (health === null) {
-      services.set(name, null);
-      continue;
-    }
-    const check = object(health, `${name} health`);
-    services.set(name, { url: text(check["url"], `${name} health url`), json: object(check["json"], `${name} health json`) });
+    services.set(name, parseHealth(object(entry, `service ${name}`)["health"], name));
   }
   const routes = list(fields["routes"], "routes").map((entry): Route => {
     const route = object(entry, "route");
@@ -141,7 +144,35 @@ export function parseInventory(value: unknown): Inventory {
       probes,
     };
   });
-  return { webhook: text(fields["webhook"], "webhook"), services, routes };
+  const nodes = list(fields["nodes"], "nodes").map((entry): Node => {
+    const node = object(entry, "node");
+    const id = text(node["id"], "node id");
+    return {
+      id,
+      name: text(node["name"], `node ${id} name`),
+      hostname: text(node["hostname"], `node ${id} hostname`),
+      health: parseHealth(node["health"], `node ${id}`),
+    };
+  });
+  return { webhook: text(fields["webhook"], "webhook"), services, routes, nodes };
+}
+
+function parseHealth(value: unknown, what: string): Health | null {
+  if (value === null) return null;
+  const check = object(value, `${what} health`);
+  return { url: text(check["url"], `${what} health url`), json: object(check["json"], `${what} health json`) };
+}
+
+/** Requests a health path and requires HTTP 200 JSON containing every expected field. */
+async function healthAnswer(probe: Probe, url: string, health: Health, signal: AbortSignal): Promise<string> {
+  const res = await probe.fetch(url, { signal });
+  expectStatus(res, 200);
+  const body = await readJSON(res, "health");
+  const expected = Object.entries(health.json);
+  for (const [field, value] of expected) {
+    if (body[field] !== value) throw new CheckError(`${field} is ${JSON.stringify(body[field])}, expected ${JSON.stringify(value)}`);
+  }
+  return expected.map(([field, value]) => `${field}: ${JSON.stringify(value)}`).join(", ");
 }
 
 async function readJSON(res: Response, what: string): Promise<Record<string, unknown>> {
@@ -185,18 +216,7 @@ function hostChecks(probe: Probe, inventory: Inventory): Check[] {
     const health = inventory.services.get(route.service);
     if (health !== undefined && health !== null) {
       const url = base + new URL(health.url).pathname;
-      checks.push(
-        check(route.hostname, `${route.service} health`, url, async (signal) => {
-          const res = await probe.fetch(url, { signal });
-          expectStatus(res, 200);
-          const body = await readJSON(res, "health");
-          const expected = Object.entries(health.json);
-          for (const [field, value] of expected) {
-            if (body[field] !== value) throw new CheckError(`${field} is ${JSON.stringify(body[field])}, expected ${JSON.stringify(value)}`);
-          }
-          return expected.map(([field, value]) => `${field}: ${JSON.stringify(value)}`).join(", ");
-        }),
-      );
+      checks.push(check(route.hostname, `${route.service} health`, url, (signal) => healthAnswer(probe, url, health, signal)));
     }
     if (route.service === "hub") {
       checks.push(
@@ -230,6 +250,20 @@ function hostChecks(probe: Probe, inventory: Inventory): Check[] {
         }),
       );
     }
+  }
+  for (const node of inventory.nodes) {
+    const base = `https://${node.hostname}`;
+    const health = node.health;
+    if (health === null) {
+      checks.push(
+        check(node.hostname, `${node.name} node`, base, () => {
+          throw new CheckError("the node publishes no public health route", "warn");
+        }),
+      );
+      continue;
+    }
+    const url = base + new URL(health.url).pathname;
+    checks.push(check(node.hostname, `${node.name} node`, url, (signal) => healthAnswer(probe, url, health, signal)));
   }
   for (const site of config.staticSites) {
     const url = `https://${site}/`;

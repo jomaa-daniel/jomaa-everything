@@ -224,15 +224,6 @@ function render(view) {
   $("profiles-empty").hidden = view.profiles.length > 0;
   $("removing").replaceChildren(...view.removing.map((login) => element("li", login)));
   $("removing-section").hidden = view.removing.length === 0;
-  if (focusUser) {
-    const card = document.getElementById(`profile-${focusUser}`);
-    if (card) {
-      card.classList.add("focused");
-      card.scrollIntoView({ block: "start" });
-      card.querySelector("h3").focus();
-    } else notify(`No account named ${focusUser}.`);
-    focusUser = null;
-  }
 }
 
 async function load() {
@@ -262,4 +253,14 @@ $("enable").addEventListener("click", (event) =>
   }),
 );
 
-ownerPage(load)();
+ownerPage(load, () => {
+  if (focusUser) {
+    const card = document.getElementById(`profile-${focusUser}`);
+    if (card) {
+      card.classList.add("focused");
+      card.scrollIntoView({ block: "start" });
+      card.querySelector("h3").focus();
+    } else notify(`No account named ${focusUser}.`);
+    focusUser = null;
+  }
+})();

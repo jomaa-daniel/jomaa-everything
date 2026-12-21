@@ -2,7 +2,8 @@
 
 The health image includes continuous raw I²C reads and Wi-Fi capture uploads alongside heartbeats.
 The device's details page shows live captures, condensed empty intervals and capture loss.
-[Stream settings](../jomaa-home-hub/devices/pico-health/stream.md) defines the GPIO assignments,
+The [wiring guide](../jomaa-images/README.md#sensor-and-fan-pins) lists the SDA and SCL header pins for each bus on the W-2023, Pico W and Pico 2 W.
+[Stream settings](../jomaa-home-hub/devices/pico-health/stream.md) define the GPIO assignments,
 sampling, sensor register reads and buffering. Provisioning installs those settings and the collector
 with the startup reporter. A Wi-Fi-only image from `setup_wifi.py` has no hub device credential;
 use `setup_pico.py` to enroll and install capture reporting.
@@ -166,7 +167,7 @@ for a new ID. Alternatively, pass a private UI credential JSON with `--credentia
 access is still needed to verify persisted reports. Choose a new run directory for each run.
 Execution applies the requested name and report interval to the hub, including when replacing an existing
 credential. The default 15-second interval keeps three-report verification within the bench timeout;
-change the ongoing interval afterward through `/devices` if desired.
+change the ongoing interval afterward through `/manage#health` if desired.
 
 The run directory contains `prepared/`, `image.json` with board identity and firmware digest, and
 `report.json` with the observed health result. A run passes only after new reports with a Wi-Fi IP and

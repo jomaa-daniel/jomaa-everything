@@ -18,13 +18,18 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
-        // The hub usually runs on the home network over plain HTTP. The app only
-        // allows http for local addresses (see validateServerUrl).
-        manifestPlaceholders["usesCleartextTraffic"] = "true"
     }
 
+    // Debug builds allow plain http to hubs on the home network (see
+    // validateServerUrl). Release builds use https only.
     buildTypes {
+        debug {
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
+            buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "true")
+        }
         release {
+            manifestPlaceholders["usesCleartextTraffic"] = "false"
+            buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "false")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

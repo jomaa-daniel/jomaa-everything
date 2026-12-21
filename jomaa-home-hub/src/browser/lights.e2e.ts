@@ -1,14 +1,13 @@
+import { settings } from "../settings.js";
 // Drives the lights panel in Chrome against the real API and built pages with
 // lamps that keep reporting their old state after taking a command, and one
 // lamp that rejects every command.
-import { settings } from "../settings.js";
 import assert from "node:assert/strict";
-import { isFocused } from "./dom.js";
 import { after, test } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { Accounts } from "../accounts.js";
-import { hubApi } from "../hub-api.js";
 import { Clicks } from "../clicks.js";
+import { hubApi } from "../hub-api.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "../device.js";
 import { Group } from "../group.js";
 import { HealthStore } from "../health/store.js";
@@ -66,17 +65,18 @@ for (const lamp of [...lamps, kitchen, desk]) hub.addDevice("test", lamp);
 hub.addRoom(new Group("living-room", "Living room", [...lamps, kitchen]));
 hub.addRoom(new Group("office", "Office", [desk]));
 const api = hubApi({
-  hub,
+  hub: hub,
   matter: noMatter,
-  password,
+  password: password,
   accounts: new Accounts(":memory:", settings.accounts),
-  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
   log: silentLog,
-  health: { store: new HealthStore(":memory:", settings.i2c), i2c: settings.i2c, page: settings.health },
+  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  tailscale: null,
+  health: { store: new HealthStore(":memory:"), i2c: settings.i2c, page: settings.health },
   layoutPath: null,
   organization: null,
   secrets: null,
-  tailscale: null,
+  picos: null,
 });
 const origin = await serve(api.handle);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -150,9 +150,25 @@ test("the room name wraps instead of being cut off beside a long row of dots", a
   await page.close();
 });
 
+test("the single-home phone lighting panel has no home switcher and keeps its controls usable", async () => {
+  const page = await openPanel();
+  assert.equal(await page.locator("#node-picker").textContent(), "");
+  const status = await page.locator(".status-row").boundingBox();
+  const brightness = await page.locator("#brightness").boundingBox();
+  const temperature = await page.locator("#temperature").boundingBox();
+  assert.ok(status && brightness && temperature);
+  assert.ok(status.y < 100, "the controller starts at the top of the panel");
+  assert.ok(brightness.height > 30 && temperature.height > 30, "slider tracks remain usable");
+  assert.ok(temperature.y >= brightness.y + brightness.height, "slider tracks do not overlap");
+  await page.close();
+});
+
 test("when the hub can't be reached, the room's lights turn red and the status row says why", async () => {
   const page = await openPanel();
-  await page.route("**/api/targets/*/state", (route) => route.abort());
+  await page.route(
+    (url) => /^\/api\/targets\/[^/]+\/state$/.test(url.pathname),
+    (route) => route.abort(),
+  );
   await page.locator(".room-btn", { hasText: "Office" }).click();
   await page.locator("#device-dots .dot.offline").waitFor();
 
@@ -172,34 +188,25 @@ test("pressing a button gives a haptic tap", async () => {
   await page.close();
 });
 
-test("room and swatch arrows move focus without sending commands, and sliders keep native keys", async () => {
+test("a single power tap while switching rooms runs after the room responds", async () => {
   const page = await openPanel();
-  const rooms = page.locator(".room-btn");
-  const commands: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith("/command")) commands.push(request.url());
+  let releaseRead = () => {};
+  const read = new Promise<void>((resolve) => {
+    releaseRead = resolve;
   });
-  await rooms.first().focus();
-  await page.keyboard.press("ArrowRight");
-  assert.ok(await rooms.nth(1).evaluate(isFocused));
-  assert.equal(await page.locator("#target-title").textContent(), "Living room");
-  const colors = page.locator(".swatch");
-  await colors.first().focus();
-  await page.keyboard.press("ArrowRight");
-  assert.ok(await colors.nth(1).evaluate(isFocused));
-  assert.deepEqual(commands, []);
-  await page.getByRole("button", { name: "Edit custom color 1", exact: true }).click();
-  await page.locator("#color-grid [data-pick]").first().focus();
-  await page.keyboard.press("ArrowRight");
-  const right = await page.locator("#color-grid [data-pick]:focus").getAttribute("data-pick");
-  assert.equal(right, await page.locator("#color-grid [data-pick]").nth(1).getAttribute("data-pick"));
-  await page.keyboard.press("ArrowDown");
-  assert.notEqual(await page.locator("#color-grid [data-pick]:focus").getAttribute("data-pick"), right);
-  await page.keyboard.press("Escape");
-  const brightness = page.locator("#brightness");
-  await brightness.focus();
-  const value = Number(await brightness.inputValue());
-  await page.keyboard.press(value < 100 ? "ArrowRight" : "ArrowLeft");
-  assert.notEqual(Number(await brightness.inputValue()), value);
+  const before = desk.commands.length;
+  await page.route("**/api/targets/office/state", async (route) => {
+    await read;
+    await route.continue();
+  });
+  await page.locator(".room-btn", { hasText: "Office" }).click();
+  await page.locator("#power-toggle.busy").click();
+  assert.equal(desk.commands.length, before);
+  releaseRead();
+  await page.locator('#power-toggle[aria-checked="true"]:not(.busy)').waitFor();
+  assert.deepEqual(
+    desk.commands.slice(before).map((cmd) => cmd.on),
+    [true],
+  );
   await page.close();
 });

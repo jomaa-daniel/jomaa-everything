@@ -1,0 +1,4 @@
+{
+  "refreshSeconds": 60,
+  "requestTimeoutSeconds": 20
+}

@@ -1,21 +1,22 @@
+import { settings } from "../settings.js";
+import { catalog } from "../nodes.js";
 import assert from "node:assert/strict";
 import { isFocused } from "./dom.js";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
 import { Accounts } from "../accounts.js";
-import { Clicks } from "../clicks.js";
 import { hubApi } from "../hub-api.js";
+import { Clicks } from "../clicks.js";
 import { HealthStore } from "../health/store.js";
 import { Hub } from "../hub.js";
 import { silentLog } from "../log.js";
-import { settings } from "../settings.js";
 import type { MatterAdmin } from "../matter/nodes.js";
 import { Organization } from "../organization.js";
 import { serve } from "../testing.js";
 
 const password = "navigation browser owner password";
 const accounts = new Accounts(":memory:", settings.accounts);
-const health = new HealthStore(":memory:", settings.i2c);
+const health = new HealthStore(":memory:");
 const organization = new Organization(":memory:");
 const matter: MatterAdmin = {
   ready: false,
@@ -33,20 +34,21 @@ health.enroll({ id: "pico-b", name: "Second Pico" });
 for (const name of ["alpha", "beta"]) {
   await accounts.join(accounts.createInvite().token, name, password);
 }
-accounts.setScopes("alpha", ["devices"]);
+accounts.setGrants("alpha", [{ node: catalog.defaultNode, scopes: ["devices"] }]);
 const origin = await serve(
   hubApi({
     hub: new Hub(),
-    matter,
-    password,
-    accounts,
-    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    matter: matter,
+    password: password,
+    accounts: accounts,
     log: silentLog,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
     health: { store: health, i2c: settings.i2c, page: settings.health },
     layoutPath: null,
-    organization,
+    organization: organization,
     secrets: null,
-    tailscale: null,
+    picos: null,
   }).handle,
 );
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -87,44 +89,61 @@ test("Home arrows navigate links, stop at boundaries, and Tab leaves the group",
   assert.ok(!(await links.first().evaluate(isFocused)));
 });
 
-test("Permission grid arrows move between accounts and scopes without granting access", async () => {
-  const page = await pageAt("/permissions");
-  const first = page.getByLabel("alpha can open Lights");
+test("unified rows navigate without granting access and permissions edit in Details", async (t) => {
+  t.after(() => {
+    accounts.setGrants("alpha", [{ node: catalog.defaultNode, scopes: ["devices"] }]);
+  });
+  const page = await pageAt("/accounts");
+  const inspectors = page.locator('#entries button[aria-controls="details"]');
+  await inspectors.nth(1).waitFor();
+  assert.ok(await page.locator("#link-access").isHidden());
+  await inspectors.first().focus();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await inspectors.nth(1).evaluate(isFocused));
+  assert.ok(await page.locator("#details").isHidden(), "arrow navigation does not open an entry");
+  assert.deepEqual(accounts.account("alpha")?.grants[0]?.scopes, ["devices"]);
+  assert.deepEqual(accounts.account("beta")?.grants, []);
+  await page.keyboard.press("Enter");
+  const first = page.getByLabel("alpha Lights home");
   await first.waitFor();
   await first.focus();
-  await page.keyboard.press("ArrowRight");
-  assert.ok(await page.getByLabel("alpha can open Device health").evaluate(isFocused));
-  await page.keyboard.press("ArrowDown");
-  assert.ok(await page.getByLabel("beta can open Device health").evaluate(isFocused));
-  assert.deepEqual(accounts.account("alpha")?.scopes, ["devices"]);
-  assert.deepEqual(accounts.account("beta")?.scopes, []);
+  await page.keyboard.press("Alt+ArrowDown");
+  assert.ok(await page.getByLabel("alpha can open Device health at Home").evaluate(isFocused));
+  assert.deepEqual(accounts.account("alpha")?.grants[0]?.scopes, ["devices"]);
   await page.keyboard.press("Space");
   await page.locator("#notice.success").waitFor();
-  assert.deepEqual(accounts.account("beta")?.scopes, ["devices"]);
-  await page.keyboard.press("ArrowLeft");
-  assert.ok(await page.getByLabel("beta can open Lights").evaluate(isFocused));
+  assert.deepEqual(accounts.account("alpha")?.grants, []);
+  await page.locator("#close-details").click();
+  assert.ok(await page.locator("#details").isHidden());
 });
 
 test("health-only accounts use the unified page without organization controls", async () => {
-  const page = await pageAt("/manage#health", false);
+  accounts.setGrants("alpha", [{ node: catalog.defaultNode, scopes: ["devices"] }]);
+  const page = await pageAt("/manage", false);
   await page.locator("#password").fill(password);
   await page.locator("#username").fill("alpha");
   await page.locator("#login-form button").click();
-  await page.locator("#inventory:not([hidden])").waitFor();
-  assert.ok(await page.locator("#devices-tab").isHidden());
+  await page.locator("#assignment-rows tr").first().waitFor();
+  assert.ok(await page.locator("#devices-tab").isVisible());
   assert.ok(await page.locator("#types-tab").isHidden());
-  const rows = page.locator("#device-rows button");
+  const rows = page.locator("#assignment-rows button");
   await rows.first().focus();
   await page.keyboard.press("ArrowDown");
   assert.ok(await rows.nth(1).evaluate(isFocused));
-  assert.ok(await page.locator("#detail").isHidden());
+  assert.ok(await page.locator("#editor-fields").isHidden());
   await page.keyboard.press("Enter");
   await page.locator("#detail:not([hidden])").waitFor();
+  await page.getByRole("button", { name: "Edit Second Pico", exact: true }).click();
+  await page.locator("#edit-device-name").click();
+  await page.locator("#device-name").fill("Health-only Pico");
+  await page.locator("#save-device-name").click();
+  await page.getByRole("button", { name: "Edit Health-only Pico", exact: true }).waitFor();
+  assert.equal(await page.locator("#selected-name").textContent(), "Health-only Pico");
 });
 
 test("text input arrows retain editing, Alt arrows move fields, and modal navigation stays inside", async () => {
-  const page = await pageAt("/manage#health");
-  await page.locator("#inventory:not([hidden])").waitFor();
+  const page = await pageAt("/manage");
+  await page.locator("#assignment-rows tr").first().waitFor();
   await page.locator("#add").click();
   await page.locator("#manual-enroll").click();
   const name = page.locator("#enroll-name");
@@ -141,13 +160,13 @@ test("text input arrows retain editing, Alt arrows move fields, and modal naviga
   assert.ok(await page.locator("#enroll-dialog").isHidden());
 });
 
-test("health edits appear in the organization inventory when returning to Devices", async () => {
-  const page = await pageAt("/manage#health");
-  await page.getByRole("button", { name: "First Pico", exact: true }).click();
+test("renaming in Details updates the device inventory immediately", async () => {
+  const page = await pageAt("/manage");
+  await page.getByRole("button", { name: "Edit First Pico", exact: true }).click();
+  await page.locator("#edit-device-name").click();
   await page.locator("#device-name").fill("Renamed Pico");
-  await page.locator("#edit-form button").click();
-  await page.getByRole("button", { name: "Renamed Pico", exact: true }).waitFor();
-  await page.locator("#devices-tab").click();
+  await page.locator("#save-device-name").click();
+  assert.ok(await page.locator("#devices-panel").isVisible());
   await page.getByRole("button", { name: "Edit Renamed Pico", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Edit First Pico", exact: true }).count(), 0);
 });

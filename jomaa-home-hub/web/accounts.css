@@ -1,22 +1,143 @@
-.management-list li > span {
-  flex: 1;
+.entry-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--gutter);
 }
-.scope-cell {
-  text-align: center;
+.entry-workspace:has(#details[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
 }
-.scope-cell label {
-  display: block;
-  margin: 0;
-  padding: 8px;
+#new-link[hidden] {
+  display: none;
+}
+#entries-table {
+  min-width: 34rem;
+}
+#entries tr {
   cursor: pointer;
 }
-.scope-cell input {
-  width: 18px;
-  height: 18px;
-  min-height: 0;
-  padding: 0;
-  accent-color: var(--accent);
+#details .actions {
+  align-items: center;
 }
-.row-actions {
-  text-align: right;
+#details .actions h2 {
+  flex: 1;
+  font-size: 14px;
+  margin: 0.5lh 0;
+}
+#entry-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.5lh 1ch;
+}
+#entry-facts dt {
+  color: var(--muted);
+}
+#entry-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#detail-notice {
+  color: var(--error);
+}
+#details fieldset {
+  margin-block: 1lh;
+}
+#details .group-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5lh;
+}
+#details .group-options label {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  margin: 0;
+}
+#details .group-options select {
+  flex: 1;
+  min-width: 0;
+}
+#invite-expiration {
+  min-width: 20ch;
+}
+#access-chart svg {
+  display: block;
+  width: 100%;
+  background: var(--surface);
+}
+.access-axis {
+  stroke: var(--border-quiet);
+}
+.access-label {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.access-bar {
+  fill: var(--accent);
+}
+@media (max-width: 980px) {
+  .entry-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 700px) {
+  #entries-table,
+  #entries {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  #entries-table thead {
+    display: none;
+  }
+  #entries tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 14px 12px;
+    border-bottom: 1px solid var(--border-quiet);
+  }
+  #entries td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  #entries td:first-child,
+  #entries td:nth-child(4),
+  #entries td:nth-child(5),
+  #entries td:last-child {
+    grid-column: 1 / -1;
+  }
+  #entries td:first-child,
+  #entries td:nth-child(4),
+  #entries td:nth-child(5) {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  #entries td:first-child::before {
+    content: "Link: ";
+  }
+  #entries td:nth-child(2) {
+    font-weight: 650;
+  }
+  #entries td:nth-child(3) {
+    white-space: nowrap;
+    text-align: right;
+    font-size: 12px;
+  }
+  #entries td:nth-child(4)::before {
+    content: "Created: ";
+  }
+  #entries td:nth-child(5)::before {
+    content: "Expires: ";
+  }
+  #entries .row-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }

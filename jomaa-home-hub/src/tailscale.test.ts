@@ -1,3 +1,4 @@
+import { catalog } from "./nodes.js";
 // The Tailscale API and service against the real sync (tailnet.py) and a fake
 // provider: isolated databases, fake lights, and no real tailnet or token.
 import assert from "node:assert/strict";
@@ -145,11 +146,18 @@ class World {
 
   /** Creates an account through an invite and signs it in. */
   async member(username: string, scopes: string[] = []): Promise<string> {
-    const token = String((await this.owner("POST", "/api/invites", {})).body["token"]);
+    const token = String((await this.owner("POST", "/api/invites", { grants: [] })).body["token"]);
     const password = `${username} password long enough`;
     assert.equal((await this.call("POST", "/api/join", { token, username, password })).status, 201);
     if (scopes.length)
-      assert.equal((await this.owner("PUT", `/api/accounts/${username}/scopes`, { scopes })).status, 200);
+      assert.equal(
+        (
+          await this.owner("PUT", `/api/accounts/${username}/grants`, {
+            grants: [{ node: catalog.defaultNode, scopes }],
+          })
+        ).status,
+        200,
+      );
     return String((await this.call("POST", "/api/login", { username, password })).body["token"]);
   }
 
@@ -397,7 +405,7 @@ await test("invalid steps are refused without changes", async () => {
   await assert.rejects(onboarding.advance("alice", { type: "grant" }), OnboardingError);
   await assert.rejects(onboarding.advance("nobody", { type: "unlink" }), OnboardingError);
   const accounts = new AccountOnboarding(new UserService(w.accounts, ownerPassword));
-  await assert.rejects(accounts.advance("nobody", { type: "set-scopes", scopes: ["lights"] }), OnboardingError);
+  await assert.rejects(accounts.advance("nobody", { type: "set-grants", grants: [] }), OnboardingError);
   assert.equal(accounts.status("alice").steps[1]?.state, "not-started");
   assert.equal(w.snapshot(), before);
   await w.close();
@@ -447,9 +455,9 @@ await test("exit-node access and hub page scopes are independent", async () => {
   await w.setAccess("alice", true);
   for (const path of ["/api/targets", "/api/manage", "/api/devices", "/api/accounts"])
     assert.equal((await w.call("GET", path, undefined, token)).status, 403, path);
-  await w.owner("PUT", "/api/accounts/alice/scopes", { scopes: ["lights"] });
+  await w.owner("PUT", "/api/accounts/alice/grants", { grants: [{ node: catalog.defaultNode, scopes: ["lights"] }] });
   assert.equal((await w.call("GET", "/api/targets", undefined, token)).status, 200);
-  await w.owner("PUT", "/api/accounts/alice/scopes", { scopes: [] });
+  await w.owner("PUT", "/api/accounts/alice/grants", { grants: [] });
   assert.equal((await w.call("GET", "/api/targets", undefined, token)).status, 403);
   assert.deepEqual(w.fake.family(), ["alice@example.com"]);
   await w.close();
@@ -479,7 +487,7 @@ await test("joining creates an account with no access and no Tailscale change", 
   const w = await World.create();
   const writes = w.fake.state().writes.length;
   await w.member("dave");
-  assert.deepEqual(w.accounts.account("dave")?.scopes, []);
+  assert.deepEqual(w.accounts.account("dave")?.grants, []);
   assert.equal(w.rows("SELECT * FROM tailscale_links").length, 0);
   assert.equal(w.fake.state().writes.length, writes);
   await w.close();
@@ -539,11 +547,11 @@ await test("existing account rows survive the Tailscale tables being created", a
   const file = join(mkdtempSync(join(tmpdir(), "hub-accounts-")), "accounts.sqlite");
   const accounts = new Accounts(file, settings.accounts);
   await accounts.join(accounts.createInvite().token, "olduser", "an old password here");
-  accounts.setScopes("olduser", ["lights"]);
+  accounts.setGrants("olduser", [{ node: catalog.defaultNode, scopes: ["lights"] }]);
   const session = accounts.createSession("olduser");
   const dump = (db: DatabaseSync) =>
     JSON.stringify(
-      ["accounts", "account_scopes", "sessions", "invites"].map((table) => db.prepare(`SELECT * FROM ${table}`).all()),
+      ["accounts", "account_grants", "sessions", "invites"].map((table) => db.prepare(`SELECT * FROM ${table}`).all()),
     );
   const before = dump(accounts.database);
   accounts.close();

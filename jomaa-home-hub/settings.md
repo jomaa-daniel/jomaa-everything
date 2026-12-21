@@ -9,12 +9,15 @@ settings.
 
 Invited accounts, their sessions, and invite links.
 
+`accounts.inviteChartDays` is the number of daily UTC buckets shown in a link's access chart.
+Lifetime totals include every recorded opening. Link history is retained for inspection.
+
 | Key                            | Type         | Meaning                                                                                                                   |
 | ------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | `accounts`                     | object       | Settings for invited accounts.                                                                                            |
 | `accounts.databaseFile`        | string       | SQLite file for accounts, scopes, invites, and sessions, in the same directory as the health database (`HEALTH_DB_PATH`). |
 | `accounts.sessionLifetimeDays` | whole number | How long an owner or account sign-in lasts; also the session cookie's lifetime.                                           |
-| `accounts.sessionsPerAccount`  | whole number | Sessions an account keeps; signing in beyond this ends its oldest session.                                                |
+| `accounts.sessionsPerAccount`  | whole number | Sessions an account, and the owner, keeps; signing in beyond this ends the oldest session.                                |
 | `accounts.inviteLifetimeDays`  | whole number | How long an unused invite link works.                                                                                     |
 | `accounts.passwordLength`      | object       | Allowed account password length.                                                                                          |
 | `accounts.passwordLength.min`  | whole number | Fewest characters in an account password.                                                                                 |
@@ -53,15 +56,16 @@ styles, once the browser is idle. Pages whose links are followed most go first.
 ## secrets
 
 The owner-only Secrets page at `/secrets`, which edits environment files and
-reruns the deployment workflow.
+reruns the deployment workflow. Its API refuses requests that come through the
+Cloudflare tunnel, so it works only from the home network or the tailnet.
 
-| Key                           | Type         | Meaning                                                                                                                                                                             |
-| ----------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `secrets`                     | object       | Settings for the Secrets page.                                                                                                                                                      |
-| `secrets.envFiles`            | list         | Environment files the page can read and write, as repository paths resolved from the release root the hub runs in. Any other file is refused.                                       |
-| `secrets.ghCommand`           | string       | Absolute path of the GitHub CLI on the server. The hub runs `auth token` with it on each request for the token that reruns the deployment workflow, within `github.timeoutSeconds`. |
-| `secrets.deployConfig`        | string       | The deployment's settings file, resolved from the release root. The hub reads `repo`, `github.api`, `github.workflow`, `github.timeoutSeconds` and `hubPasswordMinLength` from it.  |
-| `secrets.redeployPollSeconds` | whole number | How often the page asks for the status of a redeploy run.                                                                                                                           |
+| Key                           | Type         | Meaning                                                                                                                                                                                                 |
+| ----------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `secrets`                     | object       | Settings for the Secrets page.                                                                                                                                                                          |
+| `secrets.envFiles`            | list         | Environment files the page can read and write, as repository paths resolved from the release root the hub runs in. Any other file is refused.                                                           |
+| `secrets.ghCommand`           | string       | Absolute path of the GitHub CLI on the server. The hub runs `auth token` with it on each request for the token that reruns the deployment workflow, within `github.timeoutSeconds`.                     |
+| `secrets.deployConfig`        | string       | The deployment's settings file, resolved from the release root. The hub reads `repo`, `github.api`, `github.workflow`, `github.timeoutSeconds`, `hubPasswordMinLength` and `hstsMaxAgeSeconds` from it. |
+| `secrets.redeployPollSeconds` | whole number | How often the page asks for the status of a redeploy run.                                                                                                                                               |
 
 # I²C streaming
 
@@ -79,11 +83,22 @@ reruns the deployment workflow.
 
 ## Health view
 
-`health` controls the unified device health view.
+`health` controls device status and logs in Devices and Details.
 
-| Setting                 | Meaning                                                       |
-| ----------------------- | ------------------------------------------------------------- |
-| `health.refreshSeconds` | Interval between inventory refreshes while Health is visible. |
-| `health.historyLimit`   | Number of health reports requested per history page.          |
+| Setting                 | Meaning                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `health.refreshSeconds` | Interval between inventory refreshes while Devices is visible.                             |
+| `health.historyLimit`   | Health reports per history page and maximum recent PWM readings held in memory per device. |
 
 `health.discoveryRefreshSeconds` is the interval between Matter discovery requests while the discovery dialog is open.
+
+`health.goveeStatusCacheSeconds` is how long read-only Govee connection results are shared between inventory refreshes.
+
+`health.goveeStatusConcurrency` limits simultaneous Govee connection requests.
+
+`health.goveeStatusTimeoutSeconds` is the shared deadline for the cloud checks in one inventory refresh. Failed checks show unknown status.
+
+`cameraConfigFile` names the shared camera configuration file relative to the release root; see [camera settings](../jomaa-cameras/config.md).
+
+`cameraMonitoringConfigFile` names the Frigate component configuration, relative
+to the release root. The camera API reads its private origin and history limits.

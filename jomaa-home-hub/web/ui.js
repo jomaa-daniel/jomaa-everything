@@ -192,6 +192,15 @@ function navigate(event) {
 
 document.addEventListener("keydown", navigate);
 document.addEventListener("focusin", (event) => {
+  const bar = document.querySelector(".command-bar");
+  if (
+    bar &&
+    bar.getClientRects().length > 0 &&
+    getComputedStyle(bar).position === "fixed" &&
+    !bar.contains(event.target) &&
+    event.target.getBoundingClientRect().bottom > bar.getBoundingClientRect().top
+  )
+    event.target.scrollIntoView({ block: "center", inline: "nearest" });
   const root = groupFor(event.target) || event.target.closest("form, section, header") || document;
   lastFocus = {
     element: event.target,
@@ -215,8 +224,9 @@ observer.observe(document.body, {
 });
 
 const header = document.querySelector("body > header");
-if (header) {
+if (header && header.dataset.hubNav !== "off") {
   const nav = document.createElement("nav");
+  nav.id = "hub-nav";
   nav.className = "hub-nav";
   nav.setAttribute("aria-label", "Hub pages");
   nav.dataset.tuiNav = "horizontal";
@@ -224,25 +234,49 @@ if (header) {
     ["/home", "Home"],
     ["/manage", "Devices"],
     ["/lights", "Lights"],
-    ["/permissions", "Accounts"],
-    ["/invite", "Invites"],
+    ["/cameras", "Cameras"],
+    ["/accounts", "Accounts"],
     ["/secrets", "Secrets"],
   ]) {
     const link = document.createElement("a");
-    link.href = href;
+    const selectedNode = new URL(location.href).searchParams.get("node");
+    link.href = selectedNode === null ? href : `${href}?node=${encodeURIComponent(selectedNode)}`;
     link.textContent = label;
     if (location.pathname.replace(/\/$/, "") === href) link.setAttribute("aria-current", "page");
     nav.append(link);
   }
   header.insertBefore(nav, document.getElementById("logout"));
+  const menu = document.createElement("button");
+  menu.type = "button";
+  menu.className = "hub-menu";
+  menu.textContent = "Menu";
+  menu.setAttribute("aria-controls", nav.id);
+  menu.setAttribute("aria-expanded", "false");
+  header.insertBefore(menu, nav);
+  const showMenu = (open) => {
+    nav.classList.toggle("is-open", open);
+    menu.setAttribute("aria-expanded", String(open));
+    prepareGroups();
+  };
+  menu.addEventListener("click", () => showMenu(menu.getAttribute("aria-expanded") !== "true"));
+  nav.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    showMenu(false);
+    menu.focus();
+  });
 }
+let notice = document.getElementById("notice");
+const pageStatus = document.createElement("div");
+pageStatus.className = "page-status";
+if (notice && !notice.closest(".command-bar")) notice.before(pageStatus);
+else document.querySelector("body > main h1")?.after(pageStatus);
 let footer = document.querySelector(".command-bar");
 if (!footer) {
   footer = document.createElement("footer");
   footer.className = "command-bar";
   const content = document.createElement("div");
   content.className = "command-content";
-  let notice = document.getElementById("notice");
   if (!notice) {
     notice = document.createElement("p");
     notice.id = "notice";
@@ -257,5 +291,12 @@ if (!footer) {
   footer.append(content);
   document.body.append(footer);
 }
+const placeStatus = () => {
+  const inline = getComputedStyle(document.body).getPropertyValue("--status-placement").trim() === "inline";
+  const target = inline ? pageStatus : footer.querySelector(".command-content");
+  if (notice.parentElement !== target) target.prepend(notice);
+};
+new ResizeObserver(placeStatus).observe(document.body);
+placeStatus();
 prepareGroups();
 updateUIHints();

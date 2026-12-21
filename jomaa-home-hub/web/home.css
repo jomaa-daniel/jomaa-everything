@@ -51,6 +51,29 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.home-host {
+  margin-top: 32px;
+}
+.home-host h2 {
+  margin: 0;
+}
+.home-host p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+.home-host ul {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.home-host li {
+  padding: 4px 0;
+  color: var(--muted);
+}
+.home-host code {
+  color: inherit;
+  font-weight: 600;
+}
 @media (max-width: 700px) {
   .home-page header {
     padding-inline: 16px;

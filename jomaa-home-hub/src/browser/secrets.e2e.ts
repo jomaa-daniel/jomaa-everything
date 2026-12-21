@@ -1,3 +1,5 @@
+import { settings } from "../settings.js";
+import { catalog } from "../nodes.js";
 // Drives the Secrets page in Chrome against the real API and built pages,
 // with temporary env files linked into a release the way deployment links
 // them, a fake GitHub CLI and a fake GitHub API: the owner views, reveals,
@@ -21,14 +23,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { Accounts } from "../accounts.js";
-import { hubApi } from "../hub-api.js";
 import { Clicks } from "../clicks.js";
+import { hubApi } from "../hub-api.js";
 import { Hub } from "../hub.js";
 import { silentLog } from "../log.js";
 import { MatterNotReadyError, type MatterAdmin } from "../matter/nodes.js";
 import { DeployWorkflow, GitHubCli } from "../redeploy.js";
 import { EnvFiles } from "../secrets.js";
-import { deploySettings, settings } from "../settings.js";
+import { deploySettings } from "../settings.js";
 import { serve } from "../testing.js";
 
 const ownerPassword = "owner password for the secrets browser test";
@@ -101,18 +103,20 @@ const noMatter: MatterAdmin = {
 const accounts = new Accounts(":memory:", settings.accounts);
 const { token: invite } = accounts.createInvite();
 await accounts.join(invite, "guest", guestPassword);
-accounts.setScopes("guest", ["lights", "devices", "manage"]);
+accounts.setGrants("guest", [{ node: catalog.defaultNode, scopes: ["lights", "devices", "manage"] }]);
 const api = hubApi({
   hub: new Hub(),
   matter: noMatter,
   password: ownerPassword,
-  accounts,
-  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  accounts: accounts,
   log: silentLog,
+  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  tailscale: null,
   health: null,
   layoutPath: null,
   organization: null,
   secrets: {
+    redeployPollSeconds: settings.secrets.redeployPollSeconds,
     files: new EnvFiles(root, Object.keys(contents), deploySettings.hubPasswordMinLength),
     workflow: new DeployWorkflow({
       api: fakeGitHub,
@@ -121,9 +125,8 @@ const api = hubApi({
       timeoutMs: 5000,
     }),
     cli: new GitHubCli(ghCommand, deploySettings.githubTimeoutSeconds * 1000),
-    redeployPollSeconds: settings.secrets.redeployPollSeconds,
   },
-  tailscale: null,
+  picos: null,
 });
 const origin = await serve(api.handle);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -238,7 +241,11 @@ await test("redeploy waits for the GitHub CLI login, then follows the run while 
   await page.locator("#redeploy-button").click();
   await confirmWith(page, ownerPassword);
   await page.locator("#run-status", { hasText: "Waiting for the hub to come back" }).waitFor();
-  assert.equal(await page.locator("#run-link").getAttribute("href"), runUrl);
+  await page.context().route(runUrl, (route) => route.fulfill({ body: "Fixture workflow run" }));
+  const [runPage] = await Promise.all([page.waitForEvent("popup"), page.locator("#run-link").click()]);
+  await runPage.waitForURL(runUrl);
+  await runPage.getByText("Fixture workflow run").waitFor();
+  await runPage.close();
   await page.locator("#run-status.success", { hasText: "The deploy finished." }).waitFor();
   assert.equal(reruns, 1);
   assert.ok(authorizations.length > 0 && authorizations.every((header) => header === `Bearer ${deployToken}`));

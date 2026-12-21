@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pico configuration · Jomaa Home</title>
+    <link rel="stylesheet" href="/home/base.css" />
+    <link rel="stylesheet" href="/home/ui.css" />
+    <link rel="stylesheet" href="/manage/imaging.css" />
+    <script type="module" src="/home/ui.js"></script>
+    <script type="module" src="/manage/imaging.js"></script>
+  </head>
+  <body class="tui-page">
+    <header>
+      <a href="/home">Jomaa Home <span class="header-path">/ imaging / pico configuration</span></a
+      ><button id="logout" class="quiet" hidden>Sign out</button>
+    </header>
+    <main>
+      <a href="/manage#imaging">← Imaging</a>
+      <div class="heading">
+        <div>
+          <h1>Pico configuration</h1>
+          <p class="muted">Choose a Pico. Connect a temperature monitor and PWM controller.</p>
+        </div>
+        <button id="refresh" type="button" hidden>Refresh devices</button>
+      </div>
+      <section id="login-section" hidden>
+        <form id="login-form" class="login">
+          <h2>Sign in</h2>
+          <label for="username">Username (optional for the owner)</label
+          ><input id="username" autocomplete="username" /><label for="password">Password</label
+          ><input id="password" type="password" autocomplete="current-password" required /><button class="primary">
+            Sign in
+          </button>
+        </form>
+      </section>
+      <p id="notice" role="status" aria-live="polite">Loading connected Picos…</p>
+      <div id="workspace" hidden>
+        <section class="imaging-devices" aria-labelledby="devices-title">
+          <div class="detail-heading">
+            <h2 id="devices-title">01 / Select a Pico</h2>
+            <span class="muted">USB + Wi-Fi</span>
+          </div>
+          <p class="muted">USB devices are attached to the hub server. Wi-Fi devices report to this hub.</p>
+          <label for="pico-select">Pico</label>
+          <select id="pico-select" aria-describedby="pico-selection-help">
+            <option value="">Select a Pico…</option>
+          </select>
+          <p id="pico-selection-help" class="muted">
+            Choose a connection to inspect its installed image and saved wiring.
+          </p>
+          <p id="devices-empty" hidden>No Picos connected. Connect one over USB or enroll a Wi-Fi Pico with the hub.</p>
+        </section>
+        <section id="configuration" aria-labelledby="configuration-title" hidden>
+          <div class="detail-heading">
+            <div>
+              <h2 id="configuration-title">02 / Configure connections</h2>
+              <p id="selected-device" class="muted"></p>
+            </div>
+            <span id="connection-kind"></span>
+          </div>
+          <p id="selection-status" role="status" aria-live="polite"></p>
+          <button id="retry-inspection" type="button" hidden>Retry reading</button>
+          <section class="feature-summary" aria-labelledby="features-title">
+            <h3 id="features-title">Image and configuration on this Pico</h3>
+            <p class="muted">
+              Features come from the installed image. Connection status comes from saved or reported wiring.
+            </p>
+            <div class="table-wrap">
+              <table aria-labelledby="features-title">
+                <thead>
+                  <tr>
+                    <th scope="col">Feature</th>
+                    <th scope="col">Image</th>
+                    <th scope="col">Configuration</th>
+                  </tr>
+                </thead>
+                <tbody id="feature-status"></tbody>
+              </table>
+            </div>
+            <p id="features-empty" class="muted" hidden>
+              This image has no MCP9808 or PWM function. Image one to configure its connections.
+            </p>
+            <a href="/manage#imaging">Image features →</a>
+          </section>
+          <form id="wiring-form">
+            <fieldset id="wiring-fields">
+              <div class="wiring-layout">
+                <section id="diagram-cell" class="diagram-cell" aria-labelledby="diagram-title">
+                  <h3 id="diagram-title">Pico header</h3>
+                  <p class="muted">USB at the top · physical pins 1–40</p>
+                  <label for="signal">Connection to assign</label>
+                  <select id="signal">
+                    <option value="sda">MCP9808 / SDA</option>
+                    <option value="scl">MCP9808 / SCL</option>
+                    <option value="pwm">PWM controller / PWM</option>
+                    <option value="tach">PWM controller / tach</option>
+                  </select>
+                  <p id="diagram-hint" class="muted">Choose a connection, then click a compatible GP pin.</p>
+                  <figure class="pico-diagram" aria-labelledby="diagram-title" aria-describedby="diagram-hint">
+                    <div class="pin-bank" id="left-pins"></div>
+                    <div class="board-core">
+                      <div class="usb-port">USB</div>
+                      <span>PI<br />PICO</span
+                      ><svg
+                        id="wire-traces"
+                        viewBox="0 0 100 800"
+                        preserveAspectRatio="none"
+                        role="img"
+                        aria-label="Selected connections"
+                      >
+                        <title>Wires from assigned Pico pins</title>
+                      </svg>
+                      <div class="chip">RP</div>
+                    </div>
+                    <div class="pin-bank right-bank" id="right-pins"></div>
+                  </figure>
+                  <div class="wire-legend">
+                    <span class="sensor-wire">━ MCP9808</span><span class="fan-wire">┄ PWM controller</span
+                    ><span class="muted">Power / ground: fixed</span><span class="assignable-legend">Can assign</span>
+                  </div>
+                </section>
+                <div class="connection-controls">
+                  <section class="connection-cell sensor-wire" aria-labelledby="sensor-title">
+                    <h3 id="sensor-title">MCP9808</h3>
+                    <p class="muted">External temperature monitor / I²C</p>
+                    <p id="sensor-status" class="connection-status"></p>
+                    <p id="sensor-queued" class="warning" hidden></p>
+                    <p id="sensor-draft" class="warning" hidden></p>
+                    <fieldset id="sensor-fields">
+                      <legend class="sr-only">MCP9808 connection</legend>
+                      <label class="enable"><input id="sensor-enabled" type="checkbox" /> Use MCP9808 connection</label>
+                      <div class="connection-grid">
+                        <label
+                          >Bus<select id="sensor-bus">
+                            <option value="0">I²C0</option>
+                            <option value="1">I²C1</option>
+                          </select></label
+                        ><label>Address<select id="sensor-address"></select></label
+                        ><label>SDA / data<select id="sensor-sda"></select></label
+                        ><label>SCL / clock<select id="sensor-scl"></select></label>
+                      </div>
+                      <p class="muted">VDD → 3V3 (pin 36) · GND → GND. SDA and SCL must support the same bus.</p>
+                      <p id="temperature-reading" role="status"></p>
+                    </fieldset>
+                    <p id="sensor-not-imaged" class="muted" hidden>
+                      Image the MCP9808 function on this Pico to configure its connection.
+                    </p>
+                  </section>
+                  <section class="connection-cell fan-wire" aria-labelledby="fan-title">
+                    <h3 id="fan-title">PWM controller</h3>
+                    <p class="muted">Four-wire fan / driver input + tach feedback</p>
+                    <p id="fan-status" class="connection-status"></p>
+                    <p id="fan-queued" class="warning" hidden></p>
+                    <p id="fan-draft" class="warning" hidden></p>
+                    <fieldset id="fan-fields">
+                      <legend class="sr-only">PWM connection</legend>
+                      <label class="enable"><input id="fan-enabled" type="checkbox" /> Use PWM connection</label>
+                      <div class="connection-grid">
+                        <label>PWM / output<select id="fan-pwm"></select></label
+                        ><label>Tach / input<select id="fan-tach"></select></label>
+                      </div>
+                      <p class="muted">
+                        PWM → driver input · tach → 3.3 V input. Use a separate fan supply, a driver and common ground.
+                      </p>
+                    </fieldset>
+                    <p id="fan-not-imaged" class="muted" hidden>
+                      Image PWM fan control on this Pico to configure its connection.
+                    </p>
+                  </section>
+                </div>
+              </div>
+              <p id="wiring-error" class="error" role="alert"></p>
+              <div class="configuration-actions">
+                <p id="save-description" class="muted"></p>
+                <div class="save-actions">
+                  <button id="discard" type="button" class="quiet" hidden>Discard draft</button
+                  ><button id="save" type="submit" class="primary">Save connections</button>
+                </div>
+              </div>
+            </fieldset>
+          </form>
+          <p id="apply-status" role="status" aria-live="polite"></p>
+          <p id="apply-error" class="error" role="alert"></p>
+          <section id="module-panel" class="connection-cell" aria-labelledby="module-title" hidden>
+            <h3 id="module-title">Modules on this Pico</h3>
+            <p class="muted">
+              Manage each module independently. Updates preserve configuration and keep other modules running. Full
+              images install Health, Wi-Fi and OTA by default; these can then be managed separately.
+            </p>
+            <div id="module-list" class="module-list"></div>
+            <p id="module-status" role="status" aria-live="polite"></p>
+            <p id="module-error" class="error" role="alert"></p>
+          </section>
+          <section id="image-update" class="connection-cell" aria-labelledby="image-update-title" hidden>
+            <h3 id="image-update-title">Update application firmware over Wi-Fi</h3>
+            <p class="muted">
+              Use the module controls above to add, remove or update one module while other modules keep running. This
+              section replaces the full application and restarts the Pico. Device credentials and user files stay on the
+              Pico.
+            </p>
+            <p class="muted">MicroPython/UF2 and the OTA bootstrap require USB imaging.</p>
+            <form id="image-form">
+              <p class="muted">Health, Wi-Fi and over-the-air updates are included in every image.</p>
+              <fieldset id="image-options">
+                <legend>Image functionality</legend>
+                <div id="image-features"></div>
+              </fieldset>
+              <p id="image-support" class="muted"></p>
+              <button id="image-start" type="submit" class="primary" disabled>Update over Wi-Fi</button>
+            </form>
+            <p id="image-status" role="status" aria-live="polite"></p>
+            <p id="image-error" class="error" role="alert"></p>
+          </section>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

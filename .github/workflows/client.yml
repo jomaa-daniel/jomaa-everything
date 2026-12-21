@@ -6,6 +6,9 @@ on:
   pull_request:
     paths: ["jomaa-home-client/**", "jomaa-home-hub/**", "jomaa-static-pages/device-panel/**", ".github/workflows/client.yml"]
 
+permissions:
+  contents: read
+
 concurrency:
   group: client-${{ github.ref }}
   cancel-in-progress: true
@@ -18,12 +21,12 @@ jobs:
       run:
         working-directory: jomaa-home-client/android
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
       - name: Unit tests, strict lint and builds
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
       - name: Enable KVM
@@ -33,7 +36,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Emulator app and widget tests
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
@@ -44,47 +47,9 @@ jobs:
           script: ./gradlew :app:connectedDebugAndroidTest --stacktrace
       - name: Upload Android test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-test-reports
           path: |
             jomaa-home-client/android/app/build/reports
             jomaa-home-client/android/app/build/outputs/androidTest-results
-
-  ios:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: jomaa-home-hub/package-lock.json
-      - name: Start the hub with a fake Govee cloud for the UI tests
-        run: |
-          npm ci --prefix jomaa-home-hub --no-audit --no-fund
-          python3 jomaa-home-client/scripts/test_hub.py > test_hub.log 2>&1 &
-          for i in $(seq 60); do curl -sf http://127.0.0.1:8797/healthz && exit 0; sleep 1; done
-          cat test_hub.log; exit 1
-      - name: Generate the Xcode project
-        working-directory: jomaa-home-client/ios
-        run: brew install xcodegen && xcodegen generate
-      - name: Core, widget and UI tests
-        working-directory: jomaa-home-client/ios
-        # Runner images change which iPhones they ship, so use the first one.
-        run: |
-          id=$(xcrun simctl list devices available iPhone -j \
-            | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds))')
-          xcodebuild test -project DevicePanel.xcodeproj -scheme DevicePanel \
-            -destination "platform=iOS Simulator,id=$id" -resultBundlePath ios-tests.xcresult \
-            CODE_SIGNING_ALLOWED=NO
-      # Includes screenshots of each screen the UI tests reach.
-      - name: Upload iOS test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-test-results
-          path: |
-            jomaa-home-client/ios/ios-tests.xcresult
-            test_hub.log

@@ -45,25 +45,33 @@ export function when(timestamp) {
  * Runs an owner-only page: the hub password sign-in when signed out, a notice
  * for accounts, and load for the owner. Returns the function that starts it.
  */
-export function ownerPage(load) {
-  const show = (state) => {
+export function ownerPage(load, onReady = () => {}) {
+  let state = "loading";
+  const show = (next) => {
+    state = next;
+    $("page-loading").hidden = state !== "loading";
     $("login-section").hidden = state !== "signed-out";
     $("not-owner").hidden = state !== "not-owner";
     $("content").hidden = state !== "owner";
-    $("logout").hidden = state === "signed-out";
+    $("logout").hidden = state === "signed-out" || state === "loading";
   };
   signedOut = () => show("signed-out");
   const start = async () => {
+    show("loading");
+    let owner = false;
     try {
       const session = await api("/api/session");
-      if (!session.owner) {
+      owner = session.owner;
+      if (!owner) {
         show("not-owner");
         return;
       }
-      show("owner");
       await load();
     } catch (reason) {
       if (!(reason instanceof ApiError && reason.status === 401)) notify(reason.message);
+    } finally {
+      if (state === "loading") show(owner ? "owner" : "signed-out");
+      if (state === "owner") onReady();
     }
   };
   $("login-form").addEventListener("submit", async (event) => {
@@ -85,7 +93,7 @@ export function ownerPage(load) {
     try {
       await api("/api/logout", "POST", {});
       notify("");
-      show("signed-out");
+      signedOut();
     } catch (reason) {
       notify(reason.message);
     }

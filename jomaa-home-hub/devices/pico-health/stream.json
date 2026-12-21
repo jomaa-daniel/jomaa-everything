@@ -1,4 +1,12 @@
 {
+  "espUart": {
+    "id": 0,
+    "tx": 0,
+    "rx": 1,
+    "baud": 115200,
+    "rxBufferBytes": 16384,
+    "txBufferBytes": 2048
+  },
   "buses": [
     {
       "id": 0,
@@ -28,5 +36,18 @@
   "socketTimeoutSeconds": 15,
   "maxResponseBytes": 8192,
   "maxStatusLineBytes": 512,
-  "requestTimeoutSeconds": 30
+  "requestTimeoutSeconds": 30,
+  "ntpHost": "pool.ntp.org",
+  "clockTimeoutMilliseconds": 20000,
+  "clockPollMilliseconds": 1000,
+  "clockMinYear": 2024,
+  "clockMaxYear": 2100,
+  "atCommandTimeoutSeconds": 5,
+  "tcpPollMilliseconds": 1,
+  "escapeGuardMilliseconds": 1100,
+  "escapeDrainMilliseconds": 100,
+  "promptDrainMilliseconds": 50,
+  "radioJoinTimeoutSeconds": 30,
+  "radioResetMilliseconds": 3000,
+  "radioCloseTimeoutSeconds": 3
 }

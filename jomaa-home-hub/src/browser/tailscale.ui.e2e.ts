@@ -1,3 +1,4 @@
+import { catalog } from "../nodes.js";
 // Drives Tailscale and account setup through the built UI with a mocked hub API.
 import assert from "node:assert/strict";
 import { after, before, describe, test, type TestContext } from "node:test";
@@ -27,7 +28,7 @@ const ownerPassword = "owner password for the mocked UI";
 const guestPassword = "guest password for the mocked UI";
 const alice = { id: "u1", login: "alice@example.test", displayName: "Alice", linkedTo: null };
 const bob = { id: "u2", login: "bob@example.test", displayName: "Bob", linkedTo: null };
-const sarah: Account = { username: "sarah", createdAt: now, scopes: [] };
+const sarah: Account = { username: "sarah", createdAt: now, grants: [] };
 
 function observed<T>(value: T): Observed<T> {
   return { value, observedAt: now, stale: false, error: null };
@@ -128,7 +129,19 @@ describe("Tailscale UI with mocked backend services", () => {
     assert.ok(browser);
     const context = await browser.newContext();
     const api = new MockApi(context, pages.origin);
-    const state = { view: initial, session, accounts: [sarah] };
+    const state = {
+      view: initial,
+      session,
+      accounts: [sarah],
+      invites: [] as Array<{
+        id: string;
+        createdAt: number;
+        expiresAt: number;
+        status: string;
+        grants: Account["grants"];
+        account: Account | null;
+      }>,
+    };
     api.on("GET", "/api/session", () =>
       state.session === null
         ? { status: 401, body: { error: "sign in first" } }
@@ -146,6 +159,9 @@ describe("Tailscale UI with mocked backend services", () => {
     api.on("GET", "/api/accounts", () => ({
       body: {
         accounts: state.accounts,
+        invites: state.invites,
+        nodes: catalog.nodes.filter((node) => node.enabled),
+        routing: catalog.routing,
         scopes: [
           { id: "lights", name: "Lights" },
           { id: "devices", name: "Device health" },
@@ -153,6 +169,7 @@ describe("Tailscale UI with mocked backend services", () => {
         ],
       },
     }));
+    api.reply("GET", "/api/host", { hostname: "hub", addresses: [] });
     await api.install();
     t.after(async () => {
       await context.close();
@@ -275,21 +292,34 @@ describe("Tailscale UI with mocked backend services", () => {
     assert.equal(api.mutations().length, 2);
   });
 
-  test("an invite is shared, joined and opened from Permissions entirely through the UI", async (t) => {
+  test("an invite is shared, joined and opened from Accounts entirely through the UI", async (t) => {
     const owner = await fixture(t);
     owner.state.accounts = [];
     owner.state.view.profiles = [];
-    const invite = { id: "invite-1", createdAt: now, expiresAt: now + 86_400_000 };
+    const invite = {
+      status: "pending",
+      grants: [],
+      account: null,
+      id: "invite-1",
+      createdAt: now,
+      expiresAt: now + 86_400_000,
+    };
     const token = "mock-invite-token";
-    owner.api.reply("GET", "/api/invites", { invites: [] });
+    owner.api.on("GET", "/api/invites/invite-1", () => ({
+      body: {
+        invite: owner.state.invites[0],
+        account: owner.state.accounts[0] ?? null,
+        activity: { days: [], lastAccessAt: null, total: 0 },
+      },
+    }));
     owner.api.on("POST", "/api/invites", (call) => {
-      assert.deepEqual(call.body, {});
-      owner.api.reply("GET", "/api/invites", { invites: [invite] });
+      assert.deepEqual(call.body, { grants: [] });
+      owner.state.invites = [invite];
       return { status: 201, body: { invite, token } };
     });
-    await owner.open("/invite");
+    await owner.open("/accounts");
     await owner.page.getByRole("button", { name: "Create link", exact: true }).click();
-    await owner.page.locator("#invites li").waitFor();
+    await owner.page.locator("#entries tr").waitFor();
     const link = await owner.page.locator("#link").inputValue();
     assert.equal(link, `${pages.origin}/join#${token}`);
     const guest = await fixture(t, view(), null);
@@ -300,9 +330,10 @@ describe("Tailscale UI with mocked backend services", () => {
     guest.api.on("POST", "/api/join", (call) => {
       assert.deepEqual(call.body, { token, username: "sarah", password: guestPassword });
       owner.state.accounts = [sarah];
+      owner.state.invites = [{ ...invite, status: "used", account: sarah }];
       owner.state.view = view();
       guest.api.reply("POST", "/api/invites/check", { error: "Invite is invalid, used, or expired" }, 404);
-      return { status: 201, body: { account: sarah } };
+      return { status: 201, body: { account: sarah, destinations: [] } };
     });
     await guest.page.goto(link);
     await guest.page.locator("#join-form").waitFor();
@@ -318,7 +349,7 @@ describe("Tailscale UI with mocked backend services", () => {
     await guest.page.goto(link);
     await guest.page.locator("#invalid").waitFor();
     assert.ok(await guest.page.locator("#join-form").isHidden());
-    await owner.open("/permissions");
+    await owner.open("/accounts");
     await owner.page.getByRole("link", { name: "Tailscale setup for sarah" }).click();
     await owner.page.waitForURL(`${pages.origin}/tailscale?user=sarah`);
     await owner.page.locator("#profile-sarah.focused").waitFor();
@@ -512,11 +543,11 @@ describe("Tailscale UI with mocked backend services", () => {
     assert.match(await page.locator("#server").innerText(), /Exit node in use\s+Not reported by Tailscale/);
   });
 
-  test("Permissions saves pages and deleting an account leaves access visible until sync", async (t) => {
+  test("Accounts saves pages and deleting an account leaves access visible until sync", async (t) => {
     const { page, api, state, open } = await fixture(t, view(profile("access")));
-    api.on("PUT", "/api/accounts/sarah/scopes", (call) => {
-      assert.deepEqual(call.body, { scopes: ["lights"] });
-      state.accounts = [{ ...sarah, scopes: ["lights"] }];
+    api.on("PUT", "/api/accounts/sarah/grants", (call) => {
+      assert.deepEqual(call.body, { grants: [{ node: catalog.defaultNode, scopes: ["lights"] }] });
+      state.accounts = [{ ...sarah, grants: [{ node: catalog.defaultNode, scopes: ["lights"] }] }];
       return { body: { account: state.accounts[0] } };
     });
     api.on("DELETE", "/api/accounts/sarah", (call) => {
@@ -530,17 +561,19 @@ describe("Tailscale UI with mocked backend services", () => {
       state.view = { ...state.view, removing: [] };
       return { status: 202, body: state.view };
     });
-    await open("/permissions");
-    await page.getByLabel("sarah can open Lights").check();
+    await open("/accounts");
+    await page.getByRole("button", { name: "Inspect account sarah" }).click();
+    await page.getByLabel("sarah Lights home").selectOption(catalog.defaultNode);
     await page.locator("#notice.success", { hasText: "Saved sarah." }).waitFor();
     await page.reload();
-    assert.ok(await page.getByLabel("sarah can open Lights").isChecked());
+    await page.getByRole("button", { name: "Inspect account sarah" }).click();
+    assert.equal(await page.getByLabel("sarah Lights home").inputValue(), catalog.defaultNode);
     page.once("dialog", (dialog) => void dialog.dismiss());
     await page.getByRole("button", { name: "Delete account sarah" }).click();
     assert.equal(api.mutations().length, 1);
     page.once("dialog", (dialog) => void dialog.accept());
     await page.getByRole("button", { name: "Delete account sarah" }).click();
-    await page.locator("#accounts-empty").waitFor();
+    await page.locator("#entries-empty").waitFor();
     await page.getByRole("link", { name: "Jomaa Home", exact: true }).click();
     await page.getByRole("link", { name: "Tailscale", exact: true }).click();
     await page.locator("#profiles-empty").waitFor();
@@ -549,7 +582,7 @@ describe("Tailscale UI with mocked backend services", () => {
     await page.locator("#removing-section").waitFor({ state: "hidden" });
     assert.deepEqual(
       api.mutations().map((call) => call.path),
-      ["/api/accounts/sarah/scopes", "/api/accounts/sarah", "/api/tailscale/sync"],
+      ["/api/accounts/sarah/grants", "/api/accounts/sarah", "/api/tailscale/sync"],
     );
   });
 

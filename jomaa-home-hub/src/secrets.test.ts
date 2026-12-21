@@ -1,3 +1,4 @@
+import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -15,8 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Accounts } from "./accounts.js";
-import { hubApi } from "./hub-api.js";
 import { Clicks } from "./clicks.js";
+import { hubApi } from "./hub-api.js";
 import { Hub } from "./hub.js";
 import { Fields, parseJson } from "./json.js";
 import { newLog } from "./log.js";
@@ -151,7 +152,7 @@ async function setup(ghCommand: string = gh.loggedIn): Promise<Env> {
   const accounts = new Accounts(":memory:", settings.accounts);
   const { token: invite } = accounts.createInvite();
   await accounts.join(invite, "guest", "guest password for the test");
-  accounts.setScopes("guest", ["lights", "devices", "manage"]);
+  accounts.setGrants("guest", [{ node: catalog.defaultNode, scopes: ["lights", "devices", "manage"] }]);
   const workflow = new DeployWorkflow({
     api: fakeUrl,
     repo: deploySettings.repo,
@@ -163,19 +164,20 @@ async function setup(ghCommand: string = gh.loggedIn): Promise<Env> {
     hub: new Hub(),
     matter: noMatter,
     password: ownerPassword,
-    accounts,
+    accounts: accounts,
+    log: log,
     prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
-    log,
+    tailscale: null,
     health: null,
     layoutPath: null,
     organization: null,
     secrets: {
+      redeployPollSeconds: settings.secrets.redeployPollSeconds,
       files: envFiles(root),
       workflow,
       cli: new GitHubCli(ghCommand, deploySettings.githubTimeoutSeconds * 1000),
-      redeployPollSeconds: settings.secrets.redeployPollSeconds,
     },
-    tailscale: null,
+    picos: null,
   });
   const url = await serve(api.handle);
   const login = await fetch(url + "/api/login", { method: "POST", body: JSON.stringify({ password: ownerPassword }) });
@@ -414,7 +416,7 @@ test("redeploy is unavailable when the GitHub CLI is missing, fails or prints no
   }
 });
 
-test("the page is public and the jomaa.org route and its probes cover the page and the API", async () => {
+test("the page is public on the hub and the jomaa.org route leaves out the page and the API", async () => {
   const env = await setup();
   const declaration = readFileSync(new URL("../deploy.json", import.meta.url), "utf8");
   const apex = new Fields(parseJson(declaration), "deploy.json")
@@ -434,8 +436,8 @@ test("the page is public and the jomaa.org route and its probes cover the page a
     ["GET", "/api/secrets/redeploy/1"],
   ] as const;
   for (const [method, path] of paths) {
-    assert.match(path, pattern, `the route regex covers ${path}`);
-    assert.ok(probes.includes(path), `the probes include ${path}`);
+    assert.doesNotMatch(path, pattern, `the route regex covers ${path}`);
+    assert.ok(!probes.includes(path), `the probes include ${path}`);
     const api = path.startsWith("/api/");
     const response = await fetch(env.url + path, {
       method,
@@ -443,6 +445,4 @@ test("the page is public and the jomaa.org route and its probes cover the page a
     });
     assert.equal(response.status, api ? 403 : 200, `${method} ${path}: pages are public, the API is owner-only`);
   }
-  assert.doesNotMatch("/secrets-other", pattern);
-  assert.doesNotMatch("/api/secrets-other", pattern);
 });

@@ -14,17 +14,26 @@ https://jomaa.org/lights. It controls rooms with power, brightness, white
 temperature, and color settings, and shares the hub's administrator sign-in.
 The session stays signed in until it expires.
 
+Color and white-temperature settings turn off devices that cannot apply them.
+Brightness below 50% turns off non-dimmable devices; 50% or higher leaves them
+unchanged. Brightness changes leave non-color lights off until they are turned
+on with power or a supported white-temperature setting.
+
 The screen fills the viewport from top to bottom:
 
 - The top row shows the room name on the left, wrapping onto more lines
   when it doesn't fit, and a dot for each device in the room on the right:
-  filled for on, hollow for off, yellow while the hub sends a command, and
-  red when the device is not answering or rejected the command. Short notes
+  filled for on, hollow for off, yellow while the hub sends that device a
+  command, and red when the device is not answering or rejected the command.
+  Each dot updates as soon as its own device answers. Short notes
   such as "1 of 2 on" or "last known" sit beside the dots. Tapping the dots
   enlarges them and lists the devices that aren't answering, with the
   reason.
 - A round power button glows with the light's color or white temperature at
-  its brightness.
+  its brightness. If any responding light is on, one tap turns the room
+  off. Otherwise it turns the room on. The switch ignores offline lights. Taps
+  while a room loads count as one press when the room responds. Switching
+  rooms cancels that pending press.
 - The remaining height is split evenly between a brightness slider, a
   warm-to-cool temperature track, and red (`#ff0000`), orange (`#ff8000`),
   green, pink, and two custom color circles. Each band names its control and shows its current
@@ -68,6 +77,12 @@ the deployment replaces it, without a restart. It listens on the port of the
 `siteMap` in `../jomaa-deploy/config.json` (see
 [`../jomaa-deploy/config.md`](../jomaa-deploy/config.md)).
 `/healthz` returns the server's health independently of the site hostname.
+Requests from cloudflared carry `Cf-Connecting-Ip`, and `Cf-Visitor` names the
+scheme the visitor used. When such a request arrived over plain HTTP, `serve.py` answers GET and HEAD with a 308 redirect
+to the same URL over HTTPS and refuses other methods with 403. Responses to
+HTTPS tunnel requests carry `Strict-Transport-Security` with the `max-age` set
+by `hstsMaxAgeSeconds` in `../jomaa-deploy/config.json`. Direct loopback
+requests, such as health checks, get neither.
 
 ## Edit the portfolio
 

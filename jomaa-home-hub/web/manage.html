@@ -10,19 +10,25 @@
     <link rel="stylesheet" href="/home/ui.css" />
     <script type="module" src="/home/ui.js"></script>
     <script type="module" src="/home/prefetch.js"></script>
+    <link rel="stylesheet" href="/manage/picos.css" />
   </head>
   <body class="tui-page organization-page">
     <header>
-      <a href="/home">Jomaa Home <span class="header-path">/ organization</span></a
+      <a href="/home">Jomaa Home <span class="header-path">/ devices</span></a
       ><button id="logout" class="quiet" hidden>Sign out</button>
     </header>
     <main>
       <div class="heading">
         <div>
           <h1>Devices</h1>
-          <p>Assign devices to categories and groups.</p>
         </div>
-        <button id="refresh" hidden>Refresh</button>
+        <div class="heading-actions">
+          <div id="node-picker" hidden></div>
+          <button id="add" class="primary" hidden>Add device</button><button id="refresh" hidden>Refresh</button>
+        </div>
+      </div>
+      <div id="page-loading" class="loading-skeleton" role="status">
+        <span class="sr-only">Loading devices…</span>
       </div>
       <section id="login-section" hidden>
         <form id="login-form" class="login">
@@ -45,23 +51,27 @@
           <button id="groups-tab" role="tab" aria-selected="false" aria-controls="groups-panel" tabindex="-1">
             Groups <span id="group-count" class="count"></span>
           </button>
-          <button id="health-tab" role="tab" aria-selected="false" aria-controls="health-panel" tabindex="-1">
-            Health <span id="health-count" class="count"></span>
+          <button id="imaging-tab" role="tab" aria-selected="false" aria-controls="imaging-panel" tabindex="-1">
+            Imaging
           </button>
         </div>
         <section id="devices-panel" role="tabpanel" aria-labelledby="devices-tab">
           <div class="device-toolbar">
             <div class="search-field">
               <label for="device-search"><kbd>/</kbd><span class="sr-only">Search devices</span></label
-              ><input
-                id="device-search"
-                type="search"
-                placeholder="Search devices, categories, groups…"
-                autocomplete="off"
-              />
+              ><input id="device-search" type="search" placeholder="Search devices…" autocomplete="off" />
             </div>
             <span id="visible-count" class="muted"></span>
           </div>
+          <details id="inventory-filters" class="inventory-filters">
+            <summary>Filters <span id="device-summary" class="muted" hidden></span></summary>
+            <div class="filter-fields">
+              <label>Capability<select id="capability-filter"></select></label>
+              <label>Group<select id="group-filter"></select></label>
+              <label id="status-filter-field">Status<select id="status-filter"></select></label>
+              <button id="clear-filters" class="quiet" hidden>Clear filters</button>
+            </div>
+          </details>
           <p id="matter-unavailable" class="alert" hidden>Matter controller offline. Matter devices are unavailable.</p>
           <div id="device-workspace" class="device-workspace">
             <div class="device-list" data-own-arrows role="region" aria-labelledby="inventory-title">
@@ -82,202 +92,247 @@
               <p id="devices-empty" class="empty" hidden>No devices are available.</p>
               <p id="devices-no-match" class="empty" hidden>No devices match that search. Press Esc to clear it.</p>
             </div>
-            <aside id="device-editor" aria-labelledby="assignments-title selected-name" hidden>
+            <aside id="device-editor" aria-labelledby="details-title selected-name" hidden>
               <div class="pane-heading">
-                <h2 id="assignments-title">Assignments</h2>
+                <h2 id="details-title">Details</h2>
                 <span id="selection-position"></span>
               </div>
               <button id="editor-back" class="quiet">← Devices</button>
-              <h3 id="selected-name"></h3>
+              <div class="detail-name-row">
+                <form id="device-rename">
+                  <h3 id="selected-name" tabindex="-1"></h3>
+                  <label for="device-name" class="sr-only">Name</label>
+                  <input id="device-name" required maxlength="80" hidden />
+                  <button
+                    id="edit-device-name"
+                    type="button"
+                    class="quiet icon-button"
+                    aria-label="Rename device"
+                    aria-expanded="false"
+                    aria-controls="device-name"
+                    hidden
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                      <path d="m16 3 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14l-1 7Z" />
+                    </svg>
+                  </button>
+                  <button id="save-device-name" hidden>Save</button>
+                </form>
+                <button
+                  id="detail-refresh"
+                  type="button"
+                  class="quiet icon-button"
+                  aria-label="Refresh device details"
+                  hidden
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M20 7v5h-5M4 17v-5h5" />
+                    <path d="M5 8a8 8 0 0 1 13-3l2 2M4 17l2 2a8 8 0 0 0 13-3" />
+                  </svg>
+                </button>
+              </div>
               <p id="selected-source" class="muted"></p>
+              <form id="fan-form" class="detail-section" aria-label="PWM fan control" hidden>
+                <fieldset id="fan-controls" class="detail-input">
+                  <label for="fan-duty">PWM</label>
+                  <input id="fan-duty" type="range" min="0" max="100" aria-label="Fan PWM duty" />
+                  <input
+                    id="fan-percent"
+                    aria-label="PWM duty percent"
+                    type="number"
+                    inputmode="numeric"
+                    enterkeyhint="done"
+                    title="Press Enter to set the duty"
+                    min="0"
+                    max="100"
+                    required
+                  />
+                  <span aria-hidden="true">%</span>
+                  <button id="fan-set" class="primary" hidden>Set</button>
+                </fieldset>
+                <div class="fan-line">
+                  <span id="fan-status" role="status"></span>
+                  <span id="fan-age"></span>
+                </div>
+                <svg
+                  id="fan-history"
+                  viewBox="0 -5 400 110"
+                  preserveAspectRatio="none"
+                  role="img"
+                  aria-labelledby="fan-stats"
+                >
+                  <path
+                    id="fan-trace"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    vector-effect="non-scaling-stroke"
+                  />
+                </svg>
+                <div id="fan-stats" class="fan-line"></div>
+                <div id="fan-tach" class="fan-line"></div>
+                <div id="fan-pin" class="fan-line"></div>
+                <p id="fan-error" class="error" role="alert" hidden></p>
+              </form>
               <fieldset id="editor-fields">
-                <legend class="sr-only">Device assignments</legend>
-                <label for="assigned-type">Category</label
-                ><select id="assigned-type"></select>
-                <p class="reported">Hardware type: <span id="reported-type"></span></p>
+                <legend class="sr-only">Device groups</legend>
                 <fieldset class="group-options">
                   <legend>Groups</legend>
                   <div id="assigned-groups"></div>
                 </fieldset>
               </fieldset>
-              <p class="editor-hint muted">Changes save immediately.</p>
-              <button id="health-open" class="quiet" hidden>Health &amp; diagnostics →</button>
+              <section id="detail" hidden aria-label="Health details">
+                <dl id="device-facts"></dl>
+                <details id="health-logs" class="detail-section">
+                  <summary>Health logs</summary>
+                  <p id="retention" class="muted"></p>
+                  <div id="logs-loading" class="loading-skeleton" role="status" hidden>
+                    <span class="sr-only">Loading health logs…</span>
+                  </div>
+                  <div class="table-wrap">
+                    <table aria-label="Health logs">
+                      <thead>
+                        <tr>
+                          <th>Received</th>
+                          <th>Health</th>
+                          <th>Free heap</th>
+                          <th>Message</th>
+                        </tr>
+                      </thead>
+                      <tbody id="log-rows"></tbody>
+                    </table>
+                  </div>
+                  <p id="no-logs" hidden>No reports yet.</p>
+                  <button id="more" hidden>Load older reports</button>
+                </details>
+                <details id="i2c-section" class="detail-section">
+                  <summary>Raw I²C logs</summary>
+                  <div class="detail-heading">
+                    <p id="i2c-status" role="status" aria-live="polite">Connecting…</p>
+                    <button id="i2c-pause" type="button">Pause</button>
+                  </div>
+                  <div id="i2c-live" class="i2c-live" tabindex="0" data-native-arrows aria-label="Raw I²C logs"></div>
+                  <p id="i2c-empty">No captures yet.</p>
+                  <button id="i2c-more" type="button" hidden>Load older captures</button>
+                </details>
+                <details id="device-settings" class="detail-section">
+                  <summary>Settings &amp; access</summary>
+                  <form id="edit-form" class="detail-form">
+                    <label for="device-interval">Report interval (seconds)</label>
+                    <div class="detail-input">
+                      <input id="device-interval" type="number" min="15" max="3600" required /><button>Save</button>
+                    </div>
+                  </form>
+                  <div class="actions">
+                    <button id="rotate">Replace credential</button
+                    ><button id="revoke" class="danger">Revoke access</button>
+                  </div>
+                </details>
+              </section>
+              <section id="matter-detail" hidden aria-label="Matter details">
+                <dl id="matter-facts"></dl>
+                <form id="matter-group-form" class="detail-form" hidden>
+                  <label for="matter-group">Group</label>
+                  <div class="detail-input">
+                    <select id="matter-group">
+                      <option value="">No group</option></select
+                    ><button id="save-matter-group">Save</button>
+                  </div>
+                </form>
+              </section>
+              <section id="govee-detail" hidden aria-label="Govee details"><dl id="govee-facts"></dl></section>
             </aside>
           </div>
         </section>
-        <section id="health-panel" role="tabpanel" aria-labelledby="health-tab" hidden>
-          <div class="toolbar">
-            <h2>Device health</h2>
-            <button id="add" class="primary" hidden>Add device</button>
-          </div>
-          <section id="inventory" hidden aria-label="Device inventory">
-            <div class="toolbar">
-              <p id="summary"></p>
-              <div class="filters">
-                <button id="clear-filters" hidden>Clear filters</button><button id="health-refresh">Refresh</button>
-              </div>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Device</th>
-                    <th>
-                      <div id="column-filter-type" class="column-filter">
-                        <div class="column-filter-heading">
-                          <span>Type</span
-                          ><span class="filter-control">
-                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                              <path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z" />
-                            </svg>
-                            <select id="select-filter-type" class="column-filter-select" aria-label="Filter by type">
-                              <option value="null">All</option>
-                            </select>
-                          </span>
-                        </div>
-                        <span id="type-filter-value" class="column-filter-value">All</span>
-                      </div>
-                    </th>
-                    <th>
-                      <div id="column-filter-capabilities" class="column-filter">
-                        <div class="column-filter-heading">
-                          <span>Capabilities</span
-                          ><span class="filter-control">
-                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                              <path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z" />
-                            </svg>
-                            <select
-                              id="select-filter-capabilities"
-                              class="column-filter-select"
-                              aria-label="Filter by capabilities"
-                            >
-                              <option value="null">All</option>
-                            </select>
-                          </span>
-                        </div>
-                        <span id="capabilities-filter-value" class="column-filter-value">All</span>
-                      </div>
-                    </th>
-                    <th>
-                      <div id="column-filter-group" class="column-filter">
-                        <div class="column-filter-heading">
-                          <span>Group</span
-                          ><span class="filter-control">
-                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                              <path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z" />
-                            </svg>
-                            <select id="select-filter-group" class="column-filter-select" aria-label="Filter by group">
-                              <option value="null">All</option>
-                            </select>
-                          </span>
-                        </div>
-                        <span id="group-filter-value" class="column-filter-value">All</span>
-                      </div>
-                    </th>
-                    <th>
-                      <div id="column-filter-status" class="column-filter">
-                        <div class="column-filter-heading">
-                          <span>Status</span
-                          ><span class="filter-control">
-                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                              <path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z" />
-                            </svg>
-                            <select
-                              id="select-filter-status"
-                              class="column-filter-select"
-                              aria-label="Filter by status"
-                            >
-                              <option value="null">All</option>
-                            </select>
-                          </span>
-                        </div>
-                        <span id="status-filter-value" class="column-filter-value">All</span>
-                      </div>
-                    </th>
-                    <th>Last seen</th>
-                    <th>Uptime</th>
-                    <th>Signal</th>
-                  </tr>
-                </thead>
-                <tbody id="device-rows" data-tui-nav="grid"></tbody>
-              </table>
-            </div>
-            <p id="empty" hidden>No devices yet. Add a device to get started.</p>
-            <p class="muted" id="retention"></p>
-          </section>
-          <section id="detail" hidden aria-label="Selected device">
-            <div class="detail-heading">
-              <h2 id="detail-title"></h2>
-              <button id="close-detail">Close details</button>
-            </div>
-            <dl id="device-facts"></dl>
-            <form id="edit-form" class="edit">
-              <div><label for="device-name">Name</label><input id="device-name" required maxlength="80" /></div>
-              <div>
-                <label for="device-interval">Report interval (seconds)</label
-                ><input id="device-interval" type="number" min="15" max="3600" required />
-              </div>
-              <button class="primary">Save</button>
-            </form>
-            <div class="actions">
-              <button id="rotate">Replace credential</button><button id="revoke" class="danger">Revoke access</button>
-            </div>
-            <section id="i2c-section" aria-labelledby="i2c-title">
+        <section id="imaging-panel" role="tabpanel" aria-labelledby="imaging-tab" hidden>
+          <p>
+            <a href="/manage/imaging">Configure Pico connections →</a>
+            <span class="muted">MCP9808 + PWM / USB or Wi-Fi</span>
+          </p>
+          <div id="usb-picos" class="pico-split" hidden>
+            <section class="pico-cell pico-card" aria-labelledby="pico-title">
               <div class="detail-heading">
-                <h3 id="i2c-title">Raw I²C stream</h3>
-                <button id="i2c-pause" type="button">Pause live view</button>
+                <h2 id="pico-title">USB Picos</h2>
+                <button id="pico-refresh" type="button">Refresh USB</button>
               </div>
-              <p id="i2c-status" role="status" aria-live="polite">Connecting…</p>
-              <p class="muted">Empty captures are condensed. Raw bytes are shown in hexadecimal.</p>
-              <div id="i2c-live" class="i2c-live" tabindex="0" data-native-arrows aria-label="Raw I²C logs"></div>
-              <p id="i2c-empty">No captures received yet.</p>
-              <button id="i2c-more" type="button" hidden>Load older captures</button>
+              <p class="muted">Connected to the hub server. Choose a Pico to image it.</p>
+              <p id="pico-inventory-status" role="status" aria-live="polite"></p>
+              <div id="pico-inventory-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
+              <div id="pico-targets"></div>
             </section>
-            <h3>Health history</h3>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Received</th>
-                    <th>Health</th>
-                    <th>Free heap</th>
-                    <th>Message</th>
-                  </tr>
-                </thead>
-                <tbody id="log-rows"></tbody>
-              </table>
-            </div>
-            <p id="no-logs" hidden>No health reports received yet.</p>
-            <button id="more" hidden>Load older reports</button>
-          </section>
-          <section id="matter-detail" hidden aria-label="Selected Matter device">
-            <div class="detail-heading">
-              <h2 id="matter-detail-title"></h2>
-              <button id="close-matter-detail">Close details</button>
-            </div>
-            <dl id="matter-facts"></dl>
-            <form id="matter-name-form" class="edit">
-              <div>
-                <label for="matter-name">Name in this hub</label>
-                <input id="matter-name" required maxlength="80" />
+            <section id="pico-panel" class="pico-cell pico-panel" hidden aria-labelledby="pico-panel-title">
+              <div class="detail-heading">
+                <h2 id="pico-panel-title" tabindex="-1">Image Pico</h2>
+                <button id="pico-close" type="button" aria-label="Close imaging panel">Close</button>
               </div>
-              <button id="save-matter-name" class="primary">Save name</button>
-            </form>
-            <form id="matter-group-form" class="edit">
-              <div>
-                <label for="matter-group">Group</label>
-                <select id="matter-group">
-                  <option value="">No group</option>
-                </select>
-              </div>
-              <button id="save-matter-group" class="primary">Save group</button>
-            </form>
-          </section>
+              <p id="pico-identity" class="device-id"></p>
+              <p id="pico-description" class="muted"></p>
+              <p id="pico-panel-status" role="status" aria-live="polite"></p>
+              <div id="pico-panel-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
+              <button id="pico-retry" type="button" hidden>Retry</button>
+              <form id="pico-form" hidden>
+                <p class="muted">
+                  Choose the application functions for the image. Health, Wi-Fi and over-the-air updates are included
+                  automatically in every image.
+                </p>
+                <fieldset id="pico-options">
+                  <legend>Functionality</legend>
+                  <div id="pico-features"></div>
+                </fieldset>
+                <fieldset id="pico-wifi" hidden>
+                  <legend>Wi-Fi settings</legend>
+                  <div id="pico-saved-wifi" hidden>
+                    <label class="pico-feature">
+                      <input id="pico-use-saved" type="checkbox" />
+                      <span>
+                        <strong>Use saved Wi-Fi settings</strong>
+                        <span id="pico-saved-summary" class="muted"></span>
+                      </span>
+                    </label>
+                  </div>
+                  <fieldset id="pico-wifi-fields">
+                    <legend class="sr-only">New Wi-Fi settings</legend>
+                    <label for="pico-radio">Radio</label
+                    ><select id="pico-radio">
+                      <option value="esp8285">External ESP8285</option>
+                      <option value="native">Native Pico W</option>
+                    </select>
+                    <label for="pico-ssid">Network name</label><input id="pico-ssid" autocomplete="off" />
+                    <label for="pico-password">Network password</label
+                    ><input id="pico-password" type="password" autocomplete="off" />
+                  </fieldset>
+                </fieldset>
+                <p class="pico-erase">Flashing replaces the firmware and erases this Pico's files.</p>
+                <button id="pico-flash" type="submit" class="primary" disabled>Flash image</button>
+              </form>
+              <section id="pico-results" hidden aria-labelledby="pico-results-title">
+                <h3 id="pico-results-title">Image test results</h3>
+                <p id="pico-run-status" role="status" aria-live="polite"></p>
+                <ol id="pico-checks"></ol>
+              </section>
+              <section id="pico-history" aria-labelledby="pico-history-title" hidden>
+                <h3 id="pico-history-title">Image version history</h3>
+                <p id="pico-history-empty" class="muted">No dashboard images yet.</p>
+                <div id="pico-history-table" class="table-wrap" hidden>
+                  <table aria-labelledby="pico-history-title">
+                    <thead>
+                      <tr>
+                        <th scope="col">Image ID</th>
+                        <th scope="col">Requested</th>
+                        <th scope="col">Functions</th>
+                        <th scope="col">Result</th>
+                      </tr>
+                    </thead>
+                    <tbody id="pico-history-rows"></tbody>
+                  </table>
+                </div>
+              </section>
+            </section>
+          </div>
         </section>
         <section id="types-panel" class="collection-panel" role="tabpanel" aria-labelledby="types-tab" hidden>
           <div class="collection-heading">
             <h2>Custom categories</h2>
-            <p class="muted">Organize devices without changing their hardware type.</p>
           </div>
           <form id="type-create" class="create-form">
             <label class="sr-only" for="type-name">New type name</label
@@ -291,7 +346,6 @@
         <section id="groups-panel" class="collection-panel" role="tabpanel" aria-labelledby="groups-tab" hidden>
           <div class="collection-heading">
             <h2>Groups</h2>
-            <p class="muted">Groups of lights also appear in the Lights picker.</p>
           </div>
           <form id="group-create" class="create-form">
             <label class="sr-only" for="group-name">New group name</label
@@ -318,8 +372,13 @@
       </p>
       <p id="scan-status" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="scan-error" role="alert" hidden></p>
-      <ul id="scan-results" aria-label="Discovered devices"></ul>
-      <p id="scan-empty" class="muted" hidden>No devices found yet. Keep this window open while you enable pairing.</p>
+      <div class="discovery-list">
+        <div id="scan-loading" class="loading-skeleton" aria-hidden="true" hidden></div>
+        <ul id="scan-results" aria-label="Discovered devices"></ul>
+        <p id="scan-empty" class="muted" hidden>
+          No devices found yet. Keep this window open while you enable pairing.
+        </p>
+      </div>
       <p class="muted scan-note">Scanning continues while this window is open.</p>
       <div class="dialog-actions">
         <button type="button" id="rescan">Scan again</button>

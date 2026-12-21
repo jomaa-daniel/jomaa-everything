@@ -97,11 +97,45 @@ test("every inventory route and static site is checked", async () => {
   for (const route of inventory.routes) {
     for (const path of route.probes ?? []) assert.ok(calls.includes(`GET https://${route.hostname}${path}`), path);
   }
+  for (const node of inventory.nodes) assert.ok(calls.includes(`GET https://${node.hostname}/healthz`), node.id);
 });
 
 test("an inventory with a wrong field type is rejected", () => {
   assert.throws(() => parseInventory({ ...fixture, routes: [{ hostname: "jomaa.org", service: 1, path: null, probes: null }] }));
   assert.throws(() => parseInventory({ ...fixture, webhook: null }));
+  assert.throws(() => parseInventory({ ...fixture, nodes: null }));
+  assert.throws(() => parseInventory({ ...fixture, nodes: [{ id: "second-home", name: "Second home", hostname: 1, health: null }] }));
+});
+
+test("an unreachable node fails through its hostname", async () => {
+  const { probe } = site({
+    "GET https://second-home.jomaa.org/healthz": () => new Response("tunnel error", { status: 530 }),
+  });
+  const report = await checkAll(probe);
+  const node = byName(report, "Second home node");
+  assert.equal(node.status, "fail");
+  assert.equal(node.url, "https://second-home.jomaa.org/healthz");
+  assert.equal(node.detail, "HTTP 530, expected 200");
+  assert.equal(report.status, "fail");
+});
+
+test("a node whose controller is disconnected fails its health check", async () => {
+  const { probe } = site({
+    "GET https://second-home.jomaa.org/healthz": () => json(200, { ok: true, matterConnected: false }),
+  });
+  const node = byName(await checkAll(probe), "Second home node");
+  assert.equal(node.status, "fail");
+  assert.equal(node.detail, "matterConnected is false, expected true");
+});
+
+test("a node without a public health route is reported without a request", async () => {
+  const { probe, calls } = site();
+  const nodes = inventory.nodes.map((node) => ({ ...node, health: null }));
+  const report = await runChecks(probe, { ...inventory, nodes });
+  const node = byName(report, "Second home node");
+  assert.equal(node.status, "warn");
+  assert.match(node.detail, /no public health route/);
+  assert.ok(!calls.some((call) => call.includes("second-home.jomaa.org")));
 });
 
 test("static sites match the site directories", () => {

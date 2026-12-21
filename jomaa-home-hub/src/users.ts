@@ -1,3 +1,4 @@
+import { Federation } from "./federation.js";
 // Accounts and sign-in: resolves the caller of a request and keeps account
 // changes with the module records that must change with them.
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -8,13 +9,12 @@ import { MemberPrincipal, OwnerPrincipal, type Principal } from "./principal.js"
 export const authCookie = "hub_auth";
 
 /**
- * The owner's session token is derived from the password, so the password
- * itself is never stored in a cookie and changing it signs everyone out.
+ * Identifies the hub password without storing it. Owner sessions are bound to
+ * it, so changing the password ends every owner session.
  */
-export function sessionToken(password: string): string {
-  return createHmac("sha256", password).update("jomaa-home-hub session v1").digest("hex");
+export function ownerPasswordTag(password: string): string {
+  return createHmac("sha256", password).update("jomaa-home-hub owner password v1").digest("hex");
 }
-
 export function sameSecret(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -34,15 +34,16 @@ export function requestToken(req: IncomingMessage): string {
 }
 
 export class UserService {
-  readonly #ownerToken: string;
+  readonly #passwordTag: string;
 
   /** deleted runs after an account is deleted. */
   constructor(
     readonly accounts: Accounts,
     password: string,
+    private readonly federation = new Federation(),
     private readonly deleted: (username: string) => void = () => {},
   ) {
-    this.#ownerToken = sessionToken(password);
+    this.#passwordTag = ownerPasswordTag(password);
   }
 
   /** The caller a request's token identifies, read with the account's current scopes. */
@@ -51,16 +52,24 @@ export class UserService {
     if (token === "") return null;
     if (this.isOwnerToken(token)) return new OwnerPrincipal();
     const account = this.accounts.session(token);
-    return account ? new MemberPrincipal(account) : null;
+    return account
+      ? new MemberPrincipal(
+          account,
+          this.federation.available(account.grants).flatMap((node) => node.scopes),
+        )
+      : null;
   }
 
   isOwnerToken(token: string): boolean {
-    return sameSecret(token, this.#ownerToken);
+    return this.accounts.isOwnerSession(token, this.#passwordTag);
   }
 
   /** The owner's session token when the hub password matches. */
   ownerSignIn(password: string): string | null {
-    return sameSecret(sessionToken(password), this.#ownerToken) ? this.#ownerToken : null;
+    return this.matchesPassword(password) ? this.accounts.createOwnerSession(this.#passwordTag) : null;
+  }
+  matchesPassword(password: string): boolean {
+    return sameSecret(ownerPasswordTag(password), this.#passwordTag);
   }
 
   /** A new session token when the account's username and password match. */
@@ -69,10 +78,10 @@ export class UserService {
     return account ? this.accounts.createSession(account.username) : null;
   }
 
-  /** Ends the request's account session; the owner's token has no stored session. */
+  /** Ends the request's session. */
   endSession(req: IncomingMessage): void {
     const token = requestToken(req);
-    if (token !== "" && !this.isOwnerToken(token)) this.accounts.endSession(token);
+    if (token !== "") this.accounts.endSession(token);
   }
 
   /** Creates an account from an invite; validation and consumption are one transaction. */

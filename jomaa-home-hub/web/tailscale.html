@@ -15,9 +15,10 @@
     <main>
       <h1>Tailscale</h1>
       <p class="muted">
-        Link accounts to their Tailscale users and choose who can use jerry as an exit node. Accounts come from
-        <a href="/invite">invite links</a>; page access is on <a href="/permissions">Permissions</a>.
+        Link accounts to their Tailscale users and choose who can use jerry as an exit node. Manage invites and page
+        access on <a href="/accounts">Accounts</a>.
       </p>
+      <p id="page-loading" role="status">Loading Tailscale…</p>
       <p id="notice" role="status" aria-live="polite"></p>
       <section id="login-section" hidden>
         <form id="login-form" class="login">
@@ -57,7 +58,7 @@
             account, then you link their Tailscale user here.
           </p>
           <div id="profiles" class="ts-profiles"></div>
-          <p id="profiles-empty" class="muted" hidden>No accounts yet. <a href="/invite">Invite someone</a>.</p>
+          <p id="profiles-empty" class="muted" hidden>No accounts yet. <a href="/accounts">Invite someone</a>.</p>
         </section>
         <section aria-labelledby="removing-title" class="ts-section" id="removing-section" hidden>
           <h2 id="removing-title">Still has access</h2>

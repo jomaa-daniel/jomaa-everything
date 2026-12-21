@@ -18,17 +18,26 @@ class IntentCommandService(
 ) {
     suspend fun apply(changes: RoomChanges): CachedTarget {
         val session = sessionStore.load() ?: throw DevicePanelException.AuthenticationRequired
-        val url = stateStore.serverUrl()?.let(::validateServerUrl) ?: throw DevicePanelException.InvalidServerUrl
+        val url = stateStore.serverUrl()?.let { validateServerUrl(it) } ?: throw DevicePanelException.InvalidServerUrl
         val target = stateStore.selectedTarget() ?: throw DevicePanelException.InvalidResponse
-        val current = target.state?.let(RoomState::from)
-            ?: api.state(url, session.token, target.id).state?.let(RoomState::from)
+        val current = target.room()
+            ?: RoomState.from(api.state(url, session.token, target.id))
             ?: throw DevicePanelException.InvalidResponse
-        api.command(
-            url,
-            session.token,
-            target.id,
-            CommandRequest.from(changes, stateStore.clientId(), stateStore.nextRevision()),
-        )
-        return target.copy(state = current.applying(changes).toLightState()).also(stateStore::saveSelectedTarget)
+        val next = current.applying(changes)
+        try {
+            api.command(
+                url,
+                session.token,
+                target.id,
+                CommandRequest.from(changes, stateStore.clientId(), stateStore.nextRevision()),
+            )
+        } catch (error: DevicePanelException.DevicesFailed) {
+            save(target, next.afterFailure(current, error.failed.keys))
+            throw error
+        }
+        return save(target, next)
     }
+
+    private fun save(target: CachedTarget, room: RoomState): CachedTarget =
+        target.copy(state = room.toLightState(), devices = room.devices).also(stateStore::saveSelectedTarget)
 }

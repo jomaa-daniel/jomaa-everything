@@ -95,3 +95,23 @@ test("state without power is an error", async () => {
   const { client } = await fakeGovee(() => [200, '{"code":200,"payload":{"capabilities":[]}}']);
   await assert.rejects(lamp(client).state(signal), /no powerSwitch/);
 });
+
+test("offline lights cannot report cached power as current state", async () => {
+  for (const online of [false, 0]) {
+    const { client, calls } = await fakeGovee(() => [
+      200,
+      JSON.stringify({
+        code: 200,
+        payload: {
+          capabilities: [
+            { instance: "online", state: { value: online } },
+            { instance: "powerSwitch", state: { value: 1 } },
+            { instance: "brightness", state: { value: 75 } },
+          ],
+        },
+      }),
+    ]);
+    await assert.rejects(lamp(client).state(signal), /offline/);
+    assert.equal(calls.length, 1);
+  }
+});

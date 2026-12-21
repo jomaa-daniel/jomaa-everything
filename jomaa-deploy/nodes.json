@@ -1,0 +1,44 @@
+{
+  "defaultNode": "home",
+  "identityFile": "node.json",
+  "routing": {
+    "lights": "account",
+    "devices": "request",
+    "manage": "request",
+    "cameras": "account"
+  },
+  "transport": {
+    "requestTimeoutSeconds": 360,
+    "maxRequestBytes": 1048576,
+    "maxResponseBytes": 8388608,
+    "delegationLifetimeSeconds": 30,
+    "secretMinLength": 32,
+    "replayLimit": 10000
+  },
+  "nodes": [
+    {
+      "id": "home",
+      "name": "Home",
+      "enabled": true,
+      "mode": "gateway",
+      "hostname": null,
+      "tunnelName": null,
+      "secretEnv": null,
+      "deploySecret": "JOMAA_DEPLOY_SECRET",
+      "scopes": [
+        "lights",
+        "devices",
+        "manage",
+        "cameras"
+      ],
+      "publicRoutes": [
+        [
+          "GET",
+          "/healthz"
+        ]
+      ],
+      "modules": null,
+      "moduleOverrides": {}
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { catalog } from "../nodes.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -7,14 +8,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { sessionToken } from "../api.js";
 import { hubApi } from "../hub-api.js";
+import { fanReport, ownerSession } from "../testing.js";
 import { Hub } from "../hub.js";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
 import { silentLog } from "../log.js";
 import type { MatterAdmin, NodeSummary } from "../matter/nodes.js";
 import { HealthStore } from "./store.js";
+import { wiringCatalog } from "../pico-wiring.js";
 import { settings } from "../settings.js";
 
 const matter: MatterAdmin = {
@@ -60,20 +62,21 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     { stdio: "ignore" },
   );
   const ca = readFileSync(join(dir, "cert.pem"));
-  const store = new HealthStore(join(dir, "health.sqlite"), settings.i2c);
+  const store = new HealthStore(join(dir, "health.sqlite"));
   const accounts = new Accounts(":memory:", settings.accounts);
   const api = hubApi({
     hub: new Hub(),
-    matter,
+    matter: matter,
     password: "test-hub-password",
-    accounts,
-    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    accounts: accounts,
     log: silentLog,
-    health: { store, i2c: settings.i2c, page: settings.health },
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
+    health: { store: store, i2c: settings.i2c, page: settings.health },
     layoutPath: null,
     organization: null,
     secrets: null,
-    tailscale: null,
+    picos: null,
   });
   const secure = createServer({ cert: ca, key: readFileSync(join(dir, "key.pem")) }, api.handle);
   const insecure = httpServer(api.handle);
@@ -163,13 +166,13 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     const homeHead = await fetch(origin + "/home", { method: "HEAD" });
     assert.equal(homeHead.status, 200);
     assert.equal(await homeHead.text(), "");
-    const admin = sessionToken("test-hub-password");
+    const admin = ownerSession(accounts, "test-hub-password");
     assert.equal((await call("/api/devices")).status, 401);
     await accounts.join(accounts.createInvite().token, "guest", "a long enough password");
     const guest = accounts.createSession("guest");
     assert.equal((await call("/api/devices", "GET", undefined, guest)).status, 403, "accounts start without access");
     assert.equal((await call("/api/devices/enroll", "POST", { id: "x", name: "X" }, guest)).status, 403);
-    accounts.setScopes("guest", ["devices"]);
+    accounts.setGrants("guest", [{ node: catalog.defaultNode, scopes: ["devices"] }]);
     assert.equal((await call("/api/devices", "GET", undefined, guest)).status, 200, "the devices scope grants access");
     const issued = await call("/api/devices/enroll", "POST", { id: "pico-api", name: "API Pico" }, admin);
     assert.equal(issued.status, 201);
@@ -177,7 +180,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.ok(typeof token === "string");
     assert.equal((await call("/api/devices", "GET", undefined, token)).status, 401);
     const ping = {
-      bootId: "abcdef0123456789",
+      bootId: fanReport.bootId,
       sequence: 0,
       firmware: "test/1",
       uptimeSeconds: 20,
@@ -191,6 +194,70 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.equal((await call(path, "POST", ping, token)).status, 201);
     assert.equal((await call(path, "POST", ping, token)).body["duplicate"], true);
     assert.equal(store.logs("pico-api").logs.length, 1);
+    const wiring = wiringCatalog().defaults;
+    const configurationPath = "/api/devices/pico-api/configuration";
+    const configurationReport = {
+      features: ["wifi", "health", "mcp9808", "fan"],
+      installId: "a".repeat(32),
+      uniqueId: "0123456789abcdef",
+      transport: "esp8285",
+      appliedRevision: 0,
+      wiring,
+      hardware: { pwm: null, sensor: null },
+      celsius: null,
+      sensorError: null,
+    };
+    assert.equal(
+      (
+        await call(configurationPath + "/report", "POST", configurationReport, admin, false, {
+          "CF-Connecting-IP": "192.0.2.123",
+        })
+      ).status,
+      401,
+    );
+    assert.equal((await call(configurationPath + "/report", "POST", configurationReport, token, true)).status, 426);
+    assert.equal((await call(configurationPath + "/report", "POST", configurationReport, token)).status, 200);
+    assert.equal((await call(configurationPath, "GET", undefined, token)).status, 401);
+    assert.equal((await call(configurationPath, "PUT", wiring, token)).status, 401);
+    assert.equal(
+      (await call(configurationPath, "PUT", wiring, admin, false, { Origin: "https://attacker.invalid" })).status,
+      403,
+    );
+    const configuration = await call(configurationPath, "PUT", wiring, admin);
+    assert.equal(configuration.status, 202);
+    assert.equal(store.configurations.get("pico-api")?.revision, 1);
+    await call(configurationPath + "/report", "POST", { ...configurationReport, appliedRevision: 1 }, token);
+    assert.equal(store.configurations.get("pico-api")?.appliedRevision, 1);
+    assert.equal((await call("/api/devices/picos", "GET", undefined, guest)).status, 200);
+
+    const fanPath = "/api/devices/pico-api/fan";
+    assert.equal((await call(fanPath, "GET", undefined, admin)).status, 404);
+    assert.equal((await call(fanPath + "/report", "POST", fanReport, admin)).status, 401);
+    assert.equal((await call(fanPath + "/report", "POST", fanReport, token, true)).status, 426);
+    assert.equal((await call(fanPath + "/report", "POST", fanReport, token)).status, 200);
+    assert.equal((await call(fanPath, "GET", undefined, token)).status, 401);
+    assert.equal((await call(fanPath, "GET", undefined, guest)).status, 200);
+    assert.equal((await call(fanPath, "PUT", { percentSetting: 25 }, token)).status, 401);
+    assert.equal(
+      (await call(fanPath, "PUT", { percentSetting: 25 }, admin, false, { Origin: "https://attacker.invalid" })).status,
+      403,
+    );
+    assert.equal((await call(fanPath, "PUT", { percentSetting: 101 }, admin)).status, 400);
+    const requested = await call(fanPath, "PUT", { percentSetting: 25 }, admin);
+    assert.equal(requested.status, 202);
+    assert.equal(store.fan.get("pico-api").pending, true);
+    await call(
+      fanPath + "/report",
+      "POST",
+      {
+        ...fanReport,
+        sequence: 1,
+        appliedRevision: store.fan.get("pico-api").revision,
+        percentCurrent: 25,
+      },
+      token,
+    );
+    assert.equal(store.fan.get("pico-api").pending, false);
     const capture = {
       bootId: ping.bootId,
       sequence: 0,
@@ -249,7 +316,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     });
     await snapshot;
     assert.match(liveText, /a632001122/);
-    accounts.setScopes("guest", []);
+    accounts.setGrants("guest", [{ node: catalog.defaultNode, scopes: [] }]);
     await call(
       capturePath,
       "POST",
@@ -321,26 +388,28 @@ await test("device inventory includes registered Matter nodes without issuing Pi
       return Promise.resolve({ node_id: 42, available: true, is_bridge: false });
     },
   };
-  const store = new HealthStore(":memory:", settings.i2c);
+  const store = new HealthStore(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const server = httpServer(
     hubApi({
       hub: new Hub(),
       matter: controller,
       password: "inventory-test-password",
-      accounts: new Accounts(":memory:", settings.accounts),
-      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      accounts: accounts,
       log: silentLog,
-      health: { store, i2c: settings.i2c, page: settings.health },
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: store, i2c: settings.i2c, page: settings.health },
       layoutPath: null,
       organization: null,
       secrets: null,
-      tailscale: null,
+      picos: null,
     }).handle,
   );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const headers = {
-    Authorization: `Bearer ${sessionToken("inventory-test-password")}`,
+    Authorization: `Bearer ${ownerSession(accounts, "inventory-test-password")}`,
     "Content-Type": "application/json",
   };
   try {

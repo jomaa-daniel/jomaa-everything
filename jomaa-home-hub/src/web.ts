@@ -10,38 +10,58 @@ const js = "text/javascript; charset=utf-8";
 /** Who can open a page: anyone, an account with the scope, or only the owner. */
 export type PageAccess = Scope | "owner" | null | readonly Scope[];
 
-/** The hub's pages by path, each with its file and who can open it. Each page is also served with a trailing slash. */
-const pageFiles: Record<string, [string, PageAccess]> = {
-  "/home": ["home.html", null],
-  "/invite": ["invite.html", "owner"],
-  "/join": ["join.html", null],
-  "/permissions": ["permissions.html", "owner"],
-  "/tailscale": ["tailscale.html", "owner"],
-  "/secrets": ["secrets.html", "owner"],
-  "/manage": ["manage.html", ["manage", "devices"]],
-  "/lights": ["lights.html", "lights"],
+/** The hub's pages by path, with file, access and display name. Each also accepts a trailing slash. */
+const pageFiles: Record<string, [string, PageAccess, string]> = {
+  "/home": ["home.html", null, "Home"],
+  "/cameras": ["cameras.html", "cameras", "Cameras"],
+  "/tailscale": ["tailscale.html", "owner", "Tailscale"],
+  "/accounts": ["accounts.html", "owner", "Accounts"],
+  "/join": ["join.html", null, "Create account"],
+  "/secrets": ["secrets.html", "owner", "Secrets"],
+  "/manage/imaging": ["imaging.html", "devices", "Pico configuration"],
+  "/manage": ["manage.html", ["manage", "devices"], "Devices"],
+  "/lights": ["lights.html", "lights", "Lights"],
 };
 
 /** The pages' scripts and styles by path. */
 const assetFiles: Record<string, [string, string]> = {
+  "/cameras/app.js": ["cameras.js", js],
+  "/cameras/controller.js": ["camera-controller.js", js],
+  "/cameras/view.js": ["camera-view.js", js],
+  "/cameras/style.css": ["cameras.css", css],
+  "/cameras/player.js": ["video.min.js", js],
+  "/cameras/player.css": ["video-js.css", css],
   "/home/base.css": ["style.css", css],
   "/home/ui.css": ["ui.css", css],
   "/home/ui.js": ["ui.js", js],
   "/home/style.css": ["home.css", css],
   "/home/accounts.css": ["accounts.css", css],
   "/home/accounts.js": ["accounts.js", js],
+  "/home/nodes.js": ["nodes.js", js],
+  "/home/json-client.js": ["json-client.js", js],
+  "/home/request-scope.js": ["request-scope.js", js],
   "/home/prefetch.js": ["prefetch.js", js],
-  "/invite/app.js": ["invite.js", js],
-  "/join/app.js": ["join.js", js],
-  "/permissions/app.js": ["permissions.js", js],
+  "/home/host.js": ["host.js", js],
   "/tailscale/app.js": ["tailscale.js", js],
   "/tailscale/style.css": ["tailscale.css", css],
+  "/accounts/app.js": ["accounts-page.js", js],
+  "/join/app.js": ["join.js", js],
   "/secrets/app.js": ["secrets.js", js],
   "/secrets/style.css": ["secrets.css", css],
+  "/manage/imaging.js": ["imaging.js", js],
+  "/manage/imaging.css": ["imaging.css", css],
   "/manage/app.js": ["manage.js", js],
+  "/manage/controller.js": ["manage-controller.js", js],
+  "/manage/device-catalog.js": ["device-catalog.js", js],
   "/manage/health.js": ["health.js", js],
+  "/manage/picos.js": ["picos.js", js],
+  "/manage/pico-controller.js": ["pico-controller.js", js],
+  "/manage/picos.css": ["picos.css", css],
   "/manage/style.css": ["manage.css", css],
   "/lights/app.js": ["lights.js", js],
+  "/lights/config.mjs": ["lights-config.mjs", js],
+  "/lights/controller.mjs": ["lights-controller.mjs", js],
+  "/lights/hub-gateway.mjs": ["lights-hub-gateway.mjs", js],
   "/lights/style.css": ["lights.css", css],
 };
 
@@ -115,12 +135,14 @@ function assetsOf(file: string): string[] {
 
 /** A hub page, who can open it, and the files it loads. */
 export interface Page {
+  name: string;
   path: string;
   access: PageAccess;
   assets: string[];
 }
 
-export const pages: readonly Page[] = Object.entries(pageFiles).map(([path, [file, access]]) => ({
+export const pages: readonly Page[] = Object.entries(pageFiles).map(([path, [file, access, name]]) => ({
+  name,
   path,
   access,
   assets: assetsOf(file),
@@ -162,8 +184,9 @@ export function serveWeb(req: IncomingMessage, res: ServerResponse): boolean {
     "Content-Type": resource.type,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
-    "Content-Security-Policy":
-      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Content-Security-Policy": path.startsWith("/cameras")
+      ? "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; worker-src blob:; font-src 'self' data:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+      : "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   });
   res.end(req.method === "HEAD" ? undefined : resource.body);
   return true;

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -104,6 +105,21 @@ class DevicePanelEmulatorTest {
 
         check(dispatcher.paths().isNotEmpty())
         check(dispatcher.paths().all { it.startsWith("/api/") })
+    }
+
+    @Test
+    fun powerTurnsAMixedRoomOnThenOff() {
+        dispatcher.updateRoom { it.copy(on = true, devices = mapOf("lamp-a" to true, "lamp-b" to false)) }
+        signIn()
+        assertState("powerControl", "On")
+
+        compose.onNodeWithTag("powerControl").performClick()
+        waitForServer { it.on && it.devices.values.all { on -> on } }
+        waitForPowerReady()
+
+        compose.onNodeWithTag("powerControl").performClick()
+        waitForServer { !it.on && it.devices.values.none { on -> on } }
+        assertState("powerControl", "Off")
     }
 
     @Test
@@ -216,6 +232,12 @@ class DevicePanelEmulatorTest {
         compose.onNodeWithTag(tag).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value),
         )
+    }
+
+    private fun waitForPowerReady() {
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("powerControl") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun waitForServer(condition: (StatefulApiDispatcher.Snapshot) -> Boolean) {

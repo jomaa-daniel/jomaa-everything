@@ -177,12 +177,27 @@ class HubApiTest {
     fun serverUrlAllowsHttpOnlyOnTheHomeNetwork() {
         for (ok in listOf("http://192.168.1.10:8080", "http://10.0.0.5", "http://hub.local:8080", "http://hub:8080",
             "http://127.0.0.1:8080", "https://hub.example.com")) {
-            validateServerUrl(ok)
+            validateServerUrl(ok, allowLocalHttp = true)
         }
         for (bad in listOf("http://hub.example.com", "http://8.8.8.8", "ftp://hub", "http://user:pw@hub.local",
             "http://hub.local/api", "http://hub.local?x=1", "http://fdroid.example.com")) {
-            assertThrows(bad, DevicePanelException.InvalidServerUrl::class.java) { validateServerUrl(bad) }
+            assertThrows(bad, DevicePanelException.InvalidServerUrl::class.java) { validateServerUrl(bad, allowLocalHttp = true) }
         }
+    }
+
+    @Test
+    fun serverUrlRequiresHttpsWithoutLocalHttp() {
+        validateServerUrl("https://hub.example.com", allowLocalHttp = false)
+        validateServerUrl("https://192.168.1.10:8443", allowLocalHttp = false)
+        for (bad in listOf("http://192.168.1.10:8080", "http://hub.local:8080", "http://hub:8080", "http://127.0.0.1:8080")) {
+            assertThrows(bad, DevicePanelException.InvalidServerUrl::class.java) { validateServerUrl(bad, allowLocalHttp = false) }
+        }
+    }
+
+    @Test
+    fun debugBuildsAllowLocalHttp() {
+        assertTrue(BuildConfig.ALLOW_LOCAL_HTTP)
+        validateServerUrl("http://192.168.1.10:8080")
     }
 
     @Test
@@ -218,5 +233,48 @@ class HubApiTest {
         assertTrue(white.white)
         assertTrue(white.applying(RoomChanges(on = false)).white)
         assertFalse(white.applying(RoomChanges(color = ColorPreset.ORANGE)).white)
+    }
+
+    @Test
+    fun powerTurnsTheRoomOnWhileAnyDeviceIsOff() {
+        val mixed = RoomState(on = true, brightness = 50, colorTemperaturePct = 30, devices = mapOf("a" to true, "b" to false))
+        assertTrue(mixed.powerTurnsOn)
+        val lit = mixed.applying(RoomChanges(on = true))
+        assertEquals(mapOf("a" to true, "b" to true), lit.devices)
+        assertFalse(lit.powerTurnsOn)
+        val dark = lit.applying(RoomChanges(on = false))
+        assertEquals(mapOf("a" to false, "b" to false), dark.devices)
+        assertTrue(dark.powerTurnsOn)
+    }
+
+    @Test
+    fun powerFollowsTheRoomWithoutDeviceStates() {
+        assertFalse(RoomState(on = true, brightness = 50, colorTemperaturePct = 30).powerTurnsOn)
+        assertTrue(RoomState(on = false, brightness = 50, colorTemperaturePct = 30).powerTurnsOn)
+    }
+
+    @Test
+    fun devicesThatFailACommandKeepTheirStateAndPowerLeavesThemOut() {
+        val before = RoomState(
+            on = true,
+            brightness = 50,
+            colorTemperaturePct = 30,
+            devices = mapOf("a" to true, "b" to false, "kitchen" to false),
+        )
+        val after = before.applying(RoomChanges(on = true)).afterFailure(before, setOf("kitchen"))
+        assertEquals(mapOf("a" to true, "b" to true, "kitchen" to false), after.devices)
+        assertEquals(setOf("kitchen"), after.unanswering)
+        assertFalse(after.powerTurnsOn)
+
+        val off = after.applying(RoomChanges(on = false)).afterFailure(after, setOf("kitchen"))
+        assertFalse(off.on)
+        assertTrue(off.powerTurnsOn)
+    }
+
+    @Test
+    fun aCommandNoDeviceTookLeavesTheRoomAsItWas() {
+        val before = RoomState(on = false, brightness = 50, colorTemperaturePct = 30, devices = mapOf("a" to false))
+        val after = before.applying(RoomChanges(on = true)).afterFailure(before, setOf("a"))
+        assertEquals(before.copy(unanswering = setOf("a")), after)
     }
 }

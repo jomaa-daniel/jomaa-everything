@@ -26,12 +26,26 @@ export class MemberPrincipal extends Principal {
   readonly owner = false;
   readonly subject: string;
 
-  constructor(readonly account: Account) {
+  constructor(
+    readonly account: Account,
+    private readonly scopes: Scope[],
+  ) {
     super();
     this.subject = `account:${account.username}`;
   }
 
   has(scope: Scope): boolean {
-    return this.account.scopes.includes(scope);
+    return this.scopes.includes(scope);
+  }
+}
+export class DelegatedPrincipal extends Principal {
+  readonly owner = false;
+  readonly subject: string;
+  constructor(private readonly scope: Scope) {
+    super();
+    this.subject = `delegated:${scope}`;
+  }
+  has(scope: Scope): boolean {
+    return scope === this.scope;
   }
 }

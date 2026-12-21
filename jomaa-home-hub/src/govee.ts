@@ -98,6 +98,12 @@ export class GoveeLight implements Device {
     return allFeatures;
   }
 
+  /** Reads the cloud's connection flag independently of the power setting. */
+  async connection(signal: AbortSignal): Promise<boolean | null> {
+    const payload = await this.#client.post("/router/api/v1/device/state", this.#target, signal);
+    return stateValues(payload).online;
+  }
+
   async #control(type: string, instance: string, value: number, signal: AbortSignal): Promise<void> {
     await this.#client.post(
       "/router/api/v1/device/control",
@@ -132,7 +138,8 @@ export class GoveeLight implements Device {
   /** Asks Govee for the light's current state. */
   async state(signal: AbortSignal): Promise<State> {
     const payload = await this.#client.post("/router/api/v1/device/state", this.#target, signal);
-    const values = stateValues(payload);
+    const { online, values } = stateValues(payload);
+    if (online === false) throw new Error("Device is offline.");
     const power = values.get("powerSwitch");
     if (power === undefined) {
       throw new Error(`govee state for ${this.id}: no powerSwitch value`);
@@ -150,20 +157,22 @@ export class GoveeLight implements Device {
   }
 }
 
-/** The numeric state of each capability in a state response, by instance. */
-function stateValues(payload: unknown): Map<string, number> {
+/** Connection status and numeric capabilities from the same cloud observation. */
+function stateValues(payload: unknown) {
   const values = new Map<string, number>();
-  if (payload === null) {
-    return values;
-  }
+  let online: boolean | null = null;
+  if (payload === null) return { online, values };
   for (const raw of new Fields(payload, "payload").list("capabilities")) {
     const c = new Fields(raw, "capability");
     const instance = c.string("instance");
     const state = c.value("state");
     const value = state === null ? null : new Fields(state, "state").value("value");
-    if (instance !== null && typeof value === "number") {
+    if (instance === "online") {
+      if (value === true || value === 1) online = true;
+      if (value === false || value === 0) online = false;
+    } else if (instance !== null && typeof value === "number") {
       values.set(instance, value);
     }
   }
-  return values;
+  return { online, values };
 }

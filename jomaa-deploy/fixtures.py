@@ -56,7 +56,12 @@ class FakeCloudflare:
 
     def call(self, method, path, body=None, query=None):
         if method == "GET":
-            return [copy.deepcopy(r) for r in self.records.values() if r["name"] == query["name"]]
+            if "name" in query:
+                return [copy.deepcopy(r) for r in self.records.values() if r["name"] == query["name"]]
+            matching = [copy.deepcopy(r) for r in self.records.values()
+                        if r["type"] == query["type"] and r.get("comment") == query["comment.exact"]]
+            start = (query["page"] - 1) * query["per_page"]
+            return matching[start:start + query["per_page"]]
         self.mutations.append((method, path, body))
         if method == "POST":
             record_id = str(self.next_id)

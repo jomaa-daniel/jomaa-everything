@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { sessionToken } from "./api.js";
 import { hubApi } from "./hub-api.js";
 import { parseConfig } from "./config.js";
 import { GoveeClient } from "./govee.js";
@@ -15,7 +14,7 @@ import { Organization } from "./organization.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { silentLog } from "./log.js";
-import { serve } from "./testing.js";
+import { ownerSession, serve } from "./testing.js";
 
 test("management edits categories, rooms and assignments without changing reported capabilities", async () => {
   const directory = mkdtempSync(join(tmpdir(), "management-"));
@@ -65,30 +64,35 @@ test("management edits categories, rooms and assignments without changing report
     removeNode: () => Promise.resolve(),
   };
   const organization = new Organization(":memory:");
-  const health = new HealthStore(":memory:", settings.i2c);
+  const health = new HealthStore(":memory:");
   health.enroll({ id: "pico-test", name: "Pico" });
   const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", "http://127.0.0.1:1"), matter);
+  const accounts = new Accounts(":memory:", settings.accounts);
   const origin = await serve(
     hubApi({
-      hub,
-      matter,
+      hub: hub,
+      matter: matter,
       password: "management-test",
-      accounts: new Accounts(":memory:", settings.accounts),
-      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      accounts: accounts,
       log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
       health: { store: health, i2c: settings.i2c, page: settings.health },
       layoutPath: path,
-      organization,
+      organization: organization,
       secrets: null,
-      tailscale: null,
+      picos: null,
     }).handle,
   );
-  const headers = { Authorization: `Bearer ${sessionToken("management-test")}`, "Content-Type": "application/json" };
+  const headers = {
+    Authorization: `Bearer ${ownerSession(accounts, "management-test")}`,
+    "Content-Type": "application/json",
+  };
   const read = async () =>
     (await (await fetch(origin + "/api/manage", { headers })).json()) as {
       types: Array<{ id: string; name: string }>;
       groups: Array<{ id: string; name: string }>;
-      devices: Array<{ key: string; typeId: string | null; reportedType: string; groupIds: string[] }>;
+      devices: Array<{ key: string; name: string; typeId: string | null; reportedType: string; groupIds: string[] }>;
     };
   const save = (body: unknown) =>
     fetch(origin + "/api/manage", { method: "POST", headers, body: JSON.stringify(body) });
@@ -119,6 +123,10 @@ test("management edits categories, rooms and assignments without changing report
       { action: "device.assign", key: "matter:3", typeId: "missing" },
       { action: "device.assign", key: "matter:3", groupIds: "wrong" },
       { action: "device.assign", key: "matter:3", groupIds: ["missing"] },
+      { action: "device.rename", key: "target:missing", name: "New name" },
+      { action: "device.rename", key: "health:pico-test", name: "New name" },
+      { action: "device.rename", key: "target:lamp", name: " " },
+      { action: "device.rename", key: "target:lamp", name: "x".repeat(81) },
     ])
       assert.equal((await save(body)).status, 400);
     assert.equal(
@@ -146,6 +154,9 @@ test("management edits categories, rooms and assignments without changing report
     assert.deepEqual(hub.directGroupsForTarget("lamp"), [office.id]);
     assert.equal((await save({ action: "device.assign", key: "target:lamp", groupIds: ["living-room"] })).status, 200);
     assert.equal(organization.assignedType("target:lamp")?.id, type.id);
+    assert.equal((await save({ action: "device.rename", key: "target:lamp", name: "Desk Lamp" })).status, 200);
+    assert.equal((await read()).devices.find((device) => device.key === "target:lamp")?.name, "Desk Lamp");
+    assert.deepEqual(hub.directGroupsForTarget("lamp"), ["living-room"]);
     const concurrent = await Promise.all([
       save({ action: "device.assign", key: "matter:3", typeId: type.id, groupIds: [office.id] }),
       save({ action: "type.delete", id: type.id }),
@@ -166,6 +177,7 @@ test("management edits categories, rooms and assignments without changing report
     const persisted = parseConfig(readFileSync(path, "utf8"));
     assert.equal(persisted.rooms.length, 1);
     assert.deepEqual(persisted.rooms[0]?.members, ["lamp"]);
+    assert.equal(persisted.devices.find((device) => device.id === "lamp")?.name, "Desk Lamp");
   } finally {
     health.close();
     organization.close();

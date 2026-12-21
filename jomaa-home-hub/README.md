@@ -52,6 +52,116 @@ the host. Thread devices also need a Thread border router on the network.
 Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 `notice`) for Matter detail in the journal.
 
+## Pico device configuration
+
+Open **Devices → Imaging → Configure Pico connections** to use the full page at
+`/manage/imaging`. Use the Pico dropdown to select a USB Pico attached to the hub server or a Wi-Fi Pico
+that reports to this hub. The header diagram shows physical pin numbers with USB
+at the top. Choose SDA, SCL, PWM or tach, then click a compatible GPIO; the same
+assignments can be edited in the connection controls.
+
+The MCP9808 monitor reads its ambient temperature register, verifies its device
+identity and reports Celsius. Select its hardware I²C bus, SDA/SCL pins and
+seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²C
+pins and overlapping active connections are rejected by the UI and server. PWM
+uses the existing four-wire fan driver and optional tachometer input.
+
+The feature table shows the functions actually installed in the selected Pico's
+image and their saved or reported connection state. MCP9808 and PWM controls are
+available only when those functions are imaged. A missing feature is marked
+**Not imaged**; an installed function without an enabled connection is marked
+**Not configured**. The table keeps the Pico's state separate from unsaved edits
+and queued commands. When installed settings are unavailable, their state is
+**Unknown**. Use **Image features** to install another function.
+
+USB configuration saves wiring and restarts the selected runtime Pico while
+preserving its feature list, network credentials and other files. It needs
+an image with wiring support; BOOTSEL boards must be imaged first. Wi-Fi saves
+use the same installed-feature restrictions. Raw I²C logging and MCP9808 remain
+separate image functions.
+
+Wi-Fi changes are persisted by the hub, delivered over the Pico's authenticated
+HTTPS reporting connection and saved on the board before it restarts. The page
+shows a queued revision until the Pico reports that revision with matching wiring.
+Temperature readings and sensor errors come from device reports.
+
+| Endpoint                                      | Behavior                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/devices/picos`                      | Wi-Fi Pico inventory, header mapping, radio reservations and wiring defaults.                                 |
+| `GET /api/devices/{id}/configuration`         | Desired and reported wiring, revisions and MCP9808 observations.                                              |
+| `PUT /api/devices/{id}/configuration`         | Queue validated `sensor` and `fan` wiring for an online Pico; requires Devices access and same-origin checks. |
+| `PUT /api/picos/{targetId}/configuration`     | Save wiring on one USB runtime Pico without reflashing or changing its imaged functions.                      |
+| `POST /api/devices/{id}/configuration/report` | Pico-only authenticated HTTPS report, installed features and next wiring command.                             |
+
+`POST /api/picos/{targetId}/flash` accepts an optional `wiring` object matching the
+selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
+saved wiring when the installed image has it. Defaults come from the imaging
+component's settings and the configured Pico stream bus.
+
+## Over-the-air Pico imaging
+
+Select a Wi-Fi Pico on the configuration page, then choose its image functions in
+**Update application firmware over Wi-Fi**. OTA support is included automatically in every USB image; existing boards need one USB re-image. The updater preserves health, Wi-Fi
+and OTA so it can download and confirm its new application. MicroPython/UF2 and
+the immutable bootstrap still require USB/BOOTSEL.
+
+The hub prepares trusted repository files. The Pico verifies their checksums in
+a separate slot, restarts, reports its requested functions and hardware, and
+commits activation after the hub acknowledges startup. A second report marks
+activation verified. Downloads and unconfirmed boots retain or restore the old
+image. Connection changes pause while an update is active. Newly added pin
+functions can be configured after the new image is verified.
+
+| Endpoint                              | Behavior                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/devices/{id}/image`         | OTA capability, current device report and retained runs.                                                            |
+| `POST /api/devices/{id}/image`        | Queue selected application functions from trusted repository files; requires Devices access and same-origin checks. |
+| `POST /api/devices/{id}/image/report` | Credential-authenticated HTTPS startup, download progress and activation handshake.                                 |
+| `POST /api/devices/{id}/image/file`   | Credential-authenticated, bounded image-file chunks for this device's active run.                                   |
+
+The [OTA guide](../jomaa-images/README.md#over-the-air-application-imaging) describes
+staging, rollback and the distinction between peripheral readback and physical
+verification. Configuration acknowledgments include PWM/I²C readback; a saved
+pin assignment alone cannot mark a Wi-Fi configuration applied.
+
+## USB Pico imaging
+
+The Devices page's Imaging tab includes a USB Picos card.
+Selecting a Pico opens its imaging panel in a cell beside the card, on the same
+page, or below it on narrow screens. The panel loads the functionality catalog
+from `jomaa-images` and starts a confirmed clean flash of one Pico physically
+attached to the hub server.
+Runtime boards preselect their installed functions and saved Wi-Fi settings.
+Reading those settings briefly interrupts the selected board and restarts it.
+The saved password stays on the host and Pico; clear **Use saved Wi-Fi settings**
+to supply a different network or radio. BOOTSEL boards use catalog defaults.
+The image can include health reporting, Wi-Fi, internal temperature readings,
+active raw I²C logging and PWM fan control with tachometer feedback.
+Health requires Wi-Fi. I²C and fan control require both.
+See [sensor and fan pins](../jomaa-images/README.md#sensor-and-fan-pins) for SDA, SCL, PWM and tach wiring.
+
+Imaging runs continue when the panel closes. The panel displays progress and
+per-function evidence from the installed startup after reset. The version history
+below the panel lists the selected Pico's dashboard runs newest first, with the
+requested functions and verification result. A copy alone does not pass
+verification. The component's [README](../jomaa-images/README.md) describes
+USB permissions, TLS trust and the verification contracts; its
+[settings](../jomaa-images/config.md) configure host commands, limits and retention.
+
+| Endpoint                           | Behavior                                                                                                                                                                                                                                                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/picos`                   | Server USB targets with per-target imaging history, active run ID, and configured polling interval.                                                                                                                                                                 |
+| `GET /api/picos/catalog`           | Function IDs, labels, descriptions, defaults, dependencies and default radio.                                                                                                                                                                                       |
+| `GET /api/picos/{targetId}/state`  | Installed functions and saved network/radio, without passwords or device credentials.                                                                                                                                                                               |
+| `POST /api/picos/{targetId}/flash` | Starts a run for application `features` and mandatory `wifi`: `ssid`, `password` and `transport`. Health, Wi-Fi and OTA are included automatically. A null password reuses the matching runtime board's saved credentials before erasure. Returns the accepted run. |
+| `GET /api/picos/runs/{runId}`      | Safe run status and selected function results/evidence.                                                                                                                                                                                                             |
+
+These routes require Devices access. Flash requests require the existing
+same-origin checks and permit neither executable nor device paths from the
+browser. Wi-Fi passwords travel only in the request body and private prepared
+configuration. The imaging settings cap the number of runs retained per Pico.
+Interrupted runs fail on hub restart.
+
 ## Local development
 
 From `jomaa-home-hub/`, create the local config and secrets, then run:
@@ -68,8 +178,7 @@ state lives in `data/matter`.
 
 ## Home page
 
-`https://jomaa.org/home` links to lights, device health, device organization, accounts, Tailscale, secrets, hub status, the Pico imaging guide,
-and the project documentation. The hub serves the page at `/home` and its CSS under
+`https://jomaa.org/home` links to lights, devices, accounts, Tailscale, and secrets. The hub serves the page at `/home` and its CSS under
 `/home/`; edit `web/home.html` to add another page. It needs no session.
 
 ### Link prefetching
@@ -101,24 +210,27 @@ cache never pairs a new page with an old file. Chrome opens a prefetched copy
 for five minutes without asking the hub again.
 
 The locally managed Cloudflare tunnel also routes hostname `jomaa.org`, paths `/`,
-`/home`, `/manage`, `/lights`, `/invite`, `/join`, `/permissions`, `/tailscale`, `/secrets` (including assets), and the pages' API requests to the hub on port 8080. Its proxied DNS record
+`/home`, `/manage`, `/lights`, `/accounts`, `/tailscale`, `/join`, `/secrets` (including assets), and the pages' API requests to the hub on port 8080. Its proxied DNS record
 points to the same tunnel as `hub.jomaa.org`. The apex `/` redirects to `/home`;
-the hub subdomain's `/` continues to open device health.
+the hub subdomain's `/` opens Devices.
 
 ## Device organization
 
 `https://jomaa.org/manage` manages custom device types, groups, and assignments
 for configured Govee lights, paired Matter devices, and health reporters. It
 needs the owner or an account with the `manage` or `devices` scope. Organization
-actions require `manage`; health and diagnostics require `devices`. The Devices tab opens a
-compact inventory with an editor for the selected device. Category and group
-changes save immediately. The Types and Groups tabs create, rename, and delete
-categories and groups. The Health tab preserves enrollment, Matter discovery,
-health history, and live I2C captures. The standalone `/devices` page is not served.
-Arrow keys select device rows, Enter opens the editor,
-`/` focuses search, and Escape returns to the list or cancels a rename.
-On phones, selecting a device opens its editor with a button to return to the
-inventory. The bottom bar shows commands for the focused control and save results.
+actions require `manage`; health and diagnostics require `devices`. The Devices
+tab opens a compact inventory and a Details pane with renaming, groups, and
+connection facts. The pencil beside the name opens an input and Save button;
+saving returns to the name and pencil. Health logs, raw I²C logs, report settings,
+and credentials expand within that pane. Filters select capabilities, groups,
+and status. Details refresh updates status and the displayed history. Group changes save immediately. The Types and Groups
+tabs create, rename, and delete categories and groups. Add device opens Matter
+discovery and health reporter enrollment. The Imaging tab manages USB Picos.
+Arrow keys select device rows, Enter opens Details, `/` focuses search, and
+Escape returns to the list or cancels a rename. On phones, Details replaces the
+inventory and provides a return button. The bottom bar shows keyboard commands
+and save results.
 The dark palette, titled panes, and focus indicators are described in
 [Organization design](docs/organization-design.md).
 
@@ -142,9 +254,11 @@ individual devices. It needs the owner or an account with the `lights`
 scope. Power, brightness, white
 temperature, and color use the same API as the phone apps. Controls appear
 according to the selected room's capabilities. Brightness, temperature, and
-color changes turn the room on. The page reads device states after each
-command, shows failures by device name, and re-reads states when it becomes
-visible and every minute.
+color changes turn the room on. The power button turns the room off if any
+responding light is on. Otherwise it turns the room on. The page shows each
+command as it is applied, lists failures by device name, and reads states
+when it becomes visible and every minute. Govee lights reported offline
+appear among the failures even when the cloud returns a saved power state.
 
 The bottom row selects one room. Changing the selection reads its state
 without changing lights. A dot per member device shows it on, off, updating,
@@ -169,20 +283,47 @@ username blank. The owner can open every page and is the only one who can
 invite people and change permissions. The phone apps and scripts sign in as the
 owner.
 
-`https://jomaa.org/invite` creates share links of the form
-`https://jomaa.org/join#<token>`. Each link works once and expires after
-`accounts.inviteLifetimeDays`; the page shows a link only when it is created
-and lists unused invites for revoking. The token stays in the URL fragment, so it never reaches the
+`/accounts` lists accounts and invite links in one table. A link and the account
+it created share a row; accounts without a retained link have their own row.
+Inspect opens Details for that row. Create link selects a new link and opens
+its access choices. Its share URL has the path `/join#<token>` on the app's
+hostname from `deploy.json.routes` and is shown in its Details until the page
+reloads. Each link creates one account and starts with the expiry from
+`accounts.inviteLifetimeDays`.
+
+Link details show account creation, the account's name and creation time,
+expiration, and a daily access chart with lifetime totals. Daily counts
+use UTC and the window in `accounts.inviteChartDays`; the expiration editor uses
+the viewer's local timezone. Refresh retrieves the latest account and access
+information. Opens are counted when the invite page checks its token, including
+repeated openings and attempts after a link becomes unusable. Account creation
+and owner inspection do not add opens. The daily counts are also available as
+an accessible table.
+
+The expiration date of an unused link can be shortened or extended. Extending
+an expired link makes it usable again. Used and revoked links cannot change
+expiration, and each link creates at most one account. Link history and the
+created account's name remain available after expiration, revocation, or account
+deletion. The token stays in the URL fragment, so it never reaches the
 tunnel or the hub's logs.
 
 Opening a link shows a form for a username (3 to 32 lowercase letters, digits,
 dots, dashes, or underscores) and a password within
 `accounts.passwordLength`. Creating
-the account leaves the browser's current session unchanged. A new account can't
-open any page.
+the account receives the link's configured grants and leaves the browser's
+current session unchanged. The completion screen offers sign-in actions for
+the pages and homes granted by the invitation. Choosing one signs in as the
+newly created account and opens those controls. An account without grants is
+told to ask the owner for access.
 
-`https://jomaa.org/permissions` lists accounts with a checkbox per scope; each
-change saves immediately:
+Access choices are shown in Details for the selected row. An unused link's
+"Access included in this link" choices save immediately and set the grants for
+the account it creates. Used and revoked links show their original grants as
+read-only information. "Account access" edits the existing account's current
+grants, also saving immediately. Account-only rows show account access without
+link controls. Create link selects the new row and opens its access choices;
+its share URL and Copy link action are shown only for that selected link.
+Deleting an account uses its row's Delete account action.
 
 | Scope     | Grants                                                             |
 | --------- | ------------------------------------------------------------------ |
@@ -194,13 +335,25 @@ Changes apply to signed-in accounts on their next request. Deleting an account
 signs it out everywhere. Accounts sign in on `/lights`, `/devices`, and
 `/manage` with their username and password; a page they lack the scope for
 says so and offers sign-in again. Signing in ends the session it replaces.
-Accounts, password hashes (scrypt), scopes, unused invites, and sessions persist
-in `accounts.databaseFile` beside the health database. Sessions last
-`accounts.sessionLifetimeDays`, each account keeps its newest
-`accounts.sessionsPerAccount`, and only token hashes are stored. These
-settings are in [`settings.json`](settings.json), described in
-[`settings.md`](settings.md). Owner and account sign-in failures
-are rate limited separately; sign-in and sign-out refuse cross-site requests.
+Accounts, password hashes (scrypt), scopes, invite history, daily opens, and sessions persist
+in `accounts.databaseFile` beside the health database. Signing in with the
+hub password starts a random owner session in the same database, bound to the
+current password, so changing `HUB_PASSWORD` ends every owner session. Sessions
+last `accounts.sessionLifetimeDays`, each account and the owner keep their
+newest `accounts.sessionsPerAccount`, sign-out ends the session, and only token
+hashes are stored. These settings are in [`settings.json`](settings.json),
+described in [`settings.md`](settings.md). Owner and account sign-in failures
+are rate limited separately, and each attempt counts before its password is
+checked. Once all clients together reach the global failure budget, clients
+that already failed wait while others still get a first try. Sign-in and
+sign-out refuse cross-site requests.
+
+Requests through the Cloudflare tunnel over plain HTTP are redirected to HTTPS
+when they read a page or asset and refused otherwise, before any password or
+token is used. HTTPS responses through the tunnel carry
+`Strict-Transport-Security` with `hstsMaxAgeSeconds` from
+[`../jomaa-deploy/config.json`](../jomaa-deploy/config.json).
+
 Each account row links to its setup on `/tailscale`.
 
 ## Tailscale
@@ -235,10 +388,12 @@ would lose it.
 
 ## Secrets
 
-`https://jomaa.org/secrets` views and edits the environment files listed in
+`/secrets` on the hub views and edits the environment files listed in
 `secrets.envFiles`, resolved from the release the hub runs in, where each is a
 link to the real file in jerry's checkout. Only the owner can open it; there is
-no scope for it. Each file's keys are listed in file order with masked values.
+no scope for it. The Secrets API refuses every request that comes through the
+Cloudflare tunnel, and the jomaa.org route leaves the page out, so it works only
+from the home network or the tailnet, at the hub's own address. Each file's keys are listed in file order with masked values.
 Reveal, Save and Redeploy ask for the hub password again; wrong passwords count
 toward the owner sign-in rate limit.
 
@@ -267,6 +422,23 @@ logged.
 in Chrome against the real API and built pages, with a fake light, a fake Tailscale provider,
 temporary env files, a fake GitHub CLI and a fake GitHub API. It uses the installed
 Google Chrome (`channel: "chrome"`); CI runs it as a declared check.
+
+The integrated Pico configuration tests run the built UI against the real HTTPS
+API, account authentication, `PicoRuns` and on-disk SQLite storage. USB operations
+use a simulated `PicoImager`; a simulated Wi-Fi Pico enrolls and sends
+credential-authenticated health and configuration reports over local HTTPS.
+Browser API requests reach the production handlers. External browser requests
+are blocked.
+
+These tests cover account and owner sign-in, USB saves and operation locking,
+backend feature/pin validation, Wi-Fi queued and acknowledged changes, image
+feature changes, and persistence after reopening the backend database. The
+fixture server, certificates and simulated device files are removed after each
+test. The same browser command includes these scenarios.
+
+Set `JOMAA_UI_SCREENSHOTS` to an existing output directory to capture desktop
+and phone views of the tested flows. Actions publishes these test-fixture
+images in the `hub-ui-screenshots` artifact for visual review.
 
 ## Register lights
 
@@ -420,45 +592,69 @@ Every request except `/healthz`, `/api/login`, `/api/logout`,
 `/api/invites/check`, and `/api/join` needs `Authorization: Bearer <token>` or
 the login cookie. The owner can use every route. Accounts need the route's
 scope (`lights` for targets, `devices` for Matter and `/api/devices`, `manage`
-for `/api/manage`) and get 403 without it. Invite, account, Tailscale and Secrets routes
-are owner-only.
+for `/api/manage`) on the selected node and get 403 without it. Invite, account, Tailscale
+and Secrets routes are owner-only. The shared catalog's `routing` policy
+determines the source of each capability's target. Lighting requests from an
+account use its one assigned node and reject `node` query overrides; the owner
+may select any enabled node allowing the capability with `node` and otherwise
+uses the gateway. Request-routed capabilities accept a granted `node` query
+parameter and otherwise use the first enabled node granting that scope.
+`/api/nodes` lists the caller's installations, routing policies and whether
+the caller is the owner.
 
-| Method | Path                                    | Body                                                                      | Does                                                                                          |
-| ------ | --------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| POST   | `/api/login`                            | `{"password"}` or `{"username","password"}`                               | owner or account sign-in; returns `{"token"}` and sets a cookie                               |
-| POST   | `/api/logout`                           |                                                                           | clears the cookie and ends an account session                                                 |
-| GET    | `/api/session`                          |                                                                           | `{"owner","username","scopes"}` for the caller                                                |
-| POST   | `/api/invites/check`                    | `{"token"}`                                                               | the invite's `expiresAt`, 404 when invalid, used, or expired                                  |
-| POST   | `/api/join`                             | `{"token","username","password"}`                                         | creates an account with no scopes                                                             |
-| GET    | `/api/invites`                          |                                                                           | unused invites                                                                                |
-| POST   | `/api/invites`                          | `{}`                                                                      | creates an invite; returns `{"invite","token"}`                                               |
-| DELETE | `/api/invites/{id}`                     |                                                                           | revokes an invite                                                                             |
-| GET    | `/api/accounts`                         |                                                                           | accounts with their scopes, and the scope list                                                |
-| PUT    | `/api/accounts/{user}/scopes`           | `{"scopes"}`                                                              | replaces an account's scopes                                                                  |
-| DELETE | `/api/accounts/{user}`                  |                                                                           | deletes an account, its sessions and its Tailscale link                                       |
-| GET    | `/api/tailscale`                        |                                                                           | sync state, jerry's status, Tailscale users, and each account's access and setup              |
-| POST   | `/api/tailscale/refresh`                | `{}`                                                                      | observes Tailscale and jerry again; returns the same view                                     |
-| POST   | `/api/tailscale/sync`                   | `{}`                                                                      | syncs the policy now; 202 with the view                                                       |
-| POST   | `/api/tailscale/enable`                 | `{}`                                                                      | turns on managed access; syncs write the family group from then on                            |
-| PUT    | `/api/tailscale/profiles/{user}/link`   | `{"providerUserId"}`                                                      | links the account to a Tailscale user of this tailnet, without access                         |
-| DELETE | `/api/tailscale/profiles/{user}/link`   |                                                                           | unlinks it; the next sync removes its access                                                  |
-| PUT    | `/api/tailscale/profiles/{user}/access` | `{"access"}`                                                              | saves exit-node access and syncs                                                              |
-| GET    | `/api/targets`                          |                                                                           | every device and room, with what each can do                                                  |
-| GET    | `/api/targets/{id}/state`               |                                                                           | room summary plus each device's state                                                         |
-| POST   | `/api/targets/{id}/command`             | `{"on","brightness","colorTemperaturePct","color","clientId","revision"}` | 200 with `failed`: each device that didn't take it, with the reason; empty when all did       |
-| POST   | `/api/targets/{id}/sync`                | `{"on","brightness","colorTemperaturePct","clientId","revision"}`         | fixes devices that drifted, returns `synchronized`                                            |
-| GET    | `/api/matter/nodes`                     |                                                                           | paired Matter devices                                                                         |
-| GET    | `/api/matter/discover`                  |                                                                           | commissionable devices advertised over local-network mDNS                                     |
-| POST   | `/api/matter/register`                  | `{"code","instanceName"}`                                                 | Pair the selected network advertisement and persist its Matter node.                          |
-| POST   | `/api/matter/commission`                | `{"code","networkOnly"}`                                                  | pair a device                                                                                 |
-| POST   | `/api/matter/wifi`                      | `{"ssid","password"}`                                                     | Wi-Fi credentials for pairing                                                                 |
-| POST   | `/api/matter/thread`                    | `{"dataset"}`                                                             | Thread dataset for pairing                                                                    |
-| DELETE | `/api/matter/nodes/{nodeId}`            |                                                                           | unpair                                                                                        |
-| GET    | `/api/secrets`                          |                                                                           | each env file's keys in file order with masked values, and whether redeploy is available      |
-| PUT    | `/api/secrets`                          | `{"file","changes","password"}`                                           | applies `changes`: `{"key","value"}` sets or adds, `{"key","delete":true}` deletes            |
-| POST   | `/api/secrets/reveal`                   | `{"file","key","password"}`                                               | returns `{"value"}`                                                                           |
-| POST   | `/api/secrets/redeploy`                 | `{"password"}`                                                            | reruns the latest push run of the deploy workflow on `main`; returns `{"id","url","attempt"}` |
-| GET    | `/api/secrets/redeploy/{id}`            |                                                                           | the run's `attempt`, `status` and `conclusion`                                                |
+The shared [node catalog](../jomaa-deploy/nodes.md) defines installations,
+capability policies, Cloudflare destinations, and deployment modules. The
+Accounts page sets grants per home and includes selected grants in each
+invitation. Lighting access is a single home choice in account and unused-link
+Details. The light panel opens an account's assigned installation directly and
+names that home; the owner's light panel offers a home selector when more than
+one home allows lighting. Device pages offer a home selector for request-routed
+capabilities. Restricted nodes
+accept only signed gateway requests for their configured capabilities and
+the exact public routes in their policy. Their deployment receivers use a
+separate signing secret.
+
+| Method | Path                                    | Body                                                                      | Does                                                                                                                        |
+| ------ | --------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/login`                            | `{"password"}` or `{"username","password"}`                               | owner or account sign-in; returns `{"token"}` and sets a cookie                                                             |
+| POST   | `/api/logout`                           |                                                                           | clears the cookie and ends an account session                                                                               |
+| GET    | `/api/session`                          |                                                                           | `{"owner","username","scopes"}` for the caller                                                                              |
+| POST   | `/api/invites/check`                    | `{"token"}`                                                               | records an opening of a known link; returns `expiresAt` and `passwordLength`, 404 when invalid, used, expired, or revoked   |
+| POST   | `/api/join`                             | `{"token","username","password"}`                                         | creates an account with the invitation's grants                                                                             |
+| GET    | `/api/invites`                          |                                                                           | retained links with status, account creation information, and expiration                                                    |
+| POST   | `/api/invites`                          | `{"grants":[{"node","scopes"}]}`                                          | creates an invite; returns `{"invite","token"}`                                                                             |
+| GET    | `/api/invites/{id}`                     |                                                                           | owner-only `{"invite","account","activity"}`; daily UTC counts, lifetime total, last opening and chart window               |
+| PATCH  | `/api/invites/{id}`                     | `{"expiresAt"}`                                                           | owner-only expiration edit using epoch milliseconds; must be after creation; 409 for used or revoked links                  |
+| PUT    | `/api/invites/{id}/grants`              | `{"grants":[{"node","scopes"}]}`                                          | owner-only access edit for unused links; 409 for used or revoked links                                                      |
+| DELETE | `/api/invites/{id}`                     |                                                                           | revokes an invite                                                                                                           |
+| GET    | `/api/accounts`                         |                                                                           | accounts, retained links, the scope list and available nodes                                                                |
+| PUT    | `/api/accounts/{user}/grants`           | `{"grants":[{"node","scopes"}]}`                                          | replaces an account's grants                                                                                                |
+| GET    | `/api/nodes`                            |                                                                           | installations, routing policies and owner status for the caller                                                             |
+| GET    | `/api/host`                             |                                                                           | owner-only `{"hostname","addresses":[{"interface","address"}]}`: the server's non-loopback IPv4 addresses, shown on `/home` |
+| DELETE | `/api/accounts/{user}`                  |                                                                           | deletes an account and its sessions                                                                                         |
+| GET    | `/api/tailscale`                        |                                                                           | sync state, jerry's status, Tailscale users, and each account's access and setup                                            |
+| POST   | `/api/tailscale/refresh`                | `{}`                                                                      | observes Tailscale and jerry again; returns the same view                                                                   |
+| POST   | `/api/tailscale/sync`                   | `{}`                                                                      | syncs the policy now; 202 with the view                                                                                     |
+| POST   | `/api/tailscale/enable`                 | `{}`                                                                      | turns on managed access; syncs write the family group from then on                                                          |
+| PUT    | `/api/tailscale/profiles/{user}/link`   | `{"providerUserId"}`                                                      | links the account to a Tailscale user of this tailnet, without access                                                       |
+| DELETE | `/api/tailscale/profiles/{user}/link`   |                                                                           | unlinks it; the next sync removes its access                                                                                |
+| PUT    | `/api/tailscale/profiles/{user}/access` | `{"access"}`                                                              | saves exit-node access and syncs                                                                                            |
+| GET    | `/api/secrets`                          |                                                                           | each env file's keys in file order with masked values, and whether redeploy is available                                    |
+| PUT    | `/api/secrets`                          | `{"file","changes","password"}`                                           | applies `changes`: `{"key","value"}` sets or adds, `{"key","delete":true}` deletes                                          |
+| POST   | `/api/secrets/reveal`                   | `{"file","key","password"}`                                               | returns `{"value"}`                                                                                                         |
+| POST   | `/api/secrets/redeploy`                 | `{"password"}`                                                            | reruns the latest push run of the deploy workflow on `main`; returns `{"id","url","attempt"}`                               |
+| GET    | `/api/secrets/redeploy/{id}`            |                                                                           | the run's `attempt`, `status` and `conclusion`                                                                              |
+| GET    | `/api/targets`                          |                                                                           | every device and room, with what each can do                                                                                |
+| GET    | `/api/targets/{id}/state`               |                                                                           | room summary plus each device's state                                                                                       |
+| POST   | `/api/targets/{id}/command`             | `{"on","brightness","colorTemperaturePct","color","clientId","revision"}` | 200 with `failed`: each device that didn't take it, with the reason; empty when all did                                     |
+| POST   | `/api/targets/{id}/sync`                | `{"on","brightness","colorTemperaturePct","clientId","revision"}`         | fixes devices that drifted, returns `synchronized`                                                                          |
+| GET    | `/api/matter/nodes`                     |                                                                           | paired Matter devices                                                                                                       |
+| GET    | `/api/matter/discover`                  |                                                                           | commissionable devices advertised over local-network mDNS                                                                   |
+| POST   | `/api/matter/register`                  | `{"code","instanceName"}`                                                 | Pair the selected network advertisement and persist its Matter node.                                                        |
+| POST   | `/api/matter/commission`                | `{"code","networkOnly"}`                                                  | pair a device                                                                                                               |
+| POST   | `/api/matter/wifi`                      | `{"ssid","password"}`                                                     | Wi-Fi credentials for pairing                                                                                               |
+| POST   | `/api/matter/thread`                    | `{"dataset"}`                                                             | Thread dataset for pairing                                                                                                  |
+| DELETE | `/api/matter/nodes/{nodeId}`            |                                                                           | unpair                                                                                                                      |
 
 `/healthz` answers `{"ok", "matterConnected"}`; `matterConnected` is true once
 the Matter controller has started and loaded the paired devices. While it
@@ -477,9 +673,9 @@ python3 scripts/verify.py
 
 Installs the pinned dependencies, then runs Prettier, the TypeScript compiler
 (strict), ESLint (typescript-eslint's strict type-checked rules), the Node
-tests, `npm audit` and the Python tests. The Node tests include a run of the
-real Matter controller on a fresh fabric; the Python tests build the real hub
-and drive it against a fake Govee API. `npm test` runs just the Node tests.
+tests and the Python tests. The Node tests include a run of the real Matter
+controller on a fresh fabric; the Python tests build the real hub and drive it
+against a fake Govee API. `npm test` runs just the Node tests.
 
 `node dist/main.js --no-matter` runs the hub without the Matter controller,
 for Govee-only homes and tests.
@@ -495,7 +691,7 @@ session expiry and phone layouts without starting backend services.
 
 ## Wi-Fi device health
 
-The hub includes a device inventory, SQLite health history, and a management page at `https://jomaa.org/manage#health`.
+The hub includes a device inventory, SQLite health history, and a management page at `/manage`.
 Add device opens a network discovery window for Matter devices advertising for
 pairing or sharing. It scans while open, lists device names, addresses and
 pairing availability, and stops when closed. Scan again retries discovery.
@@ -518,3 +714,30 @@ Pico W, Pico 2 W, and RP2040 boards with an ESP8285 UART radio report over verif
 Their first authenticated report registers them; missed reports mark them offline.
 See [Health monitoring](docs/health-monitoring.md) for setup, USB provisioning, API details, and tests.
 For imaging and checking a board from scratch, use [Pico imaging bench](../pico-imaging-bench/README.md).
+
+Device connection status uses each source: Govee cloud online flags, Matter
+controller availability, and Pico health reports. Govee checks read state and
+send no light commands. Results show their check time and are cached for
+`health.goveeStatusCacheSeconds`; failed checks remain unknown rather than
+claiming a light is offline. Govee health details do not offer Pico credentials
+or report intervals.
+
+### Manual Pico fan control
+
+In **Devices**, search for **PWM** and select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral.
+
+**PWM fan control** includes tachometer feedback for standard four-wire PC fans. Connect the tach lead as shown in the [wiring guide](../jomaa-images/README.md#sensor-and-fan-pins). No calibration is needed. **Tach** shows the average RPM, pulse count, input GPIO, measurement interval and pulses per revolution. **No pulses** can mean a stopped fan or a disconnected signal. **No reading** means the report has no tach measurement.
+
+The control appears after an image with **PWM fan control** reports from the current boot. If reports expire, the panel shows the saved setting and disables changes until reporting resumes. The hub keeps the setting across reboots. The chart starts over on each Pico boot. The hub keeps up to `health.historyLimit` readings in memory and retains the last report across hub restarts. Some fans continue spinning at zero duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
+
+## Cameras
+
+`/cameras` displays the camera slots configured by `cameraConfigFile`. MediaMTX provides the HLS streams and Video.js supplies the players. Each inventory and media request requires the Cameras capability on the account’s assigned node. See [camera configuration](../jomaa-cameras/config.md) for camera source credentials, codec requirements and service settings.
+
+Frigate supplies motion and object activity, snapshots, and retained recording
+clips. The same Cameras grant protects history and media, including byte-range
+playback through another node. `cameraMonitoringConfigFile` supplies the private
+provider origin and request limits. See [monitoring setup](../jomaa-frigate/README.md)
+for the configured container runtime, retention, detection backends, and camera
+overrides. The page filters activity by camera and type, pages through older
+activity, and finds retained footage by local start time.

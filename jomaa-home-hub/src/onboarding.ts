@@ -1,7 +1,7 @@
 // Account and Tailscale setup as observable steps. Each module reports the
 // steps' state and refuses an action its current state doesn't allow before
 // anything changes.
-import { type Account, type Accounts, type Scope, scopes as allScopes } from "./accounts.js";
+import { type Account, type Accounts, type Grant, scopes as allScopes } from "./accounts.js";
 import type { UserService } from "./users.js";
 import type { AccessState, ProfileView } from "./tailscale.js";
 import { TailscaleError, type Link } from "./tailscale-store.js";
@@ -53,25 +53,27 @@ function nextStep(steps: Step[]): string | null {
 }
 
 export type AccountAction =
-  { type: "join"; token: string; password: string } | { type: "set-scopes"; scopes: Scope[] } | { type: "delete" };
+  { type: "join"; token: string; password: string } | { type: "set-grants"; grants: Grant[] } | { type: "delete" };
 
-/** Creating an account from an invite and granting it pages. Creating one grants nothing. */
+/** Creating an account from an invite and granting it pages. The invite supplies initial grants. */
 export class AccountOnboarding extends OnboardingModule<AccountAction, Account | null> {
   constructor(private readonly users: UserService) {
     super();
   }
 
   status(username: string): OnboardingStatus {
-    const account = this.users.accounts.account(username);
+    const account = this.users.accounts.account(username.trim().toLowerCase());
     if (!account) throw new OnboardingError(404, "Account not found");
-    const names = allScopes.filter((scope) => account.scopes.includes(scope.id)).map((scope) => scope.name);
+    const names = allScopes
+      .filter((scope) => account.grants.some((grant) => grant.scopes.includes(scope.id)))
+      .map((scope) => scope.name);
     const steps: Step[] = [
       { id: "account", title: "Account", state: "complete", detail: "Account created." },
       {
         id: "hub-access",
         title: "Hub pages",
         state: names.length ? "complete" : "not-started",
-        detail: names.length ? `Can open ${names.join(", ")}.` : "No hub pages granted. Grant pages at /permissions.",
+        detail: names.length ? `Can open ${names.join(", ")}.` : "No hub pages granted. Grant pages at /accounts.",
       },
     ];
     return { steps, next: nextStep(steps) };
@@ -86,7 +88,7 @@ export class AccountOnboarding extends OnboardingModule<AccountAction, Account |
 
   protected async perform(username: string, action: AccountAction): Promise<Account | null> {
     if (action.type === "join") return this.users.join(action.token, username, action.password);
-    if (action.type === "set-scopes") return this.users.accounts.setScopes(username, action.scopes);
+    if (action.type === "set-grants") return this.users.accounts.setGrants(username, action.grants);
     this.users.deleteAccount(username);
     return null;
   }

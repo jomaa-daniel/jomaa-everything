@@ -1,5 +1,8 @@
 // Builds the hub's API from its services: every feature module, sharing one
 // UserService, one owner sign-in limit, and the account-deletion hook.
+import { Federation } from "./federation.js";
+import type { Cameras } from "./cameras.js";
+import type { PicoRuns } from "./picos.js";
 import type { Accounts } from "./accounts.js";
 import { Api } from "./api.js";
 import { AuthorizationService } from "./authorization.js";
@@ -28,6 +31,9 @@ import { pages } from "./web.js";
 /** The services behind the hub's API. A null part leaves its feature out or unavailable. */
 export interface HubApiParts {
   hub: Hub;
+  cameras?: Cameras | null;
+  picos?: PicoRuns | null;
+  federation?: Federation;
   matter: MatterAdmin;
   /** The hub password, non-empty; the owner exchanges it for a session token at POST /api/login. */
   password: string;
@@ -48,15 +54,16 @@ export interface HubApiParts {
 
 export function hubApi(parts: HubApiParts): Api {
   const { hub, matter, accounts, log, tailscale } = parts;
+  const federation = parts.federation ?? new Federation();
   const store = parts.health?.store;
   const layoutPath = parts.layoutPath ?? undefined;
   const organization = parts.organization ?? undefined;
   // An account's link is deleted with it; the sync then removes its access.
-  const users = new UserService(accounts, parts.password, () => tailscale?.service.sync());
+  const users = new UserService(accounts, parts.password, federation, () => tailscale?.service.sync());
   const layout = new LayoutChanges(hub, log);
   // Owner sign-ins and Secrets password checks share one failure limit.
   const ownerLimiter = new LoginLimiter();
-  const usersModule = new UsersModule(users, new AccountOnboarding(users), ownerLimiter, log);
+  const usersModule = new UsersModule(users, new AccountOnboarding(users), ownerLimiter, log, federation);
   const prefetch = new PrefetchModule(
     parts.prefetch.clicks,
     pages,
@@ -64,6 +71,9 @@ export function hubApi(parts: HubApiParts): Api {
     parts.prefetch.settings,
   );
   return new Api({
+    cameras: parts.cameras ?? null,
+    picos: parts.picos ?? null,
+    federation,
     users,
     publicRoutes: [...usersModule.publicRoutes(), ...prefetch.publicRoutes()],
     modules: [
@@ -86,12 +96,13 @@ export function hubApi(parts: HubApiParts): Api {
     health: parts.health
       ? new HealthHttp(
           parts.health.store,
-          parts.health.i2c,
-          parts.health.page,
+
           log.with({ component: "device-health" }),
           matter,
           hub,
-          organization,
+          organization ?? null,
+          parts.health.i2c,
+          parts.health.page,
         )
       : null,
     matter,

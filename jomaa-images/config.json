@@ -1,0 +1,215 @@
+{
+  "command": [
+    "python3",
+    "jomaa-images/images.py"
+  ],
+  "benchScripts": "pico-imaging-bench/scripts",
+  "hubDeploy": "jomaa-home-hub/deploy.json",
+  "runDirectory": "jomaa-images/data/runs",
+  "runStateFile": "jomaa-images/data/runs.json",
+  "lockFile": "jomaa-images/data/imaging.lock",
+  "trustedCaFile": null,
+  "commandTimeoutSeconds": 30,
+  "inspectionTimeoutSeconds": 180,
+  "flashTimeoutSeconds": 600,
+  "verificationSeconds": 180,
+  "usbTimeoutSeconds": 60,
+  "returnTimeoutSeconds": 60,
+  "pollMilliseconds": 2000,
+  "historyLimit": 50,
+  "maxOutputBytes": 65536,
+  "maxRequestBytes": 4096,
+  "healthReports": 3,
+  "healthIntervalSeconds": 15,
+  "defaultWifiTransport": "esp8285",
+  "setup": {
+    "group": "jerry",
+    "udevRulesFile": "/etc/udev/rules.d/70-jomaa-picos.rules",
+    "polkitRulesFile": "/etc/polkit-1/rules.d/70-jomaa-picos.rules",
+    "udevadm": "/usr/bin/udevadm"
+  },
+  "discovery": {
+    "ttyDirectory": "/sys/class/tty",
+    "blockDirectory": "/sys/class/block",
+    "deviceDirectory": "/dev",
+    "serialDirectory": "/dev/serial/by-id",
+    "vendorId": "2e8a",
+    "runtimeProductId": "0005",
+    "bootselProductId": "0003",
+    "bootselLabel": "RPI-RP2",
+    "blockCommand": [
+      "lsblk",
+      "--json",
+      "--paths",
+      "--output",
+      "PATH,LABEL,MOUNTPOINTS"
+    ],
+    "mountCommand": [
+      "udisksctl",
+      "mount",
+      "--no-user-interaction",
+      "--block-device"
+    ]
+  },
+  "telemetry": {
+    "sampleMilliseconds": 1000,
+    "idleMilliseconds": 10,
+    "baud": 115200,
+    "temperatureAdc": 4,
+    "referenceVolts": 3.3,
+    "referenceCelsius": 27,
+    "referenceSensorVolts": 0.706,
+    "voltsPerCelsius": 0.001721
+  },
+  "sensor": {
+    "bus": 0,
+    "address": 24
+  },
+  "fan": {
+    "gpio": 15,
+    "tachGpio": 14,
+    "pulsesPerRevolution": 2,
+    "frequencyHz": 25000,
+    "inverted": true,
+    "startupPercent": 100,
+    "lowPercent": 33,
+    "mediumPercent": 66,
+    "pollMilliseconds": 1000,
+    "staleMilliseconds": 30000
+  },
+  "features": [
+    {
+      "id": "health",
+      "label": "Health check",
+      "description": "Send verified heartbeats to the hub. Verification requires new reports from one boot.",
+      "requires": [
+        "wifi"
+      ],
+      "default": false
+    },
+    {
+      "id": "wifi",
+      "label": "Wi-Fi",
+      "description": "Connect with an ESP8285 radio or a native Pico W radio.",
+      "requires": [],
+      "default": false
+    },
+    {
+      "id": "temperature",
+      "label": "Temperature reading",
+      "description": "Read the Pico's built-in temperature sensor and report Celsius over USB.",
+      "requires": [],
+      "default": false
+    },
+    {
+      "id": "i2c",
+      "label": "I\u00b2C raw logging",
+      "description": "Actively read the configured I\u00b2C buses and send raw captures to the hub.",
+      "requires": [
+        "health",
+        "wifi"
+      ],
+      "default": false
+    },
+    {
+      "id": "fan",
+      "label": "PWM fan control",
+      "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.",
+      "requires": [
+        "health",
+        "wifi"
+      ],
+      "default": false
+    },
+    {
+      "id": "mcp9808",
+      "label": "MCP9808 temperature monitor",
+      "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.",
+      "requires": [],
+      "default": false
+    },
+    {
+      "id": "ota",
+      "label": "Over-the-air imaging",
+      "description": "Included in every image: update application firmware and functions through the authenticated Wi-Fi connection.",
+      "requires": [
+        "health",
+        "wifi"
+      ],
+      "default": true
+    }
+  ],
+  "ota": {
+    "chunkBytes": 2048,
+    "maxFileBytes": 65536,
+    "maxBundleBytes": 262144,
+    "maxFiles": 24,
+    "downloadSeconds": 60,
+    "bootConfirmationMilliseconds": 60000,
+    "verificationSeconds": 120,
+    "pollMilliseconds": 5000,
+    "historyLimit": 5
+  },
+  "moduleRuntime": {
+    "maxPendingRequests": 16,
+    "maxErrorCharacters": 240,
+    "catalog": [
+      {
+        "id": "health",
+        "entry": "health_task.py",
+        "resources": [],
+        "config": null
+      },
+      {
+        "id": "wifi",
+        "entry": "wifi.py",
+        "resources": [
+          "esp8285.py"
+        ],
+        "config": null
+      },
+      {
+        "id": "temperature",
+        "entry": "temperature_task.py",
+        "resources": [],
+        "config": null
+      },
+      {
+        "id": "i2c",
+        "entry": "i2c_task.py",
+        "resources": [
+          "stream.py"
+        ],
+        "config": null
+      },
+      {
+        "id": "fan",
+        "entry": "fan_task.py",
+        "resources": [
+          "fan.py"
+        ],
+        "config": null
+      },
+      {
+        "id": "mcp9808",
+        "entry": "mcp9808_task.py",
+        "resources": [
+          "mcp9808.py"
+        ],
+        "config": null
+      },
+      {
+        "id": "ota",
+        "entry": "ota_task.py",
+        "resources": [
+          "ota.py"
+        ],
+        "config": null
+      }
+    ],
+    "workerStackBytes": 8192,
+    "dataDirectory": "module_data",
+    "maxModuleDataBytes": 512,
+    "maxReportBytes": 16384
+  }
+}

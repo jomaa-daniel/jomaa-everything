@@ -7,6 +7,7 @@ export interface AccountSettings {
   sessionLifetimeDays: number;
   sessionsPerAccount: number;
   inviteLifetimeDays: number;
+  inviteChartDays: number;
   passwordLength: { min: number; max: number };
   busyTimeoutMs: number;
 }
@@ -46,9 +47,14 @@ export interface HealthPageSettings {
   refreshSeconds: number;
   historyLimit: number;
   discoveryRefreshSeconds: number;
+  goveeStatusCacheSeconds: number;
+  goveeStatusConcurrency: number;
+  goveeStatusTimeoutSeconds: number;
 }
 
 export interface Settings {
+  cameraConfigFile: string;
+  cameraMonitoringConfigFile: string;
   accounts: AccountSettings;
   tailscale: TailscaleSettings;
   prefetch: PrefetchSettings;
@@ -93,11 +99,13 @@ function parseI2C(value: unknown): I2CSettings {
 
 /** The deployment settings the hub reads from the deployment's config.json. */
 export interface DeploySettings {
+  nodesFile: string;
   repo: string;
   workflow: string;
   githubApi: string;
   githubTimeoutSeconds: number;
   hubPasswordMinLength: number;
+  hstsMaxAgeSeconds: number;
 }
 
 /** The hub's settings file, next to package.json. */
@@ -200,6 +208,8 @@ export function parseDeploySettings(text: string): DeploySettings {
     "repo",
     "github",
     "hubPasswordMinLength",
+    "hstsMaxAgeSeconds",
+    "nodesFile",
   );
   const github = new Fields(config.value("github"), "deployment config.json github").required(
     "api",
@@ -215,22 +225,45 @@ export function parseDeploySettings(text: string): DeploySettings {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("deployment config.json repo must be OWNER/REPOSITORY");
   return {
     repo,
+    nodesFile: releasePath(config.string("nodesFile"), "nodesFile"),
     workflow: nonEmpty(github, "workflow", "github.workflow"),
     githubApi: nonEmpty(github, "api", "github.api"),
     githubTimeoutSeconds: positive(github, "timeoutSeconds", "github"),
     hubPasswordMinLength: positive(config, "hubPasswordMinLength", "deployment config.json"),
+    hstsMaxAgeSeconds: positive(config, "hstsMaxAgeSeconds", "deployment config.json"),
   };
 }
 
 /** Parses settings.json; throws naming the first missing or invalid setting. */
 export function parseSettings(text: string): Settings {
   const root = new Fields(parseJson(text), "settings.json")
-    .only("accounts", "tailscale", "prefetch", "secrets", "i2c", "health")
-    .required("accounts", "tailscale", "prefetch", "secrets", "i2c", "health");
+    .only(
+      "accounts",
+      "tailscale",
+      "prefetch",
+      "secrets",
+      "i2c",
+      "health",
+      "cameraConfigFile",
+      "cameraMonitoringConfigFile",
+    )
+    .required(
+      "accounts",
+      "tailscale",
+      "prefetch",
+      "secrets",
+      "i2c",
+      "health",
+      "cameraConfigFile",
+      "cameraMonitoringConfigFile",
+    );
   const health = new Fields(root.value("health"), "settings.json health").only(
     "refreshSeconds",
     "historyLimit",
     "discoveryRefreshSeconds",
+    "goveeStatusCacheSeconds",
+    "goveeStatusConcurrency",
+    "goveeStatusTimeoutSeconds",
   );
   const accounts = new Fields(root.value("accounts"), "settings.json accounts")
     .only(
@@ -238,6 +271,7 @@ export function parseSettings(text: string): Settings {
       "sessionLifetimeDays",
       "sessionsPerAccount",
       "inviteLifetimeDays",
+      "inviteChartDays",
       "passwordLength",
       "busyTimeoutMs",
     )
@@ -252,11 +286,14 @@ export function parseSettings(text: string): Settings {
   const max = positive(length, "max", "accounts.passwordLength");
   if (max < min) throw new Error("accounts.passwordLength.max must be at least accounts.passwordLength.min");
   return {
+    cameraConfigFile: releasePath(root.string("cameraConfigFile"), "cameraConfigFile"),
+    cameraMonitoringConfigFile: releasePath(root.string("cameraMonitoringConfigFile"), "cameraMonitoringConfigFile"),
     accounts: {
       databaseFile,
       sessionLifetimeDays: positive(accounts, "sessionLifetimeDays", "accounts"),
       sessionsPerAccount: positive(accounts, "sessionsPerAccount", "accounts"),
       inviteLifetimeDays: positive(accounts, "inviteLifetimeDays", "accounts"),
+      inviteChartDays: positive(accounts, "inviteChartDays", "accounts"),
       passwordLength: { min, max },
       busyTimeoutMs: positive(accounts, "busyTimeoutMs", "accounts"),
     },
@@ -268,6 +305,9 @@ export function parseSettings(text: string): Settings {
       refreshSeconds: positive(health, "refreshSeconds", "health"),
       historyLimit: positive(health, "historyLimit", "health"),
       discoveryRefreshSeconds: positive(health, "discoveryRefreshSeconds", "health"),
+      goveeStatusCacheSeconds: positive(health, "goveeStatusCacheSeconds", "health"),
+      goveeStatusConcurrency: positive(health, "goveeStatusConcurrency", "health"),
+      goveeStatusTimeoutSeconds: positive(health, "goveeStatusTimeoutSeconds", "health"),
     },
   };
 }

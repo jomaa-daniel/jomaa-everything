@@ -4,8 +4,10 @@ import { cliOptions } from "./cli.js";
 import { createServer } from "node:http";
 import { createServer as createTLSServer } from "node:https";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { hubApi } from "./hub-api.js";
+import { Cameras } from "./cameras.js";
+import { Federation } from "./federation.js";
+import { catalog } from "./nodes.js";
 import { loadConfig, parseListen, usesDriver } from "./config.js";
 import { GoveeClient, defaultBaseURL } from "./govee.js";
 import { Hub } from "./hub.js";
@@ -20,7 +22,8 @@ import { deploySettings, releaseRoot, settings, settingsFile } from "./settings.
 import { EnvFiles } from "./secrets.js";
 import { DeployWorkflow, GitHubCli } from "./redeploy.js";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { ImageCommand, imageSettings, PicoRuns } from "./picos.js";
 import { stderrLog, type Log } from "./log.js";
 import { MatterNotReadyError, type MatterAdmin, type MatterNodes } from "./matter/nodes.js";
 
@@ -93,10 +96,11 @@ async function run(log: Log): Promise<void> {
         ? ":memory:"
         : join(dirname(process.env["HEALTH_DB_PATH"] ?? "data/health.sqlite"), name);
     organization = new Organization(besideHealth("organization.sqlite"));
+    const federation = new Federation(catalog, cliOptions.node);
     const accountsFile = besideHealth(settings.accounts.databaseFile);
     const people = new Accounts(accountsFile, settings.accounts);
     accounts = people;
-    if (accountsFile !== ":memory:") {
+    if (accountsFile !== ":memory:" && federation.local.mode !== "node") {
       const env: Record<string, string> = {};
       for (const key of ["PATH", "HOME", "LANG", "JOMAA_DEPLOY_HOME"]) {
         const value = process.env[key];
@@ -118,6 +122,18 @@ async function run(log: Log): Promise<void> {
     }
     const followed = new Clicks(besideHealth(settings.prefetch.databaseFile));
     clicks = followed;
+    let images: PicoRuns | null = null;
+    try {
+      const imageConfig = imageSettings();
+      images = new PicoRuns(
+        new ImageCommand(imageConfig),
+        imageConfig,
+        fileURLToPath(new URL(imageConfig.runStateFile, releaseRoot)),
+      );
+    } catch {
+      log.error("USB Pico imaging setup is unavailable", {});
+    }
+
     const api = hubApi({
       hub: Hub.build(cfg, govee, matter),
       matter,
@@ -125,6 +141,9 @@ async function run(log: Log): Promise<void> {
       accounts: people,
       prefetch: { clicks: followed, settings: settings.prefetch },
       log,
+      cameras: Cameras.load(),
+      picos: images,
+      federation,
       health: { store, i2c: settings.i2c, page: settings.health },
       layoutPath: cliOptions.config,
       organization,
@@ -167,7 +186,7 @@ async function run(log: Log): Promise<void> {
       try {
         people.prune();
       } catch (err) {
-        log.error("expired session and invite cleanup failed", { err });
+        log.error("expired session cleanup failed", { err });
       }
     }, 60 * 60_000);
     cleanup.unref();

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import type { AccountSettings } from "./settings.js";
 
 /** The pages an account can be granted, by scope ID. */
@@ -10,9 +10,10 @@ export const scopes = [
   {
     id: "devices",
     name: "Device health",
-    description: "View health reports, pair Matter devices, and issue device credentials in the Health tab at /manage.",
+    description: "View device details, logs, and pairing at /manage.",
   },
   { id: "manage", name: "Device organization", description: "Edit types, groups, and assignments at /manage." },
+  { id: "cameras", name: "Cameras", description: "View live video, activity, snapshots, and recordings at /cameras." },
 ] as const;
 
 export type Scope = (typeof scopes)[number]["id"];
@@ -39,17 +40,37 @@ export class AccountError extends Error {
   }
 }
 
+export interface Grant {
+  node: string;
+  scopes: Scope[];
+}
+
 export interface Account {
   username: string;
-  scopes: Scope[];
+  grants: Grant[];
   createdAt: number;
 }
 
 export interface Invite {
+  grants: Grant[];
   id: string;
   createdAt: number;
   expiresAt: number;
+  status: "pending" | "expired" | "used" | "revoked";
+  account: Pick<Account, "username" | "createdAt"> | null;
+  revokedAt: number | null;
 }
+
+export interface InviteActivity {
+  days: { date: string; count: number }[];
+  total: number;
+  lastAccessAt: number | null;
+  chartDays: number;
+}
+
+const inviteSelect = `SELECT invites.id, invites.created_at, invites.expires_at,
+  invite_outcomes.username, invite_outcomes.joined_at, invite_outcomes.revoked_at
+  FROM invites LEFT JOIN invite_outcomes ON invites.id=invite_outcomes.id`;
 
 const dayMs = 24 * 60 * 60_000;
 const keyLength = 64;
@@ -112,9 +133,13 @@ export class Accounts {
     if (path !== ":memory:") chmodSync(path, 0o600);
     this.#db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=${settings.busyTimeoutMs};
       CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS account_scopes (username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, scope TEXT NOT NULL, PRIMARY KEY(username, scope));
+      CREATE TABLE IF NOT EXISTS account_grants (username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, node TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY(username, node, scope));
+      CREATE TABLE IF NOT EXISTS invite_grants (id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE, node TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY(id, node, scope));
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS owner_sessions (token_hash TEXT PRIMARY KEY, password_tag TEXT NOT NULL, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS invite_outcomes (id TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE, username TEXT, joined_at INTEGER, revoked_at INTEGER);
+      CREATE TABLE IF NOT EXISTS invite_access (id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE, day TEXT NOT NULL, count INTEGER NOT NULL, last_access_at INTEGER NOT NULL, PRIMARY KEY(id, day));`);
   }
 
   /** The open database, for module tables that reference accounts. */
@@ -123,43 +148,131 @@ export class Accounts {
   }
 
   /** Creates a single-use invite. The token is returned once and only its hash is stored. */
-  createInvite(): { invite: Invite; token: string } {
+  createInvite(grants: Grant[] = []): { invite: Invite; token: string } {
     const token = newToken();
     const now = this.now();
-    const invite = { id: randomBytes(8).toString("hex"), createdAt: now, expiresAt: now + this.inviteLifetimeMs };
+    const invite = {
+      grants,
+      id: randomBytes(8).toString("hex"),
+      createdAt: now,
+      expiresAt: now + this.inviteLifetimeMs,
+    };
     this.#db
       .prepare("INSERT INTO invites VALUES (?, ?, ?, ?)")
       .run(invite.id, digest(token), invite.createdAt, invite.expiresAt);
-    return { invite, token };
+    for (const grant of grants)
+      for (const scope of new Set(grant.scopes))
+        this.#db.prepare("INSERT INTO invite_grants VALUES (?, ?, ?)").run(invite.id, grant.node, scope);
+    return { invite: this.invite(invite.id), token };
   }
 
-  /** Unused, unexpired invites, newest first. */
+  /** All invite links, including used, expired, and revoked links, newest first. */
   invites(): Invite[] {
     return this.#db
-      .prepare("SELECT id, created_at, expires_at FROM invites WHERE expires_at > ? ORDER BY created_at DESC")
-      .all(this.now())
-      .map((row) => ({
-        id: String(row["id"]),
-        createdAt: Number(row["created_at"]),
-        expiresAt: Number(row["expires_at"]),
-      }));
+      .prepare(inviteSelect + " ORDER BY invites.created_at DESC, invites.rowid DESC")
+      .all()
+      .map((row) => this.#invite(row));
+  }
+
+  invite(id: string): Invite {
+    const row = this.#db.prepare(inviteSelect + " WHERE invites.id=?").get(id);
+    if (!row) throw new AccountError(404, "Invite not found");
+    return this.#invite(row);
+  }
+
+  /** Daily UTC link opens in the configured chart window, with lifetime totals. */
+  inviteActivity(id: string): InviteActivity {
+    const invite = this.invite(id);
+    const today = Math.floor(this.now() / dayMs) * dayMs;
+    const start = Math.max(
+      Math.floor(invite.createdAt / dayMs) * dayMs,
+      today - (this.settings.inviteChartDays - 1) * dayMs,
+    );
+    const counts = this.#db
+      .prepare("SELECT day, count FROM invite_access WHERE id=? AND day>=? ORDER BY day")
+      .all(id, new Date(start).toISOString().slice(0, 10));
+    const days = [];
+    for (let at = start; at <= today; at += dayMs) {
+      const date = new Date(at).toISOString().slice(0, 10);
+      days.push({ date, count: Number(counts.find((row) => row["day"] === date)?.["count"] ?? 0) });
+    }
+    const totals = this.#db
+      .prepare("SELECT COALESCE(SUM(count), 0) AS total, MAX(last_access_at) AS last FROM invite_access WHERE id=?")
+      .get(id);
+    return {
+      days,
+      total: Number(totals?.["total"] ?? 0),
+      lastAccessAt: totals?.["last"] == null ? null : Number(totals["last"]),
+      chartDays: this.settings.inviteChartDays,
+    };
+  }
+
+  setInviteExpiration(id: string, expiresAt: number): Invite {
+    const invite = this.invite(id);
+    if (invite.status === "used" || invite.status === "revoked")
+      throw new AccountError(409, "Used or revoked links cannot change expiration");
+    if (
+      !Number.isSafeInteger(expiresAt) ||
+      Number.isNaN(new Date(expiresAt).getTime()) ||
+      expiresAt <= invite.createdAt
+    )
+      throw new AccountError(400, "Expiration must be a valid date after the link was created");
+    this.#db.prepare("UPDATE invites SET expires_at=? WHERE id=?").run(expiresAt, id);
+    return this.invite(id);
+  }
+
+  /** Sets the access an unused link grants to the account it creates. */
+  setInviteGrants(id: string, grants: Grant[]): Invite {
+    const invite = this.invite(id);
+    if (invite.status === "used" || invite.status === "revoked")
+      throw new AccountError(409, "Used or revoked links cannot change access");
+    this.#db.exec("BEGIN");
+    try {
+      this.#db.prepare("DELETE FROM invite_grants WHERE id=?").run(id);
+      for (const grant of grants)
+        for (const scope of new Set(grant.scopes))
+          this.#db.prepare("INSERT INTO invite_grants VALUES (?, ?, ?)").run(id, grant.node, scope);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.invite(id);
   }
 
   revokeInvite(id: string): void {
-    if (this.#db.prepare("DELETE FROM invites WHERE id=?").run(id).changes === 0)
-      throw new AccountError(404, "Invite not found");
+    const invite = this.invite(id);
+    if (invite.status === "used") throw new AccountError(409, "This link has already created an account");
+    this.#db
+      .prepare("INSERT INTO invite_outcomes (id, revoked_at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING")
+      .run(id, this.now());
+  }
+
+  /** Counts a known link opening, including openings after it becomes unusable. */
+  openInvite(token: string): Invite {
+    const row = this.#db.prepare("SELECT id FROM invites WHERE token_hash=?").get(digest(token));
+    if (row) {
+      const now = this.now();
+      this.#db
+        .prepare(
+          `INSERT INTO invite_access VALUES (?, ?, 1, ?)
+        ON CONFLICT(id, day) DO UPDATE SET count=count+1, last_access_at=excluded.last_access_at`,
+        )
+        .run(String(row["id"]), new Date(now).toISOString().slice(0, 10), now);
+    }
+    return this.checkInvite(token);
   }
 
   /** The invite a token opens; throws when it is unknown, used, or expired. */
   checkInvite(token: string): Invite {
-    const row = this.#db
-      .prepare("SELECT id, created_at, expires_at FROM invites WHERE token_hash=? AND expires_at > ?")
-      .get(digest(token), this.now());
-    if (!row) throw new AccountError(404, "This invite link is invalid, used, or expired");
-    return { id: String(row["id"]), createdAt: Number(row["created_at"]), expiresAt: Number(row["expires_at"]) };
+    const row = this.#db.prepare(inviteSelect + " WHERE invites.token_hash=?").get(digest(token));
+    const invite = row ? this.#invite(row) : null;
+    if (!invite || invite.status !== "pending")
+      throw new AccountError(404, "This invite link is invalid, used, or expired");
+    return invite;
   }
 
-  /** Creates an account with no scopes and consumes the invite. */
+  /** Creates an account with the invite grants and consumes the invite. */
   async join(token: string, username: string, password: string): Promise<Account> {
     this.checkInvite(token);
     const name = validUsername(username);
@@ -172,9 +285,14 @@ export class Accounts {
         throw new AccountError(409, "That username is taken");
       const createdAt = this.now();
       this.#db.prepare("INSERT INTO accounts VALUES (?, ?, ?)").run(name, hash, createdAt);
-      this.#db.prepare("DELETE FROM invites WHERE id=?").run(invite.id);
+      for (const grant of invite.grants)
+        for (const scope of grant.scopes)
+          this.#db.prepare("INSERT INTO account_grants VALUES (?, ?, ?)").run(name, grant.node, scope);
+      this.#db
+        .prepare("INSERT INTO invite_outcomes (id, username, joined_at) VALUES (?, ?, ?)")
+        .run(invite.id, name, createdAt);
       this.#db.exec("COMMIT");
-      return { username: name, scopes: [], createdAt };
+      return { username: name, grants: invite.grants, createdAt };
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
@@ -192,7 +310,11 @@ export class Accounts {
   account(username: string): Account | null {
     const row = this.#db.prepare("SELECT username, created_at FROM accounts WHERE username=?").get(username);
     if (!row) return null;
-    return { username: String(row["username"]), scopes: this.#scopes(username), createdAt: Number(row["created_at"]) };
+    return {
+      username: String(row["username"]),
+      grants: this.#grants("account_grants", "username", username),
+      createdAt: Number(row["created_at"]),
+    };
   }
 
   accounts(): Account[] {
@@ -203,24 +325,25 @@ export class Accounts {
       .filter((account) => account !== null);
   }
 
-  setScopes(username: string, granted: Scope[]): Account {
+  setGrants(username: string, granted: Grant[]): Account {
     username = username.trim().toLowerCase();
     const account = this.account(username);
     if (!account) throw new AccountError(404, "Account not found");
     this.#db.exec("BEGIN");
     try {
-      this.#db.prepare("DELETE FROM account_scopes WHERE username=?").run(username);
-      for (const scope of new Set(granted))
-        this.#db.prepare("INSERT INTO account_scopes VALUES (?, ?)").run(username, scope);
+      this.#db.prepare("DELETE FROM account_grants WHERE username=?").run(username);
+      for (const grant of granted)
+        for (const scope of new Set(grant.scopes))
+          this.#db.prepare("INSERT INTO account_grants VALUES (?, ?, ?)").run(username, grant.node, scope);
       this.#db.exec("COMMIT");
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
     }
-    return { ...account, scopes: this.#scopes(username) };
+    return { ...account, grants: this.#grants("account_grants", "username", username) };
   }
 
-  /** Deletes the account, its scopes, and its sessions. */
+  /** Deletes the account, its grants, and its sessions. */
   deleteAccount(username: string): void {
     if (this.#db.prepare("DELETE FROM accounts WHERE username=?").run(username.trim().toLowerCase()).changes === 0)
       throw new AccountError(404, "Account not found");
@@ -252,25 +375,72 @@ export class Accounts {
     return row ? this.account(String(row["username"])) : null;
   }
 
-  endSession(token: string): void {
-    this.#db.prepare("DELETE FROM sessions WHERE token_hash=?").run(digest(token));
+  /**
+   * Starts an owner session bound to passwordTag and returns its token; only
+   * the token's hash is stored. The owner keeps its newest
+   * accounts.sessionsPerAccount sessions.
+   */
+  createOwnerSession(passwordTag: string): string {
+    const token = newToken();
+    this.#db
+      .prepare("INSERT INTO owner_sessions VALUES (?, ?, ?)")
+      .run(digest(token), passwordTag, this.now() + this.sessionLifetimeMs);
+    this.#db
+      .prepare(
+        `DELETE FROM owner_sessions WHERE token_hash NOT IN
+          (SELECT token_hash FROM owner_sessions ORDER BY expires_at DESC, rowid DESC LIMIT ?)`,
+      )
+      .run(this.settings.sessionsPerAccount);
+    return token;
   }
 
-  /** Removes expired sessions and invites. */
+  /** Whether token is an unexpired owner session started under passwordTag. */
+  isOwnerSession(token: string, passwordTag: string): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM owner_sessions WHERE token_hash=? AND password_tag=? AND expires_at > ?")
+        .get(digest(token), passwordTag, this.now()) !== undefined
+    );
+  }
+
+  /** Ends the owner or account session of token. */
+  endSession(token: string): void {
+    this.#db.prepare("DELETE FROM sessions WHERE token_hash=?").run(digest(token));
+    this.#db.prepare("DELETE FROM owner_sessions WHERE token_hash=?").run(digest(token));
+  }
+
+  /** Removes expired sessions. Invite history remains available for inspection. */
   prune(): void {
     const now = this.now();
     this.#db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
-    this.#db.prepare("DELETE FROM invites WHERE expires_at <= ?").run(now);
+    this.#db.prepare("DELETE FROM owner_sessions WHERE expires_at <= ?").run(now);
   }
 
-  #scopes(username: string): Scope[] {
-    const granted = new Set(
-      this.#db
-        .prepare("SELECT scope FROM account_scopes WHERE username=?")
-        .all(username)
-        .map((row) => row["scope"]),
-    );
-    return scopes.map((scope) => scope.id).filter((id) => granted.has(id));
+  #invite(row: Record<string, SQLOutputValue>): Invite {
+    const account =
+      row["username"] == null ? null : { username: String(row["username"]), createdAt: Number(row["joined_at"]) };
+    const revokedAt = row["revoked_at"] == null ? null : Number(row["revoked_at"]);
+    const expiresAt = Number(row["expires_at"]);
+    return {
+      grants: this.#grants("invite_grants", "id", String(row["id"])),
+      id: String(row["id"]),
+      createdAt: Number(row["created_at"]),
+      expiresAt,
+      account,
+      revokedAt,
+      status: account ? "used" : revokedAt !== null ? "revoked" : expiresAt <= this.now() ? "expired" : "pending",
+    };
+  }
+
+  #grants(table: "account_grants" | "invite_grants", field: "username" | "id", id: string): Grant[] {
+    const rows = this.#db.prepare(`SELECT node, scope FROM ${table} WHERE ${field}=? ORDER BY node`).all(id);
+    const nodes = [...new Set(rows.map((row) => String(row["node"])))];
+    return nodes.map((node) => ({
+      node,
+      scopes: scopes
+        .map((scope) => scope.id)
+        .filter((scope) => rows.some((row) => row["node"] === node && row["scope"] === scope)),
+    }));
   }
 
   close(): void {

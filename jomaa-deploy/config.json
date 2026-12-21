@@ -17,6 +17,7 @@
   "healthRequestTimeoutSeconds": 2,
   "selfCheckTimeoutSeconds": 60,
   "hubPasswordMinLength": 12,
+  "hstsMaxAgeSeconds": 31536000,
   "tunnel": {
     "name": "jomaa-home-hub",
     "unit": "jomaa-cloudflared",
@@ -29,7 +30,8 @@
   "cloudflare": {
     "api": "https://api.cloudflare.com/client/v4",
     "env": "jomaa-home-hub/.env",
-    "timeoutSeconds": 30
+    "timeoutSeconds": 30,
+    "pageSize": 100
   },
   "github": {
     "api": "https://api.github.com",
@@ -43,5 +45,6 @@
     "requestTimeoutSeconds": 60,
     "retryDelaySeconds": 5,
     "retryStatuses": [409, 502, 503, 504, 520, 521, 522, 523, 524]
-  }
+  },
+  "nodesFile": "jomaa-deploy/nodes.json"
 }

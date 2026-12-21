@@ -58,19 +58,18 @@ export class SecretsModule implements FeatureModule {
    */
   #confirmOwner(req: IncomingMessage, res: ServerResponse, password: string): void {
     const client = clientIP(req);
-    const { ok, waitMs } = this.ownerLimiter.allow(client);
-    if (!ok) {
-      res.setHeader("Retry-After", String(Math.trunc(waitMs / 1000) + 1));
+    const attempt = this.ownerLimiter.begin(client);
+    if (!attempt.ok) {
+      res.setHeader("Retry-After", String(Math.trunc(attempt.waitMs / 1000) + 1));
       throw new HttpError(429, "too many wrong passwords; try again later");
     }
-    if (this.users.ownerSignIn(password) === null) {
-      this.ownerLimiter.fail(client);
+    const passed = this.users.matchesPassword(password);
+    attempt.finish(passed);
+    if (!passed) {
       this.log.warn("wrong hub password on the Secrets page", { client });
       throw new HttpError(403, "wrong password");
     }
-    this.ownerLimiter.succeed(client);
   }
-
   async #secretsList({ res }: RequestContext): Promise<void> {
     const { files, cli, redeployPollSeconds } = this.#secretsAdmin();
     const [listed, token] = await Promise.all([files.list(), cli.token()]);

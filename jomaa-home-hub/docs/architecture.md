@@ -25,13 +25,12 @@ at home, because Matter only works on the local network.
   brightness, so brightness commands skip it and sync doesn't try to fix it.
 - **Layout.** Devices and rooms are listed in `config.json`. Pairing a device
   doesn't add it to a room.
-- **Login.** One shared password is exchanged for a token derived from it. The
-  cookie and the phone apps store the token, not the password.
+- **Login.** The hub issues a random session token on sign-in. Changing the owner password invalidates owner sessions.
 - **Callers.** `UserService` resolves each request to a `Principal`: the owner
   (`OwnerPrincipal`, no account row) or an invited account (`MemberPrincipal`,
-  with the scopes stored when the request arrives). Device health credentials
+  with scopes from the current node grants). A node accepts only the delegated scope on a forwarded request. Device health credentials
   never become a principal.
-- **Feature modules.** Users, Lights, Devices, Organization and Tailscale each
+- **Feature modules.** Users, Lights, Devices, Organization, Secrets and Tailscale each
   list their routes with what they require: a scope, the owner, or a session.
   `Api` resolves the caller once and `AuthorizationService` checks every
   route before its handler runs. `HealthHttp` serves device health and its
@@ -46,3 +45,5 @@ at home, because Matter only works on the local network.
   The token stays with that script.
 - **Updates.** Clients poll state; the hub doesn't push.
 - **Govee.** The hub uses Govee's cloud API.
+
+See [Web UI architecture](web-architecture.md) for the browser controllers, gateways, and request lifetimes.

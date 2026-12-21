@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { sessionToken } from "./api.js";
 import { hubApi } from "./hub-api.js";
 import { parseConfig } from "./config.js";
 import { GoveeClient } from "./govee.js";
@@ -14,7 +13,7 @@ import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { silentLog } from "./log.js";
 import type { MatterAdmin, MatterNodes, NodeSummary } from "./matter/nodes.js";
-import { serve } from "./testing.js";
+import { ownerSession, serve } from "./testing.js";
 
 test("group edits persist room membership and update the running fan-out", async () => {
   const directory = mkdtempSync(join(tmpdir(), "matter-group-"));
@@ -63,24 +62,29 @@ test("group edits persist room membership and update the running fan-out", async
     setThreadDataset: () => Promise.resolve(),
     removeNode: () => Promise.resolve(),
   };
-  const store = new HealthStore(":memory:", settings.i2c);
+  const store = new HealthStore(":memory:");
   const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", "http://127.0.0.1:1"), controller);
+  const accounts = new Accounts(":memory:", settings.accounts);
   const origin = await serve(
     hubApi({
-      hub,
+      hub: hub,
       matter: controller,
       password: "test-password",
-      accounts: new Accounts(":memory:", settings.accounts),
-      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      accounts: accounts,
       log: silentLog,
-      health: { store, i2c: settings.i2c, page: settings.health },
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: store, i2c: settings.i2c, page: settings.health },
       layoutPath: path,
       organization: null,
       secrets: null,
-      tailscale: null,
+      picos: null,
     }).handle,
   );
-  const headers = { Authorization: `Bearer ${sessionToken("test-password")}`, "Content-Type": "application/json" };
+  const headers = {
+    Authorization: `Bearer ${ownerSession(accounts, "test-password")}`,
+    "Content-Type": "application/json",
+  };
   const save = (body: unknown) =>
     fetch(origin + "/api/matter/nodes/3/group", { method: "PATCH", headers, body: JSON.stringify(body) });
   try {

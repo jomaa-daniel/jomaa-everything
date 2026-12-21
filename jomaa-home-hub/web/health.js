@@ -1,16 +1,23 @@
 import { sessionEndEvent } from "/home/ui.js";
+import { nodeURL } from "/home/nodes.js";
+import { createJsonClient } from "/home/json-client.js";
+
 const $ = (id) => document.getElementById(id);
+const client = createJsonClient({ route: nodeURL });
 let devices = [];
 let healthSettings = null;
 let pollTimer = null;
 let matterNodes = [];
+let goveeDevices = [];
+let selectedGovee = null;
 let selected = null;
 let selectedMatter = null;
-let matterNameDirty = false;
 let matterGroupDirty = false;
 let savingGroup = false;
 let groups = [];
 let dirty = false;
+let fanEditor = null;
+let detailsGeneration = 0;
 let cursor = null;
 let credential = null;
 let credentialUrl = null;
@@ -20,6 +27,9 @@ let inventoryGeneration = 0;
 let refreshInventoryGeneration = 0;
 let sessionGeneration = 0;
 let showingOlder = false;
+let logsLoaded = false;
+let logsLoading = false;
+let logGeneration = 0;
 let scanController = null;
 let scanTimer = null;
 let scanGeneration = 0;
@@ -31,20 +41,6 @@ let captureLogs = new Map();
 let captureCursor = null;
 let capturePaused = false;
 let captureGeneration = 0;
-const columnFilters = { type: null, capabilities: null, group: null };
-let statusFilter = null;
-const filterColumns = ["type", "capabilities", "group", "status"];
-const chipColors = ["green", "amber", "violet", "blue", "rose", "teal"];
-const capabilityColors = {
-  Power: "green",
-  Brightness: "amber",
-  Color: "violet",
-  "White temperature": "blue",
-  "Health reporting": "teal",
-};
-const typeHues = new Map();
-const assignedTypeHues = new Set();
-
 function node(tag, value, className) {
   const result = document.createElement(tag);
   if (value !== undefined) result.textContent = value;
@@ -52,123 +48,32 @@ function node(tag, value, className) {
   return result;
 }
 
-function chipColor(label) {
-  let hash = 0;
-  for (const character of label) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-  return chipColors[hash % chipColors.length];
-}
-
-function displayedType(device, reported) {
-  return device.assignedType?.name ?? reported;
-}
-
-function typeCell(label, preferredHue) {
-  if (preferredHue === undefined && !typeHues.has(label)) {
-    let hash = 0;
-    for (const character of label) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-    let hue = hash % 360;
-    while (assignedTypeHues.has(hue)) hue = (hue + 137.508) % 360;
-    typeHues.set(label, hue);
-    assignedTypeHues.add(hue);
-  }
-  const cell = node("td");
-  const chip = node("span", label, "chip chip-type");
-  chip.style.setProperty("--chip-hue", preferredHue ?? typeHues.get(label));
-  cell.append(chip);
-  return cell;
-}
-
-function chipCell(labels, kind, empty) {
-  const cell = node("td");
-  const list = node("div", undefined, "chip-list");
-  if (!labels.length) list.append(node("span", empty, "chip chip-neutral"));
-  for (const label of labels) {
-    const color = kind === "capabilities" ? capabilityColors[label] || chipColor(label) : chipColor(label);
-    list.append(node("span", label, `chip chip-${color}`));
-  }
-  cell.append(list);
-  return cell;
-}
-
-function selectedColumn(column) {
-  return column === "status" ? statusFilter : columnFilters[column];
-}
-
-function columnChoices(column) {
-  const values = [];
-  for (const device of devices) {
-    values.push(
-      column === "type"
-        ? displayedType(device, "Health reporter")
-        : column === "capabilities"
-          ? "Health reporting"
-          : column === "group"
-            ? device.groups.length
-              ? device.groups
-              : ["No group"]
-            : device.status,
-    );
-  }
-  for (const device of matterNodes) {
-    if (column === "type") values.push(displayedType(device, device.type));
-    else if (column === "capabilities")
-      values.push(...(device.capabilities.length ? device.capabilities : ["Not reported"]));
-    else if (column === "group") values.push(...(device.groups.length ? device.groups : ["No group"]));
-    else values.push(device.available ? "online" : "offline");
-  }
-  return [null, ...[...new Set(values.flat())].sort((a, b) => a.localeCompare(b))];
-}
-
-function selectColumn(column, value) {
-  if (column === "status") statusFilter = value;
-  else columnFilters[column] = value;
-  render();
-}
-
-function matchesColumns(type, capabilities, groups) {
-  return (
-    (columnFilters.type === null || columnFilters.type === type) &&
-    (columnFilters.capabilities === null ||
-      (capabilities.length ? capabilities : ["Not reported"]).includes(columnFilters.capabilities)) &&
-    (columnFilters.group === null || (groups.length ? groups : ["No group"]).includes(columnFilters.group))
-  );
-}
-
-function renderColumnFilters() {
-  for (const column of filterColumns) {
-    const value = selectedColumn(column);
-    $("column-filter-" + column).className = value === null ? "column-filter" : "column-filter filtered";
-    $(column + "-filter-value").textContent = value === null ? "All" : value;
-    const select = $("select-filter-" + column);
-    const choices = columnChoices(column);
-    if (!choices.includes(value)) choices.push(value);
-    const serialized = JSON.stringify(choices);
-    if (select.dataset.choices !== serialized) {
-      select.replaceChildren();
-      for (const choice of choices) {
-        const option = node("option", choice === null ? "All" : choice);
-        option.value = JSON.stringify(choice);
-        select.append(option);
-      }
-      select.dataset.choices = serialized;
-    }
-    select.value = JSON.stringify(value);
-    select.title = `Filter by ${column}. Current: ${value === null ? "All" : value}`;
-  }
-  $("clear-filters").hidden = filterColumns.every((column) => selectedColumn(column) === null);
-}
-
 function signedIn(value) {
-  $("login-section").hidden = value;
-  for (const id of ["inventory", "add"]) $(id).hidden = !value;
+  $("add").hidden = !value;
   if (!value) {
+    renderFan(null);
     stopCaptures();
+    stopScan();
     clearInterval(pollTimer);
     pollTimer = null;
     sessionGeneration += 1;
+    detailsGeneration++;
+    logGeneration++;
+    logsLoading = logsLoaded = showingOlder = false;
+    cursor = null;
+    healthSettings = captureSettings = null;
+    pairing = savingGroup = false;
+    $("matter-register").disabled = false;
+    $("back-to-discovery").disabled = false;
+    $("matter-code").disabled = false;
+    $("edit-form").querySelector("button").disabled = false;
+    $("enroll-form").querySelector("button:not([type=button])").disabled = false;
     selected = null;
     devices = [];
     matterNodes = [];
+    goveeDevices = [];
+    selectedGovee = null;
+    $("govee-detail").hidden = true;
     selectedMatter = null;
     $("detail").hidden = true;
     $("matter-detail").hidden = true;
@@ -176,22 +81,24 @@ function signedIn(value) {
     $("matter-pair-dialog").close();
     $("enroll-dialog").close();
     $("credential-dialog").close();
+    clearCredential();
   }
 }
 
-async function api(path, method = "GET", data, signal) {
-  const response = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    cache: "no-store",
-    signal,
-    headers: data === undefined ? {} : { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  const result = await response.json();
-  if (response.status === 401 || response.status === 403) document.dispatchEvent(new Event(sessionEndEvent));
-  if (!response.ok) throw Object.assign(new Error(result.error || "Request failed"), { status: response.status });
-  return result;
+async function api(path, method = "GET", body, { signal, isCurrent = () => true } = {}) {
+  const session = sessionGeneration;
+  try {
+    return await client.request(path, { method, body, signal });
+  } catch (reason) {
+    if (
+      session === sessionGeneration &&
+      !signal?.aborted &&
+      isCurrent() &&
+      (reason.status === 401 || reason.status === 403)
+    )
+      document.dispatchEvent(new Event(sessionEndEvent));
+    throw reason;
+  }
 }
 
 function error(reason) {
@@ -205,9 +112,6 @@ function duration(seconds) {
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
   return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
 }
-function lastSeen(value) {
-  return value === null ? "Never" : `${duration(Math.max(0, Math.floor((Date.now() - value) / 1000)))} ago`;
-}
 function stamp(value) {
   return value === null ? "Awaiting first report" : new Date(value).toLocaleString();
 }
@@ -216,106 +120,20 @@ function status(value) {
 }
 
 function render() {
-  assignedTypeHues.clear();
-  for (const device of [...devices, ...matterNodes]) {
-    if (device.assignedType) assignedTypeHues.add(device.assignedType.hue);
-  }
-  for (const [label, hue] of typeHues) {
-    if (assignedTypeHues.has(hue)) typeHues.delete(label);
-    else assignedTypeHues.add(hue);
-  }
-  renderColumnFilters();
-  const counts = devices.reduce((all, device) => {
-    all[device.status] = (all[device.status] || 0) + 1;
-    return all;
-  }, {});
-  for (const device of matterNodes) {
-    const state = device.available ? "online" : "offline";
-    counts[state] = (counts[state] || 0) + 1;
-  }
-  $("summary").textContent =
-    `${devices.length + matterNodes.length} devices · ${counts.online || 0} online · ${counts.offline || 0} offline · ${counts.degraded || 0} degraded`;
-  const filter = statusFilter;
-  const visible = devices.filter(
-    (d) =>
-      (filter === null || d.status === filter) &&
-      matchesColumns(displayedType(d, "Health reporter"), ["Health reporting"], d.groups),
-  );
-  const focused = document.activeElement?.id;
-  $("device-rows").replaceChildren();
-  for (const device of visible) {
-    const row = node("tr", undefined, device.id === selected ? "selected" : "");
-    const cell = node("td");
-    const button = node("button", device.name, "device-link");
-    button.id = "health:" + device.id + ":open";
-    button.addEventListener("click", () => select(device.id));
-    cell.append(button, node("span", device.id, "device-id"));
-    const stateCell = node("td");
-    stateCell.append(status(device.status));
-    row.append(
-      cell,
-      typeCell(displayedType(device, "Health reporter"), device.assignedType?.hue),
-      chipCell(["Health reporting"], "capabilities", "Not reported"),
-      chipCell(device.groups, "group", "No group"),
-      stateCell,
-      node("td", lastSeen(device.lastSeen)),
-      node("td", duration(device.latest?.uptimeSeconds)),
-      node("td", device.latest?.rssi === undefined ? "—" : `${device.latest.rssi} dBm`),
-    );
-    $("device-rows").append(row);
-  }
-  const visibleMatter = matterNodes.filter(
-    (device) =>
-      (filter === null || (device.available ? "online" : "offline") === filter) &&
-      matchesColumns(displayedType(device, device.type), device.capabilities, device.groups),
-  );
-  for (const device of visibleMatter) {
-    const row = node("tr", undefined, device.nodeId === selectedMatter ? "selected" : "");
-    const cell = node("td");
-    const button = node("button", matterName(device), "device-link");
-    button.id = "matter:" + device.nodeId + ":open";
-    button.addEventListener("click", () => selectMatter(device.nodeId));
-    cell.append(button, node("span", `Matter · Node ${device.nodeId}`, "device-id"));
-    const stateCell = node("td");
-    stateCell.append(status(device.available ? "online" : "offline"));
-    const uptimeCell = node("td", device.uptimeSeconds === null ? "Unavailable" : duration(device.uptimeSeconds));
-    if (device.uptimeObservedAt !== null) uptimeCell.title = `Reported ${stamp(device.uptimeObservedAt)}`;
-    row.append(
-      cell,
-      typeCell(displayedType(device, device.type), device.assignedType?.hue),
-      chipCell(device.capabilities, "capabilities", "Not reported"),
-      chipCell(device.groups, "group", "No group"),
-      stateCell,
-      node("td", device.lastSeen === null ? "Not seen yet" : lastSeen(device.lastSeen)),
-      uptimeCell,
-      node("td", "—"),
-    );
-    $("device-rows").append(row);
-  }
-  $("empty").hidden = visible.length + visibleMatter.length > 0;
-  $("empty").textContent =
-    devices.length + matterNodes.length
-      ? "No devices match your filters."
-      : "No devices yet. Add a device to get started.";
   renderDetail();
   renderMatterDetail();
-  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
-}
-
-function matterName(device) {
-  return device.label || device.product || `Matter device ${device.nodeId}`;
+  renderGoveeDetail();
 }
 
 function renderMatterDetail() {
   const device = matterNodes.find((candidate) => candidate.nodeId === selectedMatter);
   $("matter-detail").hidden = !device;
   if (!device) return;
-  $("matter-detail-title").textContent = matterName(device);
   $("matter-facts").replaceChildren();
   for (const [label, value] of [
     ["Matter node", device.nodeId],
     ["Reported type", device.type],
-    ["Assigned type", device.assignedType?.name || "Use reported type"],
+    ["Category", device.assignedType?.name || device.type],
     ["Connection", device.available ? "Connected" : "Offline"],
     ["Last seen", device.lastSeen === null ? "Not seen yet" : stamp(device.lastSeen)],
     ["Reported uptime", device.uptimeSeconds === null ? "Unavailable" : duration(device.uptimeSeconds)],
@@ -324,12 +142,13 @@ function renderMatterDetail() {
     ["Product", device.product || "—"],
     ["Bridge", device.isBridge ? "Yes" : "No"],
     ["Lights and plugs", device.lightEndpoints.length],
+    ["Groups", device.groups.join(", ") || "—"],
+    ["Capabilities", device.capabilities.join(", ") || "—"],
   ]) {
     const fact = node("div");
     fact.append(node("dt", label), node("dd", value));
     $("matter-facts").append(fact);
   }
-  if (!matterNameDirty) $("matter-name").value = matterName(device);
   const selectedGroup = matterGroupDirty
     ? $("matter-group").value
     : device.groupIds.length === 1
@@ -358,19 +177,164 @@ function renderMatterDetail() {
 }
 
 function selectMatter(nodeId) {
+  selectedGovee = null;
   stopCaptures();
   selected = null;
   selectedMatter = nodeId;
-  matterNameDirty = false;
   matterGroupDirty = false;
   render();
 }
 
+function fanPath(id) {
+  return `/api/devices/${encodeURIComponent(id)}/fan`;
+}
+
+function renderDutyHistory(fan) {
+  const samples = fan.recentDuty;
+  const average = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+  const width = $("fan-history").viewBox.baseVal.width / samples.length;
+  const trace = samples.map((value, index) => `${index ? "V" : "M0 "}${100 - value}H${(index + 1) * width}`);
+  $("fan-trace").setAttribute("d", trace.join(""));
+  $("fan-stats").replaceChildren(
+    node("span", `${samples.length} ${samples.length === 1 ? "report" : "reports"}`),
+    node("span", `Min ${Math.min(...samples)}%`),
+    node("span", `Avg ${Math.round(average)}%`),
+    node("span", `Max ${Math.max(...samples)}%`),
+  );
+  const { gpio, frequencyHz, inverted, sequence, tach } = fan.report;
+  if (fan.rpm === null) {
+    $("fan-tach").textContent = fan.available ? "Tach — no reading" : "Tach — unavailable";
+  } else {
+    $("fan-tach").replaceChildren(
+      node("strong", tach.pulses === 0 ? "Tach · No pulses" : `Tach · ${fan.rpm.toLocaleString()} RPM`),
+      node(
+        "span",
+        `GP${tach.gpio} · ${tach.pulses} pulses / ${tach.elapsedMilliseconds} ms · ${tach.pulsesPerRevolution} pulses/rev`,
+      ),
+    );
+  }
+  $("fan-pin").replaceChildren(
+    node("span", `GP${gpio} · ${frequencyHz.toLocaleString()} Hz · ${inverted ? "Inverted" : "Normal"}`),
+    node("span", `#${sequence}`),
+  );
+  $("fan-age").textContent = `${duration(Math.floor(fan.ageMilliseconds / 1000))} ago`;
+}
+
+function renderFan(device) {
+  clearTimeout(fanEditor?.timer);
+  const fan = device?.fan;
+  $("fan-form").hidden = !fan;
+  if (!fan) {
+    fanEditor = null;
+    return;
+  }
+  if (fanEditor?.device.id !== device.id || fanEditor.device.latest.bootId !== device.latest.bootId) {
+    fanEditor = { device, dirty: false, saving: false };
+    $("fan-error").hidden = true;
+  }
+  const editor = fanEditor;
+  editor.device = device;
+  if (!editor.dirty || $("fan-percent").valueAsNumber === fan.percentSetting) {
+    editor.dirty = false;
+    $("fan-duty").value = $("fan-percent").value = fan.percentSetting;
+    $("fan-set").hidden = true;
+  }
+  renderDutyHistory(fan);
+  $("fan-controls").disabled = editor.saving || !fan.available;
+  if (editor.saving) {
+    $("fan-status").textContent = "Sending PWM setting…";
+    return;
+  }
+  $("fan-status").classList.toggle("pending", fan.pending);
+  const status = !fan.available
+    ? `Unavailable · Set ${fan.percentSetting}%`
+    : `Reported ${fan.percentCurrent}% · ${fan.pending ? "Pending" : "Set"} ${fan.percentSetting}%`;
+  if ($("fan-status").textContent !== status) $("fan-status").textContent = status;
+  if (fan.available) editor.timer = setTimeout(() => checkFan(editor, device, fan), fan.pollMilliseconds);
+}
+
+async function checkFan(editor, device, fan) {
+  const isCurrent = () =>
+    editor === fanEditor &&
+    !editor.saving &&
+    editor.device === device &&
+    device.fan === fan &&
+    !document.hidden &&
+    $("fan-form").getClientRects().length > 0;
+  if (!isCurrent()) return;
+  try {
+    const result = await api(fanPath(device.id), "GET", undefined, { isCurrent });
+    if (!isCurrent()) return;
+    if (result.fan.report.bootId !== device.latest.bootId) return void refresh().catch(error);
+    device.fan = result.fan;
+    renderFan(device);
+  } catch (reason) {
+    if (!isCurrent()) return;
+    if (reason.status === 404) {
+      device.fan = null;
+      renderFan(null);
+    } else {
+      $("fan-tach").textContent = "Tach — unavailable";
+      $("fan-status").textContent = "Could not confirm PWM. Refresh to check again.";
+    }
+  }
+}
+
+$("fan-controls").addEventListener("input", ({ target }) => {
+  if (!fanEditor) return;
+  if (target === $("fan-duty")) $("fan-percent").value = target.value;
+  else if (target.validity.valid) $("fan-duty").value = target.value;
+  fanEditor.dirty = $("fan-percent").valueAsNumber !== fanEditor.device.fan.percentSetting;
+  $("fan-set").hidden = target === $("fan-duty") || !fanEditor.dirty;
+  $("fan-set").disabled = !target.validity.valid;
+  $("fan-error").hidden = true;
+});
+$("fan-duty").addEventListener("change", () => $("fan-form").requestSubmit());
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && fanEditor) renderFan(fanEditor.device);
+});
+$("fan-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const editor = fanEditor;
+  if (!editor?.dirty || editor.saving || !editor.device.fan.available) return;
+  const percentSetting = $("fan-percent").valueAsNumber;
+  const focused = document.activeElement;
+  const session = sessionGeneration;
+  const { id, latest } = editor.device;
+  editor.saving = true;
+  $("fan-error").hidden = true;
+  renderFan(editor.device);
+  try {
+    const { fan } = await api(fanPath(id), "PUT", { percentSetting });
+    if (session !== sessionGeneration) return;
+    const device = devices.find((candidate) => candidate.id === id);
+    if (!device?.fan || device.latest.bootId !== latest.bootId || fan.report.bootId !== latest.bootId) {
+      await refresh();
+      return;
+    }
+    if (fan.revision >= device.fan.revision && fan.report.sequence >= device.fan.report.sequence) {
+      inventoryGeneration++;
+      device.fan = fan;
+    }
+    editor.dirty = false;
+  } catch (reason) {
+    if (editor !== fanEditor) return;
+    $("fan-set").hidden = false;
+    $("fan-error").textContent = reason.message || "Could not apply PWM.";
+    $("fan-error").hidden = false;
+  } finally {
+    editor.saving = false;
+    if (session === sessionGeneration && fanEditor?.device.id === id) renderFan(fanEditor.device);
+    if (editor === fanEditor && document.activeElement === document.body && focused === $("fan-duty"))
+      focused.focus({ preventScroll: true });
+  }
+});
+
 function renderDetail() {
   const device = devices.find((d) => d.id === selected);
+  renderFan(device);
   $("detail").hidden = !device;
   if (!device) return;
-  $("detail-title").textContent = device.name;
   $("device-facts").replaceChildren();
   for (const [label, value] of [
     ["Device ID", device.id],
@@ -378,25 +342,28 @@ function renderDetail() {
     ["Firmware", device.latest?.firmware || "—"],
     ["IP address", device.latest?.ip || "—"],
     ["First report", stamp(device.registeredAt)],
-    ["Last report", stamp(device.lastSeen)],
+    ["Last seen", stamp(device.lastSeen)],
+    ["Uptime", duration(device.latest?.uptimeSeconds)],
+    ["Signal", device.latest?.rssi === undefined ? "—" : `${device.latest.rssi} dBm`],
     ["Free heap", device.latest ? `${Math.round(device.latest.freeHeapBytes / 1024)} KB` : "—"],
     ["Report interval", `${device.intervalSeconds}s`],
+    ["Capabilities", device.capabilities.join(", ")],
+    ["Groups", device.groups.join(", ") || "—"],
   ]) {
     const fact = node("div");
     fact.append(node("dt", label), node("dd", value));
     $("device-facts").append(fact);
   }
   if (!dirty) {
-    $("device-name").value = device.name;
     $("device-interval").value = device.intervalSeconds;
   }
   $("revoke").disabled = device.status === "revoked";
 }
 
-async function refresh() {
+async function refresh(signal) {
   if (refreshing && refreshGeneration === sessionGeneration && refreshInventoryGeneration === inventoryGeneration)
     return refreshing;
-  const operation = refreshInventory();
+  const operation = refreshInventory(signal);
   refreshing = operation;
   refreshGeneration = sessionGeneration;
   refreshInventoryGeneration = inventoryGeneration;
@@ -407,64 +374,100 @@ async function refresh() {
   }
 }
 
-async function refreshInventory() {
+async function refreshInventory(signal) {
   const generation = sessionGeneration;
   const inventoryRevision = inventoryGeneration;
-  const result = await api("/api/devices");
-  if (generation !== sessionGeneration || inventoryRevision !== inventoryGeneration) return;
+  const isCurrent = () =>
+    generation === sessionGeneration && inventoryRevision === inventoryGeneration && !signal?.aborted;
+  let result;
+  try {
+    result = await api("/api/devices", "GET", undefined, { signal, isCurrent });
+  } catch (reason) {
+    if (isCurrent()) throw reason;
+    return;
+  }
+  if (!isCurrent()) return;
   devices = result.devices;
   matterNodes = result.matterNodes;
+  goveeDevices = result.goveeDevices;
   groups = result.groups;
   captureSettings = result.i2c;
   healthSettings = result.health;
+  $("retention").textContent = `${result.retentionDays} days retained · ${healthSettings.refreshSeconds}s refresh`;
   if (pollTimer === null) pollTimer = setInterval(poll, healthSettings.refreshSeconds * 1000);
   signedIn(true);
-  $("retention").textContent =
-    `Updates every ${healthSettings.refreshSeconds} seconds. History retained for ${result.retentionDays} days.`;
   render();
-  document.dispatchEvent(new CustomEvent("health-data", { detail: { devices, matterNodes } }));
+  document.dispatchEvent(new CustomEvent("health-data", { detail: result }));
 }
 
-async function logs(append = false) {
+async function logs(append = false, signal) {
   const id = selected;
-  if (!id) return;
-  const result = await api(
-    `/api/devices/${encodeURIComponent(id)}/logs?limit=${healthSettings.historyLimit}${append && cursor ? `&before=${cursor}` : ""}`,
-  );
-  if (selected !== id) return;
-  showingOlder = append;
-  if (!append) $("log-rows").replaceChildren();
-  for (const entry of result.logs) {
-    const row = node("tr");
-    const stateCell = node("td");
-    stateCell.append(status(entry.heartbeat.status));
-    row.append(
-      node("td", stamp(entry.receivedAt)),
-      stateCell,
-      node("td", `${Math.round(entry.heartbeat.freeHeapBytes / 1024)} KB`),
-      node("td", entry.heartbeat.message || "—"),
+  const generation = detailsGeneration;
+  if (!id || !healthSettings || !$("health-logs").open || (append && (cursor === null || logsLoading))) return;
+  const revision = ++logGeneration;
+  const isCurrent = () =>
+    selected === id && generation === detailsGeneration && revision === logGeneration && !signal?.aborted;
+  logsLoading = true;
+  $("logs-loading").hidden = logsLoaded;
+  $("more").disabled = true;
+  try {
+    const result = await api(
+      `/api/devices/${encodeURIComponent(id)}/logs?limit=${healthSettings.historyLimit}${append && cursor ? `&before=${cursor}` : ""}`,
+      "GET",
+      undefined,
+      { signal, isCurrent },
     );
-    $("log-rows").append(row);
+    if (!isCurrent()) return;
+    logsLoaded = true;
+    showingOlder = append;
+    if (!append) $("log-rows").replaceChildren();
+    for (const entry of result.logs) {
+      const row = node("tr");
+      const stateCell = node("td");
+      stateCell.append(status(entry.heartbeat.status));
+      row.append(
+        node("td", stamp(entry.receivedAt)),
+        stateCell,
+        node("td", `${Math.round(entry.heartbeat.freeHeapBytes / 1024)} KB`),
+        node("td", entry.heartbeat.message || "—"),
+      );
+      $("log-rows").append(row);
+    }
+    cursor = result.nextCursor;
+    $("more").hidden = cursor === null;
+    $("no-logs").hidden = $("log-rows").children.length > 0;
+  } catch (reason) {
+    if (isCurrent()) throw reason;
+  } finally {
+    if (revision === logGeneration) {
+      logsLoading = false;
+      $("logs-loading").hidden = true;
+      $("more").disabled = false;
+    }
   }
-  cursor = result.nextCursor;
-  $("more").hidden = cursor === null;
-  $("no-logs").hidden = $("log-rows").children.length > 0;
 }
 
 function select(id) {
   stopCaptures();
   selectedMatter = null;
+  selectedGovee = null;
   selected = id;
   dirty = false;
   cursor = null;
   showingOlder = false;
+  logsLoaded = logsLoading = false;
+  logGeneration++;
+  $("logs-loading").hidden = true;
+  $("no-logs").hidden = true;
+  $("more").hidden = true;
+  $("more").disabled = false;
   $("log-rows").replaceChildren();
   render();
   logs().catch(error);
   captureLogs.clear();
   captureCursor = null;
   capturePaused = false;
-  $("i2c-pause").textContent = "Pause live view";
+  $("i2c-pause").textContent = "Pause";
   renderCaptures();
   startCaptures();
 }
@@ -473,6 +476,7 @@ function stopCaptures() {
   captureGeneration += 1;
   captureSource?.close();
   captureSource = null;
+  $("i2c-more").disabled = false;
 }
 
 function renderCaptures() {
@@ -497,8 +501,11 @@ function renderCaptures() {
       ),
     );
     if (entry.dropped) item.append(node("strong", `${entry.dropped} capture units lost`, "i2c-gap"));
-    if (entry.data && !entry.condensed.startsWith("hex:"))
-      item.append(node("span", `Stored as ${entry.condensed}`, "muted i2c-encoding"));
+    if (entry.data && !entry.condensed.startsWith("hex:")) {
+      const encoding = node("details", undefined, "i2c-encoding");
+      encoding.append(node("summary", "Stored data"), node("code", entry.condensed));
+      item.append(encoding);
+    }
     $("i2c-live").append(item);
   }
   $("i2c-empty").hidden = entries.length > 0;
@@ -506,12 +513,20 @@ function renderCaptures() {
 }
 
 function startCaptures() {
-  if (!selected || !captureSettings) return;
-  stopCaptures();
+  if (
+    captureSource ||
+    !selected ||
+    !captureSettings ||
+    capturePaused ||
+    !$("i2c-section").open ||
+    $("devices-panel").hidden ||
+    !$("device-editor").getClientRects().length
+  )
+    return;
   const id = selected;
   const generation = captureGeneration;
   $("i2c-status").textContent = "Connecting…";
-  const source = new EventSource(`/api/devices/${encodeURIComponent(id)}/i2c/events`);
+  const source = new EventSource(nodeURL(`/api/devices/${encodeURIComponent(id)}/i2c/events`));
   captureSource = source;
   source.addEventListener("snapshot", (event) => {
     if (generation !== captureGeneration || selected !== id) return;
@@ -532,12 +547,15 @@ function startCaptures() {
     renderCaptures();
   });
   source.addEventListener("denied", () => {
-    if (generation === captureGeneration) signedIn(false);
+    if (generation === captureGeneration) document.dispatchEvent(new Event(sessionEndEvent));
   });
   source.onerror = () => {
     if (generation !== captureGeneration || selected !== id) return;
     $("i2c-status").textContent = "Disconnected · Reconnecting…";
-    api("/api/session").catch(error);
+    const isCurrent = () => generation === captureGeneration && selected === id;
+    api("/api/session", "GET", undefined, { isCurrent }).catch((reason) => {
+      if (isCurrent()) error(reason);
+    });
   };
 }
 function showCredential(result) {
@@ -581,7 +599,7 @@ async function scan(generation) {
   scanController = controller;
   $("rescan").disabled = true;
   try {
-    const result = await api("/api/matter/discover", "GET", undefined, controller.signal);
+    const result = await api("/api/matter/discover", "GET", undefined, { signal: controller.signal });
     if (generation !== scanGeneration || !$("discover-dialog").open) return;
     renderDiscovered(result.devices);
     $("scan-error").hidden = true;
@@ -595,6 +613,7 @@ async function scan(generation) {
   } finally {
     if (generation === scanGeneration) {
       scanController = null;
+      $("scan-loading").hidden = true;
       $("rescan").disabled = false;
     }
   }
@@ -603,6 +622,7 @@ async function scan(generation) {
 function startScan() {
   stopScan();
   $("scan-results").replaceChildren();
+  $("scan-loading").hidden = false;
   $("scan-empty").hidden = true;
   $("scan-error").hidden = true;
   $("scan-status").textContent = "Scanning your network…";
@@ -652,54 +672,47 @@ $("matter-pair-form").addEventListener("submit", async (event) => {
     selected = null;
     selectedMatter = result.node.node_id;
     inventoryGeneration += 1;
-    matterNameDirty = false;
     $("matter-pair-dialog").close();
     $("notice").className = "success";
     $("notice").textContent = "Matter device registered.";
-    await refresh().catch(() => {
-      $("notice").textContent = "Matter device registered. Refresh to check its connection.";
-    });
+    await refresh()
+      .then(() => {
+        if (generation === sessionGeneration)
+          document.dispatchEvent(new CustomEvent("device-selected", { detail: `matter:${result.node.node_id}` }));
+      })
+      .catch(() => {
+        if (generation === sessionGeneration)
+          $("notice").textContent = "Matter device registered. Refresh to check its connection.";
+      });
   } catch (reason) {
     if (generation !== sessionGeneration) return;
     $("matter-pair-progress").textContent = "";
     $("matter-pair-error").textContent = reason.message;
     await refresh().catch(() => {});
   } finally {
-    pairing = false;
-    $("matter-register").disabled = false;
-    $("back-to-discovery").disabled = false;
-    $("matter-code").disabled = false;
-    $("matter-code").value = "";
+    if (generation === sessionGeneration) {
+      pairing = false;
+      $("matter-register").disabled = false;
+      $("back-to-discovery").disabled = false;
+      $("matter-code").disabled = false;
+      $("matter-code").value = "";
+    }
   }
 });
 
-for (const column of filterColumns) {
-  $("select-filter-" + column).addEventListener("change", () =>
-    selectColumn(column, JSON.parse($("select-filter-" + column).value)),
-  );
-}
-$("clear-filters").addEventListener("click", () => {
-  for (const column of ["type", "capabilities", "group"]) columnFilters[column] = null;
-  statusFilter = null;
-  render();
+$("health-logs").addEventListener("toggle", () => {
+  if ($("health-logs").open && !logsLoaded) logs().catch(error);
 });
-$("health-refresh").addEventListener("click", () => {
-  $("notice").textContent = "";
-  refresh()
-    .then(() => logs())
-    .catch(error);
-});
-$("close-detail").addEventListener("click", () => {
-  stopCaptures();
-  selected = null;
-  render();
+$("i2c-section").addEventListener("toggle", () => {
+  if ($("i2c-section").open) startCaptures();
+  else stopCaptures();
 });
 $("i2c-pause").addEventListener("click", () => {
   capturePaused = !capturePaused;
-  $("i2c-pause").textContent = capturePaused ? "Resume live view" : "Pause live view";
+  $("i2c-pause").textContent = capturePaused ? "Resume" : "Pause";
   if (capturePaused) {
     stopCaptures();
-    $("i2c-status").textContent = "View paused · Device capture continues";
+    $("i2c-status").textContent = "Paused";
   } else startCaptures();
 });
 $("i2c-more").addEventListener("click", async () => {
@@ -707,25 +720,21 @@ $("i2c-more").addEventListener("click", async () => {
   if (!capturePaused) $("i2c-pause").click();
   const id = selected;
   const generation = captureGeneration;
+  const isCurrent = () => selected === id && generation === captureGeneration;
   $("i2c-more").disabled = true;
   try {
-    const result = await api(`/api/devices/${encodeURIComponent(id)}/i2c?before=${captureCursor}`);
-    if (selected !== id || generation !== captureGeneration) return;
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/i2c?before=${captureCursor}`, "GET", undefined, {
+      isCurrent,
+    });
+    if (!isCurrent()) return;
     for (const entry of result.logs) captureLogs.set(entry.id, entry);
     captureCursor = result.nextCursor;
     renderCaptures();
   } catch (reason) {
-    error(reason);
+    if (isCurrent()) error(reason);
   } finally {
-    $("i2c-more").disabled = false;
+    if (isCurrent()) $("i2c-more").disabled = false;
   }
-});
-$("close-matter-detail").addEventListener("click", () => {
-  selectedMatter = null;
-  render();
-});
-$("matter-name").addEventListener("input", () => {
-  matterNameDirty = true;
 });
 $("matter-group").addEventListener("change", () => {
   matterGroupDirty = true;
@@ -745,59 +754,42 @@ $("matter-group-form").addEventListener("submit", async (event) => {
     inventoryGeneration += 1;
     matterNodes = matterNodes.map((device) => (device.nodeId === nodeId ? { ...device, ...result.node } : device));
     if (selectedMatter === nodeId) matterGroupDirty = false;
-    render();
+    await refresh();
+    if (generation !== sessionGeneration) return;
     $("notice").className = "success";
     $("notice").textContent = "Matter device group saved.";
   } catch (reason) {
     if (generation === sessionGeneration) error(reason);
   } finally {
-    savingGroup = false;
-    renderMatterDetail();
+    if (generation === sessionGeneration) {
+      savingGroup = false;
+      renderMatterDetail();
+    }
   }
 });
-$("matter-name-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const nodeId = selectedMatter;
-  if (nodeId === null || $("save-matter-name").disabled) return;
-  const generation = sessionGeneration;
-  $("save-matter-name").disabled = true;
-  $("matter-name").disabled = true;
-  try {
-    const result = await api(`/api/matter/nodes/${nodeId}/name`, "PATCH", { name: $("matter-name").value });
-    if (generation !== sessionGeneration) return;
-    inventoryGeneration += 1;
-    matterNodes = matterNodes.map((device) => (device.nodeId === nodeId ? { ...device, ...result.node } : device));
-    if (selectedMatter === nodeId) matterNameDirty = false;
-    render();
-    $("notice").className = "success";
-    $("notice").textContent = "Matter device name saved.";
-  } catch (reason) {
-    if (generation === sessionGeneration) error(reason);
-  } finally {
-    $("save-matter-name").disabled = false;
-    $("matter-name").disabled = false;
-  }
+$("device-interval").addEventListener("input", () => {
+  dirty = true;
 });
-for (const id of ["device-name", "device-interval"])
-  $(id).addEventListener("input", () => {
-    dirty = true;
-  });
 $("edit-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.submitter;
+  const id = selected;
+  const generation = sessionGeneration;
+  if (!id || button.disabled) return;
   button.disabled = true;
   try {
-    await api(`/api/devices/${encodeURIComponent(selected)}`, "PATCH", {
-      name: $("device-name").value,
+    await api(`/api/devices/${encodeURIComponent(id)}`, "PATCH", {
       intervalSeconds: Number($("device-interval").value),
     });
-    dirty = false;
+    if (generation !== sessionGeneration) return;
+    inventoryGeneration++;
+    if (selected === id) dirty = false;
     $("notice").textContent = "Device saved.";
     await refresh();
   } catch (reason) {
-    error(reason);
+    if (generation === sessionGeneration) error(reason);
   } finally {
-    button.disabled = false;
+    if (generation === sessionGeneration) button.disabled = false;
   }
 });
 $("add").addEventListener("click", () => {
@@ -816,6 +808,7 @@ $("cancel-enroll").addEventListener("click", () => $("enroll-dialog").close());
 $("enroll-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.submitter;
+  const generation = sessionGeneration;
   button.disabled = true;
   try {
     const result = await api("/api/devices/enroll", "POST", {
@@ -823,43 +816,53 @@ $("enroll-form").addEventListener("submit", async (event) => {
       name: $("enroll-name").value,
       intervalSeconds: Number($("enroll-interval").value),
     });
+    if (generation !== sessionGeneration) return;
     $("enroll-dialog").close();
     $("enroll-form").reset();
     showCredential(result);
     await refresh();
-    select(result.device.id);
+    if (generation === sessionGeneration)
+      document.dispatchEvent(new CustomEvent("device-selected", { detail: `health:${result.device.id}` }));
   } catch (reason) {
-    $("enroll-error").textContent = reason.message;
+    if (generation === sessionGeneration) $("enroll-error").textContent = reason.message;
   } finally {
-    button.disabled = false;
+    if (generation === sessionGeneration) button.disabled = false;
   }
 });
 $("rotate").addEventListener("click", async () => {
-  if (!confirm("Replace this credential? The device will need to be provisioned again.")) return;
+  const id = selected;
+  if (!id || !confirm("Replace this credential? The device will need to be provisioned again.")) return;
+  const generation = sessionGeneration;
   try {
-    const result = await api(`/api/devices/${encodeURIComponent(selected)}/credential`, "POST", {});
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/credential`, "POST", {});
+    if (generation !== sessionGeneration) return;
     showCredential(result);
     await refresh();
   } catch (reason) {
-    error(reason);
+    if (generation === sessionGeneration) error(reason);
   }
 });
 $("revoke").addEventListener("click", async () => {
-  if (!confirm("Revoke this device's access? It will stop reporting health. History will be kept.")) return;
+  const id = selected;
+  if (!id || !confirm("Revoke this device's access? It will stop reporting health. History will be kept.")) return;
+  const generation = sessionGeneration;
   try {
-    await api(`/api/devices/${encodeURIComponent(selected)}/revoke`, "POST", {});
-    await refresh();
+    await api(`/api/devices/${encodeURIComponent(id)}/revoke`, "POST", {});
+    if (generation === sessionGeneration) await refresh();
   } catch (reason) {
-    error(reason);
+    if (generation === sessionGeneration) error(reason);
   }
 });
 $("more").addEventListener("click", () => logs(true).catch(error));
 $("close-credential").addEventListener("click", () => $("credential-dialog").close());
-$("credential-dialog").addEventListener("close", () => {
+function clearCredential() {
   credential = null;
   if (credentialUrl) URL.revokeObjectURL(credentialUrl);
   credentialUrl = null;
   $("credential-value").value = "";
+}
+$("credential-dialog").addEventListener("close", () => {
+  if (!$("credential-dialog").open) clearCredential();
 });
 $("download-credential").addEventListener("click", () => {
   if (!credential) return;
@@ -872,25 +875,48 @@ $("download-credential").addEventListener("click", () => {
   link.download = `${credential.id}-credential.json`;
   link.click();
 });
-export async function loadHealth() {
-  await refresh();
-  if (selected && !capturePaused && !$("health-panel").hidden) startCaptures();
+export async function loadHealth(refreshHistory = false, signal) {
+  inventoryGeneration++;
+  await refresh(signal);
+  if (signal?.aborted) return;
+  if (refreshHistory || !showingOlder) await logs(false, signal);
+  if (!signal?.aborted) startCaptures();
 }
 export function resetHealth() {
   signedIn(false);
 }
 export function closeHealth() {
+  clearTimeout(fanEditor?.timer);
   stopCaptures();
 }
-export async function selectHealth(key) {
-  await refresh();
-  if (key.startsWith("health:")) await select(key.slice("health:".length));
-  else if (key.startsWith("matter:")) selectMatter(Number(key.slice("matter:".length)));
+export function selectHealth(key) {
+  const current =
+    selected !== null
+      ? `health:${selected}`
+      : selectedMatter !== null
+        ? `matter:${selectedMatter}`
+        : selectedGovee !== null
+          ? `target:${selectedGovee}`
+          : null;
+  if (key === current) {
+    if (fanEditor) renderFan(fanEditor.device);
+    if (!captureSource) startCaptures();
+    return;
+  }
+  detailsGeneration++;
+  stopCaptures();
+  selected = selectedMatter = selectedGovee = null;
+  $("health-logs").open = false;
+  $("i2c-section").open = false;
+  if (key?.startsWith("health:")) select(key.slice("health:".length));
+  else if (key?.startsWith("matter:")) selectMatter(Number(key.slice("matter:".length)));
+  else if (key?.startsWith("target:")) selectGovee(key.slice("target:".length));
+  else render();
 }
 function poll() {
   if (
-    !$("inventory").hidden &&
-    (!$("health-panel").hidden || !$("devices-panel").hidden) &&
+    !$("management").hidden &&
+    !$("devices-panel").hidden &&
     !$("discover-dialog").open &&
     !$("matter-pair-dialog").open &&
     !$("enroll-dialog").open &&
@@ -898,7 +924,36 @@ function poll() {
   )
     refresh()
       .then(() => {
-        if (!showingOlder && !$("health-panel").hidden) return logs();
+        if (!showingOlder && !logsLoading) return logs();
       })
       .catch(error);
+}
+
+function selectGovee(id) {
+  stopCaptures();
+  selected = null;
+  selectedMatter = null;
+  selectedGovee = id;
+  render();
+}
+function renderGoveeDetail() {
+  const device = goveeDevices.find((device) => device.id === selectedGovee);
+  $("govee-detail").hidden = !device;
+  if (!device) return;
+  $("govee-facts").replaceChildren();
+  for (const [label, value] of [
+    ["Device ID", device.id],
+    ["Type", device.type],
+    ["Category", device.assignedType?.name || device.type],
+    ["Capabilities", device.capabilities.join(", ") || "—"],
+    ["Groups", device.groups.join(", ") || "—"],
+    ["Status source", device.statusSource],
+    ["Connection", device.status],
+    ["Checked", stamp(device.checkedAt)],
+    ["Result", device.reason || "Cloud connection flag received"],
+  ]) {
+    const fact = node("div");
+    fact.append(node("dt", label), node("dd", value));
+    $("govee-facts").append(fact);
+  }
 }

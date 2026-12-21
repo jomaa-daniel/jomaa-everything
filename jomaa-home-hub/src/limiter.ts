@@ -4,9 +4,9 @@ import { TLSSocket } from "node:tls";
 
 /**
  * Slows password guessing once the hub is reachable from the internet. Each
- * client gets a few failed sign-ins per window, and all clients together get a
- * larger budget, so spreading guesses across many addresses doesn't help
- * either.
+ * client gets a few failed sign-ins per window. Once all clients together use
+ * up a larger budget, every client that already failed in the window waits,
+ * while a client without failures still gets its first try.
  */
 export class LoginLimiter {
   readonly perClient = 5;
@@ -31,14 +31,43 @@ export class LoginLimiter {
     if (mine.length >= this.perClient) {
       return { ok: false, waitMs: first(mine) };
     }
-    if (this.#all.length >= this.global) {
+    if (mine.length > 0 && this.#all.length >= this.global) {
       return { ok: false, waitMs: first(this.#all) };
     }
     return { ok: true, waitMs: 0 };
   }
 
+  /**
+   * Checks allow() and, when allowed, counts the attempt as a failure before
+   * the password is checked, so concurrent attempts can't all pass allow().
+   * Call the returned function with true once the password proved right.
+   */
+  begin(client: string): { ok: true; finish: (passed: boolean) => void } | { ok: false; waitMs: number } {
+    const verdict = this.allow(client);
+    if (!verdict.ok) return { ok: false, waitMs: verdict.waitMs };
+    const at = this.#record(client);
+    return {
+      ok: true,
+      finish: (passed) => {
+        if (!passed) return;
+        this.#clients.delete(client);
+        const index = this.#all.indexOf(at);
+        if (index >= 0) this.#all.splice(index, 1);
+      },
+    };
+  }
+
   /** Records a wrong password from client. */
   fail(client: string): void {
+    this.#record(client);
+  }
+
+  /** Clears client's failures after a correct password. */
+  succeed(client: string): void {
+    this.#clients.delete(client);
+  }
+
+  #record(client: string): number {
     const now = this.now();
     this.#clients.set(client, [...this.#recent(this.#clients.get(client) ?? [], now), now]);
     this.#all = [...this.#recent(this.#all, now), now];
@@ -50,11 +79,7 @@ export class LoginLimiter {
         }
       }
     }
-  }
-
-  /** Clears client's failures after a correct password. */
-  succeed(client: string): void {
-    this.#clients.delete(client);
+    return now;
   }
 
   #recent(times: number[], now: number): number[] {
@@ -90,9 +115,32 @@ export function clientIP(req: IncomingMessage): string {
 }
 
 /**
+ * Whether the request came through the Cloudflare tunnel: from the local
+ * proxy, carrying the client address Cloudflare adds to every request.
+ */
+export function throughTunnel(req: IncomingMessage): boolean {
+  return fromLocalProxy(req) && typeof req.headers["cf-connecting-ip"] === "string";
+}
+
+/**
+ * The scheme the visitor used to reach Cloudflare, from the CF-Visitor header
+ * of a request through the local tunnel, or null when there is none.
+ */
+export function visitorScheme(req: IncomingMessage): "http" | "https" | null {
+  const header = req.headers["cf-visitor"];
+  if (!fromLocalProxy(req) || typeof header !== "string") return null;
+  try {
+    const scheme: unknown = (JSON.parse(header) as { scheme?: unknown }).scheme;
+    return scheme === "http" || scheme === "https" ? scheme : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Whether the client reached the hub over HTTPS, either directly or through
  * the tunnel, which terminates TLS at Cloudflare.
  */
 export function isHTTPS(req: IncomingMessage): boolean {
-  return req.socket instanceof TLSSocket || (fromLocalProxy(req) && req.headers["x-forwarded-proto"] === "https");
+  return req.socket instanceof TLSSocket || visitorScheme(req) === "https";
 }

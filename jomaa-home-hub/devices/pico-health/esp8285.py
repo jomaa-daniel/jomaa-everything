@@ -1,7 +1,9 @@
 """ESP8285 AT transport. The Pico verifies TLS over an ordinary TCP UART stream."""
 import io
 import time
-from machine import RTC, UART
+from machine import Pin, RTC, UART
+
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 def _quoted(value):
@@ -32,7 +34,7 @@ class TCPStream(io.IOBase):
             count = self.radio.uart.readinto(buffer)
             if count:
                 return count
-            time.sleep_ms(1)
+            time.sleep_ms(self.radio.config["runtime"]["tcpPollMilliseconds"])
 
     def write(self, data):
         while True:
@@ -40,7 +42,7 @@ class TCPStream(io.IOBase):
             count = self.radio.uart.write(data)
             if count:
                 return count
-            time.sleep_ms(1)
+            time.sleep_ms(self.radio.config["runtime"]["tcpPollMilliseconds"])
 
     def ioctl(self, operation, argument):
         if operation == 3:  # MP_STREAM_POLL
@@ -59,15 +61,18 @@ class TCPStream(io.IOBase):
 class ESP8285:
     def __init__(self, config):
         self.config = config
-        # GP0/GP1 are the board's existing UART0 wiring. Buffer incoming TLS records.
-        self.uart = UART(0, 115200, timeout=0, rxbuf=16384, txbuf=2048)
+        uart = config["runtime"]["espUart"]
+        self.uart = UART(uart["id"], uart["baud"], tx=Pin(uart["tx"]), rx=Pin(uart["rx"]),
+                         timeout=0, rxbuf=uart["rxBufferBytes"], txbuf=uart["txBufferBytes"])
         self.transparent = False
 
     def _drain(self):
         while self.uart.any():
             self.uart.read()
 
-    def command(self, value, timeout=5, marker=b"\r\nOK\r\n"):
+    def command(self, value, timeout=None, marker=b"\r\nOK\r\n"):
+        if timeout is None:
+            timeout = self.config["runtime"]["atCommandTimeoutSeconds"]
         if self.transparent:
             raise OSError("radio still in TCP mode")
         self._drain()
@@ -83,44 +88,63 @@ class ESP8285:
                 if b"\r\nERROR\r\n" in response or b"\r\nFAIL\r\n" in response:
                     # AT echoes and replies can contain credentials; never include them in errors.
                     raise OSError("radio rejected command")
-                if len(response) > 8192:
+                if len(response) > self.config["runtime"]["maxResponseBytes"]:
                     raise OSError("radio response too large")
-            time.sleep_ms(10)
-        raise OSError("radio command timed out")
+            time.sleep_ms(self.config["runtime"]["idleMilliseconds"])
+        raise OSError("radio command timed out: " + value.split("=", 1)[0])
 
     def _recover(self):
         # Escape a TCP session left by an interrupted program. The guard times are required by AT.
-        time.sleep_ms(1100)
+        time.sleep_ms(self.config["runtime"]["escapeGuardMilliseconds"])
         self.uart.write(b"+++")
-        time.sleep_ms(1100)
+        time.sleep_ms(self.config["runtime"]["escapeGuardMilliseconds"])
         self.uart.write(b"\r\n")
-        time.sleep_ms(100)
+        time.sleep_ms(self.config["runtime"]["escapeDrainMilliseconds"])
         self._drain()
         self.transparent = False
         self.command("AT")
         self.command("ATE0")
         self.command("AT+CIPMODE=0")
         try:
-            self.command("AT+CIPCLOSE", 3)
+            self.command("AT+CIPCLOSE", self.config["runtime"]["radioCloseTimeoutSeconds"])
         except OSError:
             pass  # Already closed.
 
     def connect(self):
         self._recover()
         self.command("AT+CWMODE_CUR=1")
+        if self.configured_network():
+            self.wait_for_address()
+            return
         join = "AT+CWJAP_CUR=%s,%s" % (_quoted(self.config["wifi_ssid"]),
                                        _quoted(self.config["wifi_password"]))
         try:
-            self.command(join, 30)
+            self.command(join, self.config["runtime"]["radioJoinTimeoutSeconds"])
         except OSError:
             # Clear stale radio state before one more attempt, preserving stored flash settings.
             self.command("AT+RST")
-            time.sleep(3)
+            time.sleep_ms(self.config["runtime"]["radioResetMilliseconds"])
             self.command("ATE0")
             self.command("AT+CWMODE_CUR=1")
-            self.command(join, 30)
-        if not self.isconnected():
-            raise OSError("Wi-Fi has no address")
+            self.command(join, self.config["runtime"]["radioJoinTimeoutSeconds"])
+        self.wait_for_address()
+
+    def configured_network(self):
+        prefix = "+CWJAP_CUR:" + _quoted(self.config["wifi_ssid"]) + ","
+        try:
+            response = self.command("AT+CWJAP_CUR?").decode("utf-8", "replace")
+        except OSError:
+            return False
+        return any(line.startswith(prefix) for line in response.splitlines())
+
+    def wait_for_address(self):
+        runtime = self.config["runtime"]
+        started = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), started) < runtime["joinTimeoutMilliseconds"]:
+            if self.isconnected():
+                return
+            time.sleep_ms(runtime["joinPollMilliseconds"])
+        raise OSError("Wi-Fi has no address")
 
     def ifconfig(self):
         response = self.command("AT+CIFSR").decode("utf-8", "replace")
@@ -135,32 +159,49 @@ class ESP8285:
         except OSError:
             return False
 
-    def sync_clock(self):
-        host = _quoted(self.config.get("ntp_host", "pool.ntp.org"))
-        self.command("AT+CIPSNTPCFG=1,0," + host)
-        months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-        start = time.ticks_ms()
-        while time.ticks_diff(time.ticks_ms(), start) < 20000:
+    def read_clock(self):
+        try:
             response = self.command("AT+CIPSNTPTIME?").decode("utf-8", "replace")
-            for line in response.splitlines():
-                if line.startswith("+CIPSNTPTIME:"):
-                    parts = line.split(":", 1)[1].split()
-                    if len(parts) == 5 and 2024 <= int(parts[4]) <= 2100:
-                        year, month, day = int(parts[4]), months.index(parts[1]) + 1, int(parts[2])
-                        hour, minute, second = [int(n) for n in parts[3].split(":")]
-                        RTC().datetime((year, month, day, 0, hour, minute, second, 0))
-                        return
-            time.sleep(1)
+        except OSError:
+            return False
+        for line in response.splitlines():
+            if not line.startswith("+CIPSNTPTIME:"):
+                continue
+            parts = line.split(":", 1)[1].split()
+            if len(parts) != 5:
+                continue
+            try:
+                year, month, day = int(parts[4]), MONTHS.index(parts[1]) + 1, int(parts[2])
+                if not self.config["runtime"]["clockMinYear"] <= year <= self.config["runtime"]["clockMaxYear"]:
+                    continue
+                hour, minute, second = [int(n) for n in parts[3].split(":")]
+                RTC().datetime((year, month, day, 0, hour, minute, second, 0))
+                return True
+            except (ValueError, IndexError):
+                continue
+        return False
+
+    def sync_clock(self):
+        if self.read_clock():
+            return
+        runtime = self.config["runtime"]
+        host = _quoted(runtime["ntpHost"])
+        self.command("AT+CIPSNTPCFG=1,0," + host)
+        start = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), start) < runtime["clockTimeoutMilliseconds"]:
+            if self.read_clock():
+                return
+            time.sleep_ms(runtime["clockPollMilliseconds"])
         raise OSError("NTP synchronization timed out")
 
     def open_tcp(self, host, port):
         self.command("AT+CIPMUX=0")
         self.command("AT+CIPMODE=1")
         try:
-            self.command("AT+CIPSTART=\"TCP\",%s,%d" % (_quoted(host), port), 15)
+            self.command("AT+CIPSTART=\"TCP\",%s,%d" % (_quoted(host), port), self.config["runtime"]["socketTimeoutSeconds"])
             self.command("AT+CIPSEND", marker=b">")
             # The prompt can have a trailing space/newline. No TLS bytes have been sent yet.
-            time.sleep_ms(50)
+            time.sleep_ms(self.config["runtime"]["promptDrainMilliseconds"])
             self._drain()
             self.transparent = True
             return TCPStream(self)
@@ -170,13 +211,13 @@ class ESP8285:
 
     def close_tcp(self):
         if self.transparent:
-            time.sleep_ms(1100)
+            time.sleep_ms(self.config["runtime"]["escapeGuardMilliseconds"])
             self.uart.write(b"+++")
-            time.sleep_ms(1100)
+            time.sleep_ms(self.config["runtime"]["escapeGuardMilliseconds"])
             self.transparent = False
             self._drain()
         try:
-            self.command("AT+CIPCLOSE", 3)
+            self.command("AT+CIPCLOSE", self.config["runtime"]["radioCloseTimeoutSeconds"])
         except OSError:
             pass
         self.command("AT+CIPMODE=0")

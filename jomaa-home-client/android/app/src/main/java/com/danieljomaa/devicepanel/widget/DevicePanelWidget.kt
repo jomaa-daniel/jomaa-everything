@@ -87,16 +87,16 @@ fun DevicePanelWidgetContent(target: CachedTarget?, authenticated: Boolean) {
 
 @Composable
 private fun SmallWidget(target: CachedTarget) {
-    val room = target.state ?: return
+    val room = target.room() ?: return
     Column(modifier = GlanceModifier.fillMaxSize()) {
         Text(target.name, style = headingStyle())
         Spacer(GlanceModifier.defaultWeight())
         Text(if (room.on) "On · ${room.brightness}%" else "Off", style = bodyStyle())
         Spacer(GlanceModifier.height(8.dp))
         Button(
-            text = if (room.on) "Turn Off" else "Turn On",
+            text = if (room.powerTurnsOn) "Turn On" else "Turn Off",
             onClick = actionRunCallback<SetPowerAction>(
-                actionParametersOf(SetPowerAction.powerKey to !room.on),
+                actionParametersOf(SetPowerAction.powerKey to room.powerTurnsOn),
             ),
             modifier = GlanceModifier.fillMaxWidth(),
         )
@@ -105,16 +105,16 @@ private fun SmallWidget(target: CachedTarget) {
 
 @Composable
 private fun MediumWidget(target: CachedTarget) {
-    val room = target.state ?: return
+    val room = target.room() ?: return
     Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(target.name, style = headingStyle())
             Text(if (room.on) "On" else "Off", style = bodyStyle())
             Spacer(GlanceModifier.height(8.dp))
             Button(
-                text = if (room.on) "Off" else "On",
+                text = if (room.powerTurnsOn) "On" else "Off",
                 onClick = actionRunCallback<SetPowerAction>(
-                    actionParametersOf(SetPowerAction.powerKey to !room.on),
+                    actionParametersOf(SetPowerAction.powerKey to room.powerTurnsOn),
                 ),
             )
         }

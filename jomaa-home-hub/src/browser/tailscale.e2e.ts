@@ -136,10 +136,10 @@ await test("the owner signs in and turns on managed access, warned who loses it"
   await page.close();
 });
 
-await test("an invited account joins and its Permissions row opens its Tailscale setup", async () => {
-  const invite = await open(owner, "/invite");
+await test("an invited account joins and its Accounts row opens its Tailscale setup", async () => {
+  const invite = await open(owner, "/accounts");
   await invite.locator("#create").click();
-  await invite.locator("#invites li").waitFor();
+  await invite.locator("#entries tr").waitFor();
   const link = await invite.locator("#link").inputValue();
   await invite.close();
   const join = await open(guest, link.slice(origin.length));
@@ -150,7 +150,7 @@ await test("an invited account joins and its Permissions row opens its Tailscale
   await join.locator("#done").waitFor();
   await join.close();
 
-  const permissions = await open(owner, "/permissions");
+  const permissions = await open(owner, "/accounts");
   await permissions.getByRole("link", { name: "Tailscale setup for sarah" }).click();
   await permissions.waitForURL(`${origin}/tailscale?user=sarah`);
   await permissions.locator("#profile-sarah.focused").waitFor();
@@ -220,10 +220,10 @@ await test("deleting the account removes its access", async () => {
   const page = await open(owner, "/tailscale?user=sarah");
   await page.getByRole("button", { name: "Give exit-node access to sarah" }).click();
   await waitForAccess(page, "sarah", "access");
-  const permissions = await open(owner, "/permissions");
+  const permissions = await open(owner, "/accounts");
   permissions.once("dialog", (dialog) => void dialog.accept());
   await permissions.getByRole("button", { name: "Delete account sarah" }).click();
-  await permissions.locator("#accounts-empty").waitFor();
+  await permissions.locator('#entries tr[data-account="sarah"]').waitFor({ state: "detached" });
   await permissions.close();
   await service.idle();
   assert.deepEqual(fake.family(), []);

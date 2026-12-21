@@ -15,7 +15,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The hub's session token. It stays valid until the hub password changes. */
+/** The hub's session token. It lasts until sign-out, its expiry, or a hub password change. */
 @Serializable
 data class Session(val token: String)
 
@@ -87,14 +87,21 @@ class KeystoreSessionStore(context: Context) : SessionStore {
     }
 }
 
-/** The last room the app showed, cached for the widget and for offline starts. */
+/**
+ * The last room the app showed, cached for the widget and for offline starts.
+ * devices holds whether each answering device is on, by id.
+ */
 @Serializable
 data class CachedTarget(
     val id: String,
     val name: String,
     val features: Features,
     val state: LightState?,
-)
+    val devices: Map<String, Boolean>,
+) {
+    /** The cached room, or null before its state is known. */
+    fun room(): RoomState? = state?.let { RoomState.from(it, devices) }
+}
 
 // Writes with commit() so the revision counter is on disk before a command goes
 // out, and the widget can read the cached room right after the app writes it.

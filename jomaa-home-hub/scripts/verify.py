@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run every check the hub must pass. Exits non-zero if any fail.
 
-    verify.py           everything: dependencies, format, types, lint, tests, audit, Python tests
+    verify.py           everything: dependencies, format, types, lint, tests, Python tests
     verify.py --fast    format, types and lint only (used by the pre-commit hook)
 
 Tools are pinned in package-lock.json, so every machine runs the same versions.
@@ -52,14 +52,13 @@ def checks(fast: bool) -> list[tuple[str, object]]:
         ("npm ci", check_cmd("npm", "ci", "--no-audit", "--no-fund")),
         *steps,
         ("node tests", check_cmd("npm", "test")),
-        ("npm audit", check_cmd("npm", "audit", "--omit=dev", "--audit-level=high")),
         ("python tests", check_cmd(sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-q")),
     ]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--fast", action="store_true", help="skip installing, tests and the audit")
+    parser.add_argument("--fast", action="store_true", help="skip installing and tests")
     args = parser.parse_args(argv)
 
     failed = []

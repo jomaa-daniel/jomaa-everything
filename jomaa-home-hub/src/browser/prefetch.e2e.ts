@@ -6,13 +6,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
 import { Accounts } from "../accounts.js";
+import { hubApi } from "../hub-api.js";
 import { Clicks } from "../clicks.js";
 import { Hub } from "../hub.js";
-import { hubApi } from "../hub-api.js";
 import { silentLog } from "../log.js";
 import { MatterNotReadyError, type MatterAdmin } from "../matter/nodes.js";
 import { settings } from "../settings.js";
 import { serve } from "../testing.js";
+import { captureReviewScreenshots } from "./dom.js";
 
 const noMatter: MatterAdmin = {
   ready: false,
@@ -35,7 +36,7 @@ const homeFiles = new Set([
   "/home/prefetch.js",
   "/api/prefetch",
 ]);
-const linkedPages = ["/lights", "/manage", "/permissions", "/tailscale", "/secrets", "/invite"];
+const linkedPages = ["/lights", "/manage", "/accounts", "/secrets", "/cameras", "/tailscale"];
 
 const clicks = new Clicks(":memory:");
 for (const path of ["/secrets", "/secrets", "/secrets", "/lights", "/lights"]) clicks.record(path);
@@ -44,13 +45,14 @@ const api = hubApi({
   matter: noMatter,
   password: "prefetch browser test password",
   accounts: new Accounts(":memory:", settings.accounts),
-  prefetch: { clicks, settings: settings.prefetch },
   log: silentLog,
+  prefetch: { clicks: clicks, settings: settings.prefetch },
+  tailscale: null,
   health: null,
   layoutPath: null,
   organization: null,
   secrets: null,
-  tailscale: null,
+  picos: null,
 });
 
 /** Requests after the home page's own files in arrival order, with their response status once sent. */
@@ -101,10 +103,11 @@ test("the home page prefetches linked pages by popularity and opens them from th
   await until(() => [...linkedPages, "/lights/app.js", "/home/accounts.js"].every((path) => fetched().has(path)));
   await until(() => inFlight === 0);
   const documents = requests.map((request) => request.path).filter((path) => linkedPages.includes(path));
-  assert.deepEqual(documents, ["/secrets", "/lights", "/invite", "/permissions", "/tailscale", "/manage"]);
+  assert.deepEqual(documents, ["/secrets", "/lights", "/cameras", "/tailscale", "/accounts", "/manage"]);
   assert.ok(mostInFlight <= settings.prefetch.concurrency, `${mostInFlight} prefetches ran at once`);
   assert.ok(!fetched().has("/home/base.css"), "files the page already loaded are not fetched again");
   assert.equal(new Set(requests.map((request) => request.path)).size, requests.length, "each file is fetched once");
+  await captureReviewScreenshots(page, "home");
 
   const prefetched = requests.length;
   await page.locator('.home-links a[href="/lights"]').click();

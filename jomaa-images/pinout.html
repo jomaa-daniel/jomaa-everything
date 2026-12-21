@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$board | $title</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; max-width:1190px; color:#193448; background:white; padding:22px; font:16px/1.4 system-ui,sans-serif }
+header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; border-top:5px solid #126758; padding-top:12px }
+h1 { font-size:26px; margin:0 }
+strong { color:#126758 }
+p { margin:6px 0 14px }
+section { overflow-x:auto }
+table { width:100%; min-width:840px; border-collapse:collapse; table-layout:fixed; font-size:14px }
+th,td { padding:5px; border-bottom:2px solid white; text-align:center; background:#f0f5f7 }
+thead th { color:white; background:#193448 }
+th:nth-child(2),th:nth-child(6) { width:92px }
+th:nth-child(3),th:nth-child(5) { width:44px }
+th:nth-child(4) { width:80px; background:#126758 }
+tr>:first-child { text-align:right; padding-right:14px }
+tr>:last-child { text-align:left; padding-left:14px }
+.board { background:#126758; border:none; position:relative }
+.board:before,.board:after { content:""; position:absolute; width:10px; height:10px; border:3px solid #f4ce8b; border-radius:50%; background:white; top:calc(50% - 8px) }
+.board:before { left:6px }
+.board:after { right:6px }
+.number { font-weight:bold; background:#deeaee }
+.power { color:#87440c; background:#fff2db }
+.radio,.warning { color:#9f3016; background:#ffebe2; font-weight:650 }
+.bus { color:#006250; background:#ddf6ec; font-weight:650 }
+.fan { color:#5d3587; background:#f1eaff; font-weight:650 }
+.free,.ground { color:#486273 }
+.free { background:#f8fafc }
+aside:not([hidden]) { width:36%; float:right; margin:12px 0 0 20px }
+svg { width:100%; display:block; font-size:14px; fill:#193448 }
+@media screen and (max-width:780px) {
+ aside:not([hidden]) { float:none; width:100%; max-width:420px; margin:12px auto }
+}
+ul { padding-left:19px; margin:12px 0; font-size:14px }
+li { margin:3px 0 }
+form { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0; font-size:14px; font-weight:550; align-items:center }
+label,select { padding:5px 8px; background:#edf5f4; border-radius:6px; font:inherit; color:inherit }
+select { max-width:100% }
+@media screen and (min-width:901px) { form + p { display:none } }
+@media screen and (max-width:900px) {
+ body { padding:10px }
+ table { min-width:0; font-size:12px }
+ tr { display:grid; grid-template-columns:1fr 68px 30px 14px 30px 68px 1fr }
+ th,td { padding:4px 1px; align-content:center; overflow-wrap:anywhere }
+ tr>th:nth-child(n) { width:auto }
+ tr>:first-child,tr>:last-child { padding:4px }
+ .board:before,.board:after { display:none }
+ thead th:nth-child(4) { font-size:0 }
+ tr>th[scope=row] { word-break:normal }
+}
+@media screen and (max-width:580px) {
+ tr { grid-template-columns:1fr 62px 23px 5px 23px 62px 1fr }
+ table { font-size:11px }
+}
+@page { size:A4 landscape; margin:8mm }
+@media print {
+ body { padding:0; print-color-adjust:exact; -webkit-print-color-adjust:exact }
+ h1 { font-size:20px }
+ header { padding-top:4px }
+ table,ul { font-size:12px }
+ li { margin:1px 0 }
+ th,td { padding-block:1px }
+ p,ul { margin-block:6px }
+ form { display:none }
+}
+</style>
+<header><h1>$title</h1><strong id="board">$board</strong></header>
+<p>Front view with USB at the top. Numbers beside the board are physical pins. Use GP numbers in code. Use 3.3 V logic.</p>
+$controls
+<p id="caption">$caption</p>
+<section>
+<table aria-label="$title">
+<thead><tr><th>$column</th><th>Label</th><th>Pin</th><th>USB</th><th>Pin</th><th>Label</th><th>$column</th></tr></thead>
+<tbody>$rows</tbody>
+</table>
+</section>
+<aside $wiring>
+<svg viewBox="0 0 420 115" role="img" aria-label="RP2040 UART0 connected to ESP8285 Wi-Fi through the first two header pins">
+  <g stroke="#193448" fill="#f0f5f7">
+    <rect x="1" y="2" width="115" height="108" rx="6"/>
+    <rect x="304" y="2" width="115" height="108" rx="6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="58" y="24" font-weight="bold">RP2040</text><text x="362" y="24" font-weight="bold">ESP8285</text>
+    <text x="58" y="56">GP$tx · TX</text><text x="362" y="56">RX</text>
+    <text x="58" y="96">GP$rx · RX</text><text x="362" y="96">TX</text>
+    <text x="236" y="37">Pin 1</text><text x="236" y="77">Pin 2</text>
+  </g>
+  <g stroke="#9f3016" stroke-width="2" fill="white">
+    <path d="M116 51H304 M116 91H304 M208 51V33 M208 91V73"/>
+    <circle cx="208" cy="33" r="4"/><circle cx="208" cy="73" r="4"/>
+    <path fill="#9f3016" d="M291 47l9 4-9 4Z M129 87l-9 4 9 4Z"/>
+  </g>
+</svg>
+</aside>
+<ul id="notes">$notes</ul>
+$script
+</html>

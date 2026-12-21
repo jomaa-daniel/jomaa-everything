@@ -1,0 +1,43 @@
+# Hub UI review
+
+The **Hub UI review** workflow checks pull requests and merge queue candidates before merge. It builds the exact
+base and candidate revisions and runs one set of browser scenarios against both sets of UI assets, using dedicated
+mock modules with fixture data. The **UI evidence** check links an Actions artifact with paired screenshots,
+the compared commit IDs, and TAP results from the candidate's browser suite. The desktop and mobile pairs
+cover all hub pages and the representative Lights and Secrets dialogs, including zoomed mobile dialogs.
+
+When a pull request is based on another open pull request, the evidence plan follows same-repository
+head refs and verifies each matching commit ID. Each pair of commits has a separate **UI evidence**
+check and an artifact named `hub-ui-pr-<number>-before-after-and-tests`. The top pull request also captures
+matched screenshots of the full stack, from the bottom pull request's base to the top candidate's head.
+Each capture uses the active pull request's visual scenarios. Each browser suite runs from its own
+candidate revision.
+
+The **Adversarial UI review** check opens the same scenarios at narrow widths and increased page zoom. It
+asserts that the page fits, its main control is reachable by pointer and keyboard, and representative
+dialogs keep keyboard focus and restore it to the opener on Escape. Its check summary links the challenged
+screenshots and TAP results. Review the captured states for text clipping, meaningful focus indicators,
+readable contrast, and coherent spacing.
+
+The **Final agentic UI review** check runs after the evidence and scripted checks pass. It gives a vision model
+the matched screenshots for the full candidate and its challenged states. The agent chooses which screenshots
+to inspect, follows up on suspicious states, and cites observed details when it reports clipping, contrast,
+visual hierarchy, or other usability issues. Each blocking
+finding names its evidence and proposes a fix. The check links the verdict, findings, and inspection trace.
+The agent receives fixture screenshots and has no shell or workspace editing tools.
+
+The check runs the pinned Qwen vision model through llama.cpp on the Linux runner. It uses no AI provider
+credentials. Candidate images stay on the runner and are sent to the local inference process over loopback.
+Any unavailable model or invalid response fails the agentic check. [Review settings](../scripts/ui-review-agent.md)
+
+Before merging, verify **UI review required** passed for the current candidate and review the linked
+screenshots and agent verdict. For stacked pull requests, use the full-stack verdict on the top pull
+request before merging the stack. The check succeeds when planning, every evidence pair, the scripted
+checks, and the agent's approval succeed.
+
+## Run locally
+
+From the hub directory, build with `npm run build`. Run `node --test dist/browser/ui-visual.js` with
+`JOMAA_VISUAL_OUTPUT` set to an evidence directory and `JOMAA_VISUAL_MODE` set to either `capture` for the
+paired evidence scenarios or `challenge` for the adversarial cases. Set `JOMAA_VISUAL_WEB_ENTRY` to the
+baseline's built `web.js` to capture the baseline with the candidate's fixtures and browser.

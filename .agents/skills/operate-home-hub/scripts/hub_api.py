@@ -60,6 +60,16 @@ def request(url: str, method: str, token: str | None = None, body=None, timeout:
         return json.load(response)
 
 
+def logout(url: str, token: str) -> None:
+    """End the session that the login created, reporting a failure on stderr."""
+    try:
+        request(url + "/api/logout", "POST", token=token)
+    except urllib.error.HTTPError as e:
+        print(f"Hub logout failed: HTTP {e.code}", file=sys.stderr)
+    except (ValueError, OSError, urllib.error.URLError) as e:
+        print(f"Hub logout failed: {e}", file=sys.stderr)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("method", choices=("GET", "POST", "PATCH", "DELETE"))
@@ -70,7 +80,7 @@ def main() -> int:
     args = p.parse_args()
     try:
         url = base_url(args.url)
-        if args.path != "/healthz" and (not args.path.startswith("/api/") or args.path == "/api/login"):
+        if args.path != "/healthz" and (not args.path.startswith("/api/") or args.path in ("/api/login", "/api/logout")):
             raise ValueError("path must be /healthz or an authenticated /api/ path")
         if "#" in args.path or "\r" in args.path or "\n" in args.path:
             raise ValueError("invalid path")
@@ -87,7 +97,11 @@ def main() -> int:
             login = request(url + "/api/login", "POST", body={"password": password})
             token = login["token"]
         timeout = 360 if args.path in ("/api/matter/commission", "/api/matter/register") else 30
-        result = request(url + args.path, args.method, token=token, body=body, timeout=timeout)
+        try:
+            result = request(url + args.path, args.method, token=token, body=body, timeout=timeout)
+        finally:
+            if token:
+                logout(url, token)
         print(json.dumps(result, indent=2))
         return 0
     except urllib.error.HTTPError as e:
