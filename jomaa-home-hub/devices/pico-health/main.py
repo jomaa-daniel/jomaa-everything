@@ -1,6 +1,7 @@
 """Verified Wi-Fi transport for independently supervised Pico modules."""
 import binascii
 import gc
+import io
 import json
 import os
 import socket
@@ -25,6 +26,32 @@ def _read_exact(stream, count):
 
 class ApplicationResponseError(OSError):
     pass
+
+
+class ReportBody(io.IOBase):
+    """Encode a JSON report in blocks sized for the radio's transmit buffer."""
+    def __init__(self, size):
+        self.size = size
+        self.blocks = []
+        self.length = 0
+
+    def write(self, data):
+        if isinstance(data, str): data = data.encode()
+        offset = 0
+        while offset < len(data):
+            pos = self.length % self.size
+            if pos == 0: self.blocks.append(bytearray(self.size))
+            count = min(self.size - pos, len(data) - offset)
+            self.blocks[-1][pos:pos+count] = data[offset:offset+count]
+            self.length += count
+            offset += count
+        return len(data)
+
+    def parts(self):
+        left = self.length
+        for block in self.blocks:
+            yield memoryview(block)[:min(left, self.size)]
+            left -= self.size
 
 
 class HTTPSClient:
@@ -63,22 +90,24 @@ class HTTPSClient:
             if self.radio is not None:
                 self.raw.start_request()
             gc.collect()
-            encoded = json.dumps(payload).encode()
+            if self.radio is not None:
+                body = ReportBody(self.config["runtime"]["espUart"]["txBufferBytes"])
+                json.dump(payload, body)
+                length = body.length
+                parts = body.parts()
+            else:
+                encoded = json.dumps(payload).encode()
+                length = len(encoded)
+                parts = (encoded,)
             host, port = self.config["hub_host"], self.config["hub_port"]
             authority = host if port == 443 else "%s:%d" % (host, port)
             headers = ("POST /api/devices/%s/%s HTTP/1.1\r\n"
                        "Host: %s\r\nAuthorization: Bearer %s\r\nUser-Agent: %s\r\n"
                        "Content-Type: application/json\r\nContent-Length: %d\r\n"
                        "Connection: keep-alive\r\n\r\n") % (
-                           self.config["id"], action, authority, self.config["token"], FIRMWARE, len(encoded))
-            for part in (headers.encode(), encoded):
-                remaining = memoryview(part)
-                while remaining:
-                    chunk = remaining[:self.config["runtime"]["espUart"]["txBufferBytes"]] if self.radio is not None else remaining
-                    written = self.stream.write(chunk)
-                    if not written:
-                        raise OSError("incomplete HTTP write")
-                    remaining = remaining[written:]
+                           self.config["id"], action, authority, self.config["token"], FIRMWARE, length)
+            self._write(headers.encode())
+            for part in parts: self._write(part)
             status, response_headers, response = self._response()
             if response_headers.get("connection", "").lower() == "close": self.close(reconnecting=True)
             if status not in (200, 201):
@@ -92,6 +121,13 @@ class HTTPSClient:
         except Exception:
             self.close(reconnecting=True)
             raise
+
+    def _write(self, data):
+        remaining = memoryview(data)
+        while remaining:
+            written = self.stream.write(remaining)
+            if not written: raise OSError("incomplete HTTP write")
+            remaining = remaining[written:]
 
     def _response(self):
         stream = self.stream

@@ -134,6 +134,17 @@ class FirmwareProtocolTests(unittest.TestCase):
             tls.wrap_socket.assert_called_once_with(raw.return_value, server_hostname="hub.example")
             return result
 
+    def test_report_blocks_preserve_multibyte_json_across_boundaries(self):
+        value = {"name": "é☃", "samples": [1, 2, 3]}
+        for size in (1, 4, 11, 1024):
+            body = firmware.ReportBody(size)
+            json.dump(value, body, ensure_ascii=False)
+            parts = list(body.parts())
+            data = b"".join(parts)
+            self.assertTrue(all(0 < len(part) <= size for part in parts))
+            self.assertEqual(body.length, len(data))
+            self.assertEqual(json.loads(data), value)
+
     def test_partial_writes_keep_headers_and_report_separate(self):
         stream = self.stream(b'HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{"ok":true}')
         self.send(stream)
