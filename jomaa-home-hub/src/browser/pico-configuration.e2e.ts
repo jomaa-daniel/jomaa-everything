@@ -433,3 +433,67 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   assert.deepEqual(Object.keys(body).sort(), ["fan", "sensor"]);
   assert.deepEqual(body.fan, { enabled: true, pwm: 15, tach: 14 });
 });
+
+test("Terminals face the Pico and wires turn on grid dots when parts cross the board", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1440, height: 1450 },
+  });
+  t.after(() => site.close());
+  const { page } = site;
+  await page.locator('[data-target="wifi:office-pico"]').click();
+  await page.locator("#add-fan").click();
+  for (const [signal, pin] of [
+    ["pwm", 15],
+    ["tach", 14],
+  ]) {
+    await page.locator(`[data-signal="${signal}"]`).click();
+    await page.locator(`[data-gpio="${pin}"]`).click();
+  }
+  const board = page.locator("#canvas");
+  await board.scrollIntoViewIfNeeded();
+  const move = async (name: string, side: string) => {
+    const part = page.locator("#" + name);
+    const handle = await part.locator(".grip").boundingBox(),
+      box = await board.boundingBox(),
+      size = await part.boundingBox();
+    assert.ok(handle && box && size);
+    const from = handle.x + handle.width / 2,
+      y = handle.y + handle.height / 2;
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + (side === "left" ? box.width - size.width / 2 - 25 : size.width / 2 + 25), y, {
+      steps: 6,
+    });
+    assert.equal(await part.getAttribute("data-side"), side);
+    await page.mouse.up();
+  };
+  await move("fan-fields", "right");
+  await move("sensor-fields", "left");
+  const check = async () => {
+    assert.equal(await page.locator("#wire-traces path").count(), 4);
+    assert.ok(
+      await page.evaluate(`[...document.querySelectorAll("#wire-traces path")].every(path=>{
+    const signal=path.dataset.wire;
+    const port=document.querySelector('[data-signal="'+signal+'"]');
+    const rect=port.getBoundingClientRect();
+    const left=port.closest(".part").dataset.side==="left";
+    const dot=getComputedStyle(port,"::after");
+    const start=path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    const pitch=parseFloat(getComputedStyle(document.querySelector("#canvas")).getPropertyValue("--pitch"));
+    const d=path.getAttribute("d");
+    const bends=[...d.matchAll(/[HV]([0-9.]+)/g)].slice(0,-2);
+    return parseFloat(left?dot.left:dot.right)<0 && Math.abs(start.x-(left?rect.left:rect.right))<2 &&
+      !/[CQ]/.test(d)&&bends.length>0&&bends.every(m=>Math.abs(Number(m[1])/pitch%1-0.5)<0.01);
+   })`),
+    );
+  };
+  await check();
+  const dir = process.env["PICO_SCREENSHOT_DIR"];
+  if (dir) await board.screenshot({ path: dir + "/swapped.png" });
+  await page.locator("#discard").click();
+  await page.reload();
+  await page.locator("#sensor-fields").waitFor();
+  assert.equal(await page.locator("#sensor-fields").getAttribute("data-side"), "left");
+});
