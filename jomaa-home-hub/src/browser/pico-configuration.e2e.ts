@@ -497,3 +497,69 @@ test("Terminals face the Pico and wires turn on grid dots when parts cross the b
   await page.locator("#sensor-fields").waitFor();
   assert.equal(await page.locator("#sensor-fields").getAttribute("data-side"), "left");
 });
+
+test("Zoom, board ratings and compatible diagram terminals persist without changing GPIO settings", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1440, height: 1200 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(7000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#sensor-fields").waitFor();
+  const width = (await p.locator("#pico-board").boundingBox())?.width;
+  await p.locator("#zoom-out").click();
+  await p.locator("#zoom-out").click();
+  assert.ok(width && ((await p.locator("#pico-board").boundingBox())?.width ?? 0) < width);
+  await p.locator("#parts-drawer summary").click();
+  for (const type of ["pd", "buck", "switch", "fan", "boost", "oled", "pot", "supply"])
+    await p.locator(`[data-add="${type}"]`).click();
+  const part = (type: string) => p.locator(`.extra[data-kind="${type}"]`);
+  const port = (type: string, key: string) => part(type).locator(`[data-port][data-kind="${key}"]`);
+  const output = (type: string) => part(type).locator("[data-source][data-kind=external]");
+  const set = async (type: string, v: string, a: string) => {
+    await part(type).locator("[data-setting=volts]").fill(v);
+    await part(type).locator("[data-setting=amps]").fill(a);
+  };
+  await set("pd", "20", "3");
+  await set("buck", "24", "1");
+  await output("pd").click();
+  assert.ok(await output("supply").isDisabled());
+  await port("buck", "external").click();
+  assert.match(await part("buck").innerText(), /must be lower/);
+  await set("buck", "12", "1");
+  await set("fan", "5", "2");
+  await output("buck").click();
+  await port("switch", "external").click();
+  await output("switch").click();
+  await port("fan", "external").click();
+  assert.match(await part("fan").innerText(), /Switch open/);
+  await part("switch").locator(".toggle").click();
+  assert.match(await part("fan").innerText(), /voltage mismatch/);
+  assert.match(await part("fan").innerText(), /current rating/);
+  await set("fan", "12", "0.5");
+  assert.doesNotMatch(await part("fan").innerText(), /mismatch|exceeds/);
+  await port("pot", "analog").click();
+  assert.ok(await p.locator("[data-gpio='12']").isDisabled());
+  await p.locator("[data-gpio='26']").click();
+  await port("oled", "sda").click();
+  await p.locator("[data-gpio='6']").click();
+  await port("oled", "scl").click();
+  assert.ok(await p.locator("[data-gpio='9']").isDisabled());
+  await p.locator("[data-gpio='7']").click();
+  assert.match(await part("oled").innerText(), /I²C1/);
+  await p.reload();
+  await part("fan").waitFor();
+  assert.equal(await part("fan").locator("[data-setting=amps]").inputValue(), "0.5");
+  assert.equal(await p.locator("#zoom-reset").innerText(), "67%");
+  assert.match(await part("fan").innerText(), /12 V/);
+  assert.equal(await p.locator("#wire-traces path").count(), 8);
+  const dir = process.env["PICO_SCREENSHOT_DIR"];
+  if (dir) await p.locator("#canvas").screenshot({ path: dir + "/extras.png" });
+  await part("switch").locator(".erase").click();
+  assert.match(await part("fan").innerText(), /Connect input power/);
+  assert.ok(await p.locator("#save").isDisabled());
+  assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
+});

@@ -72,6 +72,14 @@ Connect sensor VDD to 3V3. Use the external supply for fan power. Connect fan GN
 sensor ground and the supply common ground to separate Pico GND pins. The power wires document physical connections
 and stay in the browser. Use a driver for PWM and 3.3 V tach feedback.
 
+Use the zoom controls to make room for extra parts. **Add diagram parts** includes
+DC and USB-C PD supplies, buck and boost converters, inline switches, extra fans,
+I²C OLEDs and potentiometers. Enter the negotiated PD output or supply rating,
+converter output and fan nameplate voltage and current. The diagram checks
+ratings and shows the switch state. It cannot negotiate a physical PD profile,
+measure current or set a real regulator. OLEDs use matching I²C pins and
+potentiometer wipers use ADC inputs. Extra parts are saved locally.
+
 The MCP9808 monitor reads its ambient temperature register, verifies its device
 identity and reports Celsius. Select its SDA/SCL pins and
 seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²C

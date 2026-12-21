@@ -123,15 +123,25 @@
               </details>
             </div>
           </section>
-          <form id="wiring-form">
+          <form id="wiring-form" novalidate>
             <fieldset id="wiring-fields">
               <div id="diagram-cell">
                 <div class="toolbar">
                   <h3>Wiring board</h3>
+                  <div class="zoom-tools" role="group" aria-label="Canvas zoom">
+                    <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+                    <button type="button" id="zoom-reset" title="Reset zoom">100%</button>
+                    <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+                  </div>
                   <button type="button" id="reset-layout">Reset positions</button>
                   <button type="button" id="add-sensor">+ Add MCP9808</button>
                   <button type="button" id="add-fan">+ Add 4-pin fan</button>
                 </div>
+                <details id="parts-drawer">
+                  <summary>Add diagram parts</summary>
+                  <p>These parts and ratings are for planning only. They do not control physical hardware.</p>
+                  <div id="palette"></div>
+                </details>
                 <div class="guide">
                   <span id="diagram-hint" role="status"></span>
 
@@ -141,106 +151,118 @@
                   Drag parts to move them. Positions and power wires are saved in this browser. Save connections sends
                   signal changes to the Pico.
                 </p>
-                <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
-                  <svg id="wire-traces" aria-hidden="true"></svg>
-                  <div id="pico-board">
-                    <button class="usb-port grip" data-own-arrows type="button" aria-label="Move Pico">⠿ USB</button>
-                    <div id="left-pins" class="pin-bank"></div>
-                    <div class="board-core" aria-hidden="true"><i></i><b>PICO</b><span>RP2040</span><i></i></div>
-                    <div id="right-pins" class="pin-bank"></div>
-                  </div>
-                  <section class="part sensor" id="sensor-fields" aria-label="MCP9808 temperature sensor" hidden>
-                    <h3>
-                      <button type="button" data-own-arrows class="grip" aria-label="Move temperature sensor">
-                        ⠿ MCP9808
-                      </button>
-                    </h3>
-                    <span>Temperature</span>
-                    <div class="breakout" aria-hidden="true"><i></i><b>°C</b><i></i></div>
-                    <button type="button" class="terminal" data-port="vdd" aria-label="Sensor VDD">VDD · 3V3</button>
-                    <button type="button" class="terminal" data-port="sensor-ground" aria-label="Sensor GND">
-                      GND
-                    </button>
-                    <button type="button" class="terminal" data-signal="sda">SDA</button>
-                    <button type="button" class="terminal" data-signal="scl">SCL</button>
-                    <div id="sensor-settings" hidden>
-                      <span id="bus"></span>
-                      <label>Address<select id="sensor-address"></select></label>
+                <div id="board-scroll">
+                  <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
+                    <svg id="wire-traces" aria-hidden="true"></svg>
+                    <div id="pico-board">
+                      <button class="usb-port grip" data-own-arrows type="button" aria-label="Move Pico">⠿ USB</button>
+                      <div id="left-pins" class="pin-bank"></div>
+                      <div class="board-core" aria-hidden="true"><i></i><b>PICO</b><span>RP2040</span><i></i></div>
+                      <div id="right-pins" class="pin-bank"></div>
                     </div>
-                    <p id="temperature-reading" role="status"></p>
-                    <button type="button" id="remove-sensor">Remove sensor</button>
-                  </section>
-                  <section class="part supply" id="supply" aria-label="External fan supply" hidden>
-                    <h3>
-                      <button type="button" class="grip" data-own-arrows aria-label="Move external supply">
-                        ⠿ Fan supply
+                    <section class="part sensor" id="sensor-fields" aria-label="MCP9808 temperature sensor" hidden>
+                      <h3>
+                        <button type="button" data-own-arrows class="grip" aria-label="Move temperature sensor">
+                          ⠿ MCP9808
+                        </button>
+                      </h3>
+                      <span>Temperature</span>
+                      <div class="breakout" aria-hidden="true"><i></i><b>°C</b><i></i></div>
+                      <button type="button" class="terminal" data-port="vdd" aria-label="Sensor VDD">VDD · 3V3</button>
+                      <button type="button" class="terminal" data-port="sensor-ground" aria-label="Sensor GND">
+                        GND
                       </button>
-                    </h3>
-                    <span>External power</span>
-                    <button type="button" class="terminal" data-source="external" aria-label="Supply positive">
-                      + Fan power
-                    </button>
-                    <button type="button" class="terminal" data-source="return" aria-label="Fan return">
-                      − Fan return
-                    </button>
-                    <button type="button" class="terminal" data-port="supply-ground" aria-label="Supply common ground">
-                      Common GND
-                    </button>
-                  </section>
-                  <section class="part fan" id="fan-fields" aria-label="4-pin PWM fan" hidden>
-                    <h3>
-                      <button type="button" data-own-arrows class="grip" aria-label="Move fan">⠿ 4-pin fan</button>
-                    </h3>
-                    <span>PWM control</span>
-                    <svg class="rotor" viewBox="0 0 120 120" aria-hidden="true">
-                      <rect x="2" y="2" width="116" height="116" rx="12" fill="#18232b" stroke="currentColor" />
-                      <circle cx="60" cy="60" r="52" fill="#112027" stroke="#6e9386" />
+                      <button type="button" class="terminal" data-signal="sda">SDA</button>
+                      <button type="button" class="terminal" data-signal="scl">SCL</button>
+                      <div id="sensor-settings" hidden>
+                        <span id="bus"></span>
+                        <label>Address<select id="sensor-address"></select></label>
+                      </div>
+                      <p id="temperature-reading" role="status"></p>
+                      <button type="button" id="remove-sensor">Remove sensor</button>
+                    </section>
+                    <section class="part supply" id="supply" aria-label="External fan supply" hidden>
+                      <h3>
+                        <button type="button" class="grip" data-own-arrows aria-label="Move external supply">
+                          ⠿ Fan supply
+                        </button>
+                      </h3>
+                      <span>External power</span>
+                      <p class="reading"></p>
+                      <button type="button" class="terminal" data-source="external" aria-label="Supply positive">
+                        + Fan power
+                      </button>
+                      <button type="button" class="terminal" data-source="return" aria-label="Fan return">
+                        − Fan return
+                      </button>
+                      <button
+                        type="button"
+                        class="terminal"
+                        data-port="supply-ground"
+                        aria-label="Supply common ground"
+                      >
+                        Common GND
+                      </button>
+                    </section>
+                    <section class="part fan" id="fan-fields" data-kind="fan" aria-label="4-pin PWM fan" hidden>
+                      <h3>
+                        <button type="button" data-own-arrows class="grip" aria-label="Move fan">⠿ 4-pin fan</button>
+                      </h3>
+                      <span>PWM control</span>
+                      <svg class="rotor" viewBox="0 0 120 120" aria-hidden="true">
+                        <rect x="2" y="2" width="116" height="116" rx="12" fill="#18232b" stroke="currentColor" />
+                        <circle cx="60" cy="60" r="52" fill="#112027" stroke="#6e9386" />
 
-                      <path
-                        transform="rotate(0.00 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        transform="rotate(51.43 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        transform="rotate(102.86 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        transform="rotate(154.29 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        transform="rotate(205.71 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        transform="rotate(257.14 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        transform="rotate(308.57 60 60)"
-                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                        fill="currentColor"
-                      />
-                      <circle cx="60" cy="60" r="14" fill="#314446" stroke="currentColor" />
-                    </svg>
-                    <button type="button" class="terminal" data-port="fan-ground" aria-label="Fan GND">1 · GND</button>
-                    <button type="button" class="terminal" data-port="fan-power" aria-label="Fan supply">
-                      2 · Supply
-                    </button>
-                    <button type="button" class="terminal" data-signal="tach">3 · Tach</button>
-                    <button type="button" class="terminal" data-signal="pwm">4 · PWM</button>
-                    <button type="button" id="remove-fan">Remove fan</button>
-                  </section>
+                        <path
+                          transform="rotate(0.00 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <path
+                          transform="rotate(51.43 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <path
+                          transform="rotate(102.86 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <path
+                          transform="rotate(154.29 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <path
+                          transform="rotate(205.71 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <path
+                          transform="rotate(257.14 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <path
+                          transform="rotate(308.57 60 60)"
+                          d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                          fill="currentColor"
+                        />
+                        <circle cx="60" cy="60" r="14" fill="#314446" stroke="currentColor" />
+                      </svg>
+                      <button type="button" class="terminal" data-port="fan-ground" aria-label="Fan GND">
+                        1 · GND
+                      </button>
+                      <button type="button" class="terminal" data-port="fan-power" aria-label="Fan supply">
+                        2 · Supply
+                      </button>
+                      <button type="button" class="terminal" data-signal="tach">3 · Tach</button>
+                      <button type="button" class="terminal" data-signal="pwm">4 · PWM</button>
+                      <p class="reading"></p>
+                      <button type="button" id="remove-fan">Remove fan</button>
+                    </section>
+                    <div id="extensions"></div>
+                  </div>
                 </div>
                 <p class="warning" id="power-guide" hidden></p>
                 <p class="muted" id="fan-guide">
