@@ -1,6 +1,7 @@
 """Supervise isolated module namespaces and exchange messages across Pico cores."""
 import binascii
 import json
+import io
 import os
 import time
 import image_boot
@@ -15,7 +16,15 @@ CORE_MODULES = ("health", "wifi", "ota")
 current = None
 
 
-def json_bytes(value):
+class ByteCounter(io.IOBase):
+    length = 0
+
+    def write(self, data):
+        self.length += len(data.encode() if isinstance(data, str) else data)
+        return len(data)
+
+
+def json_size(value):
     import math
     def check(item):
         if isinstance(item, float) and not math.isfinite(item): raise ValueError("Module message contains a non-finite number")
@@ -24,7 +33,9 @@ def json_bytes(value):
         elif isinstance(item, (list, tuple)):
             for child in item: check(child)
     check(value)
-    return json.dumps(value).encode()
+    counter = ByteCounter()
+    json.dump(value, counter)
+    return counter.length
 
 
 class BootLock:
@@ -63,7 +74,7 @@ class Context:
     def ready(self, value=None, successful=True):
         value = self.latest if value is None else value
         if not isinstance(value, dict): raise ValueError("Module state must be an object")
-        if len(json_bytes(value)) > self.runtime.settings["maxModuleDataBytes"]: raise ValueError("Module state exceeds its size limit")
+        if json_size(value) > self.runtime.settings["maxModuleDataBytes"]: raise ValueError("Module state exceeds its size limit")
         self.started = True
         self.successful = self.successful or successful
         self.runtime.publish(self, "running", value)
@@ -216,7 +227,7 @@ class Runtime:
             if self.lock is not None: self.lock.release()
 
     def enqueue(self, name, payload, action):
-        if len(json_bytes(payload)) > self.settings["maxMessageBytes"]: raise ValueError("Module request exceeds its size limit")
+        if json_size(payload) > self.settings["maxMessageBytes"]: raise ValueError("Module request exceeds its size limit")
         with self.lock:
             if len(self.requests) >= self.settings["maxPendingRequests"]:
                 raise OSError("Module message queue is full")

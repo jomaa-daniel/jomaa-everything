@@ -126,6 +126,12 @@ class ModuleRuntimeTests(unittest.TestCase):
         self.wait(lambda:self.runtime.counters['alpha']>count+5)
         self.assertIs(peer,self.runtime.contexts['alpha'])
 
+    def test_message_size_matches_serialized_bytes_for_each_report(self):
+        for value in ({"values": ["é", "x" * 5000, 123, None]}, {"ok": True}):
+            self.assertEqual(self.code.json_size(value), len(json.dumps(value).encode()))
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            self.code.json_size({"values": [float("nan")]})
+
     def test_message_queue_is_bounded_and_cancelled_requests_are_discarded(self):
         self.wait(lambda:'alpha' in self.runtime.contexts)
         requests=[]
