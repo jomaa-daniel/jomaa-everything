@@ -99,6 +99,17 @@ class UsbConfigurationTests(unittest.TestCase):
 
 
 
+class StartupDiagnosticsTests(unittest.TestCase):
+    def test_confirmed_boot_reports_do_not_open_flash(self):
+        import io
+        state = {"active": ".", "previous": None, "pending": False, "transfer": None}
+        with patch.dict(sys.modules, {"machine": SimpleNamespace()}), patch("builtins.open", lambda *args: io.StringIO(json.dumps(state))):
+            module = runpy.run_path(str(HERE / "firmware/image_boot.py"))
+            module["start"]()
+        with patch("builtins.open", side_effect=AssertionError("Unexpected flash access")):
+            module["record_startup"]("Request health")
+
+
 class ApplicationFilenameTests(unittest.TestCase):
     def test_filenames_validate_without_micropython_character_methods(self):
         import io

@@ -114,10 +114,12 @@ class FirmwareProtocolTests(unittest.TestCase):
     def stream(self, response):
         class Stream(io.BytesIO):
             def write(self, data):
+                self.write_sizes.append(len(data))
                 self.sent += data[:7]
                 return min(7, len(data))
         stream = Stream(response)
         stream.sent = b""
+        stream.write_sizes = []
         return stream
 
     def send(self, stream, wrap_error=None):
@@ -131,6 +133,14 @@ class FirmwareProtocolTests(unittest.TestCase):
             result = firmware.post_health(config, tls, {"test": "payload"})
             tls.wrap_socket.assert_called_once_with(raw.return_value, server_hostname="hub.example")
             return result
+
+    def test_partial_writes_keep_headers_and_report_separate(self):
+        stream = self.stream(b'HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{"ok":true}')
+        self.send(stream)
+        headers, body = stream.sent.split(b"\r\n\r\n")
+        self.assertEqual(stream.write_sizes[0], len(headers) + 4)
+        self.assertEqual(json.loads(body), {"test": "payload"})
+        self.assertIn(b"Content-Length: %d" % len(body), headers)
 
     def test_chunked_and_content_length_responses(self):
         body = b'{"ok":true,"nextIntervalSeconds":60}'

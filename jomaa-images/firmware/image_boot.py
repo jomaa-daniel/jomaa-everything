@@ -35,6 +35,7 @@ def state():
 
 
 _active = state()["active"]
+_pending = False
 
 
 def root_file(name):
@@ -46,14 +47,18 @@ def file(name):
 
 
 def save(value):
+    global _pending
     with open(STATE_FILE + ".new", "w") as output:
         json.dump(value, output)
         output.flush()
     os.rename(STATE_FILE + ".new", STATE_FILE)
     os.sync()
+    _pending = value["pending"]
 
 
 def record_startup(stage=None, error=None):
+    if not _pending:
+        return
     value = state()
     if not value["pending"]:
         return
@@ -146,7 +151,7 @@ def verify_slot(slot):
 
 
 def start():
-    global _active, _timer
+    global _active, _timer, _pending
     value = state()
     if value["pending"] and value["attempted"]:
         diagnostic = value["diagnostic"]
@@ -162,7 +167,8 @@ def start():
         fail(value["transfer"], "The image download was interrupted")
         value = state()
     _active = value["active"]
-    if value["pending"]:
+    _pending = value["pending"]
+    if _pending:
         record_startup("Verifying application files")
         try:
             verify_slot(_active)

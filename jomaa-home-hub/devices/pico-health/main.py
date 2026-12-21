@@ -43,6 +43,7 @@ class HTTPSClient:
         if self.radio is None:
             self.raw.settimeout(self.config["runtime"]["socketTimeoutSeconds"])
             self.raw.connect(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)[0][-1])
+        gc.collect()
         self.stream = self.tls.wrap_socket(self.raw, server_hostname=host)
 
     def post(self, payload, action):
@@ -53,6 +54,7 @@ class HTTPSClient:
                 self._connect()
             if self.radio is not None:
                 self.raw.start_request()
+            gc.collect()
             encoded = json.dumps(payload).encode()
             host, port = self.config["hub_host"], self.config["hub_port"]
             authority = host if port == 443 else "%s:%d" % (host, port)
@@ -61,13 +63,13 @@ class HTTPSClient:
                        "Content-Type: application/json\r\nContent-Length: %d\r\n"
                        "Connection: keep-alive\r\n\r\n") % (
                            self.config["id"], action, authority, self.config["token"], FIRMWARE, len(encoded))
-            data = headers.encode() + encoded
-            offset = 0
-            while offset < len(data):
-                written = self.stream.write(data[offset:])
-                if not written:
-                    raise OSError("incomplete HTTP write")
-                offset += written
+            for part in (headers.encode(), encoded):
+                remaining = memoryview(part)
+                while remaining:
+                    written = self.stream.write(remaining)
+                    if not written:
+                        raise OSError("incomplete HTTP write")
+                    remaining = remaining[written:]
             status, response_headers, response = self._response()
             if response_headers.get("connection", "").lower() == "close": self.close()
             if status not in (200, 201):
