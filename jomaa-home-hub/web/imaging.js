@@ -6,7 +6,8 @@ import {
   writeSettings,
   createsLoop,
   updateReadings,
-  poweredFan,
+  fanPower,
+  reachesHeader,
 } from "/manage/circuit.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
@@ -652,7 +653,7 @@ for (const group of ["sensor", "fan"]) {
     render();
   };
   $("remove-" + group).onclick = () => {
-    wiring[group] = { ...desiredWiring()[group], enabled: false };
+    wiring[group] = { ...(virtual() ? catalog.defaults[group] : desiredWiring()[group]), enabled: false };
     choice = null;
     render();
   };
@@ -1638,13 +1639,15 @@ function openSimulator(copy = false, reset = false) {
   const profile = catalog.simulation;
   $("sim-temp").min = profile.minCelsius;
   $("sim-temp").max = profile.maxCelsius;
-  $("sim-temp").value = (profile.idleCelsius + profile.fullCelsius) / 2;
-  $("sim-mode").value = "auto";
+  $("sim-temp").value = simulationDrawing.controls?.temperature ?? (profile.idleCelsius + profile.fullCelsius) / 2;
+  $("sim-mode").value = simulationDrawing.controls?.mode === "manual" ? "manual" : "auto";
+  $("sim-duty").value = simulationDrawing.controls?.duty ?? $("sim-duty").defaultValue;
   render();
   $("simulator").scrollIntoView({ block: "nearest" });
 }
 function queueSimulation() {
   if (!virtual()) return;
+  diagram.controls = { temperature: $("sim-temp").value, mode: $("sim-mode").value, duty: $("sim-duty").value };
   saveDiagram();
   clearTimeout(simulationTimer);
   requests.cancel("simulate");
@@ -1688,8 +1691,13 @@ async function runSimulation() {
       simOutput(part, "Connect PWM to run");
       continue;
     }
+    const fault = fanPower(part, powerTarget);
+    if (fault) {
+      simOutput(part, fault);
+      continue;
+    }
     driven.push(part);
-    fans.push({ pwm, tach, powered: poweredFan(part, powerTarget) });
+    fans.push({ pwm, tach, powered: true });
   }
   if (fans.length > catalog.simulation.maxFans) {
     setText("sim-state", `Connect up to ${catalog.simulation.maxFans} simulated fans.`);
@@ -1698,8 +1706,8 @@ async function runSimulation() {
   const sensorPowered =
     wiring.sensor.enabled &&
     Boolean(
-      powerTarget(canvas.querySelector('[data-port="vdd"]')) &&
-      powerTarget(canvas.querySelector('[data-port="sensor-ground"]')),
+      reachesHeader(canvas.querySelector('[data-port="vdd"]'), powerTarget) &&
+      reachesHeader(canvas.querySelector('[data-port="sensor-ground"]'), powerTarget),
     );
   const body = {
     wiring,
@@ -1723,7 +1731,7 @@ async function runSimulation() {
     setText("sim-command", result.percent + "% PWM");
     setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
     if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
-    if (result.fans.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
+    if (result.fans.length === 1 && active.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
     result.fans.forEach((fan, index) => {
       const part = driven[index];
       const rotor = part.querySelector(".rotor");

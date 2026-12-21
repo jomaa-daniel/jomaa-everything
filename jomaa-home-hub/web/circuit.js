@@ -288,21 +288,37 @@ export function updateReadings(parts, target, gpioFor) {
   }
 }
 
+// Trace a supply or ground connection through every splice up to the Pico header.
+export function reachesHeader(input, target) {
+  const seen = new Set();
+  while (input && !seen.has(input)) {
+    seen.add(input);
+    const source = target(input);
+    if (!source) return false;
+    if (source.closest(".pin-bank")) return true;
+    input = source.closest("[data-rail]")?.querySelector("[data-port]");
+  }
+  return false;
+}
+
 // A powered load needs a complete pair of leads back to the same source.
-export function poweredFan(fan, target) {
+export function fanPower(fan, target) {
   const seen = new Set();
   let load = fan;
   while (load) {
-    if (seen.has(load) || load.querySelector(".reading.warning")) return false;
+    if (seen.has(load) || load.querySelector(".reading.warning")) return "Stopped · check power, return and ratings";
     seen.add(load);
     const input = powerInput(load);
-    if (!input) return Boolean(load.querySelector("[data-source]"));
+    if (!input) {
+      const common = load.querySelector('[data-port="supply-ground"], [data-port$="-common-ground"]');
+      return reachesHeader(common, target) ? "" : "Missing common ground · PWM and tach unavailable";
+    }
     const { source, off } = trace(upstream(load, target), target);
-    if (!source || off) return false;
+    if (!source || off) return "Stopped · check power, return and ratings";
     const negative = load.querySelector('[data-port="fan-ground"],[data-kind="return"][data-port]');
     const back = negative && trace(target(negative)?.closest(".part"), target).source;
-    if (source !== back) return false;
+    if (source !== back) return "Stopped · check power, return and ratings";
     load = source;
   }
-  return false;
+  return "Stopped · check power, return and ratings";
 }
