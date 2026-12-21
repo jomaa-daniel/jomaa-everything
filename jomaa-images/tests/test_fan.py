@@ -81,6 +81,7 @@ class FanTests(unittest.TestCase):
         self.now += interval
         fan.exchange(client)
         self.assertEqual(fan.state()["tach"]["pulses"], 0)
+        self.assertEqual(fan.tach.edges, 3)
         fan.tach.count = self.firmware["MAX_IRQ_COUNT"]
         self.now += interval
         fan.exchange(client)

@@ -46,15 +46,15 @@ def tick(ip=None):
         voltage = adc.read_u16() * settings["referenceVolts"] / 65535
         result["celsius"] = settings["referenceCelsius"] - \
             (voltage - settings["referenceSensorVolts"]) / settings["voltsPerCelsius"]
-    if sensor is not None:
+    if sensor is not None and not (configuration and configuration.capturing):
         try:
             sensor_celsius = sensor.read()
             sensor_error = None
-            result["mcp9808"] = sensor_celsius
         except (OSError, ValueError):
             sensor_celsius = None
             sensor_error = "MCP9808 did not respond. Check wiring and address."
-            result["sensorError"] = sensor_error
+    if sensor_celsius is not None: result["mcp9808"] = sensor_celsius
+    if sensor_error is not None: result["sensorError"] = sensor_error
     if fan is not None:
         result["fan"] = fan.state()
     print(MARKER + json.dumps(result))

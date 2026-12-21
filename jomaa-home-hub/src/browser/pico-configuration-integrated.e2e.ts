@@ -172,6 +172,7 @@ class HttpsClient {
 class WifiPico {
   private token = "";
   restarts = 0;
+  debugSession: string | null = null;
   constructor(
     readonly files: PicoFiles,
     private readonly client: HttpsClient,
@@ -202,7 +203,7 @@ class WifiPico {
     assert.equal(heartbeat.status, 201);
     await this.report();
   }
-  async report(claimedRevision = this.files.connections.revision) {
+  async report(claimedRevision = this.files.connections.revision, samples?: unknown[]) {
     const response = await this.client.post(
       `/api/devices/${wifiId}/configuration/report`,
       {
@@ -211,6 +212,7 @@ class WifiPico {
         uniqueId: "0123456789abcdef",
         transport: "native",
         appliedRevision: claimedRevision,
+        debug: samples ? { session: this.debugSession, bootId: "a".repeat(16), samples } : undefined,
         wiring: this.files.connections.wiring,
         celsius: 24.5,
         sensorError: null,
@@ -218,7 +220,8 @@ class WifiPico {
       this.token,
     );
     assert.equal(response.status, 200);
-    const value = response.body as { ok: boolean; revision: number; wiring: PicoWiring };
+    const value = response.body as { ok: boolean; revision: number; wiring: PicoWiring; debug: string | null };
+    this.debugSession = value.debug;
     assert.equal(value.ok, true);
     return { revision: value.revision, wiring: value.wiring };
   }
@@ -508,4 +511,45 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
         entry.path === `/api/devices/${wifiId}/configuration` && entry.method === "PUT" && entry.status === 202,
     ),
   );
+});
+
+test("Live debugging shows buffered MCP9808 and PWM samples without changing wiring", async (t) => {
+  const fixture = await openFixture(t, { width: 390, height: 844 }, true);
+  const { page, wifi, requests } = fixture;
+  const wiring = wifi.files.connections.wiring;
+  wiring.fan.enabled = true;
+  const queued = fixture.store().configurations.write(wifiId, wiring);
+  wifi.apply({ revision: queued.revision, wiring });
+  await wifi.report();
+  assert.equal(wifi.debugSession, null);
+  await page.locator(`[data-target="wifi:${wifiId}"]`).click();
+  await page.locator("#debug-toggle:enabled").waitFor();
+  const first = page.waitForResponse((r) => r.url().endsWith("/debug"));
+  await page.locator("#debug-toggle").click();
+  assert.equal((await first).status(), 200);
+  await wifi.report();
+  assert.ok(wifi.debugSession);
+  await wifi.report(queued.revision, [
+    [0, 50, 408, 25.5, null, 0, 25000, 0, 1],
+    [1, 100, 409, 25.5625, null, 0, 25000, 2, 0],
+  ]);
+  await page.locator("#debug-temperature", { hasText: "25.56" }).waitFor();
+  assert.match(await page.locator("#debug-register").innerText(), /0x0199/);
+  assert.match(await page.locator("#debug-rpm").innerText(), /1200 RPM/);
+  assert.match(await page.locator("#debug-duty").innerText(), /100% duty/);
+  await page.locator("#debug-details summary").click();
+  await page.locator("#debug-rows tr").nth(1).waitFor();
+  assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+  const directory = process.env["PICO_SCREENSHOT_DIR"];
+  if (directory) await page.locator("#debug-panel").screenshot({ path: join(directory, "live-phone.png") });
+  await wifi.report(queued.revision, [[2, 150, null, null, "No response", 0, 25000, 2, 0]]);
+  await page.locator("#debug-temperature", { hasText: "No response" }).waitFor();
+  await page.locator("#debug-toggle").click();
+  assert.ok(await page.locator("#debug-view").isHidden());
+  await page.locator("#debug-toggle").click();
+  await page.locator(`[data-target="usb:${usbTarget.id}"]`).click();
+  await page.locator("#debug-panel").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#debug-toggle").getAttribute("aria-pressed"), "false");
+  assert.equal(requests.filter((r) => r.method === "PUT").length, 0);
+  assert.equal(wifi.restarts, 1);
 });

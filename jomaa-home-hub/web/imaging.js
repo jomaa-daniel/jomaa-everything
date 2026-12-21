@@ -70,6 +70,7 @@ function notice(message, error = false) {
   $("notice").className = error ? "error" : "";
 }
 function endSession() {
+  stopDebug();
   signedIn = false;
   requests.reset();
   clearTimeout(timer);
@@ -190,6 +191,7 @@ function renderTargets() {
 }
 async function choose(target) {
   if (busy) return;
+  stopDebug();
   const request = requests.begin("selection");
   requests.cancel("poll");
   clearTimeout(timer);
@@ -647,6 +649,10 @@ function render() {
   $("retry-inspection").hidden = !inspectionError;
   $("selection-status").classList.toggle("error", Boolean(inspectionError));
   $("selection-status").classList.toggle("warning", imageChanged);
+  const wifi = selected.connection === "wifi" && savedWiring() && (hasFeature("fan") || hasFeature("mcp9808"));
+  $("debug-panel").hidden = !wifi;
+  if (!wifi || !configurable() || pending(selected.configuration)) stopDebug();
+  $("debug-toggle").disabled = !wifi || !configurable() || pending(selected.configuration) || busy;
   renderFeatureStatus();
   $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
   $("wiring-fields").disabled = busy;
@@ -715,6 +721,7 @@ $("wiring-form").addEventListener("submit", async (event) => {
     targetKey = selected.key;
   requests.cancel("poll");
   clearTimeout(timer);
+  stopDebug();
   choice = null;
   busy = true;
   setText("apply-error", "");
@@ -806,6 +813,7 @@ window.addEventListener("pageshow", (event) => {
   }
 });
 window.addEventListener("pagehide", () => {
+  stopDebug();
   requests.reset();
   clearTimeout(timer);
 });
@@ -832,4 +840,165 @@ window.addEventListener("beforeunload", (event) => {
     event.preventDefault();
     event.returnValue = "";
   }
+});
+
+let debugging = false;
+let debugTimer;
+function stopDebug() {
+  debugging = false;
+  clearTimeout(debugTimer);
+  requests.cancel("debug");
+  $("debug-toggle").setAttribute("aria-pressed", "false");
+  setText("debug-toggle", "Start debug");
+  $("debug-view").hidden = true;
+  $("debug-details").open = false;
+  for (const id of ["debug-rows", "fan-plot", "sensor-plot"]) $(id).replaceChildren();
+  $("sensor-stream").hidden = $("fan-stream").hidden = $("fan-key").hidden = true;
+  setText("debug-stats", "");
+}
+function rawText(sample) {
+  return sample.error ?? (sample.raw === null ? "—" : "0x" + sample.raw.toString(16).toUpperCase().padStart(4, "0"));
+}
+function plot(id, rows, key, low, high, style) {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const start = rows[0].elapsed;
+  const span = rows.at(-1).elapsed - start || 1;
+  const range = high - low;
+  let d = "",
+    previous;
+  for (const row of rows) {
+    if (row[key] === null) {
+      previous = null;
+      continue;
+    }
+    const x = 4 + (412 * (row.elapsed - start)) / span;
+    const y = range ? 88 - (80 * (row[key] - low)) / range : 48;
+    if (style === "edges") d += `M${x},88 V${y}`;
+    else d += `${previous?.sequence === row.sequence - 1 ? "L" : "M"}${x},${y} h0`;
+    previous = row;
+  }
+  path.setAttribute("d", d);
+  path.setAttribute("class", style);
+  $(id).append(path);
+}
+function showSamples(data) {
+  const { samples, skipped, ageMilliseconds, leaseMilliseconds, sampleMilliseconds } = data;
+  const last = samples.at(-1);
+  const { sensor, fan } = savedWiring();
+  $("sensor-stream").hidden = !hasFeature("mcp9808");
+  $("fan-stream").hidden = !hasFeature("fan");
+  const stale = last && ageMilliseconds >= leaseMilliseconds;
+  setText(
+    "debug-state",
+    !last
+      ? "Waiting for the Pico. Debug support requires a USB image with live readings."
+      : stale
+        ? "Stream interrupted. Showing the last received samples."
+        : "Receiving samples from the Pico",
+  );
+  $("debug-state").className = stale ? "warning" : "";
+  for (const id of ["sensor-plot", "fan-plot", "debug-rows"]) $(id).replaceChildren();
+  setText("debug-sensor-pins", connectionSummary("mcp9808", savedWiring()));
+  setText("debug-fan-pins", connectionSummary("fan", savedWiring()));
+  for (const id of ["debug-temperature", "debug-register", "debug-duty", "debug-rpm", "debug-stats"]) setText(id, "");
+  $("fan-key").hidden = !fan.enabled || last?.edges == null;
+  if (!last) return;
+  const rows = samples.map((item, i) => ({
+    ...item,
+    pulses:
+      i && item.edges !== null && samples[i - 1].edges !== null && item.edges >= samples[i - 1].edges
+        ? item.edges - samples[i - 1].edges
+        : null,
+  }));
+  if (sensor.enabled) {
+    setText(
+      "debug-temperature",
+      last.error ?? (last.celsius === null ? "Waiting for a reading" : last.celsius.toFixed(2) + " °C"),
+    );
+    const temperatures = rows.map((r) => r.celsius).filter((t) => t !== null);
+    const low = Math.min(...temperatures),
+      high = Math.max(...temperatures);
+    setText(
+      "debug-register",
+      "Ambient register · " +
+        rawText(last) +
+        (temperatures.length ? ` · ${low.toFixed(2)} to ${high.toFixed(2)} °C` : ""),
+    );
+    if (temperatures.length) plot("sensor-plot", rows, "celsius", low, high, "temperature");
+  }
+  if (fan.enabled) {
+    setText("debug-duty", last.percent === null ? "Waiting for PWM" : `${last.percent}% duty · ${last.hz} Hz`);
+    const peak = Math.max(1, ...rows.map((r) => r.pulses ?? 0));
+    setText(
+      "debug-rpm",
+      last.edges === null
+        ? "Tach not connected"
+        : `${data.rpm ?? "—"} RPM · ${last.edges} edges since boot · ${last.level ? "high" : "low"}`,
+    );
+    plot("fan-plot", rows, "pulses", 0, peak, "edges");
+    plot("fan-plot", rows, "percent", 0, 100, "duty");
+  }
+  const elapsed = last.elapsed - samples[0].elapsed;
+  const rate = elapsed ? (((samples.length - 1) * 1000) / elapsed).toFixed(1) : "—";
+  setText(
+    "debug-stats",
+    `${rate} samples/s · target ${sampleMilliseconds} ms · ${samples.length} samples · ${skipped} skipped · ${ageMilliseconds} ms since upload`,
+  );
+  if ($("debug-details").open)
+    $("debug-rows").replaceChildren(
+      ...rows.reverse().map((row) => {
+        const tr = element("tr", "");
+        for (const value of [
+          row.sequence,
+          row.elapsed,
+          rawText(row),
+          row.celsius,
+          row.percent === null ? null : row.percent + "%",
+          row.hz,
+          row.pulses,
+          row.level,
+        ])
+          tr.append(element("td", value ?? "—"));
+        return tr;
+      }),
+    );
+}
+async function readDebug() {
+  if (!debugging) return;
+  const req = requests.begin("debug");
+  let delay = catalog.pollMilliseconds;
+  try {
+    const data = await client.request(`${devicesPath}/${encodeURIComponent(selected.id)}/debug`, {
+      method: "POST",
+      signal: req.signal,
+    });
+    if (!req.isCurrent()) return;
+    delay = data.reportMilliseconds;
+    showSamples(data);
+  } catch (error) {
+    if (!req.isCurrent()) return;
+    if ([401, 403].includes(error.status)) {
+      fail(error);
+      return;
+    }
+    setText("debug-state", "Stream paused · " + error.message);
+  } finally {
+    if (req.isCurrent() && debugging) debugTimer = setTimeout(readDebug, delay);
+    req.finish();
+  }
+}
+$("debug-toggle").onclick = () => {
+  if (debugging) {
+    stopDebug();
+    return;
+  }
+  debugging = true;
+  $("debug-toggle").setAttribute("aria-pressed", "true");
+  setText("debug-toggle", "Stop debug");
+  setText("debug-state", "Starting capture…");
+  $("debug-view").hidden = false;
+  void readDebug();
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopDebug();
 });

@@ -85,6 +85,13 @@ def load_config(path=CONFIG_FILE):
             raise ImageError("Invalid telemetry setting: " + key)
         if key in ("sampleMilliseconds", "idleMilliseconds", "baud", "temperatureAdc") and type(value) is not int:
             raise ImageError("Telemetry setting must be a whole number: " + key)
+    debug = config["debug"]
+    if (set(debug) != {"sampleMilliseconds", "reportMilliseconds", "bufferSamples", "windowSamples", "leaseMilliseconds"}
+            or any(type(v) is not int or v <= 0 for v in debug.values())
+            or not debug["sampleMilliseconds"] <= debug["reportMilliseconds"] < debug["leaseMilliseconds"]
+            or debug["bufferSamples"] * debug["sampleMilliseconds"] < debug["reportMilliseconds"]
+            or debug["windowSamples"] < debug["bufferSamples"]):
+        raise ImageError("Invalid debug capture settings")
     sensor = config.get("sensor")
     if not isinstance(sensor, dict) or set(sensor) != {"bus", "address"} or type(sensor["bus"]) is not int or sensor["bus"] not in (0, 1) or type(sensor["address"]) is not int or not 0x18 <= sensor["address"] <= 0x1f:
         raise ImageError("Invalid MCP9808 defaults")
@@ -287,7 +294,7 @@ def prepare(output, request, config, device_config=None, certificate=None):
     shutil.copyfile(FIRMWARE / "pin_config.py", output / "pin_config.py")
     transport = None
     private_json(output / IMAGE_FILE, image)
-    private_json(output / "image_settings.json", config["telemetry"])
+    private_json(output / "image_settings.json", {**config["telemetry"], "debug": config["debug"]})
     shutil.copyfile(FIRMWARE / "main.py", output / "main.py")
     shutil.copyfile(FIRMWARE / "image_status.py", output / "image_status.py")
     if "fan" in request["features"] or "health" in request["features"]:

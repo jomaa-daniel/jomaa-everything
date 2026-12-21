@@ -496,3 +496,90 @@
     font-size: 10px;
   }
 }
+#debug-panel {
+  border-bottom: 1px solid var(--border-quiet);
+  padding-bottom: 12px;
+}
+#debug-toggle[aria-pressed="true"] {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+.traces {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr));
+  gap: 14px;
+}
+.traces section {
+  background: var(--field);
+  border: 1px solid var(--border-quiet);
+  padding: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.traces h4 {
+  margin: 0 0 8px;
+}
+.traces strong {
+  display: block;
+  font-size: 18px;
+  margin: 12px 0;
+}
+.traces div,
+#debug-stats,
+#debug-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+.traces svg {
+  width: 100%;
+  margin-top: 12px;
+  background: repeating-linear-gradient(0deg, var(--border-quiet) 0 1px, transparent 1px 25%);
+}
+.traces svg:empty {
+  display: none;
+}
+.traces path {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  fill: none;
+}
+.traces .duty {
+  stroke: #b4a0f8;
+}
+.traces .edges {
+  stroke: #92dfaf;
+}
+#debug-stats {
+  margin-block: 12px;
+}
+.debug-log {
+  overflow: auto;
+  max-height: 22rem;
+}
+.debug-log table {
+  min-width: 720px;
+}
+.debug-log thead {
+  position: sticky;
+  top: 0;
+  background: var(--raised);
+}
+#debug-details summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+#fan-key {
+  margin-top: 10px;
+}
+#fan-key span:first-child {
+  color: #b4a0f8;
+}
+#fan-key span:last-child {
+  color: #92dfaf;
+}
+.debug-log th {
+  position: sticky;
+  top: 0;
+}
