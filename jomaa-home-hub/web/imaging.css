@@ -915,3 +915,16 @@
     clip-path: circle(44%);
   }
 }
+#workspace .detail-heading {
+  flex-wrap: wrap;
+}
+#configuration .detail-heading > div {
+  min-width: 0;
+  flex: 1 1 24ch;
+}
+#connection-kind {
+  white-space: nowrap;
+}
+#simulator select {
+  max-width: 100%;
+}
