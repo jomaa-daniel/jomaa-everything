@@ -162,6 +162,7 @@ class Stream:
     def readline(self): return self.file.readline()
     def write(self, data):
         global IMAGE_REPORTS
+        data = bytes(data)
         if b"/image/report HTTP" in data: IMAGE_REPORTS += 1
         if PHASE == "transport-error" and b"/image/file HTTP" in data:
             raise OSError("incomplete HTTP write")
