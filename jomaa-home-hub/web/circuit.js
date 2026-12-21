@@ -97,7 +97,29 @@ function toggle(part) {
   socket(part, "IN +", "input", "external");
   socket(part, "OUT +", "out", "external", true);
 }
+function splice(part, item) {
+  part.dataset.rail = item.rail;
+  const label = { external: "DC +", return: "DC −", GND: "Ground", "3V3": "3V3" }[item.rail] ?? item.rail.toUpperCase();
+  part.append(node("small", label));
+  if (item.signal) {
+    part.dataset.trunk = item.signal;
+    for (const text of ["From Pico", "To device"]) {
+      const button = node("button", text);
+      button.type = "button";
+      button.className = "terminal";
+      button.dataset.through = item.signal;
+      part.append(button);
+    }
+  } else {
+    socket(part, "In", "input", item.rail);
+    socket(part, "Through", "out", item.rail, true);
+  }
+  if (item.kind === "parallel") socket(part, "Branch", "branch", item.rail, true);
+}
 export const components = {
+  series: { name: "Series splice", build: splice, inline: true },
+  parallel: { name: "Parallel splice", build: splice, inline: true },
+
   supply: { name: "Power supply", build: supply },
   pd: {
     name: "USB-C PD",
@@ -131,7 +153,7 @@ export function makePart(item, remove) {
   grip.setAttribute("aria-label", "Move " + spec.name);
   title.append(grip);
   part.append(title);
-  spec.build(part);
+  spec.build(part, item);
   const note = node("p");
   note.className = "reading";
   const erase = node("button", "Remove");
@@ -165,6 +187,7 @@ function positive(part, kind) {
   return input?.valueAsNumber > 0 ? input.valueAsNumber : null;
 }
 function powerInput(part) {
+  if (part.dataset.rail && !part.dataset.trunk) return part.querySelector("[data-port]");
   return part.querySelector('[data-kind="external"][data-port], [data-port="fan-power"]');
 }
 function upstream(part, target) {
@@ -183,7 +206,7 @@ function trace(start, target) {
   const seen = new Set();
   let source = start,
     off = false;
-  while (source?.matches('[data-kind="switch"]')) {
+  while (source?.matches('[data-rail], [data-kind="switch"]')) {
     if (seen.has(source)) return { source: null, off };
     seen.add(source);
     if (source.dataset.kind === "switch" && !readSettings(source).closed) off = true;
@@ -191,7 +214,7 @@ function trace(start, target) {
   }
   return { source, off };
 }
-export function updateReadings(parts, target) {
+export function updateReadings(parts, target, gpioFor) {
   const loads = new Map();
   for (const part of parts) {
     if (part.hidden || !part.matches(".part")) continue;
@@ -213,14 +236,14 @@ export function updateReadings(parts, target) {
     if (kind === "pot")
       info = `${settings.position}% · ${((Number(settings.position) * 3.3) / 100).toFixed(2)} V at 3V3`;
     if (kind === "oled") {
-      const data = target(part.querySelector('[data-kind="sda"]'));
-      const clock = target(part.querySelector('[data-kind="scl"]'));
+      const data = gpioFor(part.querySelector('[data-kind="sda"]'));
+      const clock = gpioFor(part.querySelector('[data-kind="scl"]'));
       info =
-        data && clock
-          ? "I²C" + (Math.floor(Number(data.dataset.gpio) / 2) % 2) + " · " + settings.address
+        data !== null && clock !== null
+          ? "I²C" + (Math.floor(data / 2) % 2) + " · " + settings.address
           : "Connect SDA and SCL";
     }
-    if (input) {
+    if (input && (!part.dataset.rail || part.dataset.rail === "external")) {
       const { source: supply, off } = trace(upstream(part, target), target);
       if (!supply) info = "Connect input power";
       else {

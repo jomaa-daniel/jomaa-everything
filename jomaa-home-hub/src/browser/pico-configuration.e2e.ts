@@ -563,3 +563,57 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   assert.ok(await p.locator("#save").isDisabled());
   assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
 });
+
+test("Series insertion preserves the path and a parallel splice adds another load", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1360, height: 1200 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(7000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#parts-drawer summary").click();
+  for (const type of ["supply", "fan", "fan", "oled"]) await p.locator(`[data-add="${type}"]`).click();
+  const fans = p.locator('.extra[data-kind="fan"]');
+  const supply = p.locator('.extra[data-kind="supply"]');
+  await supply.locator("[data-setting=volts]").fill("12");
+  await supply.locator("[data-setting=amps]").fill("1");
+  for (const f of await fans.all()) {
+    await f.locator("[data-setting=volts]").fill("12");
+    await f.locator("[data-setting=amps]").fill("0.75");
+  }
+  const load = fans.first().locator('[data-port][data-kind="external"]');
+  await supply.locator('[data-source][data-kind="external"]').click();
+  await load.click();
+  const key = await load.getAttribute("data-port");
+  await p.locator("#splice-tools summary").click();
+  await p.locator('[data-mode="switch"]').click();
+  await p.locator(`[data-splice="${key}"]`).click();
+  assert.match(await fans.first().innerText(), /Switch open/);
+  await p.locator(".toggle").click();
+  assert.match(await fans.first().innerText(), /12 V/);
+  await p.locator("[data-mode=parallel]").click();
+  assert.ok(await p.locator(`path[data-wire="${key}"].spliceable`).count());
+  await p.locator(`[data-splice="${key}"]`).click();
+  const split = p.locator(".extra[data-kind=parallel]").first();
+  await split.locator('[data-source$="-branch"]').click();
+  assert.ok(await split.locator("[data-port]").isDisabled());
+  await fans.last().locator('[data-port][data-kind="external"]').click();
+  assert.match(await supply.innerText(), /1.5 A fan load.*Over current/);
+  await p.locator(".toggle").click();
+  assert.match(await fans.last().innerText(), /Switch open/);
+  await p.locator("[data-mode=parallel]").click();
+  await p.locator('[data-splice="sda"]').click();
+  await p.locator("[data-trunk=sda] [data-source]").click();
+  await p.locator(".extra[data-kind=oled] [data-kind=sda]").click();
+  await p.reload();
+  await p.locator("[data-trunk=sda]").waitFor();
+  assert.equal(await p.locator("#wire-traces path").count(), 8);
+  assert.match(await fans.first().innerText(), /Switch open/);
+  await split.locator(".erase").click();
+  assert.match(await fans.first().innerText(), /Switch open/);
+  assert.match(await fans.last().innerText(), /Connect input power/);
+  assert.ok(await p.locator("#save").isDisabled());
+});

@@ -816,3 +816,41 @@
     font-size: 11px;
   }
 }
+#splice-tools {
+  font-size: 13px;
+  margin: 10px 0;
+}
+#splice-tools summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 8px 0;
+}
+#splice-modes,
+#splice-wires {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 8px;
+}
+#splice-modes [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+#wire-traces path.spliceable {
+  cursor: crosshair;
+  pointer-events: stroke;
+  stroke-width: 8;
+  stroke-dasharray: none;
+}
+#wire-traces path.spliceable:hover {
+  stroke: white;
+}
+#canvas .extra[data-rail] {
+  background: #273b43;
+  border-style: dashed;
+  border-color: var(--accent);
+}
+#canvas [data-wire$="-out"],
+#canvas [data-wire$="-branch"] {
+  --wire: #bfdbff;
+}

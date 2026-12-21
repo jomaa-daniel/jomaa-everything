@@ -142,6 +142,21 @@
                   <p>These parts and ratings are for planning only. They do not control physical hardware.</p>
                   <div id="palette"></div>
                 </details>
+                <details id="splice-tools">
+                  <summary>Splice a wire</summary>
+                  <p>
+                    Choose an action, then tap a highlighted wire or its name. A parallel splice keeps the through
+                    connection and adds a branch. Split the return separately for a second load.
+                  </p>
+                  <div id="splice-modes">
+                    <button type="button" data-mode="series">Series splice</button>
+                    <button type="button" data-mode="parallel">Parallel branch</button>
+                    <button type="button" data-mode="switch">Insert switch</button>
+                    <button type="button" data-mode="buck">Insert buck</button>
+                    <button type="button" data-mode="boost">Insert boost</button>
+                  </div>
+                  <div id="splice-wires"></div>
+                </details>
                 <div class="guide">
                   <span id="diagram-hint" role="status"></span>
 

@@ -402,20 +402,36 @@ function sourceKey(pin) {
 function lookupSource(key) {
   return typeof key === "number" ? pins.get(key) : sources.get(key);
 }
+function gpioSource(pin) {
+  const seen = new Set();
+  while (pin?.closest("[data-rail]")) {
+    const part = pin.closest("[data-rail]");
+    if (seen.has(part)) return null;
+    seen.add(part);
+    if (part.dataset.trunk) return assigned(part.dataset.trunk);
+    pin = lookupSource(diagram.power[part.querySelector("[data-port]").dataset.port]);
+  }
+  return pin?.dataset.gpio === undefined ? null : Number(pin.dataset.gpio);
+}
+function gpioFor(port) {
+  return gpioSource(lookupSource(diagram.power[port.dataset.port]));
+}
 function matchesPort(port, pin) {
   const type = powerType(port);
-  if (pin.dataset.gpio === undefined)
-    return (
-      pin.dataset.source !== undefined && type === sourceType(pin) && port.closest(".part") !== pin.closest(".part")
-    );
-  const gpio = Number(pin.dataset.gpio);
-  if (!availablePins().includes(gpio) || onPin(gpio)) return false;
+  if (pin.dataset.gpio === undefined) {
+    if (pin.dataset.source === undefined || type !== sourceType(pin) || port.closest(".part") === pin.closest(".part"))
+      return false;
+    if (type !== "sda" && type !== "scl") return true;
+  }
+  const gpio = gpioSource(pin);
+  if (gpio === null) return Boolean(pin.dataset.source);
+  if (!availablePins().includes(gpio) || (pin.dataset.gpio !== undefined && onPin(gpio))) return false;
   if (type === "pwm" || type === "tach") return true;
   if (type === "analog") return [26, 27, 28].includes(gpio);
   if (type !== "sda" && type !== "scl") return false;
   const other = port.closest(".part").querySelector(type === "sda" ? '[data-kind="scl"]' : '[data-kind="sda"]');
-  const partner = diagram.power[other.dataset.port];
-  return gpio % 2 === (type === "sda" ? 0 : 1) && (partner === undefined || pinBus(partner) === pinBus(gpio));
+  const partner = other ? gpioFor(other) : null;
+  return gpio % 2 === (type === "sda" ? 0 : 1) && (partner === null || pinBus(partner) === pinBus(gpio));
 }
 function powerTarget(port) {
   if (port.closest("[hidden]")) return null;
@@ -429,10 +445,15 @@ function indexParts() {
   for (const source of canvas.querySelectorAll("[data-source]")) sources.set(source.dataset.source, source);
 }
 function removePart(part) {
+  const incoming = part.querySelector("[data-port]");
+  const through = part.querySelector('[data-source$="-out"]');
+  const destination = through && connectedPort(through);
+  const original = incoming && powerTarget(incoming);
   const outputs = new Set([...part.querySelectorAll("[data-source]")].map(sourceKey));
   for (const port of ports) {
     if (part.contains(port) || outputs.has(diagram.power[port.dataset.port])) delete diagram.power[port.dataset.port];
   }
+  if (part.dataset.rail && destination && original) diagram.power[destination.dataset.port] = sourceKey(original);
   delete diagram.positions[part.id];
   delete diagram.settings[part.id];
   diagram.items = diagram.items.filter((item) => item.id !== part.id);
@@ -451,6 +472,7 @@ function insertPart(item) {
   return part;
 }
 for (const [kind, spec] of Object.entries(components)) {
+  if (spec.inline) continue;
   const add = element("button", "+ " + spec.name);
   add.dataset.add = kind;
   add.type = "button";
@@ -471,7 +493,7 @@ canvas.addEventListener("input", (event) => {
   const part = event.target.closest(".part");
   diagram.settings[part.id] = readSettings(part);
   saveDiagram();
-  updateReadings(parts, powerTarget);
+  updateReadings(parts, powerTarget, gpioFor);
 });
 const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
 function setZoom(value) {
@@ -501,6 +523,7 @@ function loadDiagram() {
   const id = selected.configuration?.uniqueId || selected.uniqueId || selected.key;
   const key = JSON.stringify([storageKey, "diagram", id]);
   if (key === diagramKey) return;
+  spliceMode = null;
   diagramKey = key;
   moving = null;
   let saved;
@@ -557,7 +580,7 @@ function pair(a, b) {
   if (signal && pin.dataset.gpio !== undefined && compatible(signal, Number(pin.dataset.gpio)))
     return { terminal, pin };
   if (port && matchesPort(terminal, pin)) {
-    if (powerType(terminal) === "external" && createsLoop(terminal.closest(".part"), pin.closest(".part"), powerTarget))
+    if (pin.dataset.source !== undefined && createsLoop(terminal.closest(".part"), pin.closest(".part"), powerTarget))
       return null;
     return { terminal, pin };
   }
@@ -600,12 +623,13 @@ function activate(button) {
   render();
 }
 function cancelWire() {
+  spliceMode = null;
   choice = null;
   renderDiagram();
 }
 $("cancel-wire").onclick = cancelWire;
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && choice) cancelWire();
+  if (event.key === "Escape" && (choice || spliceMode)) cancelWire();
 });
 for (const group of ["sensor", "fan"]) {
   $("add-" + group).onclick = () => {
@@ -669,7 +693,7 @@ function renderDiagram() {
   function showConnector(button, available = true) {
     const active = button === choice;
     const eligible = Boolean(choice && pair(choice, button));
-    button.disabled = !enabled || !available || Boolean(choice && !active && !eligible);
+    button.disabled = !enabled || !available || Boolean(spliceMode) || Boolean(choice && !active && !eligible);
     button.setAttribute("aria-pressed", String(active));
     button.classList.toggle("eligible", eligible);
   }
@@ -726,7 +750,21 @@ function renderDiagram() {
     source.dataset.wire = port?.dataset.port ?? "";
     source.title = port ? "Disconnect " + port.getAttribute("aria-label") : source.getAttribute("aria-label");
   }
-  updateReadings(parts, powerTarget);
+  updateReadings(parts, powerTarget, gpioFor);
+  for (const part of parts) {
+    if (!part.dataset.trunk) continue;
+    const linked = assigned(part.dataset.trunk) !== null;
+    for (const button of part.querySelectorAll("[data-through]")) {
+      button.disabled = !enabled || !linked || Boolean(choice) || Boolean(spliceMode);
+      button.dataset.wire = linked ? part.dataset.trunk : "";
+      button.onclick = () => {
+        if (linked) {
+          wiring[signalGroup(part.dataset.trunk)][part.dataset.trunk] = null;
+          render();
+        }
+      };
+    }
+  }
   const missing = ports
     .filter((port) => !port.closest("[hidden]") && !powerTarget(port))
     .map((port) => port.getAttribute("aria-label"));
@@ -746,7 +784,7 @@ function renderDiagram() {
                 : "Fan tach",
           );
 
-  $("cancel-wire").hidden = !choice;
+  $("cancel-wire").hidden = !choice && !spliceMode;
   let hint = "Tap a wired pin to disconnect. Tap two free pins or drag between them to connect.";
   if (signal) hint = signalLabels[signal] + " → choose a highlighted GPIO.";
   else if (selectedPin !== undefined) hint = `GP${selectedPin} → ${roles.join(" · ")}`;
@@ -780,10 +818,80 @@ function renderDiagram() {
       .map((port) => port.getAttribute("aria-label"));
     if (names.length) hint = "GP" + selectedPin + " → " + roles.concat(names).join(" · ");
   }
-  setText("diagram-hint", hint);
+  setText("diagram-hint", spliceMode ? "Tap a highlighted wire or choose it in the splice list." : hint);
+  renderSplices();
   positionParts();
   drawWires();
 }
+
+let spliceMode = null;
+const spliceTargets = new Map();
+function spliceWire(port) {
+  if (!port || !spliceMode || busy) return;
+  const signal = port.dataset.signal;
+  const rail = signal ?? powerType(port);
+  const source = signal ? null : powerTarget(port);
+  if (!signal && !source) return;
+  const item = { kind: spliceMode, id: "part-" + crypto.randomUUID(), rail, signal };
+  diagram.items.push(item);
+  const part = insertPart(item);
+  if (source) {
+    const input = part.querySelector("[data-port]");
+    const through = part.querySelector("[data-source]");
+    diagram.power[input.dataset.port] = sourceKey(source);
+    diagram.power[port.dataset.port] = sourceKey(through);
+  }
+  indexParts();
+  saveDiagram();
+  cancelWire();
+  part.scrollIntoView({ block: "center", inline: "nearest" });
+}
+function renderSplices() {
+  for (const mode of $("splice-modes").children)
+    mode.setAttribute("aria-pressed", String(mode.dataset.mode === spliceMode));
+  spliceTargets.clear();
+  if (spliceMode) {
+    for (const port of [...terminals, ...ports]) {
+      const signal = port.dataset.signal;
+      if (
+        !attached(port) ||
+        port.closest("[hidden]") ||
+        (signal && parts.some((part) => part.dataset.trunk === signal))
+      )
+        continue;
+      const rail = signal ?? powerType(port);
+      if (!components[spliceMode].inline && rail !== "external") continue;
+      if (spliceMode === "parallel" && ["tach", "analog"].includes(rail)) continue;
+      spliceTargets.set(signal ?? port.dataset.port, port);
+    }
+  }
+  const list = $("splice-wires");
+  const signature = JSON.stringify([spliceMode, ...spliceTargets.keys()]);
+  if (signature === list.dataset.signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren();
+  if (!spliceMode) return;
+  if (!spliceTargets.size) {
+    list.textContent = "No compatible wire. Connect the parts first.";
+    return;
+  }
+  for (const [id, port] of spliceTargets) {
+    const button = element("button", port.getAttribute("aria-label"));
+    button.type = "button";
+    button.dataset.splice = id;
+    button.onclick = () => spliceWire(port);
+    list.append(button);
+  }
+}
+for (const button of $("splice-modes").children)
+  button.onclick = () => {
+    choice = null;
+    spliceMode = spliceMode === button.dataset.mode ? null : button.dataset.mode;
+    renderDiagram();
+  };
+$("splice-tools").ontoggle = () => {
+  if (!$("splice-tools").open && spliceMode) cancelWire();
+};
 
 function facePico(board) {
   const center = board.left + board.width / 2;
@@ -896,12 +1004,23 @@ function drawWires() {
       "class",
       signal ? (signals.includes(signal) ? signalGroup(signal) : "power") + "-wire" : "preview",
     );
+    if (spliceMode && spliceTargets.has(signal)) {
+      path.classList.add("spliceable");
+      path.onclick = () => spliceWire(spliceTargets.get(signal));
+    }
     svg.append(path);
   }
   for (const terminal of terminals) {
     const id = terminal.dataset.signal;
     const pin = pins.get(assigned(id));
-    if (pin && terminal.offsetWidth) wire(terminal, endpoint(pin, origin), id);
+    if (pin && terminal.offsetWidth) {
+      const junction = parts.find((part) => part.dataset.trunk === id);
+      if (junction) {
+        const [input, output] = junction.querySelectorAll("[data-through]");
+        wire(terminal, endpoint(output, origin), id);
+        wire(input, endpoint(pin, origin), id);
+      } else wire(terminal, endpoint(pin, origin), id);
+    }
   }
   for (const port of ports) {
     const source = powerTarget(port);
