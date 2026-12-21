@@ -217,6 +217,7 @@ async function choose(target) {
   requests.cancel("poll");
   clearTimeout(timer);
   choice = drag = null;
+  if (virtual()) notice("Simulator closed.");
   selected = target;
   showMode();
   installed = null;
@@ -1627,6 +1628,7 @@ function openSimulator(copy = false, reset = false) {
   diagramKey = null;
   selected = { key: "simulator", id: "Host Python", name: "Simulated Pico", connection: "simulator", available: true };
   remember(selected.key);
+  notice("Simulator open · physical devices unchanged.");
   wiring = structuredClone(simulationDrawing.wiring);
   installed = { features: ["mcp9808", "fan"], wiring, wifi: { transport: catalog.defaultWifiTransport } };
   choice = drag = null;
