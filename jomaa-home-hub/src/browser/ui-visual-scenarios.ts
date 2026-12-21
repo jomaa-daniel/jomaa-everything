@@ -179,15 +179,22 @@ export const visualScenarios: readonly VisualScenario[] = [
     name: "imaging",
     path: "/manage#imaging",
     enter: async (page) => {
-      const configure = page.getByRole("link", { name: "Configure Pico connections →" });
-      if (await configure.count()) {
-        await configure.click();
-        await page.getByLabel("Pico", { exact: true }).selectOption("wifi:office-pico");
-        await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
-      } else await page.locator(".pico-target").first().click();
+      await page.locator(".pico-target").first().click();
     },
-    ready: (page) => page.locator("#pico-form, #configuration"),
-    action: (page) => page.locator("#pico-close, #pico-select"),
+    ready: (page) => page.locator("#pico-form"),
+    action: (page) => page.locator("#pico-close"),
+  },
+  {
+    name: "wiring",
+    path: "/manage/imaging",
+    enter: async (page) => {
+      await page.locator("#pico-list, #pico-select").waitFor();
+      if (await page.locator("#pico-list").count()) await page.locator('[data-target="wifi:office-pico"]').click();
+      else await page.getByLabel("Pico", { exact: true }).selectOption("wifi:office-pico");
+      await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
+    },
+    ready: (page) => page.locator("#configuration"),
+    action: (page) => page.locator("#pico-select, #pico-list [aria-pressed=true]"),
   },
   {
     name: "lights",

@@ -30,8 +30,23 @@ let inspecting = false;
 let timer = null;
 let activeRunId = null;
 let signedIn = false;
-let diagramSignature = "";
-let signalsSignature = "";
+let choice = null;
+let storageKey;
+function remember(key) {
+  try {
+    if (key) localStorage.setItem(storageKey, key);
+    else localStorage.removeItem(storageKey);
+  } catch {
+    /* Storage can be disabled by the browser. */
+  }
+}
+function remembered() {
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
+}
 let inspectionError = "";
 let imageChanged = false;
 let leaving = false;
@@ -66,7 +81,9 @@ function endSession() {
   $("login-section").hidden = false;
   $("logout").hidden = true;
   $("refresh").hidden = true;
-  $("pico-select").replaceChildren(element("option", "Select a Pico…"));
+  $("pico-list").replaceChildren();
+  drag = null;
+  choice = null;
 }
 function fail(error) {
   if ([401, 403].includes(error.status)) endSession();
@@ -109,7 +126,11 @@ async function refresh() {
         available: ["online", "degraded"].includes(target.status),
       })),
     ];
-    if (selected) {
+    if (!selected) {
+      const key = remembered();
+      const match = targets.find((target) => target.key === key);
+      if (match) await choose(match);
+    } else {
       const target = targets.find((item) => item.key === selected.key);
       if (target) {
         const unsaved = dirty(),
@@ -140,40 +161,39 @@ async function refresh() {
 }
 function renderTargets() {
   $("devices-empty").hidden = targets.length > 0;
-  const placeholder = element("option", "Select a Pico…");
-  placeholder.value = "";
-  const groups = ["usb", "wifi"].map((connection) => {
-    const group = element("optgroup", "");
-    group.label = connection === "usb" ? "USB" : "Wi-Fi";
-    group.append(
-      ...targets
-        .filter((target) => target.connection === connection)
-        .map((target) => {
-          const option = element(
-            "option",
-            `${target.name} · ${connection === "usb" ? "USB" : "Wi-Fi"}${target.available ? "" : " · unavailable"}`,
-          );
-          option.value = target.key;
-          return option;
-        }),
-    );
-    return group;
-  });
-  const options = groups.filter((group) => group.children.length);
-  if (selected && !targets.some((target) => target.key === selected.key)) {
-    const option = element("option", `${selected.name} · disconnected`);
-    option.value = selected.key;
-    options.push(option);
-  }
-  $("pico-select").replaceChildren(placeholder, ...options);
-  $("pico-select").value = selected?.key ?? "";
-  $("pico-select").disabled = busy || targets.length === 0;
+  const list = $("pico-list");
+  const entries = [...targets];
+  if (selected && !targets.some((t) => t.key === selected.key)) entries.push(selected);
+  list.replaceChildren(
+    ...entries.map((target) => {
+      const row = element("li", "");
+      const button = element("button", "");
+      button.type = "button";
+      button.dataset.target = target.key;
+      button.setAttribute("aria-pressed", String(target.key === selected?.key));
+      button.disabled = busy;
+      const kind = target.connection === "wifi" ? "Wi-Fi" : "USB";
+      const status = target.available ? target.ip || target.uniqueId || target.mode || "Connected" : "Unavailable";
+      button.append(element("strong", target.name), element("small", kind + " · " + status));
+      if (target.key === selected?.key) button.append(element("span", "Open"));
+      button.onclick = () => {
+        if (busy || selected?.key === target.key || (dirty() && !confirm("Discard unsaved connection changes?")))
+          return;
+        remember(target.key);
+        void choose(target);
+        list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      };
+      row.append(button);
+      return row;
+    }),
+  );
 }
 async function choose(target) {
   if (busy) return;
   const request = requests.begin("selection");
   requests.cancel("poll");
   clearTimeout(timer);
+  choice = drag = null;
   selected = target;
   installed = null;
   wiring = target ? structuredClone(catalog.defaults) : null;
@@ -218,25 +238,6 @@ async function choose(target) {
     request.finish();
   }
 }
-function options(id, pins, value, none = false) {
-  const items = [
-    ...(none ? [element("option", "Not connected")] : []),
-    ...pins.map((gpio) => {
-      const option = element("option", `GP${gpio} / pin ${catalog.header.indexOf(gpio) + 1}`);
-      option.value = String(gpio);
-      return option;
-    }),
-  ];
-  if (none) items[0].value = "";
-  const picker = $(id);
-  const signature = JSON.stringify([pins, none]);
-  if (picker.dataset.options !== signature) {
-    picker.replaceChildren(...items);
-    picker.dataset.options = signature;
-  }
-  const next = value === null ? "" : String(value);
-  if (picker.value !== next) picker.value = next;
-}
 function availablePins() {
   const transport =
     selected.connection === "wifi"
@@ -246,28 +247,15 @@ function availablePins() {
     (gpio) => typeof gpio === "number" && (transport !== "esp8285" || !catalog.reserved.includes(gpio)),
   );
 }
-function readForm() {
-  wiring = {
-    sensor: {
-      enabled: hasFeature("mcp9808") && $("sensor-enabled").checked,
-      bus: Number($("sensor-bus").value),
-      sda: Number($("sensor-sda").value),
-      scl: Number($("sensor-scl").value),
-      address: Number($("sensor-address").value),
-    },
-    fan: {
-      enabled: hasFeature("fan") && $("fan-enabled").checked,
-      pwm: Number($("fan-pwm").value),
-      tach: $("fan-tach").value === "" ? null : Number($("fan-tach").value),
-    },
-  };
-}
 function validation() {
   const sensor = wiring.sensor,
     fan = wiring.fan,
     pins = availablePins();
   if (sensor.enabled && !hasFeature("mcp9808")) return "MCP9808 is not imaged on this Pico.";
   if (fan.enabled && !hasFeature("fan")) return "PWM control is not imaged on this Pico.";
+  if (sensor.enabled && (sensor.sda === null || sensor.scl === null))
+    return "Connect both SDA and SCL to finish the temperature sensor.";
+  if (fan.enabled && fan.pwm === null) return "Connect PWM to finish the fan. Tach is optional.";
   if (
     sensor.enabled &&
     (![sensor.sda, sensor.scl].every((p) => pins.includes(p)) ||
@@ -294,20 +282,15 @@ function status(id) {
     if (!connection.enabled) return "Not configured";
     return `Configured · ${connectionSummary(id, saved)}`;
   }
-  if (id === "wifi")
-    return installed?.wifi
-      ? `Configured · ${installed.wifi.ssid}`
-      : selected.connection === "wifi"
-        ? `Connected · ${selected.ip}`
-        : "Unknown · network unavailable";
-  return id === "i2c" ? "Uses imaged I²C bus settings" : "No pin configuration needed";
+  return "Not configured";
 }
 function connectionSummary(id, value) {
   const connection = id === "mcp9808" ? value.sensor : value.fan;
   if (!connection.enabled) return "Not configured";
+  const pin = (gpio) => (gpio === null ? "unconnected" : `GP${gpio}`);
   return id === "mcp9808"
-    ? `I²C${connection.bus} / 0x${connection.address.toString(16)} / SDA GP${connection.sda} / SCL GP${connection.scl}`
-    : `PWM GP${connection.pwm}${connection.tach === null ? " / no tach" : ` / tach GP${connection.tach}`}`;
+    ? `I²C${connection.bus} / 0x${connection.address.toString(16)} / SDA ${pin(connection.sda)} / SCL ${pin(connection.scl)}`
+    : `PWM ${pin(connection.pwm)} / tach ${pin(connection.tach)}`;
 }
 function connectionChange(id, draft) {
   const configuration = selected.configuration,
@@ -324,32 +307,14 @@ function connectionChange(id, draft) {
     : "";
 }
 function renderFeatureStatus() {
-  $("feature-status").replaceChildren(
-    ...catalog.features.map((feature) => {
-      const row = element("tr", ""),
-        image = features() === null ? "unknown" : hasFeature(feature.id) ? "imaged" : "missing";
-      const name = element("td", feature.label),
-        imageCell = element(
-          "td",
-          image === "unknown" ? "[?] Unknown" : image === "imaged" ? "[x] Imaged" : "[ ] Not imaged",
-        );
-      const current = element("td", image === "missing" ? "—" : status(feature.id));
-      name.dataset.label = "Feature";
-      imageCell.dataset.label = "Image";
-      current.dataset.label = "Configuration";
-      imageCell.className = `status-${image}`;
-      if (["mcp9808", "fan"].includes(feature.id))
-        for (const draft of [false, true]) {
-          const change = connectionChange(feature.id, draft);
-          if (change) {
-            const line = element("span", change);
-            line.className = "warning";
-            current.append(line);
-          }
-        }
-      row.append(name, imageCell, current);
-      return row;
-    }),
+  setText(
+    "feature-status",
+    features() === null
+      ? "Unknown"
+      : catalog.features
+          .filter((f) => hasFeature(f.id))
+          .map((f) => f.label)
+          .join(" · ") || "None",
   );
   $("features-empty").hidden = features() === null || hasFeature("mcp9808") || hasFeature("fan");
   for (const [prefix, id] of [
@@ -363,15 +328,7 @@ function renderFeatureStatus() {
       setText(line, change);
       $(line).hidden = !change;
     }
-    $(prefix + "-fields").hidden = !hasFeature(id);
-    $(prefix + "-fields").disabled = !hasFeature(id) || !configurable();
-    $(prefix + "-not-imaged").hidden = hasFeature(id);
-    setText(
-      prefix + "-not-imaged",
-      features() === null
-        ? "Read the installed image before configuring this connection."
-        : `Image ${id === "mcp9808" ? "MCP9808" : "PWM fan control"} on this Pico to configure its connection.`,
-    );
+    $(prefix + "-summary").hidden = !hasFeature(id) && !connectionChange(id, true);
   }
 }
 function updateApplyStatus() {
@@ -388,85 +345,283 @@ function updateApplyStatus() {
         : "",
   );
 }
-function assignments() {
-  const uses = new Map();
-  const assign = (gpio, kind, label) => uses.set(gpio, [...(uses.get(gpio) ?? []), [kind, label]]);
-  if (hasFeature("mcp9808") && wiring.sensor.enabled) {
-    assign(wiring.sensor.sda, "sensor", "SDA");
-    assign(wiring.sensor.scl, "sensor", "SCL");
+const canvas = $("canvas");
+const terminals = [...canvas.querySelectorAll("[data-signal]")];
+const pins = new Map();
+const signalGroup = (signal) => (signalFeatures[signal] === "fan" ? "fan" : "sensor");
+const pinBus = (gpio) => Math.floor(gpio / 2) % 2;
+const signals = Object.keys(signalFeatures);
+function assigned(signal) {
+  const part = wiring[signalGroup(signal)];
+  return part.enabled ? part[signal] : null;
+}
+function onPin(gpio) {
+  return signals.find((signal) => assigned(signal) === gpio);
+}
+function compatible(signal, gpio) {
+  if (!hasFeature(signalFeatures[signal]) || !availablePins().includes(gpio)) return false;
+  const taken = onPin(gpio);
+  if (taken && taken !== signal) return false;
+  if (signalGroup(signal) === "fan") return true;
+  const partner = assigned(signal === "sda" ? "scl" : "sda");
+  return gpio % 2 === (signal === "sda" ? 0 : 1) && (partner === null || pinBus(gpio) === pinBus(partner));
+}
+function connect(signal, gpio) {
+  if (!compatible(signal, gpio)) return;
+  const part = wiring[signalGroup(signal)];
+  part[signal] = gpio;
+  if (signalGroup(signal) === "sensor") part.bus = pinBus(gpio);
+  choice = null;
+  if (wiring.sensor.enabled && signalGroup(signal) === "sensor") {
+    const other = signal === "sda" ? "scl" : "sda";
+    if (assigned(other) === null) choice = canvas.querySelector(`[data-signal="${other}"]`);
   }
-  if (hasFeature("fan") && wiring.fan.enabled) {
-    assign(wiring.fan.pwm, "fan", "PWM");
-    if (wiring.fan.tach !== null) assign(wiring.fan.tach, "fan", "TACH");
+  if (signal === "tach" && wiring.fan.pwm === null) choice = canvas.querySelector('[data-signal="pwm"]');
+  render();
+}
+function activate(button) {
+  if (!button || button.disabled || busy || !configurable()) return;
+  if (choice && choice !== button && Boolean(choice.dataset.signal) !== Boolean(button.dataset.signal)) {
+    connect(button.dataset.signal || choice.dataset.signal, Number(button.dataset.gpio ?? choice.dataset.gpio));
+    return;
   }
-  return uses;
+  choice = choice === button ? null : button;
+  renderDiagram();
+}
+function selectedSignal() {
+  return choice?.dataset.signal || onPin(Number(choice?.dataset.gpio));
+}
+$("disconnect").onclick = () => {
+  const signal = selectedSignal();
+  if (signal) wiring[signalGroup(signal)][signal] = null;
+  choice = null;
+  render();
+};
+function cancelWire() {
+  choice = null;
+  renderDiagram();
+}
+$("cancel-wire").onclick = cancelWire;
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && choice) cancelWire();
+});
+for (const group of ["sensor", "fan"]) {
+  $("add-" + group).onclick = () => {
+    const part = wiring[group];
+    part.enabled = true;
+    for (const signal of signals) if (signalGroup(signal) === group) part[signal] = null;
+    const gpio = choice?.dataset.gpio;
+    if (gpio !== undefined && group === "sensor") {
+      connect(Number(gpio) % 2 === 0 ? "sda" : "scl", Number(gpio));
+    } else {
+      if (gpio === undefined) choice = null;
+      render();
+    }
+  };
+  $("remove-" + group).onclick = () => {
+    wiring[group] = { ...desiredWiring()[group], enabled: false };
+    choice = null;
+    render();
+  };
+}
+$("sensor-address").replaceChildren(
+  ...Array.from({ length: 8 }, (_, index) => {
+    const address = 0x18 + index;
+    const option = element("option", "0x" + address.toString(16));
+    option.value = String(address);
+    return option;
+  }),
+);
+$("sensor-address").onchange = () => {
+  wiring.sensor.address = Number($("sensor-address").value);
+  render();
+};
+
+function createPins() {
+  pins.clear();
+  const rows = catalog.header.length / 2;
+  for (const bank of [$("left-pins"), $("right-pins")]) bank.replaceChildren();
+  catalog.header.forEach((gpio, index) => {
+    const pin = element("button", "");
+    pin.type = "button";
+    const label = typeof gpio === "number" ? `GP${gpio}` : gpio;
+    pin.append(element("small", String(index + 1)), element("span", label));
+    pin.setAttribute("aria-label", `Pin ${index + 1}, ${label}`);
+    pin.disabled = true;
+    if (typeof gpio === "number") {
+      pins.set(gpio, pin);
+      pin.dataset.gpio = String(gpio);
+    }
+    if (index < rows) $("left-pins").append(pin);
+    else $("right-pins").prepend(pin);
+  });
 }
 function renderDiagram() {
-  const next = JSON.stringify([selected.key, wiring, $("signal").value, features(), configurable(), busy]);
-  if (diagramSignature === next) return;
-  diagramSignature = next;
-  const signal = $("signal").value,
-    uses = assignments(),
-    pins = availablePins();
-  const selectedPin = ["sda", "scl"].includes(signal) ? wiring.sensor[signal] : wiring.fan[signal];
-  for (const [bank, numbers] of [
-    ["left-pins", Array.from({ length: 20 }, (_, i) => i + 1)],
-    ["right-pins", Array.from({ length: 20 }, (_, i) => 40 - i)],
-  ]) {
-    $(bank).replaceChildren(
-      ...numbers.map((number) => {
-        const gpio = catalog.header[number - 1],
-          assignments = uses.get(gpio) ?? [],
-          free = typeof gpio === "number" && pins.includes(gpio);
-        const compatible = ["sda", "scl"].includes(signal)
-          ? gpio % 2 === (signal === "sda" ? 0 : 1) && Math.floor(gpio / 2) % 2 === wiring.sensor.bus
-          : true;
-        const label = typeof gpio === "number" ? `GP${gpio}` : gpio,
-          text = assignments.length
-            ? assignments.map((item) => item[1]).join(" + ")
-            : typeof gpio === "number" && !free
-              ? "RADIO"
-              : "";
-        const button = element("button", "");
-        button.type = "button";
-        button.append(element("span", `${label}${text ? ` ${text}` : ""}`), element("small", String(number)));
-        button.lastChild.className = "pin-number";
-        button.dataset.gpio = String(gpio);
-        button.dataset.wire = assignments.length > 1 ? "conflict" : (assignments[0]?.[0] ?? "");
-        button.setAttribute("aria-label", `Pin ${number}, ${label}${text ? `, ${text}` : ""}`);
-        button.setAttribute("aria-pressed", String(typeof gpio === "number" && gpio === selectedPin));
-        button.disabled = !free || !compatible || !hasFeature(signalFeatures[signal]) || !configurable() || busy;
-        button.dataset.assignable = String(!button.disabled);
-        button.addEventListener("click", () => {
-          if (["sda", "scl"].includes(signal)) {
-            wiring.sensor[signal] = gpio;
-            wiring.sensor.enabled = true;
-          } else {
-            wiring.fan[signal] = gpio;
-            wiring.fan.enabled = true;
-          }
-          render();
-          document.querySelector(`#${bank} [data-gpio="${gpio}"]`)?.focus();
-        });
-        return button;
-      }),
-    );
+  if (!wiring || $("diagram-cell").hidden) {
+    choice = null;
+    return;
   }
-  $("wire-traces").replaceChildren();
-  for (const [gpio, entries] of uses)
-    for (const [kind] of entries) {
-      const physical = catalog.header.indexOf(gpio) + 1,
-        left = physical <= 20,
-        row = left ? physical - 1 : 40 - physical;
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute(
-        "d",
-        `M${left ? 0 : 100} ${row * 40 + 20} H${kind === "sensor" ? 30 : 70} V${kind === "sensor" ? 300 : 580} H50`,
+  if (!pins.size) createPins();
+  const enabled = configurable() && !busy;
+  if (
+    !enabled ||
+    (choice?.dataset.signal &&
+      (!hasFeature(signalFeatures[choice.dataset.signal]) || !wiring[signalGroup(choice.dataset.signal)].enabled))
+  )
+    choice = null;
+  const selectedPin = choice?.dataset.gpio;
+  const signal = choice?.dataset.signal;
+  const free = availablePins();
+  for (const [gpio, pin] of pins) {
+    const assignedSignal = onPin(gpio);
+    const reserved = !free.includes(gpio);
+    pin.dataset.wire = assignedSignal ?? "";
+    pin.setAttribute(
+      "aria-label",
+      `Pin ${catalog.header.indexOf(gpio) + 1}, GP${gpio}${reserved ? ", RADIO" : assignedSignal ? ", " + assignedSignal.toUpperCase() : ""}`,
+    );
+    pin.setAttribute("aria-pressed", String(choice === pin));
+    pin.disabled =
+      !enabled || reserved || (signal ? !compatible(signal, gpio) : !signals.some((id) => compatible(id, gpio)));
+    pin.classList.toggle("eligible", Boolean(signal && !pin.disabled));
+    pin.title = reserved ? "Reserved for Wi-Fi" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
+  }
+  for (const group of ["sensor", "fan"]) {
+    const supported = hasFeature(group === "fan" ? "fan" : "mcp9808");
+    const add = $("add-" + group);
+    add.hidden = !supported || wiring[group].enabled;
+    add.disabled =
+      !enabled ||
+      Boolean(
+        choice &&
+        (selectedPin === undefined ||
+          !signals.some((id) => signalGroup(id) === group && compatible(id, Number(selectedPin)))),
       );
-      path.setAttribute("class", `${kind}-wire`);
-      $("wire-traces").append(path);
-    }
+    $(group + "-fields").hidden = !supported || !wiring[group].enabled;
+    $("remove-" + group).disabled = !enabled;
+  }
+  $("fan-guide").hidden = $("fan-fields").hidden;
+  $("sensor-settings").hidden = assigned("sda") === null || assigned("scl") === null;
+  $("sensor-address").value = String(wiring.sensor.address);
+  $("sensor-address").disabled = !enabled;
+  setText("bus", "I²C" + wiring.sensor.bus);
+  for (const button of terminals) {
+    const id = button.dataset.signal;
+    const gpio = assigned(id);
+    button.disabled = !enabled || (selectedPin !== undefined && !compatible(id, Number(selectedPin)));
+    button.setAttribute("aria-pressed", String(choice === button));
+    button.setAttribute("aria-label", signalLabels[id] + (gpio === null ? "" : `, GP${gpio}`));
+    button.dataset.wire = gpio === null ? "" : id;
+    button.classList.toggle("eligible", selectedPin !== undefined && !button.disabled);
+    button.title = gpio === null ? "Connect " + signalLabels[id] : "Connected to GP" + gpio;
+  }
+  const current = selectedSignal();
+  const roles =
+    selectedPin === undefined
+      ? []
+      : signals
+          .filter((id) => compatible(id, Number(selectedPin)))
+          .map((id) =>
+            signalGroup(id) === "sensor"
+              ? `I²C${pinBus(Number(selectedPin))} ${id.toUpperCase()}`
+              : id === "pwm"
+                ? "Fan PWM"
+                : "Fan tach",
+          );
+
+  $("disconnect").hidden = !choice || !current || assigned(current) === null;
+  $("cancel-wire").hidden = !choice;
+  setText(
+    "diagram-hint",
+    signal
+      ? `${signalLabels[signal]} → choose a highlighted GPIO.`
+      : selectedPin !== undefined
+        ? `GP${selectedPin} → ${current ? signalLabels[current] + ". Disconnect to reuse this pin." : roles.join(" · ")}`
+        : !wiring.sensor.enabled && !wiring.fan.enabled
+          ? "Add a part or choose a GPIO to start."
+          : "Drag between a terminal and a GPIO, or tap both ends.",
+  );
+  drawWires();
 }
+
+function endpoint(button) {
+  const box = button.getBoundingClientRect();
+  const origin = $("wire-traces").getBoundingClientRect();
+  const left = getComputedStyle(button).getPropertyValue("--side").trim() === "left";
+  return {
+    x: (left ? box.left : box.right) - origin.left,
+    y: box.top + box.height / 2 - origin.top,
+    left,
+    height: box.height,
+  };
+}
+function wire(from, to, signal) {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const mid = (from.x + to.x) / 2;
+  if (signal && from.left === to.left) {
+    // Reach the far bank through the gap above the pin labels.
+    const board = $("pico-board").getBoundingClientRect();
+    const near = (to.left ? board.right : board.left) - $("wire-traces").getBoundingClientRect().left;
+    const channel = (near + from.x) / 2;
+    const y = to.y - to.height / 2;
+    const turn = to.x + (to.left ? -1 : 1) * Math.min(7, Math.abs(from.x - near) / 3);
+    path.setAttribute(
+      "d",
+      `M${from.x} ${from.y} C${channel} ${from.y} ${channel} ${y} ${near} ${y} H${to.x} Q${turn} ${y} ${turn} ${y + 7} V${to.y - 7} Q${turn} ${to.y} ${to.x} ${to.y}`,
+    );
+  } else path.setAttribute("d", `M${from.x},${from.y} C${mid},${from.y} ${mid},${to.y} ${to.x},${to.y}`);
+  path.dataset.wire = signal ?? "";
+  path.setAttribute("class", signal ? signalGroup(signal) + "-wire" : "preview");
+  $("wire-traces").append(path);
+}
+let drag = null;
+function drawWires() {
+  $("wire-traces").replaceChildren();
+  if (!selected || !wiring || !canvas.offsetWidth) return;
+  const { width, height } = $("wire-traces").getBoundingClientRect();
+  $("wire-traces").setAttribute("viewBox", `0 0 ${width} ${height}`);
+  for (const terminal of terminals) {
+    const id = terminal.dataset.signal;
+    const pin = pins.get(assigned(id));
+    if (pin && terminal.offsetWidth) wire(endpoint(terminal), endpoint(pin), id);
+  }
+  if (drag?.point) wire(endpoint(drag.start), drag.point);
+}
+const layout = new ResizeObserver(drawWires);
+for (const part of [canvas, $("pico-board"), $("sensor-fields"), $("fan-fields")]) layout.observe(part);
+const connector = (node) => node?.closest("button[data-signal],button[data-gpio]");
+canvas.addEventListener("click", (event) => activate(connector(event.target)));
+canvas.addEventListener("pointerdown", (event) => {
+  const start = connector(event.target);
+  if (!start || start.disabled || !event.isPrimary || event.button !== 0) return;
+  drag = { start, id: event.pointerId };
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (drag?.id !== event.pointerId) return;
+  if (!drag.point && connector(document.elementFromPoint(event.clientX, event.clientY)) === drag.start) return;
+  if (!drag.point) {
+    canvas.setPointerCapture(event.pointerId);
+    choice = drag.start;
+    renderDiagram();
+  }
+  const box = $("wire-traces").getBoundingClientRect();
+  drag.point = { x: event.clientX - box.left, y: event.clientY - box.top };
+  drawWires();
+});
+canvas.addEventListener("pointerup", (event) => {
+  if (drag?.id !== event.pointerId) return;
+  const moving = drag.point;
+  drag = null;
+  if (!moving || !choice) return;
+  const target = connector(document.elementFromPoint(event.clientX, event.clientY));
+  if (target && Boolean(target.dataset.signal) !== Boolean(choice?.dataset.signal)) activate(target);
+  drawWires();
+});
+canvas.addEventListener("pointercancel", () => {
+  drag = null;
+  drawWires();
+});
+
 function render() {
   if (!selected || !wiring) return;
   if (!dirty()) imageChanged = false;
@@ -493,76 +648,9 @@ function render() {
   $("selection-status").classList.toggle("error", Boolean(inspectionError));
   $("selection-status").classList.toggle("warning", imageChanged);
   renderFeatureStatus();
-  const { sensor, fan } = wiring;
-  $("sensor-enabled").checked = sensor.enabled;
-  $("fan-enabled").checked = fan.enabled;
-  $("sensor-bus").value = String(sensor.bus);
-  if (!$("sensor-address").options.length) {
-    $("sensor-address").replaceChildren(
-      ...Array.from({ length: 8 }, (_, i) => {
-        const option = element("option", `0x${(0x18 + i).toString(16)}`);
-        option.value = String(0x18 + i);
-        return option;
-      }),
-    );
-  }
-  $("sensor-address").value = String(sensor.address);
-  const pins = availablePins();
-  options(
-    "sensor-sda",
-    pins.filter((p) => p % 2 === 0 && Math.floor(p / 2) % 2 === sensor.bus),
-    sensor.sda,
-  );
-  options(
-    "sensor-scl",
-    pins.filter((p) => p % 2 === 1 && Math.floor(p / 2) % 2 === sensor.bus),
-    sensor.scl,
-  );
-  options("fan-pwm", pins, fan.pwm);
-  options("fan-tach", pins, fan.tach, true);
-  const previousSignal = $("signal").value;
-  const signals = Object.entries(signalLabels).filter(([id]) => hasFeature(signalFeatures[id]));
-  const nextSignals = JSON.stringify(signals);
-  if (signalsSignature !== nextSignals) {
-    signalsSignature = nextSignals;
-    $("signal").replaceChildren(
-      ...signals.map(([id, label]) => {
-        const option = element("option", label);
-        option.value = id;
-        return option;
-      }),
-    );
-    if (signals.some(([id]) => id === previousSignal)) $("signal").value = previousSignal;
-  }
   $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
   $("wiring-fields").disabled = busy;
-  $("signal").disabled = busy || !configurable();
-  const issue = inspecting ? "" : validation();
-  setText("wiring-error", issue);
-  const activePins = [
-    ...(wiring.sensor.enabled ? [wiring.sensor.sda, wiring.sensor.scl] : []),
-    ...(wiring.fan.enabled ? [wiring.fan.pwm, ...(wiring.fan.tach === null ? [] : [wiring.fan.tach])] : []),
-  ];
-  for (const [id, value] of [
-    ["sensor-bus", null],
-    ["sensor-sda", wiring.sensor.sda],
-    ["sensor-scl", wiring.sensor.scl],
-    ["fan-pwm", wiring.fan.pwm],
-    ["fan-tach", wiring.fan.tach],
-  ]) {
-    const invalid = Boolean(
-      issue &&
-      (issue.includes("separate GPIO")
-        ? value !== null && activePins.filter((pin) => pin === value).length > 1
-        : issue.includes("SDA")
-          ? id.startsWith("sensor-")
-          : issue.includes("PWM")
-            ? id.startsWith("fan-")
-            : false),
-    );
-    $(id).setAttribute("aria-invalid", String(invalid));
-    $(id).setAttribute("aria-describedby", "wiring-error");
-  }
+  setText("wiring-error", inspecting ? "" : validation());
   $("discard").hidden = !dirty();
   $("discard").disabled = busy;
   $("save").disabled =
@@ -620,23 +708,6 @@ async function poll() {
     request.finish();
   }
 }
-$("pico-select").addEventListener("change", () => {
-  if (busy || (dirty() && !confirm("Discard unsaved connection changes?"))) {
-    $("pico-select").value = selected?.key ?? "";
-    return;
-  }
-  void choose(targets.find((target) => target.key === $("pico-select").value) ?? null);
-});
-$("wiring-form").addEventListener("change", (event) => {
-  if (!configurable() || busy) return;
-  if (event.target.id === "sensor-bus") {
-    readForm();
-    const pins = availablePins();
-    wiring.sensor.sda = pins.find((p) => p % 2 === 0 && Math.floor(p / 2) % 2 === wiring.sensor.bus);
-    wiring.sensor.scl = pins.find((p) => p % 2 === 1 && Math.floor(p / 2) % 2 === wiring.sensor.bus);
-  } else if (event.target.id !== "signal") readForm();
-  render();
-});
 $("wiring-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy || !configurable() || !dirty() || validation() || (selected.connection === "usb" && activeRunId)) return;
@@ -644,6 +715,7 @@ $("wiring-form").addEventListener("submit", async (event) => {
     targetKey = selected.key;
   requests.cancel("poll");
   clearTimeout(timer);
+  choice = null;
   busy = true;
   setText("apply-error", "");
   renderTargets();
@@ -684,6 +756,7 @@ $("logout").addEventListener("click", async () => {
   if (dirty() && !confirm("Discard unsaved connection changes and sign out?")) return;
   try {
     await client.request("/api/logout", { method: "POST" });
+    remember(null);
     endSession();
     notice("Signed out.");
   } catch (error) {
@@ -711,6 +784,7 @@ async function start() {
     const session = await client.request("/api/session");
     if (!session.owner && !session.scopes.includes("devices"))
       throw new Error("Devices access is required to configure Picos.");
+    storageKey = JSON.stringify(["pico", session.username, new URL(location.href).searchParams.get("node")]);
     signedIn = true;
     $("login-section").hidden = true;
     $("workspace").hidden = false;
@@ -722,6 +796,15 @@ async function start() {
     fail(error);
   }
 }
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    leaving = false;
+    selected = wiring = installed = null;
+    busy = inspecting = false;
+    $("configuration").hidden = true;
+    void start();
+  }
+});
 window.addEventListener("pagehide", () => {
   requests.reset();
   clearTimeout(timer);
@@ -729,6 +812,7 @@ window.addEventListener("pagehide", () => {
 void start();
 
 $("discard").addEventListener("click", () => {
+  choice = null;
   wiring = structuredClone(desiredWiring());
   imageChanged = false;
   setText("apply-error", "");

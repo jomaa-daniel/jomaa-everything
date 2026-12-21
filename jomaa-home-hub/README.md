@@ -55,24 +55,26 @@ Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 ## Pico device configuration
 
 Open **Devices → Imaging → Configure Pico connections** to use the full page at
-`/manage/imaging`. Use the Pico dropdown to select a USB Pico attached to the hub server or a Wi-Fi Pico
-that reports to this hub. The header diagram shows physical pin numbers with USB
-at the top. Choose SDA, SCL, PWM or tach, then click a compatible GPIO; the same
-assignments can be edited in the connection controls.
+`/manage/imaging`. Choose a USB or Wi-Fi connection from the list. This browser
+remembers the last connection for your account and reopens it when available.
+Signing out of the page clears the selection.
+
+Add an MCP9808 board or a four-pin fan to the wiring board. Drag a wire between
+a terminal and a GPIO, or tap the two ends in either order. The first SDA or
+SCL connection selects the hardware I²C bus. The board highlights compatible
+pins for the other terminal. Connect PWM to the fan driver and optionally connect
+tach for speed readings. Power and ground labels are physical wiring guides.
+Select a connected terminal and choose **Disconnect** to remove a wire.
+**Save connections** applies the draft and restarts the Pico.
 
 The MCP9808 monitor reads its ambient temperature register, verifies its device
-identity and reports Celsius. Select its hardware I²C bus, SDA/SCL pins and
+identity and reports Celsius. Select its SDA/SCL pins and
 seven-bit address. GPIOs reserved for an external ESP8285 radio, unsupported I²C
 pins and overlapping active connections are rejected by the UI and server. PWM
 uses the existing four-wire fan driver and optional tachometer input.
 
-The feature table shows the functions actually installed in the selected Pico's
-image and their saved or reported connection state. MCP9808 and PWM controls are
-available only when those functions are imaged. A missing feature is marked
-**Not imaged**; an installed function without an enabled connection is marked
-**Not configured**. The table keeps the Pico's state separate from unsaved edits
-and queued commands. When installed settings are unavailable, their state is
-**Unknown**. Use **Image features** to install another function.
+The installed features are read-only. Only installed peripherals can be added.
+The connection summaries distinguish reported wiring, queued changes and drafts.
 
 USB configuration saves wiring and restarts the selected runtime Pico while
 preserving its feature list, network credentials and other files. It needs
