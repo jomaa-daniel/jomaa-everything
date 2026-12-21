@@ -40,6 +40,16 @@
 | `discovery.bootselLabel` | BOOTSEL filesystem label required for discovery and mount authorization. |
 | `discovery.blockCommand` | Command returning block paths, labels and mountpoints as lsblk JSON. |
 | `discovery.mountCommand` | Noninteractive mount command, followed by the selected block device path. |
+| `simulation` | Isolated virtual hardware for the dashboard. |
+| `simulation.command` | Fixed interpreter and simulator script, relative to the release. |
+| `simulation.maxConcurrent` | Maximum simultaneous simulation jobs on a hub. |
+| `simulation.maxFans` | Maximum simulated fan channels in a request. |
+| `simulation.minCelsius` | Lower MCP9808 input bound. |
+| `simulation.maxCelsius` | Upper MCP9808 input bound. |
+| `simulation.idleCelsius` | Temperature at which the simulated hub requests zero duty. |
+| `simulation.fullCelsius` | Temperature at which the simulated hub requests full duty. |
+| `simulation.maxRpm` | Ideal fan speed at full duty. |
+| `simulation.inputDelayMilliseconds` | Delay for collecting slider edits before running firmware. |
 | `debug` | Live GPIO diagnostics, active while the dashboard requests samples. |
 | `debug.sampleMilliseconds` | Target interval between Pico samples. |
 | `debug.reportMilliseconds` | Interval between buffered uploads and dashboard reads during a capture. |

@@ -188,6 +188,30 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.equal((await call(path, "POST", ping, token)).body["duplicate"], true);
     assert.equal(store.logs("pico-api").logs.length, 1);
     const wiring = wiringCatalog().defaults;
+    const simulatePath = "/api/devices/picos/simulate";
+    const sim = {
+      wiring: { sensor: { ...wiring.sensor, enabled: true }, fan: { ...wiring.fan, enabled: true } },
+      temperature: 40,
+      percent: 30,
+      automatic: true,
+      sensorPowered: true,
+      fans: [{ pwm: 15, tach: 14, powered: true }],
+    };
+    assert.equal((await call(simulatePath, "POST", sim, token)).status, 401);
+    assert.equal(
+      (await call(simulatePath, "POST", sim, admin, false, { Origin: "https://attacker.invalid" })).status,
+      403,
+    );
+    assert.equal((await call(simulatePath, "POST", { ...sim, script: "unexpected" }, admin)).status, 400);
+    assert.equal((await call(simulatePath, "POST", { ...sim, temperature: 9999 }, admin)).status, 400);
+    const result = await call(simulatePath, "POST", sim, guest);
+    assert.equal(result.status, 200);
+    assert.equal(result.body["raw"], 640);
+    assert.equal(result.body["temperature"], 40);
+    assert.deepEqual(result.body["fans"], [
+      { percent: 50, hz: 25000, pwm: 15, powered: true, rpm: 1200, motorRpm: 1200 },
+    ]);
+    assert.equal(store.configurations.get("pico-api"), null);
     const configurationPath = "/api/devices/pico-api/configuration";
     const configurationReport = {
       features: ["wifi", "health", "mcp9808", "fan"],

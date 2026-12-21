@@ -1,0 +1,92 @@
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
+import { Fields, parseJson } from "../json.js";
+import { imageConfigFile, imageSettings } from "../picos.js";
+import { picoWiring } from "../pico-wiring.js";
+import { releaseRoot } from "../settings.js";
+import { HealthError } from "./store.js";
+
+const config = new Fields(parseJson(readFileSync(imageConfigFile, "utf8")), "images");
+const simulator = new Fields(config.value("simulation"), "simulation");
+function positive(key: string) {
+  const value = simulator.int(key);
+  if (value === null || value <= 0) throw new Error("Invalid simulator setting " + key);
+  return value;
+}
+const maxConcurrent = positive("maxConcurrent");
+const maxFans = positive("maxFans");
+const minCelsius = simulator.int("minCelsius");
+const maxCelsius = positive("maxCelsius");
+const command = simulator.list("command").filter((arg): arg is string => typeof arg === "string" && arg.length > 0);
+const run = promisify(execFile);
+let jobs = 0;
+
+export async function simulate(value: unknown) {
+  const input = new Fields(value, "simulation").only(
+    "wiring",
+    "temperature",
+    "sensorPowered",
+    "automatic",
+    "percent",
+    "fans",
+  );
+  const temperature = input.number("temperature"),
+    percent = input.int("percent"),
+    automatic = input.bool("automatic"),
+    sensorPowered = input.bool("sensorPowered");
+  if (
+    minCelsius === null ||
+    temperature === null ||
+    temperature < minCelsius ||
+    temperature > maxCelsius ||
+    percent === null ||
+    percent < 0 ||
+    percent > 100 ||
+    automatic === null ||
+    sensorPowered === null ||
+    !Array.isArray(input.value("fans")) ||
+    input.list("fans").length > maxFans
+  )
+    throw new HealthError(400, "Invalid simulator inputs");
+  const transport = config.string("defaultWifiTransport");
+  let wiring, fans;
+  try {
+    wiring = picoWiring(input.value("wiring"), transport);
+    const sensor = wiring.sensor;
+    fans = input.list("fans").map((item) => {
+      const f = new Fields(item, "virtual fan").only("powered", "tach", "pwm").required("powered", "tach", "pwm");
+      const powered = f.bool("powered");
+      if (powered === null) throw new Error("Missing fan power");
+      const { fan } = picoWiring(
+        { sensor, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
+        transport,
+      );
+      return { pwm: fan.pwm, tach: fan.tach, powered };
+    });
+  } catch (error) {
+    throw new HealthError(400, error instanceof Error ? error.message : "Invalid pins");
+  }
+  const [program, ...args] = command;
+  if (!program) throw new HealthError(503, "Simulator unavailable");
+  if (jobs >= maxConcurrent) throw new HealthError(429, "Simulator busy. Try again.");
+  const limits = imageSettings();
+  jobs++;
+  try {
+    const job = run(program, args, {
+      cwd: releaseRoot,
+      timeout: limits.commandTimeoutSeconds * 1000,
+      maxBuffer: limits.maxOutputBytes,
+      env: { PATH: process.env["PATH"] },
+      encoding: "utf8",
+    });
+    job.child.stdin
+      ?.on("error", () => {})
+      .end(JSON.stringify({ wiring, temperature, percent, automatic, sensorPowered, fans }));
+    return parseJson((await job).stdout);
+  } catch {
+    throw new HealthError(503, "The virtual Pico could not complete this run");
+  } finally {
+    jobs--;
+  }
+}
