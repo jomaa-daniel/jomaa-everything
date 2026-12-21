@@ -353,7 +353,7 @@ async function openFixture(t: TestContext, viewport: { width: number; height: nu
   await page.locator("#login-form button").click();
   const signedIn = await signingIn;
   assert.equal(signedIn.status(), 200, await signedIn.text());
-  await page.locator("#pico-select").waitFor();
+  await page.locator("#pico-list button").first().waitFor();
   return {
     page,
     origin,
@@ -374,13 +374,14 @@ async function openFixture(t: TestContext, viewport: { width: number; height: nu
 test("Browser saves USB wiring through the real backend and preserves installed features and files", async (t) => {
   const fixture = await openFixture(t, { width: 1440, height: 1000 }, true);
   const { page, usb, origin } = fixture;
-  await page.getByLabel("Pico", { exact: true }).selectOption(`usb:${usbTarget.id}`);
+  await page.locator(`[data-target="usb:${usbTarget.id}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.ok(await page.locator("#fan-fields").isHidden());
   assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not imaged/);
   const originalFiles = usb.files.savedFiles();
   const originalFeatures = usb.files.image.features;
-  await page.locator("#sensor-sda").selectOption("8");
+  await page.locator('[data-signal="sda"]').click();
+  await page.locator('[data-gpio="8"]').click();
   const held = usb.holdNextSave();
   t.after(held.release);
   const savedResponse = page.waitForResponse(
@@ -396,7 +397,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
         throw new Error(`USB save returned HTTP ${response.status()} before reaching the Pico`);
       }),
     ]);
-    assert.ok(await page.locator("#pico-select").isDisabled());
+    assert.ok(await page.locator("#pico-list button").first().isDisabled());
     const concurrent = await page.request.put(origin + `/api/picos/${usbTarget.id}/configuration`, {
       data: usb.files.connections.wiring,
     });
@@ -427,9 +428,9 @@ test("Browser saves USB wiring through the real backend and preserves installed 
   await page.goto("about:blank");
   fixture.restartBackend();
   await page.goto(origin + "/manage/imaging");
-  await page.getByLabel("Pico", { exact: true }).selectOption(`usb:${usbTarget.id}`);
+  await page.locator(`[data-target="usb:${usbTarget.id}"][aria-pressed=true]`).waitFor();
   await page.locator("#sensor-fields").waitFor();
-  assert.equal(await page.locator("#sensor-sda").inputValue(), "8");
+  assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
   assert.deepEqual(usb.files.savedFiles(), originalFiles);
   assert.ok(
     fixture.requests.some(
@@ -442,12 +443,14 @@ test("Browser saves USB wiring through the real backend and preserves installed 
 test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico applies and reports it", async (t) => {
   const fixture = await openFixture(t, { width: 390, height: 844 });
   const { page, wifi, origin } = fixture;
-  await page.getByLabel("Pico", { exact: true }).selectOption(`wifi:${wifiId}`);
+  await page.locator(`[data-target="wifi:${wifiId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not configured/);
-  await page.locator("#sensor-sda").selectOption("8");
-  await page.getByLabel("Use PWM connection").check();
-  await page.locator("#fan-pwm").selectOption("22");
+  await page.locator('[data-signal="sda"]').click();
+  await page.locator('[data-gpio="8"]').click();
+  await page.locator("#add-fan").click();
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator('[data-gpio="22"]').click();
   await page.getByRole("button", { name: "Save connections", exact: true }).click();
   await page.locator("#sensor-queued", { hasText: "Queued revision 1" }).waitFor();
   const queued = fixture.store().configurations.get(wifiId);
@@ -479,13 +482,13 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(persisted.appliedRevision, 1);
   assert.deepEqual(persisted.wiring, command.wiring);
   await page.goto(origin + "/manage/imaging");
-  await page.getByLabel("Pico", { exact: true }).selectOption(`wifi:${wifiId}`);
+  await page.locator(`[data-target="wifi:${wifiId}"][aria-pressed=true]`).waitFor();
   await page.locator("#sensor-fields").waitFor();
-  assert.equal(await page.locator("#sensor-sda").inputValue(), "8");
-  assert.equal(await page.locator("#fan-pwm").inputValue(), "22");
+  assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
+  assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
   wifi.removeFanImage();
   await wifi.report();
-  await page.locator("#fan-not-imaged").waitFor();
+  await page.locator("#fan-fields").waitFor({ state: "hidden" });
   assert.ok(await page.locator("#fan-fields").isHidden());
   const unsupported = await page.request.put(origin + `/api/devices/${wifiId}/configuration`, {
     data: { ...wifi.files.connections.wiring, fan: { ...wifi.files.connections.wiring.fan, enabled: true } },

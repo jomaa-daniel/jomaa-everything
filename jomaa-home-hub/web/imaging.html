@@ -20,7 +20,7 @@
       <div class="heading">
         <div>
           <h1>Pico configuration</h1>
-          <p class="muted">Choose a Pico. Connect a temperature monitor and PWM controller.</p>
+          <p class="muted">Draw the connections between your Pico, temperature sensor and fan.</p>
         </div>
         <button id="refresh" type="button" hidden>Refresh devices</button>
       </div>
@@ -41,14 +41,7 @@
             <h2 id="devices-title">01 / Select a Pico</h2>
             <span class="muted">USB + Wi-Fi</span>
           </div>
-          <p class="muted">USB devices are attached to the hub server. Wi-Fi devices report to this hub.</p>
-          <label for="pico-select">Pico</label>
-          <select id="pico-select" aria-describedby="pico-selection-help">
-            <option value="">Select a Pico…</option>
-          </select>
-          <p id="pico-selection-help" class="muted">
-            Choose a Wi-Fi Pico to change its GPIO pins. Saving restarts the Pico. Firmware installation requires USB.
-          </p>
+          <ul id="pico-list" aria-label="Pico connections"></ul>
           <p id="devices-empty" hidden>No Picos connected. Connect one over USB or enroll a Wi-Fi Pico with the hub.</p>
         </section>
         <section id="configuration" aria-labelledby="configuration-title" hidden>
@@ -61,114 +54,118 @@
           </div>
           <p id="selection-status" role="status" aria-live="polite"></p>
           <button id="retry-inspection" type="button" hidden>Retry reading</button>
-          <section class="feature-summary" aria-labelledby="features-title">
-            <h3 id="features-title">Image and configuration on this Pico</h3>
-            <p class="muted">
-              Features come from the installed image. Connection status comes from saved or reported wiring.
-            </p>
-            <div class="table-wrap">
-              <table aria-labelledby="features-title">
-                <thead>
-                  <tr>
-                    <th scope="col">Feature</th>
-                    <th scope="col">Image</th>
-                    <th scope="col">Configuration</th>
-                  </tr>
-                </thead>
-                <tbody id="feature-status"></tbody>
-              </table>
-            </div>
-            <p id="features-empty" class="muted" hidden>
-              This image has no MCP9808 or PWM function. Image one to configure its connections.
-            </p>
-            <a href="/manage#imaging">Image features →</a>
-          </section>
+          <div class="feature-summary">
+            <strong>Installed</strong><span id="feature-status"></span>
+            <span class="muted">Firmware changes require USB.</span>
+          </div>
+          <p id="features-empty" hidden>
+            This image has no MCP9808 or PWM function. Install one over USB to configure its pins.
+          </p>
           <form id="wiring-form">
             <fieldset id="wiring-fields">
-              <div class="wiring-layout">
-                <section id="diagram-cell" class="diagram-cell" aria-labelledby="diagram-title">
-                  <h3 id="diagram-title">Pico header</h3>
-                  <p class="muted">USB at the top · physical pins 1–40</p>
-                  <label for="signal">Connection to assign</label>
-                  <select id="signal">
-                    <option value="sda">MCP9808 / SDA</option>
-                    <option value="scl">MCP9808 / SCL</option>
-                    <option value="pwm">PWM controller / PWM</option>
-                    <option value="tach">PWM controller / tach</option>
-                  </select>
-                  <p id="diagram-hint" class="muted">Choose a connection, then click a compatible GP pin.</p>
-                  <figure class="pico-diagram" aria-labelledby="diagram-title" aria-describedby="diagram-hint">
-                    <div class="pin-bank" id="left-pins"></div>
-                    <div class="board-core">
-                      <div class="usb-port">USB</div>
-                      <span>PI<br />PICO</span
-                      ><svg
-                        id="wire-traces"
-                        viewBox="0 0 100 800"
-                        preserveAspectRatio="none"
-                        role="img"
-                        aria-label="Selected connections"
-                      >
-                        <title>Wires from assigned Pico pins</title>
-                      </svg>
-                      <div class="chip">RP</div>
-                    </div>
-                    <div class="pin-bank right-bank" id="right-pins"></div>
-                  </figure>
-                  <div class="wire-legend">
-                    <span class="sensor-wire">━ MCP9808</span><span class="fan-wire">┄ PWM controller</span
-                    ><span class="muted">Power / ground: fixed</span><span class="assignable-legend">Can assign</span>
+              <div id="diagram-cell">
+                <div class="toolbar">
+                  <h3>Wiring board</h3>
+                  <button type="button" id="add-sensor">+ Add MCP9808</button>
+                  <button type="button" id="add-fan">+ Add 4-pin fan</button>
+                </div>
+                <div class="guide">
+                  <span id="diagram-hint" role="status"></span>
+                  <button type="button" id="disconnect" hidden>Disconnect</button>
+                  <button type="button" id="cancel-wire" hidden>Cancel wire</button>
+                </div>
+                <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
+                  <svg id="wire-traces" aria-hidden="true"></svg>
+                  <div id="pico-board">
+                    <div class="usb-port">USB</div>
+                    <div id="left-pins" class="pin-bank"></div>
+                    <div class="board-core" aria-hidden="true"><i></i><b>PICO</b><span>RP2040</span><i></i></div>
+                    <div id="right-pins" class="pin-bank"></div>
                   </div>
-                </section>
-                <div class="connection-controls">
-                  <section class="connection-cell sensor-wire" aria-labelledby="sensor-title">
-                    <h3 id="sensor-title">MCP9808</h3>
-                    <p class="muted">External temperature monitor / I²C</p>
-                    <p id="sensor-status" class="connection-status"></p>
-                    <p id="sensor-queued" class="warning" hidden></p>
-                    <p id="sensor-draft" class="warning" hidden></p>
-                    <fieldset id="sensor-fields">
-                      <legend class="sr-only">MCP9808 connection</legend>
-                      <label class="enable"><input id="sensor-enabled" type="checkbox" /> Use MCP9808 connection</label>
-                      <div class="connection-grid">
-                        <label
-                          >Bus<select id="sensor-bus">
-                            <option value="0">I²C0</option>
-                            <option value="1">I²C1</option>
-                          </select></label
-                        ><label>Address<select id="sensor-address"></select></label
-                        ><label>SDA / data<select id="sensor-sda"></select></label
-                        ><label>SCL / clock<select id="sensor-scl"></select></label>
-                      </div>
-                      <p class="muted">VDD → 3V3 (pin 36) · GND → GND. SDA and SCL must support the same bus.</p>
-                      <p id="temperature-reading" role="status"></p>
-                    </fieldset>
-                    <p id="sensor-not-imaged" class="muted" hidden>
-                      Image the MCP9808 function on this Pico to configure its connection.
-                    </p>
+                  <section class="part sensor" id="sensor-fields" aria-label="MCP9808 temperature sensor" hidden>
+                    <h3>MCP9808</h3>
+                    <span>Temperature</span>
+                    <div class="breakout" aria-hidden="true"><i></i><b>°C</b><i></i></div>
+                    <div class="terminal fixed">VDD · 3V3</div>
+                    <div class="terminal fixed">GND · GND</div>
+                    <button type="button" class="terminal" data-signal="sda">SDA</button>
+                    <button type="button" class="terminal" data-signal="scl">SCL</button>
+                    <div id="sensor-settings" hidden>
+                      <span id="bus"></span>
+                      <label>Address<select id="sensor-address"></select></label>
+                    </div>
+                    <p id="temperature-reading" role="status"></p>
+                    <button type="button" id="remove-sensor">Remove sensor</button>
                   </section>
-                  <section class="connection-cell fan-wire" aria-labelledby="fan-title">
-                    <h3 id="fan-title">PWM controller</h3>
-                    <p class="muted">Four-wire fan / driver input + tach feedback</p>
-                    <p id="fan-status" class="connection-status"></p>
-                    <p id="fan-queued" class="warning" hidden></p>
-                    <p id="fan-draft" class="warning" hidden></p>
-                    <fieldset id="fan-fields">
-                      <legend class="sr-only">PWM connection</legend>
-                      <label class="enable"><input id="fan-enabled" type="checkbox" /> Use PWM connection</label>
-                      <div class="connection-grid">
-                        <label>PWM / output<select id="fan-pwm"></select></label
-                        ><label>Tach / input<select id="fan-tach"></select></label>
-                      </div>
-                      <p class="muted">
-                        PWM → driver input · tach → 3.3 V input. Use a separate fan supply, a driver and common ground.
-                      </p>
-                    </fieldset>
-                    <p id="fan-not-imaged" class="muted" hidden>
-                      Image PWM fan control on this Pico to configure its connection.
-                    </p>
+                  <section class="part fan" id="fan-fields" aria-label="4-pin PWM fan" hidden>
+                    <h3>4-pin fan</h3>
+                    <span>PWM control</span>
+                    <svg class="rotor" viewBox="0 0 120 120" aria-hidden="true">
+                      <rect x="2" y="2" width="116" height="116" rx="12" fill="#18232b" stroke="currentColor" />
+                      <circle cx="60" cy="60" r="52" fill="#112027" stroke="#6e9386" />
+
+                      <path
+                        transform="rotate(0.00 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        transform="rotate(51.43 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        transform="rotate(102.86 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        transform="rotate(154.29 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        transform="rotate(205.71 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        transform="rotate(257.14 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        transform="rotate(308.57 60 60)"
+                        d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+                        fill="currentColor"
+                      />
+                      <circle cx="60" cy="60" r="14" fill="#314446" stroke="currentColor" />
+                    </svg>
+                    <div class="terminal fixed">1 · GND</div>
+                    <div class="terminal fixed">2 · Supply</div>
+                    <button type="button" class="terminal" data-signal="tach">3 · Tach</button>
+                    <button type="button" class="terminal" data-signal="pwm">4 · PWM</button>
+                    <button type="button" id="remove-fan">Remove fan</button>
                   </section>
                 </div>
+                <p class="muted" id="fan-guide">
+                  Use a separate fan supply and common ground. Connect PWM through a driver and use 3.3 V tach feedback.
+                  Never power the fan from a GPIO.
+                </p>
+              </div>
+              <div id="connections">
+                <section id="sensor-summary">
+                  <h3>MCP9808</h3>
+                  <p id="sensor-status"></p>
+                  <p id="sensor-queued" class="warning"></p>
+                  <p id="sensor-draft" class="warning"></p>
+                </section>
+                <section id="fan-summary">
+                  <h3>4-pin fan</h3>
+                  <p id="fan-status"></p>
+                  <p id="fan-queued" class="warning"></p>
+                  <p id="fan-draft" class="warning"></p>
+                </section>
               </div>
               <p id="wiring-error" class="error" role="alert"></p>
               <div class="configuration-actions">
