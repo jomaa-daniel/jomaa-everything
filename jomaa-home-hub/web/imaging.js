@@ -546,11 +546,11 @@ function renderDiagram() {
 
 function endpoint(button) {
   const box = button.getBoundingClientRect();
-  const origin = canvas.getBoundingClientRect();
+  const origin = $("wire-traces").getBoundingClientRect();
   const left = getComputedStyle(button).getPropertyValue("--side").trim() === "left";
   return {
-    x: (left ? box.left : box.right) - origin.left - canvas.clientLeft,
-    y: box.top + box.height / 2 - origin.top - canvas.clientTop,
+    x: (left ? box.left : box.right) - origin.left,
+    y: box.top + box.height / 2 - origin.top,
     left,
     height: box.height,
   };
@@ -561,7 +561,7 @@ function wire(from, to, signal) {
   if (signal && from.left === to.left) {
     // Reach the far bank through the gap above the pin labels.
     const board = $("pico-board").getBoundingClientRect();
-    const near = (to.left ? board.right : board.left) - canvas.getBoundingClientRect().left;
+    const near = (to.left ? board.right : board.left) - $("wire-traces").getBoundingClientRect().left;
     const channel = (near + from.x) / 2;
     const y = to.y - to.height / 2;
     const turn = to.x + (to.left ? -1 : 1) * Math.min(7, Math.abs(from.x - near) / 3);
@@ -578,6 +578,8 @@ let drag = null;
 function drawWires() {
   $("wire-traces").replaceChildren();
   if (!selected || !wiring || !canvas.offsetWidth) return;
+  const { width, height } = $("wire-traces").getBoundingClientRect();
+  $("wire-traces").setAttribute("viewBox", `0 0 ${width} ${height}`);
   for (const terminal of terminals) {
     const id = terminal.dataset.signal;
     const pin = pins.get(assigned(id));
@@ -602,7 +604,7 @@ canvas.addEventListener("pointermove", (event) => {
     choice = drag.start;
     renderDiagram();
   }
-  const box = canvas.getBoundingClientRect();
+  const box = $("wire-traces").getBoundingClientRect();
   drag.point = { x: event.clientX - box.left, y: event.clientY - box.top };
   drawWires();
 });

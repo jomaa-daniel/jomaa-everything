@@ -81,6 +81,17 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
     if (screenshotDirectory) await page.screenshot({ path: `${screenshotDirectory}/mobile.png`, fullPage: true });
+    for (const zoom of [1.2, 1]) {
+      await page.evaluate(`document.documentElement.style.zoom = ${zoom}`);
+      await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+      assert.ok(
+        await page.evaluate(`[...document.querySelectorAll('#wire-traces path')].every(path=>{
+        const point=path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+        const pin=document.querySelector('.pin-bank [data-wire="'+path.dataset.wire+'"]').getBoundingClientRect();
+        return Math.abs(point.y-pin.top-pin.height/2)<2 && Math.min(Math.abs(point.x-pin.left),Math.abs(point.x-pin.right))<2;
+      })`),
+      );
+    }
     await page.locator('[data-signal="tach"]').click();
     await page.locator("#disconnect").click();
     assert.equal(await page.locator("#wire-traces .fan-wire").count(), 1);
