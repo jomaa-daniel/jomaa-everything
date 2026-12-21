@@ -368,37 +368,120 @@ function compatible(signal, gpio) {
   const partner = assigned(signal === "sda" ? "scl" : "sda");
   return gpio % 2 === (signal === "sda" ? 0 : 1) && (partner === null || pinBus(gpio) === pinBus(partner));
 }
-function connect(signal, gpio) {
-  if (!compatible(signal, gpio)) return;
-  const part = wiring[signalGroup(signal)];
-  part[signal] = gpio;
-  if (signalGroup(signal) === "sensor") part.bus = pinBus(gpio);
-  choice = null;
-  if (wiring.sensor.enabled && signalGroup(signal) === "sensor") {
-    const other = signal === "sda" ? "scl" : "sda";
-    if (assigned(other) === null) choice = canvas.querySelector(`[data-signal="${other}"]`);
+const ports = [...canvas.querySelectorAll("[data-port]")];
+const sources = new Map([...canvas.querySelectorAll("[data-source]")].map((pin) => [pin.dataset.source, pin]));
+const parts = [...canvas.querySelectorAll("#pico-board,.part")];
+let diagramKey;
+let diagram;
+let moving = null;
+const ground = "GND",
+  sensorSupply = "3V3";
+function powerType(port) {
+  if (port.dataset.port === "fan-power") return "external";
+  if (port.dataset.port === "fan-ground") return "return";
+  return port.dataset.port === "vdd" ? sensorSupply : ground;
+}
+function sourceType(source) {
+  return catalog.header[Number(source.dataset.source) - 1] ?? source.dataset.source;
+}
+function powerTarget(port) {
+  if (port.hidden || port.closest("[hidden]")) return null;
+  const source = sources.get(diagram.power[port.dataset.port]);
+  return source && sourceType(source) === powerType(port) ? source : null;
+}
+function connectedPort(source) {
+  return ports.find((port) => powerTarget(port) === source);
+}
+function loadDiagram() {
+  const id = selected.configuration?.uniqueId || selected.uniqueId || selected.key;
+  const key = JSON.stringify([storageKey, "diagram", id]);
+  if (key === diagramKey) return;
+  diagramKey = key;
+  moving = null;
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(key));
+  } catch {
+    saved = null;
   }
-  if (signal === "tach" && wiring.fan.pwm === null) choice = canvas.querySelector('[data-signal="pwm"]');
-  render();
+  diagram = { power: {}, positions: {} };
+  for (const port of ports) {
+    const target = sources.get(saved?.power?.[port.dataset.port]);
+    if (
+      target &&
+      sourceType(target) === powerType(port) &&
+      !Object.values(diagram.power).includes(target.dataset.source)
+    )
+      diagram.power[port.dataset.port] = target.dataset.source;
+  }
+  for (const part of parts) {
+    const point = saved?.positions?.[part.id];
+    if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) diagram.positions[part.id] = point;
+  }
+}
+function saveDiagram() {
+  try {
+    localStorage.setItem(diagramKey, JSON.stringify(diagram));
+  } catch {
+    setText(
+      "layout-note",
+      "This browser cannot save the diagram. Positions and power wires will last until you leave.",
+    );
+  }
+}
+function attached(button) {
+  const { gpio, signal, port, source } = button.dataset;
+  if (signal) return assigned(signal) !== null;
+  if (gpio !== undefined) return Boolean(onPin(Number(gpio)));
+  if (port) return Boolean(powerTarget(button));
+  return source !== undefined && Boolean(connectedPort(button));
+}
+function pair(a, b) {
+  if (!a || !b || a === b || attached(a) || attached(b)) return null;
+  const terminal = a.dataset.signal || a.dataset.port ? a : b;
+  const pin = terminal === a ? b : a;
+  const { signal, port } = terminal.dataset;
+  if (signal && pin.dataset.gpio !== undefined && compatible(signal, Number(pin.dataset.gpio)))
+    return { terminal, pin };
+  if (port && pin.dataset.source !== undefined && powerType(terminal) === sourceType(pin)) return { terminal, pin };
+  return null;
+}
+function detach(button) {
+  const signal = button.dataset.signal || onPin(Number(button.dataset.gpio));
+  if (signal) wiring[signalGroup(signal)][signal] = null;
+  else {
+    const port = button.dataset.port ? button : connectedPort(button);
+    delete diagram.power[port.dataset.port];
+    saveDiagram();
+  }
 }
 function activate(button) {
   if (!button || button.disabled || busy || !configurable()) return;
-  if (choice && choice !== button && Boolean(choice.dataset.signal) !== Boolean(button.dataset.signal)) {
-    connect(button.dataset.signal || choice.dataset.signal, Number(button.dataset.gpio ?? choice.dataset.gpio));
-    return;
+  if (button === choice) choice = null;
+  else if (attached(button)) {
+    choice = null;
+    detach(button);
+  } else if (!choice) choice = button;
+  else {
+    const match = pair(choice, button);
+    if (!match) return;
+    const { terminal, pin } = match;
+    const { signal, port } = terminal.dataset;
+    if (signal) {
+      const gpio = Number(pin.dataset.gpio);
+      const part = wiring[signalGroup(signal)];
+      part[signal] = gpio;
+      if (signalGroup(signal) === "sensor") part.bus = pinBus(gpio);
+    } else {
+      for (const key of Object.keys(diagram.power))
+        if (diagram.power[key] === pin.dataset.source) delete diagram.power[key];
+      diagram.power[port] = pin.dataset.source;
+      saveDiagram();
+    }
+    choice = null;
   }
-  choice = choice === button ? null : button;
-  renderDiagram();
-}
-function selectedSignal() {
-  return choice?.dataset.signal || onPin(Number(choice?.dataset.gpio));
-}
-$("disconnect").onclick = () => {
-  const signal = selectedSignal();
-  if (signal) wiring[signalGroup(signal)][signal] = null;
-  choice = null;
   render();
-};
+}
 function cancelWire() {
   choice = null;
   renderDiagram();
@@ -412,13 +495,7 @@ for (const group of ["sensor", "fan"]) {
     const part = wiring[group];
     part.enabled = true;
     for (const signal of signals) if (signalGroup(signal) === group) part[signal] = null;
-    const gpio = choice?.dataset.gpio;
-    if (gpio !== undefined && group === "sensor") {
-      connect(Number(gpio) % 2 === 0 ? "sda" : "scl", Number(gpio));
-    } else {
-      if (gpio === undefined) choice = null;
-      render();
-    }
+    render();
   };
   $("remove-" + group).onclick = () => {
     wiring[group] = { ...desiredWiring()[group], enabled: false };
@@ -453,6 +530,9 @@ function createPins() {
     if (typeof gpio === "number") {
       pins.set(gpio, pin);
       pin.dataset.gpio = String(gpio);
+    } else if (gpio === ground || gpio === sensorSupply) {
+      pin.dataset.source = String(index + 1);
+      sources.set(pin.dataset.source, pin);
     }
     if (index < rows) $("left-pins").append(pin);
     else $("right-pins").prepend(pin);
@@ -464,15 +544,18 @@ function renderDiagram() {
     return;
   }
   if (!pins.size) createPins();
+  loadDiagram();
   const enabled = configurable() && !busy;
-  if (
-    !enabled ||
-    (choice?.dataset.signal &&
-      (!hasFeature(signalFeatures[choice.dataset.signal]) || !wiring[signalGroup(choice.dataset.signal)].enabled))
-  )
-    choice = null;
+  if (!enabled || choice?.closest("[hidden]") || (choice && attached(choice))) choice = null;
   const selectedPin = choice?.dataset.gpio;
   const signal = choice?.dataset.signal;
+  function showConnector(button, available = true) {
+    const active = button === choice;
+    const eligible = Boolean(choice && pair(choice, button));
+    button.disabled = !enabled || !available || Boolean(choice && !active && !eligible);
+    button.setAttribute("aria-pressed", String(active));
+    button.classList.toggle("eligible", eligible);
+  }
   const free = availablePins();
   for (const [gpio, pin] of pins) {
     const assignedSignal = onPin(gpio);
@@ -482,27 +565,19 @@ function renderDiagram() {
       "aria-label",
       `Pin ${catalog.header.indexOf(gpio) + 1}, GP${gpio}${reserved ? ", RADIO" : assignedSignal ? ", " + assignedSignal.toUpperCase() : ""}`,
     );
-    pin.setAttribute("aria-pressed", String(choice === pin));
-    pin.disabled =
-      !enabled || reserved || (signal ? !compatible(signal, gpio) : !signals.some((id) => compatible(id, gpio)));
-    pin.classList.toggle("eligible", Boolean(signal && !pin.disabled));
+    showConnector(pin, !reserved && (assignedSignal || signals.some((id) => compatible(id, gpio))));
     pin.title = reserved ? "Reserved for Wi-Fi" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
   }
   for (const group of ["sensor", "fan"]) {
     const supported = hasFeature(group === "fan" ? "fan" : "mcp9808");
     const add = $("add-" + group);
     add.hidden = !supported || wiring[group].enabled;
-    add.disabled =
-      !enabled ||
-      Boolean(
-        choice &&
-        (selectedPin === undefined ||
-          !signals.some((id) => signalGroup(id) === group && compatible(id, Number(selectedPin)))),
-      );
+    add.disabled = !enabled;
     $(group + "-fields").hidden = !supported || !wiring[group].enabled;
     $("remove-" + group).disabled = !enabled;
   }
-  $("fan-guide").hidden = $("fan-fields").hidden;
+  $("supply").hidden = $("fan-guide").hidden = $("fan-fields").hidden;
+  if (choice?.closest("[hidden]")) choice = null;
   $("sensor-settings").hidden = assigned("sda") === null || assigned("scl") === null;
   $("sensor-address").value = String(wiring.sensor.address);
   $("sensor-address").disabled = !enabled;
@@ -510,14 +585,32 @@ function renderDiagram() {
   for (const button of terminals) {
     const id = button.dataset.signal;
     const gpio = assigned(id);
-    button.disabled = !enabled || (selectedPin !== undefined && !compatible(id, Number(selectedPin)));
-    button.setAttribute("aria-pressed", String(choice === button));
+    showConnector(button);
     button.setAttribute("aria-label", signalLabels[id] + (gpio === null ? "" : `, GP${gpio}`));
     button.dataset.wire = gpio === null ? "" : id;
-    button.classList.toggle("eligible", selectedPin !== undefined && !button.disabled);
+
     button.title = gpio === null ? "Connect " + signalLabels[id] : "Connected to GP" + gpio;
   }
-  const current = selectedSignal();
+  for (const port of ports) {
+    const source = powerTarget(port);
+    showConnector(port);
+    port.dataset.wire = source ? port.dataset.port : "";
+    port.title = source
+      ? "Disconnect from " + source.getAttribute("aria-label")
+      : "Connect " + port.getAttribute("aria-label");
+  }
+  for (const source of sources.values()) {
+    const port = connectedPort(source);
+    showConnector(source);
+    source.dataset.wire = port?.dataset.port ?? "";
+    source.title = port ? "Disconnect " + port.getAttribute("aria-label") : source.getAttribute("aria-label");
+  }
+  const missing = ports
+    .filter((port) => !port.closest("[hidden]") && !powerTarget(port))
+    .map((port) => port.getAttribute("aria-label"));
+  $("power-guide").hidden = !missing.length;
+  setText("power-guide", "Power wiring to draw · " + missing.join(" · "));
+
   const roles =
     selectedPin === undefined
       ? []
@@ -531,18 +624,35 @@ function renderDiagram() {
                 : "Fan tach",
           );
 
-  $("disconnect").hidden = !choice || !current || assigned(current) === null;
   $("cancel-wire").hidden = !choice;
-  setText(
-    "diagram-hint",
-    signal
-      ? `${signalLabels[signal]} → choose a highlighted GPIO.`
-      : selectedPin !== undefined
-        ? `GP${selectedPin} → ${current ? signalLabels[current] + ". Disconnect to reuse this pin." : roles.join(" · ")}`
-        : !wiring.sensor.enabled && !wiring.fan.enabled
-          ? "Add a part or choose a GPIO to start."
-          : "Drag between a terminal and a GPIO, or tap both ends.",
-  );
+  let hint = "Tap a wired pin to disconnect. Tap two free pins or drag between them to connect.";
+  if (signal) hint = signalLabels[signal] + " → choose a highlighted GPIO.";
+  else if (selectedPin !== undefined) hint = `GP${selectedPin} → ${roles.join(" · ")}`;
+  else if (choice) {
+    const type = choice.dataset.port ? powerType(choice) : sourceType(choice);
+    const mate =
+      type === ground
+        ? "a GND pin"
+        : type === sensorSupply
+          ? "Pico 3V3"
+          : type === "return"
+            ? "fan return on the external supply"
+            : "external supply +";
+    hint =
+      choice.getAttribute("aria-label") +
+      " → " +
+      (choice.dataset.port
+        ? mate
+        : type === ground
+          ? "a ground terminal"
+          : type === sensorSupply
+            ? "sensor VDD"
+            : type === "return"
+              ? "fan GND pin 1"
+              : "fan supply pin 2");
+  }
+  setText("diagram-hint", hint);
+  positionParts();
   drawWires();
 }
 
@@ -560,7 +670,19 @@ function endpoint(button) {
 function wire(from, to, signal) {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   const mid = (from.x + to.x) / 2;
-  if (signal && from.left === to.left) {
+  if (signal === "fan-power" || signal === "fan-ground") {
+    const channel =
+      Math.min(from.x, to.x) -
+      Math.min(
+        signal === "fan-power" ? 32 : 15,
+        Math.max(
+          0,
+          from.x - $("pico-board").getBoundingClientRect().right + $("wire-traces").getBoundingClientRect().left - 6,
+        ),
+        Math.min(from.x, to.x),
+      );
+    path.setAttribute("d", `M${from.x},${from.y} C${channel} ${from.y} ${channel} ${to.y} ${to.x} ${to.y}`);
+  } else if (signal && from.left === to.left) {
     // Reach the far bank through the gap above the pin labels.
     const board = $("pico-board").getBoundingClientRect();
     const near = (to.left ? board.right : board.left) - $("wire-traces").getBoundingClientRect().left;
@@ -573,13 +695,13 @@ function wire(from, to, signal) {
     );
   } else path.setAttribute("d", `M${from.x},${from.y} C${mid},${from.y} ${mid},${to.y} ${to.x},${to.y}`);
   path.dataset.wire = signal ?? "";
-  path.setAttribute("class", signal ? signalGroup(signal) + "-wire" : "preview");
+  path.setAttribute("class", signal ? (signals.includes(signal) ? signalGroup(signal) : "power") + "-wire" : "preview");
   $("wire-traces").append(path);
 }
 let drag = null;
 function drawWires() {
   $("wire-traces").replaceChildren();
-  if (!selected || !wiring || !canvas.offsetWidth) return;
+  if (!selected || !wiring || !diagram || !canvas.offsetWidth) return;
   const { width, height } = $("wire-traces").getBoundingClientRect();
   $("wire-traces").setAttribute("viewBox", `0 0 ${width} ${height}`);
   for (const terminal of terminals) {
@@ -587,15 +709,106 @@ function drawWires() {
     const pin = pins.get(assigned(id));
     if (pin && terminal.offsetWidth) wire(endpoint(terminal), endpoint(pin), id);
   }
+  for (const port of ports) {
+    const source = powerTarget(port);
+    if (source && source.offsetWidth) wire(endpoint(port), endpoint(source), port.dataset.port);
+  }
   if (drag?.point) wire(endpoint(drag.start), drag.point);
 }
-const layout = new ResizeObserver(drawWires);
-for (const part of [canvas, $("pico-board"), $("sensor-fields"), $("fan-fields")]) layout.observe(part);
-const connector = (node) => node?.closest("button[data-signal],button[data-gpio]");
+function space(part) {
+  const grip = part.querySelector(".grip");
+  const top = Math.max(0, -grip.offsetTop) + 10;
+  return {
+    top,
+    x: Math.max(0, canvas.clientWidth - part.offsetWidth - 20),
+    y: Math.max(0, canvas.clientHeight - part.offsetHeight - top - 10),
+  };
+}
+function positionParts() {
+  for (const part of parts) {
+    const point = diagram?.positions[part.id];
+    if (!point || !part.offsetWidth) {
+      part.style.translate = "";
+      continue;
+    }
+    const area = space(part);
+    const dx = 10 + area.x * point.x - part.offsetLeft;
+    const dy = area.top + area.y * point.y - part.offsetTop;
+    part.style.translate = `${dx}px ${dy}px`;
+  }
+}
+function positionOf(part) {
+  const area = space(part);
+  return (
+    diagram.positions[part.id] ?? {
+      x: (part.offsetLeft - 10) / (area.x || 1),
+      y: (part.offsetTop - area.top) / (area.y || 1),
+    }
+  );
+}
+function movePart(part, origin, dx, dy) {
+  const area = space(part);
+  const clamp = (value) => Math.min(1, Math.max(0, value));
+  diagram.positions[part.id] = { x: clamp(origin.x + dx / (area.x || 1)), y: clamp(origin.y + dy / (area.y || 1)) };
+  positionParts();
+  drawWires();
+}
+function finishMove(event) {
+  if (moving?.id !== event.pointerId) return;
+  moving.part.classList.remove("moving");
+  moving = null;
+  saveDiagram();
+}
+for (const part of parts) {
+  const grip = part.querySelector(".grip");
+  grip.title = "Drag to move or focus and use the arrow keys";
+  grip.addEventListener("keydown", (event) => {
+    const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!delta || busy) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 1 : 10;
+    movePart(part, positionOf(part), delta[0] * step, delta[1] * step);
+    saveDiagram();
+  });
+  part.addEventListener("pointerdown", (event) => {
+    if (busy || !event.isPrimary || event.button !== 0 || event.target.closest("button:not(.grip),label,select,input"))
+      return;
+    const box = canvas.getBoundingClientRect();
+    moving = {
+      part,
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      origin: positionOf(part),
+      scale: canvas.offsetWidth / box.width,
+    };
+    part.classList.add("moving");
+    part.setPointerCapture(event.pointerId);
+  });
+  part.addEventListener("pointermove", (event) => {
+    if (moving?.id !== event.pointerId || moving.part !== part) return;
+    movePart(part, moving.origin, (event.clientX - moving.x) * moving.scale, (event.clientY - moving.y) * moving.scale);
+  });
+  part.addEventListener("lostpointercapture", finishMove);
+}
+$("reset-layout").onclick = () => {
+  diagram.positions = {};
+  saveDiagram();
+  positionParts();
+  drawWires();
+};
+
+const layout = new ResizeObserver(() => {
+  positionParts();
+  drawWires();
+});
+for (const part of [canvas, ...parts]) layout.observe(part);
+const connector = (node) =>
+  node?.closest("button[data-signal],button[data-gpio],button[data-source],button[data-port]");
 canvas.addEventListener("click", (event) => activate(connector(event.target)));
 canvas.addEventListener("pointerdown", (event) => {
   const start = connector(event.target);
-  if (!start || start.disabled || !event.isPrimary || event.button !== 0) return;
+  if (!start || start.disabled || attached(start) || choice || !event.isPrimary || event.button !== 0) return;
   drag = { start, id: event.pointerId };
 });
 canvas.addEventListener("pointermove", (event) => {
@@ -616,7 +829,8 @@ canvas.addEventListener("pointerup", (event) => {
   drag = null;
   if (!moving || !choice) return;
   const target = connector(document.elementFromPoint(event.clientX, event.clientY));
-  if (target && Boolean(target.dataset.signal) !== Boolean(choice?.dataset.signal)) activate(target);
+  if (pair(choice, target)) activate(target);
+  else cancelWire();
   drawWires();
 });
 canvas.addEventListener("pointercancel", () => {

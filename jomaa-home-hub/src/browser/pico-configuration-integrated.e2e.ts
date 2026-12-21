@@ -384,6 +384,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
   const originalFiles = usb.files.savedFiles();
   const originalFeatures = usb.files.image.features;
   await page.locator('[data-signal="sda"]').click();
+  await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-gpio="8"]').click();
   const held = usb.holdNextSave();
   t.after(held.release);
@@ -449,6 +450,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator(`[data-target="wifi:${wifiId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not configured/);
+  await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-gpio="8"]').click();
   await page.locator("#add-fan").click();
