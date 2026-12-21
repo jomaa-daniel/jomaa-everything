@@ -182,22 +182,11 @@
           </form>
           <p id="apply-status" role="status" aria-live="polite"></p>
           <p id="apply-error" class="error" role="alert"></p>
-          <section id="module-panel" class="connection-cell" aria-labelledby="module-title" hidden>
-            <h3 id="module-title">Modules on this Pico</h3>
-            <p class="muted">
-              Manage each module independently. Updates preserve configuration and keep other modules running. Full
-              images install Health, Wi-Fi and OTA by default; these can then be managed separately.
-            </p>
-            <div id="module-list" class="module-list"></div>
-            <p id="module-status" role="status" aria-live="polite"></p>
-            <p id="module-error" class="error" role="alert"></p>
-          </section>
           <section id="image-update" class="connection-cell" aria-labelledby="image-update-title" hidden>
             <h3 id="image-update-title">Update application firmware over Wi-Fi</h3>
             <p class="muted">
-              Use the module controls above to add, remove or update one module while other modules keep running. This
-              section replaces the full application and restarts the Pico. Device credentials and user files stay on the
-              Pico.
+              Choose the functions for the new image. The Pico downloads it, verifies its files and restarts. Device
+              credentials and user files stay on the Pico.
             </p>
             <p class="muted">MicroPython/UF2 and the OTA bootstrap require USB imaging.</p>
             <form id="image-form">

@@ -183,11 +183,7 @@ export function picoHardware(value: unknown): PicoHardware {
   return { pwm, sensor };
 }
 
-export function hardwareMatches(
-  wiring: PicoWiring,
-  hardware: PicoHardware,
-  frequencyHz = wiringCatalog().pwmFrequencyHz,
-): boolean {
+export function hardwareMatches(wiring: PicoWiring, hardware: PicoHardware): boolean {
   const pwm = hardware.pwm,
     sensor = hardware.sensor;
   return (
@@ -195,7 +191,7 @@ export function hardwareMatches(
       ? pwm !== null &&
         pwm.gpio === wiring.fan.pwm &&
         pwm.tachGpio === wiring.fan.tach &&
-        pwm.frequencyHz === frequencyHz
+        pwm.frequencyHz === wiringCatalog().pwmFrequencyHz
       : pwm === null) &&
     (wiring.sensor.enabled
       ? sensor !== null &&

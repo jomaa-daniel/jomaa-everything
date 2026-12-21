@@ -1,7 +1,7 @@
 # Raw I²C capture settings
 
 `stream.json` configures active reads of attached I²C devices. Sampling runs on the Pico's second core while the first core sends captures and health reports over verified HTTPS. Each bus has a bounded pending buffer. A full buffer counts discarded samples in `dropped`; empty intervals need no data buffer. Uploads reuse their sequence until acknowledged.
-Health and capture uploads share one verified TLS connection. Each response is fully consumed before the next request. Transport failures close the connection and use Wi-Fi backoff; rejected module requests return to their owning task without reconnecting the radio.
+Health and capture uploads share one verified TLS connection. Each response is fully consumed before the next request; errors close the connection and trigger a retry.
 
 | Setting                   | Meaning                                                                                                                                              |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,5 +58,3 @@ Radio startup reuses the configured Wi-Fi association and waits for a usable add
 | `radioJoinTimeoutSeconds`  | Deadline for the radio's association command.                              |
 | `radioResetMilliseconds`   | Pause after resetting the radio.                                           |
 | `radioCloseTimeoutSeconds` | Deadline for closing the radio TCP connection.                             |
-
-Wi-Fi runs on the main core. Health, I²C, PWM, MCP9808, internal temperature and OTA each run as a separately supervised asynchronous task on the peripheral core. The Wi-Fi worker connects and sends its authenticated module report before starting peripheral tasks. I²C sampling and uploads are separate owned subtasks, so sampling continues during network backoff. Each module has its own configuration and retry state; failures do not restart peer tasks or reconnect the radio. Module updates preserve configuration and stopped state. Full runtime imaging restarts the Pico.

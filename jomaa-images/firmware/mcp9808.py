@@ -1,4 +1,5 @@
 """Read the MCP9808 ambient temperature register over hardware I²C."""
+import machine
 
 AMBIENT_REGISTER = 0x05
 MANUFACTURER_REGISTER = 0x06
@@ -8,10 +9,12 @@ DEVICE_ID = 0x04
 
 
 class MCP9808:
-    def __init__(self, settings, bus):
+    def __init__(self, settings, runtime):
         self.settings = settings
         self.address = settings["address"]
-        self.bus = bus
+        self.bus = machine.I2C(settings["bus"], sda=machine.Pin(settings["sda"]),
+                               scl=machine.Pin(settings["scl"]), freq=runtime["frequencyHz"],
+                               timeout=runtime["timeoutUs"])
 
     def hardware(self):
         return {key: self.settings[key] for key in ("bus", "sda", "scl", "address")}

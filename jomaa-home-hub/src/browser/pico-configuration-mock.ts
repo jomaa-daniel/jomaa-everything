@@ -31,31 +31,6 @@ export function configurationMock({
     name: "Pico device configuration",
     routes: [
       {
-        path: /^\/api\/devices\/[^/]+\/modules$/,
-        method: "GET",
-        respond: () => ({
-          json: {
-            report: {
-              commandErrors: {},
-              modules: configuration.features.map((id) => ({
-                id,
-                version: "a".repeat(64),
-                enabled: true,
-                revision: 0,
-                instanceId: "b".repeat(32),
-                state: "running",
-                error: null,
-                ready: true,
-                data: {},
-                config: { retrySeconds: 5, retryMaxSeconds: 60 },
-              })),
-            },
-            commands: [],
-            catalog: settings.features,
-          },
-        }),
-      },
-      {
         path: /^\/api\/devices\/[^/]+\/image$/,
         method: "GET",
         respond: () => ({ json: { supported: false, current: null, run: null, history: [] } }),

@@ -28,19 +28,14 @@ STREAM_SETTINGS = FIRMWARE.with_name("stream.json")
 
 
 def prepare_firmware(output, transport):
-    images_root = FIRMWARE.parents[2].parent / "jomaa-images"
-    sys.path.insert(0, str(images_root))
-    import images
-    import wiring
-    config = images.load_config()
-    runtime = json.loads(STREAM_SETTINGS.read_text())
-    files, _ = images.application_files(["health", "wifi", "i2c", "ota"], wiring.defaults(config, runtime), config, os.urandom(16).hex(), transport)
-    for name, data in files.items(): private_write(output / name, data)
-    for name, source in (("main.py", "boot_main.py"), ("image_boot.py", "image_boot.py")):
-        private_write(output / name, (images.FIRMWARE / source).read_bytes())
-    private_write(output / "image_boot.json", (json.dumps({"active": ".", "previous": None, "pending": False, "attempted": False,
-        "transfer": None, "failure": None, "imageId": None, "diagnostic": None}) + "\n").encode())
-    private_write(output / "ota_boot_settings.json", (json.dumps({key: config["ota"][key] for key in ("bootConfirmationMilliseconds", "chunkBytes")}) + "\n").encode())
+    settings = json.loads(STREAM_SETTINGS.read_text())
+    hub_settings = json.loads((FIRMWARE.parents[2] / "settings.json").read_text())
+    settings["maxDataBytes"] = hub_settings["i2c"]["maxDataBytes"]
+    private_write(output / "stream.json", (json.dumps(settings, indent=2) + "\n").encode())
+    private_write(output / "stream.py", STREAM_FIRMWARE.read_bytes())
+    private_write(output / "main.py", FIRMWARE.read_bytes())
+    if transport == "esp8285":
+        private_write(output / "esp8285.py", ESP_FIRMWARE.read_bytes())
 
 
 class ProvisionError(ValueError):
@@ -115,7 +110,16 @@ def install(port: str, output: Path, *, env=None) -> None:
                                 capture_output=True, timeout=40, env=env)
         if result.returncode:
             raise ProvisionError("USB installation failed; prepared files remain in the output directory")
-    names = sorted(file.name for file in output.iterdir() if file.is_file() and file.name != "main.py")
+    config = json.loads((output / "device_config.json").read_text())
+    remote("exec", "import ssl; assert hasattr(ssl, 'CERT_REQUIRED'); "
+           "assert hasattr(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), 'load_verify_locations')")
+    if config["wifi_transport"] == "esp8285":
+        remote("exec", "import machine, io; assert hasattr(machine, 'UART'); assert hasattr(io, 'IOBase')")
+    else:
+        remote("exec", "import network; assert hasattr(network, 'WLAN')")
+    names = ["device_config.json", "health_ca.der", "stream.json", "stream.py"]
+    if config["wifi_transport"] == "esp8285":
+        names.append("esp8285.py")
     for name in names + ["main.py"]:
         remote("fs", "cp", str(output / name), ":" + name)
     # mpremote soft-reset leaves the board in raw REPL and does not run main.py.

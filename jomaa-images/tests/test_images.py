@@ -54,12 +54,13 @@ class ImagesTests(unittest.TestCase):
         output = self.path / "temperature"
         image = images.prepare(output, {"features": ["temperature"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.config)
         self.assertEqual(image["features"], ["health", "wifi", "temperature", "ota"])
-        self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json", "image_settings.json", "pinout.html", "wiring.json", "app.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "ota.py", "ota_settings.json", "device_config.json", "health_task.py", "module_settings.json", "temperature_task.py", "module_runtime.py", "module_update.py", "modules.json", "ota_task.py", "wifi.py"})
+        self.assertEqual({p.name for p in output.iterdir()}, {"main.py", "image_status.py", "image.json",
+                                                            "image_settings.json", "pinout.html", "wiring.json", "sensor_runtime.json", "mcp9808.py", "pin_config.py", "app.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "fan.py", "fan_settings.json", "ota.py", "ota_settings.json", "health.py", "device_config.json", "stream.json"})
         request = {"features": ["wifi", "health"], "wifi": {"ssid": "test-network", "password": "private-fixture", "transport": "esp8285"}}
         output = self.path / "health"
         image = images.prepare(output, request, self.config)
         self.assertEqual(image["features"], ["health", "wifi", "ota"])
-        self.assertTrue((output / "wifi.py").exists())
+        self.assertTrue((output / "health.py").exists())
         self.assertFalse((output / "stream.py").exists())
         self.assertNotIn("private-fixture", (output / "image.json").read_text())
         for file in output.iterdir():
@@ -205,16 +206,26 @@ class ImagesTests(unittest.TestCase):
             images.prepare(self.path / "unresolved", request, self.config)
         self.assertFalse((self.path / "unresolved").exists())
 
-    def test_disabled_i2c_is_not_an_installed_module(self):
-        output = self.path / "without-i2c"
-        images.prepare(output, {"features": ["health", "wifi"], "wifi": {"ssid": "fixture", "password": "", "transport": "native"}}, self.config)
-        self.assertNotIn("i2c", json.loads((output / "modules.json").read_text())["modules"])
-        self.assertFalse((output / "i2c_task.py").exists())
+    def test_disabled_i2c_starts_no_collector(self):
+        source = HERE.parent / "jomaa-home-hub/devices/pico-health/main.py"
+        namespace = runpy.run_path(str(source))
+        config = {"runtime": {}}
+        content = {"device_config.json": json.dumps(config), "stream.json": "{}"}
+        def fake_open(name, *args, **kwargs):
+            return io.StringIO(content[name])
+        function = namespace["run"]
+        collector = Mock()
+        report = Mock()
+        with patch("builtins.open", fake_open), patch.dict(sys.modules, {"stream": SimpleNamespace(I2CCapture=collector)}), \
+                patch.dict(function.__globals__, {"tls_context": lambda c: None, "report_loop": report}):
+            function(capture_enabled=False)
+        collector.assert_not_called()
+        self.assertIsNone(report.call_args.args[2])
 
     def test_unselected_temperature_does_not_access_adc(self):
         machine = SimpleNamespace(ADC=Mock(), unique_id=lambda: b"12345678")
         clock = SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
-        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"revision": 0, "wiring": {"sensor": {"enabled": False}, "fan": {"enabled": False}}}, "ota_settings.json": self.config["ota"]}
+        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"sensor": {"enabled": False}, "fan": {"enabled": False}}}}
         def fake_open(name, *args, **kwargs): return io.StringIO(json.dumps(data[name]))
         with patch.dict(sys.modules, {"machine": machine, "time": clock, "image_boot": SimpleNamespace(file=lambda name: name)}), patch("builtins.open", fake_open), contextlib.redirect_stdout(io.StringIO()):
             status = runpy.run_path(str(HERE / "firmware/image_status.py"))
@@ -364,30 +375,31 @@ class ImagesTests(unittest.TestCase):
         with self.assertRaises(images.ImageError):
             self.verify(["health", "wifi"], [{"ip": "192.0.2.1"}], client, {"id": "pico-test", "health": 0, "captures": {}})
 
-    def test_wifi_retries_before_starting_peripheral_modules(self):
-        namespace = runpy.run_path(str(HERE.parent / "jomaa-home-hub/devices/pico-health/main.py"))
-        client, radio, manager = Mock(), Mock(), Mock()
-        radio.connect.side_effect = [OSError("radio unavailable"), None]
-        radio.ifconfig.return_value = ("192.0.2.1",)
-        manager.try_worker.side_effect = lambda: manager.start()
-        manager.next_request.return_value = None
-        manager.metadata.return_value = {}
-        manager.processed_commands = {}
-        manager.settings = {"maxErrorCharacters": self.config["moduleRuntime"]["maxErrorCharacters"]}
-        client.post.side_effect = lambda *args: {"commands": []}
-        context = SimpleNamespace(config=json.loads((HERE.parent / "jomaa-home-hub/devices/pico-health/stream.json").read_text()),
-            runtime=manager, status=SimpleNamespace(startup=Mock(),tick=Mock()), ready=Mock(), enabled=Mock(side_effect=[True,True,False]), load=lambda name:{"ESP8285":lambda config:radio})
-        def sleep(value): self.assertFalse(manager.start.called)
-        with patch.dict(sys.modules, {"module_runtime": SimpleNamespace(ACTIVATE_ACTION="@activate", CLOSE_ACTION="@close"), "image_boot": SimpleNamespace(root_file=lambda name:name)}), \
-                patch("builtins.open", return_value=io.StringIO(json.dumps({"wifi_transport":"esp8285", "ca_file":"fixture.der"}))), \
-                patch.dict(namespace["run"].__globals__, {"tls_context":lambda config:None,"HTTPSClient":lambda *args:client}), \
-                patch.object(namespace['time'], 'sleep', side_effect=sleep), patch.object(namespace['time'], 'sleep_ms', create=True), \
-                patch.object(namespace['time'], 'ticks_ms', return_value=0, create=True):
-            namespace["run"](context)
-        self.assertEqual(radio.connect.call_count,2)
-        radio.sync_clock.assert_called_once()
-        manager.start.assert_called_once()
-        client.post.assert_called_once()
+    def test_wifi_image_applies_settings_and_reconnects(self):
+        connected = [True]
+        calls = []
+        def connect(*args):
+            calls.append(args)
+            connected[0] = True
+        wifi = SimpleNamespace(active=lambda value: None, disconnect=lambda: None,
+                               connect=connect, isconnected=lambda: connected[0], ifconfig=lambda: ("192.0.2.1",))
+        ticks = [0]
+        def sleep(value):
+            ticks[0] += 1000
+            connected[0] = False
+            if len(calls) >= 2:
+                raise StopIteration()
+        clock = SimpleNamespace(ticks_ms=lambda: ticks[0], ticks_diff=lambda a,b: a-b,
+                                ticks_add=lambda a,b: a+b, sleep_ms=sleep)
+        status = SimpleNamespace(image={"features": ["wifi"], "wifi": None}, settings=self.config["telemetry"], tick=lambda ip: None)
+        config = {"wifi_transport": "native", "wifi_ssid": "requested-network", "wifi_password": "private",
+                  "runtime": {"joinTimeoutMilliseconds": 10000, "joinPollMilliseconds": 1}}
+        with patch.dict(sys.modules, {"image_status": status, "time": clock, "network": SimpleNamespace(WLAN=lambda value: wifi, STA_IF=0)}), \
+                patch("builtins.open", return_value=io.StringIO(json.dumps(config))):
+            namespace = runpy.run_path(str(HERE / "firmware/main.py"))
+            with self.assertRaises(StopIteration):
+                namespace["run"]()
+        self.assertEqual(calls, [("requested-network", "private"), ("requested-network", "private")])
 
     def test_existing_custom_identity_and_name_are_preserved(self):
         host = images.Host(self.config)

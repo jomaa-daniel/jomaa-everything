@@ -39,7 +39,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
   assert.equal((await savedResponse).status(), 200);
   await page.locator("#apply-status", { hasText: "Connections saved on the Pico" }).waitFor();
   assert.equal(usb.files.connections.wiring.sensor.sda, 8);
-  assert.equal(usb.moduleRestarts, 1);
+  assert.equal(usb.restarts, 1);
   assert.equal(usb.flashCalls, 0);
   assert.deepEqual(usb.files.savedFiles(), originalFiles);
   assert.deepEqual(usb.files.image.features, originalFeatures);
@@ -101,7 +101,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(fixture.store().configurations.get(wifiId)?.appliedRevision, 1);
   assert.match((await page.locator("#sensor-status").textContent()) ?? "", /GP8/);
   assert.match((await page.locator("#fan-status").textContent()) ?? "", /PWM GP22/);
-  assert.equal(wifi.moduleRestarts, 1);
+  assert.equal(wifi.restarts, 1);
   await page.goto("about:blank");
   fixture.restartBackend();
   const persisted = fixture.store().configurations.get(wifiId);

@@ -6,8 +6,8 @@ import machine
 import os
 import sys
 
-STATE_FILE = "/image_boot.json"
-SETTINGS_FILE = "/ota_boot_settings.json"
+STATE_FILE = "image_boot.json"
+SETTINGS_FILE = "ota_boot_settings.json"
 FILENAME_CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."
 FORBIDDEN = {"main.py", "image_boot.py", "image_boot.json", "ota_boot_settings.json", "device_config.json", "wifi_config.json", "health_ca.der"}
 _timer = None
@@ -37,12 +37,8 @@ def state():
 _active = state()["active"]
 
 
-def root_file(name):
-    return "/" + name.lstrip("/")
-
-
 def file(name):
-    return root_file(name if _active == "." else _active + "/" + name)
+    return name if _active == "." else _active + "/" + name
 
 
 def save(value):
@@ -75,13 +71,6 @@ def begin(image_id):
     value["transfer"] = image_id
     value["failure"] = None
     value["diagnostic"] = None
-    save(value)
-
-
-def finish_transfer(image_id):
-    value = state()
-    if value["transfer"] != image_id: raise ValueError("Transfer identity does not match")
-    value["transfer"] = None
     save(value)
 
 

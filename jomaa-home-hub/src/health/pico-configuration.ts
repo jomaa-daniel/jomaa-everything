@@ -31,7 +31,6 @@ export class PicoConfigurations {
     private readonly db: DatabaseSync,
     private readonly device: (id: string) => ManagedDevice,
     private readonly imageBusy: (id: string) => boolean,
-    private readonly frequency: (id: string) => number | undefined,
   ) {
     db.exec(
       "CREATE TABLE IF NOT EXISTS pico_configuration (device_id TEXT PRIMARY KEY REFERENCES credentials(id) ON DELETE CASCADE, value TEXT NOT NULL)",
@@ -97,7 +96,8 @@ export class PicoConfigurations {
     )
       throw new HealthError(400, "Invalid installed Pico features");
     const features = featureIds.filter((id): id is string => typeof id === "string");
-    if (!features.includes("wifi")) throw new HealthError(400, "Wi-Fi configuration requires the Wi-Fi module");
+    if (!features.includes("health") || !features.includes("wifi"))
+      throw new HealthError(400, "Wi-Fi configuration requires an imaged health reporter");
     const installId = f.string("installId");
     const uniqueId = f.string("uniqueId");
     const transport = f.string("transport");
@@ -124,7 +124,7 @@ export class PicoConfigurations {
       throw new HealthError(400, "Invalid reported wiring");
     }
     const hardware = picoHardware(f.value("hardware"));
-    const hardwareVerified = hardwareMatches(wiring, hardware, this.frequency(id));
+    const hardwareVerified = hardwareMatches(wiring, hardware);
     const saved = this.get(id);
     const current = saved?.installId === installId ? saved : null;
     if (
