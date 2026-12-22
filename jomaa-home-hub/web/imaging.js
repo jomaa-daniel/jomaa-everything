@@ -207,6 +207,7 @@ function renderTargets() {
 }
 async function choose(target) {
   if (busy) return;
+  closeWireMenu();
   stopDebug();
   stopSimulation();
   const request = requests.begin("selection");
@@ -474,7 +475,7 @@ function loadDiagram() {
   const id = selected.configuration?.uniqueId || selected.uniqueId || selected.key;
   const key = JSON.stringify([storageKey, "diagram", id]);
   if (key === diagramKey) return;
-  spliceMode = null;
+  closeWireMenu();
   diagramKey = key;
   moving = null;
   let saved;
@@ -571,13 +572,13 @@ function activate(button) {
   render();
 }
 function cancelWire() {
-  spliceMode = null;
+  closeWireMenu();
   choice = null;
   renderDiagram();
 }
 $("cancel-wire").onclick = cancelWire;
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && (choice || spliceMode)) cancelWire();
+  if (event.key === "Escape" && choice) cancelWire();
 });
 for (const group of ["sensor", "fan"]) {
   $("add-" + group).onclick = () => {
@@ -641,7 +642,7 @@ function renderDiagram() {
   function showConnector(button, available = true) {
     const active = button === choice;
     const eligible = Boolean(choice && pair(choice, button));
-    button.disabled = !enabled || !available || Boolean(spliceMode) || Boolean(choice && !active && !eligible);
+    button.disabled = !enabled || !available || Boolean(choice && !active && !eligible);
     button.setAttribute("aria-pressed", String(active));
     button.classList.toggle("eligible", eligible);
   }
@@ -704,7 +705,7 @@ function renderDiagram() {
     if (!part.dataset.trunk) continue;
     const linked = assigned(part.dataset.trunk) !== null;
     for (const button of part.querySelectorAll("[data-through]")) {
-      button.disabled = !enabled || !linked || Boolean(choice) || Boolean(spliceMode);
+      button.disabled = !enabled || !linked || Boolean(choice);
       button.dataset.wire = linked ? part.dataset.trunk : "";
       button.onclick = () => {
         if (linked) {
@@ -727,7 +728,7 @@ function renderDiagram() {
                 : "Fan tach",
           );
 
-  $("cancel-wire").hidden = !choice && !spliceMode;
+  $("cancel-wire").hidden = !choice;
   let hint = "";
   if (signal) hint = signalLabels[signal] + " → choose a highlighted GPIO.";
   else if (selectedPin !== undefined) hint = `GP${selectedPin} → ${roles.join(" · ")}`;
@@ -761,80 +762,102 @@ function renderDiagram() {
       .map((port) => port.getAttribute("aria-label"));
     if (names.length) hint = "GP" + selectedPin + " → " + roles.concat(names).join(" · ");
   }
-  setText("diagram-hint", spliceMode ? "Tap a highlighted wire or choose it in the splice list." : hint);
-  renderSplices();
+  setText("diagram-hint", hint);
   positionParts();
   drawWires();
 }
 
-let spliceMode = null;
-const spliceTargets = new Map();
-function spliceWire(port) {
-  if (!port || !spliceMode || busy) return;
+const menu = $("wire-menu");
+let menuAnchor;
+function closeWireMenu() {
+  if (menu.matches(":popover-open")) menu.hidePopover();
+}
+function openWireMenu(port, point) {
+  if (!attached(port) || busy || choice || !configurable()) return;
   const signal = port.dataset.signal;
   const rail = signal ?? powerType(port);
-  const source = signal ? null : powerTarget(port);
-  if (!signal && !source) return;
-  const item = { kind: spliceMode, id: "part-" + crypto.randomUUID(), rail, signal };
-  diagram.items.push(item);
-  const part = insertPart(item);
-  if (source) {
-    const input = part.querySelector("[data-port]");
-    const through = part.querySelector("[data-source]");
-    diagram.power[input.dataset.port] = sourceKey(source);
-    diagram.power[port.dataset.port] = sourceKey(through);
-  }
-  indexParts();
-  saveDiagram();
-  cancelWire();
-  part.scrollIntoView({ block: "center", inline: "nearest" });
-}
-function renderSplices() {
-  for (const mode of $("splice-modes").children)
-    mode.setAttribute("aria-pressed", String(mode.dataset.mode === spliceMode));
-  spliceTargets.clear();
-  if (spliceMode) {
-    for (const port of [...terminals, ...ports]) {
-      const signal = port.dataset.signal;
+  const owner = diagram;
+  const source = signal ? assigned(signal) : powerTarget(port);
+  setText("wire-name", port.getAttribute("aria-label"));
+  for (const button of menu.querySelectorAll("button")) {
+    const kind = button.dataset.mode;
+    button.hidden =
+      (!components[kind].inline && rail !== "external") || (kind === "parallel" && ["tach", "analog"].includes(rail));
+    button.onclick = () => {
+      closeWireMenu();
       if (
+        busy ||
+        diagram !== owner ||
+        !configurable() ||
+        !port.isConnected ||
         !attached(port) ||
-        port.closest("[hidden]") ||
-        (signal && parts.some((part) => part.dataset.trunk === signal))
+        source !== (signal ? assigned(signal) : powerTarget(port))
+      )
+        return;
+      const item = { kind, id: "part-" + crypto.randomUUID(), rail, signal };
+      diagram.items.push(item);
+      const part = insertPart(item);
+      if (!signal) {
+        const input = part.querySelector("[data-port]");
+        const through = part.querySelector("[data-source]");
+        diagram.power[input.dataset.port] = sourceKey(source);
+        diagram.power[port.dataset.port] = sourceKey(through);
+      }
+      indexParts();
+      positionParts();
+      placeSplice(part, point);
+      saveDiagram();
+      cancelWire();
+      part.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+  }
+  menuAnchor = canvas.getBoundingClientRect();
+  menu.showPopover();
+  menu.style.left = Math.max(8, Math.min(point.x + 4, innerWidth - menu.offsetWidth - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(point.y + 4, innerHeight - menu.offsetHeight - 8)) + "px";
+  menu.querySelector("button:not([hidden])").focus({ preventScroll: true });
+}
+function placeSplice(part, point) {
+  const board = canvas.getBoundingClientRect();
+  const area = space(part);
+  const scale = board.width / canvas.offsetWidth;
+  const box = part.getBoundingClientRect();
+  const obstacles = parts
+    .filter((other) => other !== part && !other.hidden)
+    .map((other) => other.getBoundingClientRect());
+  const step = parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch")) * scale;
+  let best = Infinity;
+  for (let y = 0; y <= area.y * scale; y += step) {
+    const top = board.top + area.top * scale + y;
+    for (let x = 0; x <= area.x * scale; x += step) {
+      const left = board.left + 10 * scale + x;
+      const score = (left + box.width / 2 - point.x) ** 2 + (top + box.height / 2 - point.y) ** 2;
+      if (
+        score >= best ||
+        obstacles.some(
+          (obstacle) =>
+            left < obstacle.right + step &&
+            left + box.width > obstacle.left - step &&
+            top < obstacle.bottom + step &&
+            top + box.height > obstacle.top - step,
+        )
       )
         continue;
-      const rail = signal ?? powerType(port);
-      if (!components[spliceMode].inline && rail !== "external") continue;
-      if (spliceMode === "parallel" && ["tach", "analog"].includes(rail)) continue;
-      spliceTargets.set(signal ?? port.dataset.port, port);
+      best = score;
+      diagram.positions[part.id] = { x: x / (area.x * scale || 1), y: y / (area.y * scale || 1) };
     }
   }
-  const list = $("splice-wires");
-  const signature = JSON.stringify([spliceMode, ...spliceTargets.keys()]);
-  if (signature === list.dataset.signature) return;
-  list.dataset.signature = signature;
-  list.replaceChildren();
-  if (!spliceMode) return;
-  if (!spliceTargets.size) {
-    list.textContent = "No compatible wire. Connect the parts first.";
-    return;
-  }
-  for (const [id, port] of spliceTargets) {
-    const button = element("button", port.getAttribute("aria-label"));
-    button.type = "button";
-    button.dataset.splice = id;
-    button.onclick = () => spliceWire(port);
-    list.append(button);
-  }
 }
-for (const button of $("splice-modes").children)
-  button.onclick = () => {
-    choice = null;
-    spliceMode = spliceMode === button.dataset.mode ? null : button.dataset.mode;
-    renderDiagram();
-  };
-$("splice-tools").ontoggle = () => {
-  if (!$("splice-tools").open && spliceMode) cancelWire();
-};
+window.addEventListener("resize", closeWireMenu);
+document.addEventListener(
+  "scroll",
+  (event) => {
+    if (!menu.matches(":popover-open") || menu.contains(event.target)) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.x !== menuAnchor.x || rect.y !== menuAnchor.y) closeWireMenu();
+  },
+  true,
+);
 
 function facePico(board) {
   const center = board.left + board.width / 2;
@@ -939,7 +962,7 @@ function drawWires() {
   const origin = svg.getBoundingClientRect();
   svg.setAttribute("viewBox", `0 0 ${origin.width} ${origin.height}`);
   const route = wireGrid(origin);
-  function wire(start, end, signal) {
+  function wire(start, end, signal, spliceable = true) {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", route(endpoint(start, origin), end));
     path.dataset.wire = signal ?? "";
@@ -947,9 +970,22 @@ function drawWires() {
       "class",
       signal ? (signals.includes(signal) ? signalGroup(signal) : "power") + "-wire" : "preview",
     );
-    if (spliceMode && spliceTargets.has(signal)) {
-      path.classList.add("spliceable");
-      path.onclick = () => spliceWire(spliceTargets.get(signal));
+    if (spliceable && signal && !choice && !busy && configurable()) {
+      const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      hit.setAttribute("d", path.getAttribute("d"));
+      hit.setAttribute("class", "hit");
+      hit.setAttribute("tabindex", "0");
+      hit.setAttribute("role", "button");
+      hit.setAttribute("aria-label", "Splice " + start.getAttribute("aria-label"));
+      hit.dataset.splice = signal;
+      hit.onclick = (event) => openWireMenu(start, { x: event.clientX, y: event.clientY });
+      hit.onkeydown = (event) => {
+        if (!["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+        openWireMenu(start, point);
+      };
+      svg.append(hit);
     }
     svg.append(path);
   }
@@ -960,8 +996,8 @@ function drawWires() {
       const junction = parts.find((part) => part.dataset.trunk === id);
       if (junction) {
         const [input, output] = junction.querySelectorAll("[data-through]");
-        wire(terminal, endpoint(output, origin), id);
-        wire(input, endpoint(pin, origin), id);
+        wire(terminal, endpoint(output, origin), id, false);
+        wire(input, endpoint(pin, origin), id, false);
       } else wire(terminal, endpoint(pin, origin), id);
     }
   }
@@ -1534,6 +1570,7 @@ function openSimulator(copy = false, reset = false) {
       }
     if (!simulationDrawing?.wiring) simulationDrawing = example();
   }
+  closeWireMenu();
   stopDebug();
   stopSimulation();
   requests.reset();

@@ -773,34 +773,51 @@
     font-size: 11px;
   }
 }
-#splice-tools {
+#wire-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 10rem;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  background: var(--field);
+  border: 1px solid var(--border);
+  padding: 5px;
+  box-shadow: 0 12px 34px #0007;
+  color: var(--ink);
   font-size: 13px;
-  margin: 10px 0;
 }
-#splice-tools summary {
+#wire-menu strong {
+  display: block;
   color: var(--accent);
-  cursor: pointer;
-  padding: 8px 0;
+  padding: 7px 10px;
+  font-size: 12px;
 }
-#splice-modes,
-#splice-wires {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-block: 8px;
+#wire-menu button {
+  width: 100%;
+  display: block;
+  border: 0;
+  text-align: left;
 }
-#splice-modes [aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+#wire-menu button:hover,
+#wire-menu button:focus-visible {
+  background: var(--selected);
 }
-#wire-traces path.spliceable {
-  cursor: crosshair;
+#wire-traces .hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  vector-effect: non-scaling-stroke;
   pointer-events: stroke;
-  stroke-width: 8;
-  stroke-dasharray: none;
+  cursor: pointer;
 }
-#wire-traces path.spliceable:hover {
-  stroke: white;
+#wire-traces .hit:is(:hover, :focus-visible) + path {
+  stroke-width: 6;
+  filter: drop-shadow(0 0 3px var(--wire, var(--accent)));
+}
+#canvas .extra[data-rail] {
+  max-width: 158px;
 }
 #canvas .extra[data-rail] {
   background: #273b43;

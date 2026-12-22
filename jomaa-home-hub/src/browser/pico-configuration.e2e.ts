@@ -43,7 +43,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     assert.equal(await page.locator('[data-gpio="10"]').getAttribute("data-wire"), "sda");
     await page.keyboard.press("Escape");
     await page.locator('[data-signal="sda"]').click();
-    assert.equal(await page.locator("#wire-traces path").count(), 0);
+    assert.equal(await page.locator("#wire-traces path[data-wire]").count(), 0);
     assert.ok(await page.locator("#sensor-settings").isHidden());
     const sda = page.locator('[data-signal="sda"]');
     await sda.click();
@@ -88,7 +88,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
       await page.evaluate(`document.documentElement.style.zoom = ${zoom}`);
       await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
       assert.ok(
-        await page.evaluate(`[...document.querySelectorAll('#wire-traces path')].every(path=>{
+        await page.evaluate(`[...document.querySelectorAll('#wire-traces path[data-wire]')].every(path=>{
         const point=path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
         const pin=document.querySelector('.pin-bank [data-wire="'+path.dataset.wire+'"]').getBoundingClientRect();
         return Math.abs(point.y-pin.top-pin.height/2)<2 && Math.min(Math.abs(point.x-pin.left),Math.abs(point.x-pin.right))<2;
@@ -421,7 +421,7 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   }
   await page.locator("#reset-layout").click();
   assert.equal(await drawn.count(), 5);
-  assert.equal(await page.locator("#wire-traces path").count(), 9);
+  assert.equal(await page.locator("#wire-traces path[data-wire]").count(), 9);
   assert.ok(!(await sensor.getAttribute("style")));
   const dir = process.env["PICO_SCREENSHOT_DIR"];
   if (dir) await page.locator("#canvas").screenshot({ path: dir + "/power.png" });
@@ -474,9 +474,9 @@ test("Terminals face the Pico and wires turn on grid dots when parts cross the b
   await move("fan-fields", "right");
   await move("sensor-fields", "left");
   const check = async () => {
-    assert.equal(await page.locator("#wire-traces path").count(), 4);
+    assert.equal(await page.locator("#wire-traces path[data-wire]").count(), 4);
     assert.ok(
-      await page.evaluate(`[...document.querySelectorAll("#wire-traces path")].every(path=>{
+      await page.evaluate(`[...document.querySelectorAll("#wire-traces path[data-wire]")].every(path=>{
     const signal=path.dataset.wire;
     const port=document.querySelector('[data-signal="'+signal+'"]');
     const rect=port.getBoundingClientRect();
@@ -557,7 +557,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   assert.equal(await part("fan").locator("[data-setting=amps]").inputValue(), "0.5");
   assert.equal(await p.locator("#zoom-reset").innerText(), "67%");
   assert.match(await part("fan").innerText(), /12 V/);
-  assert.equal(await p.locator("#wire-traces path").count(), 8);
+  assert.equal(await p.locator("#wire-traces path[data-wire]").count(), 8);
   const dir = process.env["PICO_SCREENSHOT_DIR"];
   if (dir) await p.locator("#canvas").screenshot({ path: dir + "/extras.png" });
   await part("switch").locator(".erase").click();
@@ -590,15 +590,13 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   await supply.locator('[data-source][data-kind="external"]').click();
   await load.click();
   const key = await load.getAttribute("data-port");
-  await p.locator("#splice-tools summary").click();
+  await p.locator(`[data-splice="${key}"]`).press("Enter");
   await p.locator('[data-mode="switch"]').click();
-  await p.locator(`[data-splice="${key}"]`).click();
   assert.match(await fans.first().innerText(), /Switch open/);
   await p.locator(".toggle").click();
   assert.match(await fans.first().innerText(), /12 V/);
+  await p.locator(`[data-splice="${key}"]`).press("Enter");
   await p.locator("[data-mode=parallel]").click();
-  assert.ok(await p.locator(`path[data-wire="${key}"].spliceable`).count());
-  await p.locator(`[data-splice="${key}"]`).click();
   const split = p.locator(".extra[data-kind=parallel]").first();
   await split.locator('[data-source$="-branch"]').click();
   assert.ok(await split.locator("[data-port]").isDisabled());
@@ -608,8 +606,8 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   await supply.locator('[data-source][data-kind="return"]').click();
   await firstReturn.click();
   assert.match(await supply.innerText(), /0.75 A fan load/);
+  await p.locator(`[data-splice="${await firstReturn.getAttribute("data-port")}"]`).press("Enter");
   await p.locator("[data-mode=parallel]").click();
-  await p.locator(`[data-splice="${await firstReturn.getAttribute("data-port")}"]`).click();
   await p.locator('[data-rail="return"] [data-source$="-branch"]').click();
   await secondReturn.click();
   assert.match(await supply.innerText(), /1.5 A fan load.*Over current/);
@@ -618,13 +616,13 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   assert.doesNotMatch(await supply.innerText(), /Over current/);
   await p.locator(".toggle").click();
   assert.match(await fans.last().innerText(), /Switch open/);
+  await p.locator('[data-splice="sda"]').press("Enter");
   await p.locator("[data-mode=parallel]").click();
-  await p.locator('[data-splice="sda"]').click();
   await p.locator("[data-trunk=sda] [data-source]").click();
   await p.locator(".extra[data-kind=oled] [data-kind=sda]").click();
   await p.reload();
   await p.locator("[data-trunk=sda]").waitFor();
-  assert.equal(await p.locator("#wire-traces path").count(), 10);
+  assert.equal(await p.locator("#wire-traces path[data-wire]").count(), 10);
   assert.match(await fans.first().innerText(), /Switch open/);
   await split.locator(".erase").click();
   assert.match(await fans.first().innerText(), /Switch open/);
@@ -664,4 +662,50 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
   assert.equal(await p.locator('.extra[data-kind="supply"]').count(), 1);
   assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
   await p.locator("#discard").click();
+});
+
+test("Clicking the wire itself opens a small menu there and inserts a joint", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1280, height: 860 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(6000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-splice="sda"]').waitFor();
+  for (const width of [1280, 390]) {
+    await p.setViewportSize({ width, height: 860 });
+    await p.evaluate("document.querySelector('[data-signal=sda]').scrollIntoView({block:'center',behavior:'instant'})");
+    await p.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+    const point = await p.evaluate<{ x: number; y: number }>(`(()=>{
+    const path=document.querySelector('[data-splice="sda"]');
+    for(const step of [0.5,0.25,0.75,0.1,0.9]){
+      const p=path.getPointAtLength(step*path.getTotalLength()).matrixTransform(path.getScreenCTM());
+      if(document.elementFromPoint(p.x,p.y)===path)return {x:p.x,y:p.y};
+    }
+    throw Error("No clickable point on wire")
+   })()`);
+    if (width === 390) {
+      const session = await p.context().newCDPSession(p);
+      await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await session.detach();
+    } else await p.mouse.click(point.x, point.y);
+    await p.locator("#wire-menu").waitFor();
+    const menu = await p.locator("#wire-menu").boundingBox();
+    assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= width && menu.y + menu.height <= 860);
+    assert.ok(await p.locator("[data-mode=series]").isVisible());
+    assert.ok(await p.locator("[data-mode=parallel]").isVisible());
+    assert.ok(await p.locator("[data-mode=buck]").isHidden());
+    const dir = process.env["PICO_SCREENSHOT_DIR"];
+    if (dir) await p.screenshot({ path: `${dir}/menu-${width}.png` });
+    if (width === 1280) await p.keyboard.press("Escape");
+    else await p.locator("[data-mode=series]").click();
+    await p.locator("#wire-menu").waitFor({ state: "hidden" });
+  }
+  await p.locator('[data-trunk="sda"]').waitFor();
+  assert.ok(await p.locator("#save").isHidden());
 });
