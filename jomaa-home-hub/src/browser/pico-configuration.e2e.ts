@@ -753,6 +753,8 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   const dir = process.env["PICO_SCREENSHOT_DIR"];
   if (dir) await board.screenshot({ path: dir + "/formatted.png" });
   assert.equal(await wires.count(), 8);
+  assert.equal(await board.locator(".flow").count(), 6);
+  assert.equal(await board.locator(".rotor.spinning").count(), 1);
   const boxes = async () =>
     Promise.all(
       (await board.locator(".part:visible,#pico-board").all()).map(async (part) => {
@@ -789,6 +791,7 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   await buck.locator("[data-source][data-kind=return]").click();
   await format.click();
   assert.equal(await wires.count(), 10);
+  assert.equal(await board.locator(".flow").count(), 8);
   if (dir) await board.screenshot({ path: dir + "/powered.png" });
   await volts.fill("12");
   assert.match(await p.locator("#vsys-warning").innerText(), /outside/);
@@ -804,4 +807,73 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   assert.equal(await p.locator('[data-source="38"]').getAttribute("data-wire"), "pin-38-ground");
   await vsys.click();
   assert.equal(await vsys.getAttribute("data-wire"), "");
+});
+
+test("Power pulses follow a switched buck and boost circuit and only the fan blades spin", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1440, height: 1200 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(7000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  for (const kind of ["supply", "buck", "boost", "fan"]) await p.locator(`[data-add="${kind}"]`).click();
+  const part = (kind: string) => p.locator(`.extra[data-kind="${kind}"]`);
+  const socket = (kind: string, role: string, rail: string) =>
+    part(kind).locator(`[data-${role}][data-kind="${rail}"]`);
+  for (const [from, to] of [
+    ["supply", "buck"],
+    ["buck", "boost"],
+    ["boost", "fan"],
+  ] as const) {
+    for (const rail of ["external", "return"]) {
+      await socket(from, "source", rail).click();
+      await socket(to, "port", rail).click();
+    }
+  }
+  const pulses = p.locator("#wire-traces .flow");
+  const fan = part("fan").locator(".rotor.spinning");
+  assert.equal(await fan.count(), 1);
+  assert.equal(await pulses.count(), 6);
+  const input = socket("buck", "port", "external");
+  await p.locator(`[data-splice="${await input.getAttribute("data-port")}"]`).press("Enter");
+  await p.locator("[data-mode=switch]").click();
+  assert.equal(await fan.count(), 0);
+  assert.equal(await pulses.count(), 0);
+  await p.locator(".toggle").click();
+  assert.equal(await fan.count(), 1);
+  assert.equal(await pulses.count(), 7);
+  assert.equal(await p.locator('.flow[data-direction="return"]').count(), 3);
+  const moves = await p.evaluate(`(async () => {
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const sample = () => [".rotor.spinning .blades",".flow[data-direction=supply]",".flow[data-direction=return]"].map(selector=>{
+      const style=getComputedStyle(document.querySelector(selector));
+      return [style.transform,style.strokeDashoffset];
+    });
+    const first=sample();
+    for(let i=0;i<30;i++){
+      await frame();
+      if(sample().every(([transform,offset],index)=>transform!==first[index][0] || offset!==first[index][1])) return true;
+    }
+    return false;
+  })()`);
+  assert.equal(moves, true);
+  await p.locator("#format-layout").click();
+  assert.ok(
+    await p.evaluate(
+      'document.querySelector("#wire-traces").getAnimations({subtree:true}).every(animation=>animation.startTime===0)',
+    ),
+  );
+  assert.equal(await p.evaluate('getComputedStyle(document.querySelector(".rotor.spinning")).transform'), "none");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.ok(
+    await p.evaluate(
+      '[...document.querySelectorAll(".rotor.spinning .blades,.flow")].every(el=>getComputedStyle(el).animationName==="none")',
+    ),
+  );
+  await socket("buck", "port", "return").click();
+  assert.equal(await fan.count(), 0);
+  assert.equal(await pulses.count(), 0);
 });

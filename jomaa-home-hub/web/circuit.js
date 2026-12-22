@@ -305,24 +305,40 @@ export function reachesHeader(input, target) {
   return false;
 }
 
-// A powered load needs a complete pair of leads back to the same source.
-export function fanPower(fan, target) {
+// Collect both leads at each voltage stage, including inline switches and splices.
+export function powerPath(input, returns, target) {
+  const ports = new Set();
+  const read = (port) => {
+    ports.add(port);
+    return target(port);
+  };
   const seen = new Set();
-  let load = fan;
-  while (load) {
-    if (seen.has(load) || load.querySelector(".reading.warning")) return "Stopped · check power, return and ratings";
-    seen.add(load);
-    const input = powerInput(load);
-    if (!input) {
-      const common = load.querySelector('[data-port="supply-ground"], [data-port$="-common-ground"]');
-      return reachesHeader(common, target) ? "" : "Missing common ground · PWM and tach unavailable";
-    }
-    const { source, off } = trace(upstream(load, target), target);
-    if (!source || off) return "Stopped · check power, return and ratings";
-    const negative = load.querySelector('[data-port="fan-ground"],[data-kind="return"][data-port]');
-    const back = negative && trace(target(negative)?.closest(".part"), target).source;
-    if (source !== back) return "Stopped · check power, return and ratings";
-    load = source;
+  while (input) {
+    const { source, off } = trace(read(input)?.closest(".part"), read);
+    if (!source || off || seen.has(source) || source.querySelector(".reading.warning")) return null;
+    seen.add(source);
+    const negative = returns.find((port) => trace(target(port)?.closest(".part"), target).source === source);
+    if (!negative) return null;
+    trace(read(negative)?.closest(".part"), read);
+    input = powerInput(source);
+    if (!input) return { supply: source, ports };
+    returns = [...source.querySelectorAll('[data-kind="return"][data-port]')];
   }
-  return "Stopped · check power, return and ratings";
+  return null;
+}
+
+export function loadPath(part, target) {
+  if (part.querySelector(".reading.warning")) return null;
+  return powerPath(
+    powerInput(part),
+    [...part.querySelectorAll('[data-port="fan-ground"],[data-kind="return"][data-port]')],
+    target,
+  );
+}
+
+export function fanPower(path, board, target) {
+  if (!path) return "Stopped · check power, return and ratings";
+  const common = path.supply.querySelector('[data-port$="-common-ground"]');
+  if (board?.supply === path.supply || reachesHeader(common, target)) return "";
+  return "Missing common ground · PWM and tach unavailable";
 }

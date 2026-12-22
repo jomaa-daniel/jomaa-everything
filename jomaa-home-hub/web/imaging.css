@@ -884,10 +884,31 @@
     transform: rotate(360deg);
   }
 }
+#wire-traces .flow {
+  pointer-events: none;
+  stroke: #fff;
+  stroke-width: 2.5;
+  stroke-dasharray: 6 30;
+  filter: drop-shadow(0 0 2px #fff9);
+}
+@keyframes current {
+  to {
+    stroke-dashoffset: 36;
+  }
+}
+.rotor.spinning .blades {
+  color: #9de6df;
+  transform-origin: center;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .rotor[style*="--rotation"] {
-    animation: virtual-fan var(--rotation) linear infinite;
-    clip-path: circle(44%);
+  .rotor.spinning .blades {
+    animation: virtual-fan calc(0.45s / var(--speed, 0.65)) linear infinite;
+  }
+  #wire-traces .flow {
+    animation: current 0.8s linear infinite;
+  }
+  #wire-traces .flow[data-direction="return"] {
+    animation-direction: reverse;
   }
 }
 #workspace .detail-heading {

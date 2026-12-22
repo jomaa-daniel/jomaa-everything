@@ -8,6 +8,8 @@ import {
   supplyVoltage,
   updateReadings,
   fanPower,
+  powerPath,
+  loadPath,
   reachesHeader,
 } from "/manage/circuit.js";
 import { createJsonClient } from "/home/json-client.js";
@@ -471,6 +473,7 @@ canvas.addEventListener("input", (event) => {
   updateReadings(parts, powerTarget, gpioFor);
   showSupplyWarning();
   if (virtual()) queueSimulation();
+  drawWires();
 });
 const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
 function setZoom(value) {
@@ -1039,6 +1042,46 @@ function connections() {
   return links;
 }
 
+function boardPower() {
+  const input = canvas.querySelector('[data-port="vsys"]');
+  const source = powerTarget(input);
+  if (!source || voltageWarning(source)) return null;
+  return powerPath(
+    input,
+    ports.filter((port) => port.dataset.source),
+    powerTarget,
+  );
+}
+
+const motorSpeeds = new WeakMap();
+function powerFlow() {
+  const board = boardPower();
+  const flowing = new Set(board?.ports);
+  for (const part of parts) {
+    if (part.hidden || part.dataset.rail || part === $("pico-board")) continue;
+    const input = part.querySelector('[data-port="vdd"],[data-port][data-kind="3V3"]');
+    if (input) {
+      const back = part.querySelector('[data-port="sensor-ground"],[data-port][data-kind="GND"]');
+      const branch = new Set();
+      const read = (port) => {
+        branch.add(port);
+        return powerTarget(port);
+      };
+      if (reachesHeader(input, read) && reachesHeader(back, read)) for (const port of branch) flowing.add(port);
+      continue;
+    }
+    const path = loadPath(part, powerTarget);
+    if (part.dataset.kind === "fan") {
+      const rotor = part.querySelector(".rotor");
+      const running = path && (!virtual() || motorSpeeds.get(part) > 0);
+      rotor.classList.toggle("spinning", Boolean(running));
+      if (!running) continue;
+    }
+    if (path) for (const port of path.ports) flowing.add(port);
+  }
+  return flowing;
+}
+
 let drag = null;
 function drawWires() {
   const svg = $("wire-traces");
@@ -1049,6 +1092,7 @@ function drawWires() {
   const origin = svg.getBoundingClientRect();
   svg.setAttribute("viewBox", `0 0 ${origin.width} ${origin.height}`);
   const route = wireGrid(origin);
+  const flowing = powerFlow();
   function wire(start, end, signal, spliceable = true) {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", route(endpoint(start, origin), end));
@@ -1076,9 +1120,19 @@ function drawWires() {
       svg.append(hit);
     }
     svg.append(path);
+    if (signal && flowing.has(start)) {
+      const pulse = document.createElementNS(svg.namespaceURI, "path");
+      pulse.setAttribute("d", path.getAttribute("d"));
+      pulse.setAttribute("class", "flow");
+      pulse.setAttribute("aria-hidden", "true");
+      pulse.dataset.direction = [ground, "return"].includes(powerType(start)) ? "return" : "supply";
+      svg.append(pulse);
+    }
   }
   for (const [start, end, signal, spliceable] of links) wire(start, endpoint(end, origin), signal, spliceable);
   if (drag?.point) wire(drag.start, drag.point);
+  // Redrawn paths share the document timeline across polling, zoom and drag.
+  for (const animation of svg.getAnimations({ subtree: true })) animation.startTime = 0;
 }
 function space(part) {
   const grip = part.querySelector(".grip");
@@ -1652,7 +1706,10 @@ function stopSimulation() {
   clearTimeout(simulationTimer);
   requests.cancel("simulate");
   for (const node of canvas.querySelectorAll(".sim-output")) node.remove();
-  for (const rotor of canvas.querySelectorAll(".rotor")) rotor.style.removeProperty("--rotation");
+  for (const part of parts) {
+    motorSpeeds.delete(part);
+    part.querySelector(".rotor")?.style.removeProperty("--speed");
+  }
 }
 function example() {
   const initial = structuredClone(catalog.defaults);
@@ -1750,6 +1807,8 @@ function simOutput(part, text) {
 async function runSimulation() {
   if (!virtual()) return;
   stopSimulation();
+  drawWires();
+  const board = boardPower();
   for (const id of ["sim-command", "sim-reading", "sim-fans"]) setText(id, "—");
   const ready = structuredClone(wiring);
   if (!ready.sensor.enabled || ready.sensor.sda === null || ready.sensor.scl === null)
@@ -1766,7 +1825,7 @@ async function runSimulation() {
       simOutput(part, "Connect PWM to run");
       continue;
     }
-    const fault = fanPower(part, powerTarget);
+    const fault = fanPower(loadPath(part, powerTarget), board, powerTarget);
     if (fault) {
       simOutput(part, fault);
       continue;
@@ -1810,7 +1869,8 @@ async function runSimulation() {
     result.fans.forEach((fan, index) => {
       const part = driven[index];
       const rotor = part.querySelector(".rotor");
-      if (fan.motorRpm > 0) rotor.style.setProperty("--rotation", 60 / fan.motorRpm + "s");
+      motorSpeeds.set(part, fan.motorRpm);
+      rotor.style.setProperty("--speed", String(fan.motorRpm / catalog.simulation.maxRpm));
       simOutput(
         part,
         fan.powered
