@@ -570,16 +570,14 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   await page.locator('.extra[data-kind="supply"] [data-port][data-kind="GND"]').click();
   await page.locator('[data-source="8"]').click();
   await page.locator("#fan-fields .sim-output", { hasText: "1200 RPM" }).waitFor();
-  await page.locator("#splice-tools summary").click();
+  await page.locator('[data-splice="vdd"]').press("Enter");
   await page.locator('[data-mode="parallel"]').click();
-  await page.locator('[data-splice="vdd"]').click();
   await page.locator('[data-source="36"]').click();
   await page.locator("#sim-reading", { hasText: "No response" }).waitFor();
   await page.locator('[data-source="36"]').click();
   await page.locator('.extra[data-rail="3V3"] [data-port]').click();
   await page.locator("#sim-reading", { hasText: "40 °C" }).waitFor();
   await page.locator('.extra[data-rail="3V3"] .erase').click();
-  await page.locator("#splice-tools summary").click();
   await page.locator("#sim-temp").fill("60");
   await page.locator("#fan-fields .sim-output", { hasText: "2400 RPM" }).waitFor();
   await page.locator("#sim-temp").fill("-10.5");
@@ -591,9 +589,8 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   await page.locator("#sim-mode").selectOption("manual");
   await page.locator("#sim-duty").fill("25");
   await page.locator("#fan-fields .sim-output", { hasText: "600 RPM" }).waitFor();
-  await page.locator("#splice-tools summary").click();
+  await page.locator('[data-splice="fan-power"]').press("Enter");
   await page.locator('[data-mode="switch"]').click();
-  await page.locator('[data-splice="fan-power"]').click();
   await page.locator("#fan-fields .sim-output", { hasText: "Stopped" }).waitFor();
   await page.locator(".toggle").click();
   await page.locator("#fan-fields .sim-output", { hasText: "600 RPM" }).waitFor();
@@ -627,6 +624,9 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   await page.locator("#add-fan").click();
   await page.locator('[data-signal="tach"]').click();
   await page.locator('[data-gpio="14"]').click();
+  await page.locator('[data-add="boost"]').click();
+  await page.locator('.extra[data-kind="boost"]').waitFor();
+  await page.locator("#sim-state", { hasText: "Ran jomaa-pico-health" }).waitFor();
   await page.locator("#remove-fan").click();
   await page.locator("#sim-run").click();
   await page.locator("#sim-state", { hasText: "Ran jomaa-pico-health" }).waitFor();

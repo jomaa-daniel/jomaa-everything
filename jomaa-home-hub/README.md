@@ -80,7 +80,7 @@ ratings and shows the switch state. It cannot negotiate a physical PD profile,
 measure current or set a real regulator. OLEDs use matching I²C pins and
 potentiometer wipers use ADC inputs. Extra parts are saved locally.
 
-**Splice a wire** lets you choose a wire on the board or from the list.
+Click a wire where you want to splice it. Choose **Series splice** or **Parallel branch** from the menu.
 A series joint keeps a single path. A parallel joint adds a branch.
 For a second load, branch the supply and the return separately. Insert a
 switch or converter on a positive power lead. Connect converter returns

@@ -161,21 +161,6 @@
                   <div id="palette"></div>
                 </aside>
                 <div class="drawing">
-                  <details id="splice-tools">
-                    <summary>Splice a wire</summary>
-                    <p>
-                      Choose an action, then tap a highlighted wire or its name. A parallel splice keeps the through
-                      connection and adds a branch. Split the return separately for a second load.
-                    </p>
-                    <div id="splice-modes">
-                      <button type="button" data-mode="series">Series splice</button>
-                      <button type="button" data-mode="parallel">Parallel branch</button>
-                      <button type="button" data-mode="switch">Insert switch</button>
-                      <button type="button" data-mode="buck">Insert buck</button>
-                      <button type="button" data-mode="boost">Insert boost</button>
-                    </div>
-                    <div id="splice-wires"></div>
-                  </details>
                   <div class="guide">
                     <span id="diagram-hint" role="status"></span>
 
@@ -183,7 +168,7 @@
                   </div>
                   <div id="board-scroll">
                     <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
-                      <svg id="wire-traces" aria-hidden="true"></svg>
+                      <svg id="wire-traces" role="group" aria-label="Wires"></svg>
                       <div id="pico-board">
                         <button class="usb-port grip" data-own-arrows type="button" aria-label="Move Pico">
                           ⠿ USB
@@ -282,5 +267,13 @@
         </section>
       </div>
     </main>
+    <div id="wire-menu" popover="auto" role="group" aria-label="Splice wire">
+      <strong id="wire-name"></strong>
+      <button type="button" data-mode="series">Series splice</button>
+      <button type="button" data-mode="parallel">Parallel branch</button>
+      <button type="button" data-mode="switch">Insert switch</button>
+      <button type="button" data-mode="buck">Insert buck</button>
+      <button type="button" data-mode="boost">Insert boost</button>
+    </div>
   </body>
 </html>
