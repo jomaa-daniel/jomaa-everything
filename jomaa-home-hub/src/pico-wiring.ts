@@ -57,6 +57,7 @@ export interface PicoWiring {
 
 export function wiringCatalog() {
   const config = JSON.parse(readFileSync(new URL("jomaa-images/config.json", releaseRoot), "utf8")) as {
+    vsys: { minVolts: number; maxVolts: number };
     simulation: {
       minCelsius: number;
       maxCelsius: number;
@@ -86,6 +87,7 @@ export function wiringCatalog() {
     simulation: { minCelsius, maxCelsius, idleCelsius, fullCelsius, maxRpm, maxFans, inputDelayMilliseconds },
     features: config.features,
     defaultWifiTransport: config.defaultWifiTransport,
+    vsys: config.vsys,
     header: picoHeader,
     reserved: [runtime.espUart.tx, runtime.espUart.rx],
     pollMilliseconds: config.pollMilliseconds,

@@ -709,3 +709,99 @@ test("Clicking the wire itself opens a small menu there and inserts a joint", as
   await p.locator('[data-trunk="sda"]').waitFor();
   assert.ok(await p.locator("#save").isHidden());
 });
+
+test("Format arranges a split supply, fan and buck and preserves Pico power and GPIO wiring", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1440, height: 1200 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(6000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#remove-sensor").click();
+  await p.locator("#add-fan").click();
+  for (const [signal, pin] of [
+    ["tach", 14],
+    ["pwm", 15],
+  ]) {
+    await p.locator(`[data-signal="${signal}"]`).click();
+    await p.locator(`[data-gpio="${pin}"]`).click();
+  }
+  for (const type of ["supply", "buck"]) await p.locator(`[data-add="${type}"]`).click();
+  const supply = p.locator(".extra[data-kind=supply]");
+  const buck = p.locator(".extra[data-kind=buck]");
+  await supply.locator("[data-setting=volts]").fill("12");
+  await supply.locator("[data-setting=amps]").fill("3");
+  for (const [rail, fan] of [
+    ["external", "fan-power"],
+    ["return", "fan-ground"],
+  ]) {
+    const input = buck.locator(`[data-port][data-kind="${rail}"]`);
+    await supply.locator(`[data-source][data-kind="${rail}"]`).click();
+    await input.click();
+    await p.locator(`[data-splice="${await input.getAttribute("data-port")}"]`).press("Enter");
+    await p.locator("[data-mode=parallel]").click();
+    await p.locator(`[data-rail="${rail}"] [data-source$="-branch"]`).click();
+    await p.locator(`[data-port="${fan}"]`).click();
+  }
+  const format = p.getByRole("button", { name: "Format", exact: true });
+  const board = p.locator("#canvas");
+  const wires = board.locator("path[data-wire]");
+  await format.click();
+  const dir = process.env["PICO_SCREENSHOT_DIR"];
+  if (dir) await board.screenshot({ path: dir + "/formatted.png" });
+  assert.equal(await wires.count(), 8);
+  const boxes = async () =>
+    Promise.all(
+      (await board.locator(".part:visible,#pico-board").all()).map(async (part) => {
+        const box = await part.boundingBox();
+        assert.ok(box);
+        return box;
+      }),
+    );
+  const positions = await boxes();
+  assert.equal(positions.length, 6);
+  for (const a of positions)
+    for (const b of positions)
+      if (a !== b)
+        assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+  assert.ok(
+    await p.evaluate(`[...document.querySelectorAll("[data-rail] .grip")].every(n=>n.scrollWidth<=n.clientWidth+1)`),
+  );
+  assert.equal(await buck.locator('[data-port][data-kind="external"]').getAttribute("data-side"), "left");
+  assert.equal(await p.locator('[data-port="fan-power"]').getAttribute("data-side"), "left");
+  assert.equal(await p.locator('[data-signal="pwm"]').getAttribute("data-side"), "right");
+  await format.click();
+  assert.deepEqual(await boxes(), positions);
+  const vsys = p.getByRole("button", { name: "Pin 39, VSYS", exact: true });
+  const volts = buck.locator("[data-setting=volts]");
+  const output = buck.locator("[data-source][data-kind=external]");
+  await volts.fill("9");
+  await output.click();
+  assert.ok(await vsys.isDisabled());
+  await output.click();
+  await volts.fill("5");
+  await output.click();
+  await vsys.click();
+  await p.locator('[data-source="38"]').click();
+  await buck.locator("[data-source][data-kind=return]").click();
+  await format.click();
+  assert.equal(await wires.count(), 10);
+  if (dir) await board.screenshot({ path: dir + "/powered.png" });
+  await volts.fill("12");
+  assert.match(await p.locator("#vsys-warning").innerText(), /outside/);
+  await volts.fill("5");
+  assert.ok(await p.locator("#vsys-warning").isHidden());
+  await p.locator("#reset-layout").click();
+  assert.equal(await wires.count(), 10);
+  await format.click();
+  await p.locator("#discard").click();
+  await p.reload();
+  await p.locator("#canvas.formatted").waitFor();
+  assert.equal(await vsys.getAttribute("data-wire"), "vsys");
+  assert.equal(await p.locator('[data-source="38"]').getAttribute("data-wire"), "pin-38-ground");
+  await vsys.click();
+  assert.equal(await vsys.getAttribute("data-wire"), "");
+});

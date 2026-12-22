@@ -220,6 +220,7 @@
   touch-action: none;
   user-select: none;
 }
+#canvas button[data-port]::after,
 #canvas button[data-source]::after,
 #canvas button[data-gpio]::after,
 .terminal::after {
@@ -236,11 +237,11 @@
   box-sizing: border-box;
 }
 #left-pins button::after,
-.part[data-side="left"] .terminal::after {
+.terminal[data-side="left"]::after {
   left: -8px;
 }
 #right-pins button::after,
-.part[data-side="right"] .terminal::after {
+.terminal[data-side="right"]::after {
   right: -8px;
 }
 #canvas [data-wire="sda"] {
@@ -566,6 +567,7 @@
   padding: 3px;
   border-color: transparent;
   background: #0002;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 #canvas .moving {
@@ -595,6 +597,7 @@
 #canvas [data-wire$="-ground"] {
   --wire: #d2dde8;
 }
+#wire-traces [data-return],
 #wire-traces [data-wire$="-ground"] {
   stroke-dasharray: 6 4;
 }
@@ -817,9 +820,7 @@
   filter: drop-shadow(0 0 3px var(--wire, var(--accent)));
 }
 #canvas .extra[data-rail] {
-  max-width: 158px;
-}
-#canvas .extra[data-rail] {
+  max-width: 220px;
   background: #273b43;
   border-style: dashed;
   border-color: var(--accent);
@@ -1011,4 +1012,32 @@
   #pico-list small {
     font-size: 11px;
   }
+}
+
+#canvas.formatted {
+  grid-template: none;
+  grid-auto-columns: max-content;
+  gap: 54px 108px;
+  padding: 54px;
+  align-items: start;
+  justify-content: center;
+  align-content: center;
+  min-height: auto;
+  width: max-content;
+  min-width: 100%;
+}
+#canvas.formatted #extensions {
+  display: contents;
+}
+#canvas.formatted .part {
+  width: 300px;
+}
+#canvas.formatted #pico-board {
+  width: 390px;
+}
+#canvas [data-wire="vsys"] {
+  --wire: #ffac6a;
+}
+#canvas [data-return] {
+  --wire: #d2dde8;
 }

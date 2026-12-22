@@ -214,6 +214,10 @@ function trace(start, target) {
   }
   return { source, off };
 }
+export function supplyVoltage(pin, target) {
+  const { source } = trace(pin.closest(".part"), target);
+  return source && positive(source, "volts");
+}
 export function updateReadings(parts, target, gpioFor) {
   const loads = new Map();
   for (const part of parts) {

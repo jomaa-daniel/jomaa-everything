@@ -47,6 +47,7 @@
     "referenceSensorVolts": 0.706,
     "voltsPerCelsius": 0.001721
   },
+  "vsys": { "minVolts": 1.8, "maxVolts": 5.5 },
   "simulation": {
     "command": ["python3", "-I", "jomaa-images/simulator.py"],
     "maxConcurrent": 2,

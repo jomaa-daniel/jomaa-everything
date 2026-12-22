@@ -5,6 +5,7 @@ import {
   readSettings,
   writeSettings,
   createsLoop,
+  supplyVoltage,
   updateReadings,
   fanPower,
   reachesHeader,
@@ -338,7 +339,29 @@ let diagram;
 let moving = null;
 const ground = "GND",
   sensorSupply = "3V3";
+const vsys = "vsys";
+function voltageWarning(pin) {
+  const volts = supplyVoltage(pin, powerTarget);
+  const { minVolts, maxVolts } = catalog.vsys;
+  if (volts && volts >= minVolts && volts <= maxVolts) return "";
+  return (
+    (volts ? volts + " V is outside the VSYS range." : "Set the source voltage.") +
+    " VSYS requires " +
+    minVolts +
+    "–" +
+    maxVolts +
+    " V."
+  );
+}
+function showSupplyWarning() {
+  const pin = powerTarget(canvas.querySelector('[data-port="vsys"]'));
+  const warning = $("vsys-warning");
+  warning.textContent = pin ? voltageWarning(pin) : "";
+  warning.hidden = !warning.textContent;
+}
 function powerType(port) {
+  if (port.dataset.port === vsys) return "external";
+  if (port.dataset.source) return "return";
   if (port.dataset.kind) return port.dataset.kind;
   if (port.dataset.port === "fan-power") return "external";
   if (port.dataset.port === "fan-ground") return "return";
@@ -406,6 +429,7 @@ function removePart(part) {
   }
   if (part.dataset.rail && destination && original) diagram.power[destination.dataset.port] = sourceKey(original);
   delete diagram.positions[part.id];
+  if (diagram.grid) delete diagram.grid[part.id];
   delete diagram.settings[part.id];
   diagram.items = diagram.items.filter((item) => item.id !== part.id);
   layout.unobserve(part);
@@ -445,6 +469,7 @@ canvas.addEventListener("input", (event) => {
   diagram.settings[part.id] = readSettings(part);
   saveDiagram();
   updateReadings(parts, powerTarget, gpioFor);
+  showSupplyWarning();
   if (virtual()) queueSimulation();
 });
 const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
@@ -486,7 +511,7 @@ function loadDiagram() {
   }
   for (const old of $("extensions").children) layout.unobserve(old);
   $("extensions").replaceChildren();
-  diagram = { power: {}, positions: {}, settings: {}, items: [] };
+  diagram = { power: {}, positions: {}, settings: {}, items: [], grid: saved?.grid };
   setZoom(saved?.zoom);
   if (Array.isArray(saved?.items))
     for (const item of saved.items) {
@@ -518,17 +543,20 @@ function attached(button) {
   const { gpio, signal, port, source } = button.dataset;
   if (signal) return assigned(signal) !== null;
   if (gpio !== undefined) return Boolean(onPin(Number(gpio)) || connectedPort(button));
-  if (port) return Boolean(powerTarget(button));
+  if (port && powerTarget(button)) return true;
   return source !== undefined && Boolean(connectedPort(button));
 }
 function pair(a, b) {
   if (!a || !b || a === b || attached(a) || attached(b)) return null;
-  const terminal = a.dataset.signal || a.dataset.port ? a : b;
+  // Header grounds accept a return lead and can also feed a ground terminal.
+  const input = (button) => button.dataset.signal || (button.dataset.port && !button.dataset.source);
+  const terminal = input(a) ? a : input(b) ? b : a.dataset.port ? a : b;
   const pin = terminal === a ? b : a;
   const { signal, port } = terminal.dataset;
   if (signal && pin.dataset.gpio !== undefined && compatible(signal, Number(pin.dataset.gpio)))
     return { terminal, pin };
   if (port && matchesPort(terminal, pin)) {
+    if (port === vsys && supplyVoltage(pin, powerTarget) && voltageWarning(pin)) return null;
     if (pin.dataset.source !== undefined && createsLoop(terminal.closest(".part"), pin.closest(".part"), powerTarget))
       return null;
     return { terminal, pin };
@@ -539,7 +567,7 @@ function detach(button) {
   const signal = button.dataset.signal || onPin(Number(button.dataset.gpio));
   if (signal) wiring[signalGroup(signal)][signal] = null;
   else {
-    const port = button.dataset.port ? button : connectedPort(button);
+    const port = button.dataset.port && powerTarget(button) ? button : connectedPort(button);
     delete diagram.power[port.dataset.port];
     saveDiagram();
   }
@@ -622,7 +650,10 @@ function createPins() {
       pin.dataset.gpio = String(gpio);
     } else if (gpio === ground || gpio === sensorSupply) {
       pin.dataset.source = String(index + 1);
+      if (gpio === ground) pin.dataset.port = "pin-" + pin.dataset.source + "-ground";
       sources.set(pin.dataset.source, pin);
+    } else if (gpio === "VSYS") {
+      pin.dataset.port = vsys;
     }
     if (index < rows) $("left-pins").append(pin);
     else $("right-pins").prepend(pin);
@@ -688,18 +719,22 @@ function renderDiagram() {
   for (const port of ports) {
     const source = powerTarget(port);
     showConnector(port);
+    port.toggleAttribute("data-return", Boolean(source && powerType(port) === "return"));
     port.dataset.wire = source ? port.dataset.port : "";
     port.title = source
       ? "Disconnect from " + source.getAttribute("aria-label")
       : "Connect " + port.getAttribute("aria-label");
   }
   for (const source of sources.values()) {
+    if (source.dataset.port && powerTarget(source)) continue;
     const port = connectedPort(source);
     showConnector(source);
+    source.toggleAttribute("data-return", Boolean(port && powerType(port) === "return"));
     source.dataset.wire = port?.dataset.port ?? "";
     source.title = port ? "Disconnect " + port.getAttribute("aria-label") : source.getAttribute("aria-label");
   }
   updateReadings(parts, powerTarget, gpioFor);
+  showSupplyWarning();
   if (virtual()) queueSimulation();
   for (const part of parts) {
     if (!part.dataset.trunk) continue;
@@ -761,6 +796,11 @@ function renderDiagram() {
       .filter((port) => !port.closest("[hidden]") && pair(port, choice))
       .map((port) => port.getAttribute("aria-label"));
     if (names.length) hint = "GP" + selectedPin + " → " + roles.concat(names).join(" · ");
+  }
+  if (choice?.dataset.port === vsys) hint = "VSYS → choose a regulated power output.";
+  if (choice?.dataset.source && sourceType(choice) === "external") {
+    const warning = voltageWarning(choice);
+    if (warning) hint += " " + warning;
   }
   setText("diagram-hint", hint);
   positionParts();
@@ -859,19 +899,34 @@ document.addEventListener(
   true,
 );
 
-function facePico(board) {
-  const center = board.left + board.width / 2;
+function faceConnections(links) {
+  const center = (part) => {
+    const box = part.getBoundingClientRect();
+    return box.left + box.width / 2;
+  };
+  const pico = center($("pico-board"));
+  const peers = new Map();
+  for (const [a, b] of links) {
+    peers.set(a, b);
+    peers.set(b, a);
+  }
   for (const part of parts) {
     if (part === $("pico-board") || part.hidden) continue;
-    const box = part.getBoundingClientRect();
-    const side = box.left + box.width / 2 < center ? "right" : "left";
+    const x = center(part);
+    const side = x < pico ? "right" : "left";
     if (part.dataset.side !== side) part.dataset.side = side;
+    for (const terminal of part.querySelectorAll(".terminal")) {
+      const peer = peers.get(terminal)?.closest(".part");
+      const other = peer ? center(peer) : pico;
+      const facing = Math.abs(other - x) < 1 ? side : x < other ? "right" : "left";
+      if (terminal.dataset.side !== facing) terminal.dataset.side = facing;
+    }
   }
 }
 
 function endpoint(button, origin) {
   const box = button.getBoundingClientRect();
-  const left = Boolean(button.closest('#left-pins, .part[data-side="left"]'));
+  const left = Boolean(button.closest('#left-pins, .terminal[data-side="left"]'));
   return {
     x: (left ? box.left : box.right) - origin.left,
     y: box.top + box.height / 2 - origin.top,
@@ -886,6 +941,7 @@ function wireGrid(origin) {
   const columns = Math.max(1, Math.round(origin.width / pitch));
   const rows = Math.max(1, Math.round(origin.height / pitch));
   const cells = columns * rows;
+  const clearance = pitch * 0.8;
   const occupied = new Uint8Array(cells);
   const used = new Uint8Array(cells);
   const dot = (index) => (index + 0.5) * pitch;
@@ -895,16 +951,16 @@ function wireGrid(origin) {
   for (const part of [...parts, canvas.querySelector(".usb-port")]) {
     if (!part.offsetWidth) continue;
     const box = part.getBoundingClientRect();
-    const first = Math.ceil((box.left - origin.left) / pitch - 0.5);
-    const last = Math.floor((box.right - origin.left) / pitch - 0.5);
+    const first = Math.ceil((box.left - origin.left - clearance) / pitch - 0.5);
+    const last = Math.floor((box.right - origin.left + clearance) / pitch - 0.5);
     for (let y = 0; y < rows; y++) {
-      if (dot(y) < box.top - origin.top || dot(y) > box.bottom - origin.top) continue;
+      if (dot(y) < box.top - origin.top - clearance || dot(y) > box.bottom - origin.top + clearance) continue;
       occupied.fill(1, y * columns + Math.max(0, first), y * columns + Math.min(columns, last + 1));
     }
   }
   function anchor(point) {
     const x = point.x / pitch - 0.5;
-    const start = point.left === undefined ? Math.round(x) : point.left ? Math.floor(x - 0.35) : Math.ceil(x + 0.35);
+    const start = point.left === undefined ? Math.round(x) : point.left ? Math.floor(x - 1) : Math.ceil(x + 1);
     return clamp(Math.floor(point.y / pitch), rows) * columns + clamp(start, columns);
   }
   // A* on four neighbours. Crossing a wire costs more than bending around it.
@@ -942,7 +998,16 @@ function wireGrid(origin) {
     return track.reverse();
   }
   return (from, to) => {
-    const track = route(anchor(from), anchor(to));
+    const start = anchor(from);
+    const end = anchor(to);
+    const track = route(start, end);
+    if (canvas.classList.contains("formatted") && from.left !== to.left && to.left !== undefined) {
+      const turns = track.filter((cell, i) => i && i < track.length - 1 && cell - track[i - 1] !== track[i + 1] - cell);
+      const bend = turns.find((cell) => row(cell) !== row(start)) ?? turns[0] ?? track[Math.floor(track.length / 2)];
+      if (turns.every((cell) => column(cell) === column(bend))) {
+        return `M${from.x} ${from.y} H${dot(column(bend))} V${to.y} H${to.x}`;
+      }
+    }
     let d = `M${from.x} ${from.y} H${dot(column(track[0]))} V${dot(row(track[0]))}`;
     for (let i = 1; i < track.length; i++) {
       const step = track[i] - track[i - 1];
@@ -953,12 +1018,34 @@ function wireGrid(origin) {
   };
 }
 
+function connections() {
+  const links = [];
+  for (const terminal of terminals) {
+    const id = terminal.dataset.signal;
+    const pin = pins.get(assigned(id));
+    if (pin && terminal.offsetWidth) {
+      const junction = parts.find((part) => part.dataset.trunk === id);
+      if (junction) {
+        const [input, output] = junction.querySelectorAll("[data-through]");
+        links.push([terminal, output, id, false]);
+        links.push([input, pin, id, false]);
+      } else links.push([terminal, pin, id]);
+    }
+  }
+  for (const port of ports) {
+    const source = powerTarget(port);
+    if (source && source.offsetWidth) links.push([port, source, port.dataset.port]);
+  }
+  return links;
+}
+
 let drag = null;
 function drawWires() {
   const svg = $("wire-traces");
   svg.replaceChildren();
   if (!selected || !wiring || !diagram || !canvas.offsetWidth) return;
-  facePico($("pico-board").getBoundingClientRect());
+  const links = connections();
+  faceConnections(links);
   const origin = svg.getBoundingClientRect();
   svg.setAttribute("viewBox", `0 0 ${origin.width} ${origin.height}`);
   const route = wireGrid(origin);
@@ -966,6 +1053,7 @@ function drawWires() {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", route(endpoint(start, origin), end));
     path.dataset.wire = signal ?? "";
+    if (start.dataset.port && powerType(start) === "return") path.dataset.return = "";
     path.setAttribute(
       "class",
       signal ? (signals.includes(signal) ? signalGroup(signal) : "power") + "-wire" : "preview",
@@ -989,22 +1077,7 @@ function drawWires() {
     }
     svg.append(path);
   }
-  for (const terminal of terminals) {
-    const id = terminal.dataset.signal;
-    const pin = pins.get(assigned(id));
-    if (pin && terminal.offsetWidth) {
-      const junction = parts.find((part) => part.dataset.trunk === id);
-      if (junction) {
-        const [input, output] = junction.querySelectorAll("[data-through]");
-        wire(terminal, endpoint(output, origin), id, false);
-        wire(input, endpoint(pin, origin), id, false);
-      } else wire(terminal, endpoint(pin, origin), id);
-    }
-  }
-  for (const port of ports) {
-    const source = powerTarget(port);
-    if (source && source.offsetWidth) wire(port, endpoint(source, origin), port.dataset.port);
-  }
+  for (const [start, end, signal, spliceable] of links) wire(start, endpoint(end, origin), signal, spliceable);
   if (drag?.point) wire(drag.start, drag.point);
 }
 function space(part) {
@@ -1017,6 +1090,11 @@ function space(part) {
   };
 }
 function positionParts() {
+  canvas.classList.toggle("formatted", Boolean(diagram?.grid));
+  for (const part of parts) {
+    const cell = diagram?.grid?.[part.id];
+    part.style.gridArea = cell ?? (diagram?.grid ? "auto" : "");
+  }
   for (const part of parts) {
     const point = diagram?.positions[part.id];
     if (!point || !part.offsetWidth) {
@@ -1083,7 +1161,52 @@ function bindMovement(part) {
   });
   part.addEventListener("lostpointercapture", finishMove);
 }
+$("format-layout").onclick = () => {
+  closeWireMenu();
+  const pico = $("pico-board");
+  const visible = parts.filter((part) => part !== pico && part.offsetWidth);
+  const inputs = new Map(visible.map((part) => [part, []]));
+  for (const [port, source] of connections()) {
+    const load = port.closest(".part");
+    const supply = source.closest(".part");
+    if (load && supply) inputs.get(load).push(source);
+  }
+  // Each downstream part occupies a column beyond its deepest input.
+  const depths = new Map();
+  function depth(part) {
+    if (depths.has(part)) return depths.get(part);
+    depths.set(part, 0);
+    const level = Math.max(0, ...inputs.get(part).map((pin) => 1 + depth(pin.closest(".part"))));
+    depths.set(part, level);
+    return level;
+  }
+  const columns = new Map();
+  for (const part of visible) {
+    const level = depth(part);
+    if (!columns.has(level)) columns.set(level, []);
+    columns.get(level).push(part);
+  }
+  const grid = {};
+  let rows = 1;
+  const order = (part) => inputs.get(part)[0]?.offsetTop ?? 0;
+  for (const [level, column] of columns) {
+    column.sort((a, b) => order(a) - order(b));
+    rows = Math.max(rows, column.length);
+    column.forEach((part, i) => (grid[part.id] = i + 1 + " / " + (level + 1)));
+  }
+  grid[pico.id] = "1 / " + (columns.size + 1) + " / span " + rows;
+  diagram.grid = grid;
+  diagram.positions = {};
+  setZoom(1);
+  positionParts();
+  const fit = $("board-scroll").clientWidth / canvas.offsetWidth;
+  setZoom(zooms.findLast((value) => value <= Math.min(1, fit)) ?? zooms[0]);
+  $("board-scroll").scrollTo(0, 0);
+  drawWires();
+  saveDiagram();
+};
 $("reset-layout").onclick = () => {
+  delete diagram.grid;
   diagram.positions = {};
   saveDiagram();
   positionParts();

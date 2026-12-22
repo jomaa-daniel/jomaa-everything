@@ -144,6 +144,7 @@
                   ><button type="button" id="zoom-reset" title="Reset zoom">100%</button
                   ><button type="button" id="zoom-in" aria-label="Zoom in">+</button>
                 </div>
+                <button type="button" id="format-layout">Format</button>
                 <button type="button" id="reset-layout">Reset positions</button>
                 <span id="apply-status" role="status"></span><span id="apply-error" class="error" role="alert"></span>
                 <div class="save-actions">
@@ -166,6 +167,7 @@
 
                     <button type="button" id="cancel-wire" hidden>Cancel wire</button>
                   </div>
+                  <div id="vsys-warning" class="warning" role="status" hidden></div>
                   <div id="board-scroll">
                     <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
                       <svg id="wire-traces" role="group" aria-label="Wires"></svg>

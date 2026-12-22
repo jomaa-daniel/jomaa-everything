@@ -40,6 +40,9 @@
 | `discovery.bootselLabel` | BOOTSEL filesystem label required for discovery and mount authorization. |
 | `discovery.blockCommand` | Command returning block paths, labels and mountpoints as lsblk JSON. |
 | `discovery.mountCommand` | Noninteractive mount command, followed by the selected block device path. |
+| `vsys` | Pico system power input range. |
+| `vsys.minVolts` | Minimum VSYS input voltage. |
+| `vsys.maxVolts` | Maximum VSYS input voltage. |
 | `simulation` | Isolated virtual hardware for the dashboard. |
 | `simulation.command` | Fixed interpreter and simulator script, relative to the release. |
 | `simulation.maxConcurrent` | Maximum simultaneous simulation jobs on a hub. |
