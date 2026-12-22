@@ -2,6 +2,7 @@ import {
   components,
   makePart,
   partIcon,
+  buildBody,
   ratings,
   readSettings,
   writeSettings,
@@ -451,9 +452,7 @@ function insertPart(item) {
 }
 for (const kind of ["sensor", "fan"]) {
   $("add-" + kind).prepend(partIcon(kind));
-  $(kind + "-fields")
-    .querySelector("h3 + span")
-    .after(partIcon(kind));
+  buildBody($(kind + "-fields"), kind === "fan" ? "4-pin fan" : "MCP9808");
 }
 for (const button of $("wire-menu").querySelectorAll("[data-mode]")) button.prepend(partIcon(button.dataset.mode));
 for (const [kind, spec] of Object.entries(components)) {
@@ -484,6 +483,36 @@ canvas.addEventListener("input", (event) => {
   if (virtual()) queueSimulation();
   drawWires();
 });
+const viewport = $("board-scroll");
+const plane = $("pan-plane");
+let pan;
+function centerView() {
+  plane.style.padding = "";
+  viewport.scrollTo((viewport.scrollWidth - viewport.clientWidth) / 2, 0);
+}
+$("center-view").onclick = centerView;
+viewport.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0 || event.target.closest(".part,#pico-board,.hit,button")) return;
+  if (!plane.style.padding) {
+    const x = viewport.scrollLeft;
+    const y = viewport.scrollTop;
+    const width = viewport.clientWidth / 2;
+    const height = viewport.clientHeight / 2;
+    plane.style.padding = height + "px " + width + "px";
+    viewport.scrollTo(x + width, y + height);
+  }
+  pan = { id: event.pointerId, x: viewport.scrollLeft + event.clientX, y: viewport.scrollTop + event.clientY };
+  viewport.setPointerCapture(event.pointerId);
+  viewport.classList.add("panning");
+});
+viewport.addEventListener("pointermove", (event) => {
+  if (pan?.id === event.pointerId) viewport.scrollTo(pan.x - event.clientX, pan.y - event.clientY);
+});
+viewport.addEventListener("lostpointercapture", (event) => {
+  if (pan?.id !== event.pointerId) return;
+  pan = null;
+  viewport.classList.remove("panning");
+});
 const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
 function setZoom(value) {
   diagram.zoom = zooms.includes(value) ? value : 1;
@@ -513,6 +542,7 @@ function loadDiagram() {
   const key = JSON.stringify([storageKey, "diagram", id]);
   if (key === diagramKey) return;
   closeWireMenu();
+  plane.style.padding = "";
   diagramKey = key;
   moving = null;
   let saved;
@@ -716,6 +746,7 @@ function renderDiagram() {
 
   if (choice?.closest("[hidden]")) choice = null;
   $("sensor-settings").hidden = assigned("sda") === null || assigned("scl") === null;
+  $("sensor-instructions").hidden = !$("sensor-settings").hidden;
   $("sensor-address").value = String(wiring.sensor.address);
   $("sensor-address").disabled = !enabled;
   setText("bus", "I²C" + wiring.sensor.bus);
@@ -776,7 +807,7 @@ function renderDiagram() {
           );
 
   $("cancel-wire").hidden = !choice;
-  let hint = "";
+  let hint = "Drag a part to move it · Drag the grid to pan · Click a part for settings";
   if (signal) hint = signalLabels[signal] + " → choose a highlighted GPIO.";
   else if (selectedPin !== undefined) hint = `GP${selectedPin} → ${roles.join(" · ")}`;
   else if (choice) {
@@ -927,12 +958,30 @@ function faceConnections(links) {
     const x = center(part);
     const side = x < pico ? "right" : "left";
     if (part.dataset.side !== side) part.dataset.side = side;
+    const banks = { left: [], right: [] };
     for (const terminal of part.querySelectorAll(".terminal")) {
       const peer = peers.get(terminal)?.closest(".part");
       const other = peer ? center(peer) : pico;
-      const facing = Math.abs(other - x) < 1 ? side : x < other ? "right" : "left";
-      if (terminal.dataset.side !== facing) terminal.dataset.side = facing;
+      let facing = Math.abs(other - x) < 1 ? side : x < other ? "right" : "left";
+      if (
+        !peer &&
+        !peers.has(terminal) &&
+        (part.dataset.rail || ["switch", "buck", "boost"].includes(part.dataset.kind))
+      ) {
+        facing =
+          terminal.dataset.port ||
+          (terminal.matches("[data-through]") && !terminal.previousElementSibling.matches("[data-through]"))
+            ? "left"
+            : "right";
+      }
+      banks[facing].push(terminal);
     }
+    for (const [facing, bank] of Object.entries(banks))
+      bank.forEach((terminal, i) => {
+        if (terminal.dataset.side !== facing) terminal.dataset.side = facing;
+        const row = String(i - (bank.length - 1) / 2);
+        if (terminal.style.getPropertyValue("--row") !== row) terminal.style.setProperty("--row", row);
+      });
   }
 }
 
@@ -1187,14 +1236,14 @@ function movePart(part, origin, dx, dy) {
   drawWires();
 }
 function finishMove(event) {
-  if (moving?.id !== event.pointerId) return;
+  if (moving?.id !== event.pointerId || moving.handle !== event.target) return;
   moving.part.classList.remove("moving");
   moving = null;
   saveDiagram();
 }
 function bindMovement(part) {
   const grip = part.querySelector(".grip");
-  grip.title = "Drag to move or focus and use the arrow keys";
+  grip.title = (grip.popoverTargetElement ? "Click to edit · " : "") + "Drag to move or focus and use the arrow keys";
   grip.addEventListener("keydown", (event) => {
     const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!delta || busy) return;
@@ -1203,23 +1252,42 @@ function bindMovement(part) {
     movePart(part, positionOf(part), delta[0] * step, delta[1] * step);
     saveDiagram();
   });
+  let dragged = false;
+  grip.addEventListener(
+    "click",
+    (event) => {
+      if (dragged && event.detail) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      dragged = false;
+    },
+    true,
+  );
   part.addEventListener("pointerdown", (event) => {
+    dragged = false;
     if (busy || !event.isPrimary || event.button !== 0 || event.target.closest("button:not(.grip),label,select,input"))
       return;
     const box = canvas.getBoundingClientRect();
     moving = {
       part,
+      handle: event.target.closest(".grip") ?? part,
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       origin: positionOf(part),
       scale: canvas.offsetWidth / box.width,
     };
-    part.classList.add("moving");
-    part.setPointerCapture(event.pointerId);
+    moving.handle.setPointerCapture(event.pointerId);
   });
   part.addEventListener("pointermove", (event) => {
     if (moving?.id !== event.pointerId || moving.part !== part) return;
+    if (!dragged) {
+      if (event.clientX === moving.x && event.clientY === moving.y) return;
+      dragged = true;
+      part.classList.add("moving");
+      if (grip.popoverTargetElement?.matches(":popover-open")) grip.popoverTargetElement.hidePopover();
+    }
     movePart(part, moving.origin, (event.clientX - moving.x) * moving.scale, (event.clientY - moving.y) * moving.scale);
   });
   part.addEventListener("lostpointercapture", finishMove);
@@ -1251,7 +1319,10 @@ $("format-layout").onclick = () => {
   }
   const grid = {};
   let rows = 1;
-  const order = (part) => inputs.get(part)[0]?.offsetTop ?? 0;
+  const order = (part) => {
+    const source = inputs.get(part)[0];
+    return source ? [...source.parentElement.children].indexOf(source) : 0;
+  };
   for (const [level, column] of columns) {
     column.sort((a, b) => order(a) - order(b));
     rows = Math.max(rows, column.length);
@@ -1264,7 +1335,7 @@ $("format-layout").onclick = () => {
   positionParts();
   const fit = $("board-scroll").clientWidth / canvas.offsetWidth;
   setZoom(zooms.findLast((value) => value <= Math.min(1, fit)) ?? zooms[0]);
-  $("board-scroll").scrollTo(0, 0);
+  centerView();
   drawWires();
   saveDiagram();
 };
@@ -1273,6 +1344,7 @@ $("reset-layout").onclick = () => {
   diagram.positions = {};
   saveDiagram();
   positionParts();
+  centerView();
   drawWires();
 };
 

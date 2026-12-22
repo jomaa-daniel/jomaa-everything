@@ -144,6 +144,7 @@
                   ><button type="button" id="zoom-reset" title="Reset zoom">100%</button
                   ><button type="button" id="zoom-in" aria-label="Zoom in">+</button>
                 </div>
+                <button type="button" id="center-view">Center view</button>
                 <button type="button" id="format-layout">Format</button>
                 <button type="button" id="reset-layout">Reset positions</button>
                 <span id="apply-status" role="status"></span><span id="apply-error" class="error" role="alert"></span>
@@ -169,55 +170,52 @@
                   </div>
                   <div id="vsys-warning" class="warning" role="status" hidden></div>
                   <div id="board-scroll">
-                    <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
-                      <svg id="wire-traces" role="group" aria-label="Wires"></svg>
-                      <div id="pico-board">
-                        <button class="usb-port grip" data-own-arrows type="button" aria-label="Move Pico">
-                          ⠿ USB
-                        </button>
-                        <div id="left-pins" class="pin-bank"></div>
-                        <div class="board-core" aria-hidden="true"><i></i><b>PICO</b><span>RP2040</span><i></i></div>
-                        <div id="right-pins" class="pin-bank"></div>
-                      </div>
-                      <section class="part sensor" id="sensor-fields" aria-label="MCP9808 temperature sensor" hidden>
-                        <h3>
-                          <button type="button" data-own-arrows class="grip" aria-label="Move temperature sensor">
-                            ⠿ MCP9808
+                    <div id="pan-plane">
+                      <div id="canvas" aria-label="Pico wiring board" role="group" aria-describedby="diagram-hint">
+                        <svg id="wire-traces" role="group" aria-label="Wires"></svg>
+                        <div id="pico-board">
+                          <button class="usb-port grip" data-own-arrows type="button" aria-label="Move Pico">
+                            ⠿ USB
                           </button>
-                        </h3>
-                        <span>Temperature</span>
-                        <button type="button" class="terminal" data-port="vdd" aria-label="Sensor VDD">
-                          VDD · 3V3
-                        </button>
-                        <button type="button" class="terminal" data-port="sensor-ground" aria-label="Sensor GND">
-                          GND
-                        </button>
-                        <button type="button" class="terminal" data-signal="sda">SDA</button>
-                        <button type="button" class="terminal" data-signal="scl">SCL</button>
-                        <div id="sensor-settings" hidden>
-                          <span id="bus"></span>
-                          <label>Address<select id="sensor-address"></select></label>
+                          <div id="left-pins" class="pin-bank"></div>
+                          <div class="board-core" aria-hidden="true"><i></i><b>PICO</b><span>RP2040</span><i></i></div>
+                          <div id="right-pins" class="pin-bank"></div>
                         </div>
-                        <p id="temperature-reading" role="status"></p>
-                        <button type="button" id="remove-sensor">Remove sensor</button>
-                      </section>
-                      <section class="part fan" id="fan-fields" data-kind="fan" aria-label="4-pin PWM fan" hidden>
-                        <h3>
-                          <button type="button" data-own-arrows class="grip" aria-label="Move fan">⠿ 4-pin fan</button>
-                        </h3>
-                        <span>PWM control</span>
-                        <button type="button" class="terminal" data-port="fan-ground" aria-label="Fan GND">
-                          1 · GND
-                        </button>
-                        <button type="button" class="terminal" data-port="fan-power" aria-label="Fan power input">
-                          2 · Supply
-                        </button>
-                        <button type="button" class="terminal" data-signal="tach">3 · Tach</button>
-                        <button type="button" class="terminal" data-signal="pwm">4 · PWM</button>
-                        <p class="reading"></p>
-                        <button type="button" id="remove-fan">Remove fan</button>
-                      </section>
-                      <div id="extensions"></div>
+                        <section
+                          class="part sensor"
+                          id="sensor-fields"
+                          data-kind="sensor"
+                          aria-label="MCP9808 temperature sensor"
+                          hidden
+                        >
+                          <button type="button" class="terminal" data-port="vdd" aria-label="Sensor VDD">VDD</button>
+                          <button type="button" class="terminal" data-port="sensor-ground" aria-label="Sensor GND">
+                            GND
+                          </button>
+                          <button type="button" class="terminal" data-signal="sda">SDA</button>
+                          <button type="button" class="terminal" data-signal="scl">SCL</button>
+                          <span id="sensor-instructions">Connect SDA and SCL to set the address.</span>
+                          <div id="sensor-settings" hidden>
+                            <span id="bus"></span>
+                            <label>Address<select id="sensor-address"></select></label>
+                          </div>
+                          <p id="temperature-reading" role="status"></p>
+                          <button type="button" id="remove-sensor" class="erase" aria-label="Remove sensor">×</button>
+                        </section>
+                        <section class="part fan" id="fan-fields" data-kind="fan" aria-label="4-pin PWM fan" hidden>
+                          <button type="button" class="terminal" data-port="fan-ground" aria-label="Fan GND">
+                            1 GND
+                          </button>
+                          <button type="button" class="terminal" data-port="fan-power" aria-label="Fan power input">
+                            2 +V
+                          </button>
+                          <button type="button" class="terminal" data-signal="tach">3 Tach</button>
+                          <button type="button" class="terminal" data-signal="pwm">4 PWM</button>
+                          <p class="reading"></p>
+                          <button type="button" id="remove-fan" class="erase" aria-label="Remove fan">×</button>
+                        </section>
+                        <div id="extensions"></div>
+                      </div>
                     </div>
                   </div>
                 </div>

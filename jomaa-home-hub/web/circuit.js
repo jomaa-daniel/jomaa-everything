@@ -70,7 +70,7 @@ function output(part) {
 }
 function supply(part) {
   output(part);
-  socket(part, "Common GND", "common-ground", "GND");
+  socket(part, "GND", "common-ground", "GND");
   ratings(part, "Output", "Max");
 }
 function converter(part) {
@@ -80,15 +80,15 @@ function converter(part) {
   ratings(part, "Output", "Max out");
 }
 function fan(part) {
-  socket(part, "1 · GND", "fan-ground", "return");
-  socket(part, "2 · Supply", "input", "external");
-  socket(part, "3 · Tach", "tach", "tach");
-  socket(part, "4 · PWM", "pwm", "pwm");
+  socket(part, "1 GND", "fan-ground", "return");
+  socket(part, "2 +V", "input", "external");
+  socket(part, "3 Tach", "tach", "tach");
+  socket(part, "4 PWM", "pwm", "pwm");
   ratings(part, "Rated", "Draw");
 }
 function oled(part) {
   field(part, "Address", "address", null, ["0x3C", "0x3D"]);
-  socket(part, "VCC · 3V3", "vcc", "3V3");
+  socket(part, "VCC", "vcc", "3V3");
   socket(part, "GND", "ground", "GND");
   socket(part, "SDA", "sda", "sda");
   socket(part, "SCL", "scl", "scl");
@@ -100,31 +100,29 @@ function potentiometer(part) {
   slider.dataset.setting = "position";
   slider.setAttribute("aria-label", "Wiper position");
   part.append(slider);
-  socket(part, "High · 3V3", "high", "3V3");
-  socket(part, "Wiper · ADC", "wiper", "analog");
-  socket(part, "Low · GND", "ground", "GND");
+  socket(part, "3V3", "high", "3V3");
+  socket(part, "Wiper", "wiper", "analog");
+  socket(part, "GND", "ground", "GND");
 }
 function toggle(part) {
-  const button = node("button", "Off");
-  button.className = "toggle";
-  button.type = "button";
+  const button = part.querySelector(".grip");
+  button.classList.add("toggle");
   button.dataset.setting = "closed";
   button.setAttribute("aria-pressed", "false");
   button.onclick = () => {
     button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
     button.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  part.append(button);
   socket(part, "IN +", "input", "external");
   socket(part, "OUT +", "out", "external", true);
 }
 function splice(part, item) {
   part.dataset.rail = item.rail;
   const label = { external: "DC +", return: "DC −", GND: "Ground", "3V3": "3V3" }[item.rail] ?? item.rail.toUpperCase();
-  part.append(node("small", label));
+  part.querySelector("h3").append(node("small", label));
   if (item.signal) {
     part.dataset.trunk = item.signal;
-    for (const text of ["From Pico", "To device"]) {
+    for (const text of ["Pico", "Device"]) {
       const button = node("button", text);
       button.type = "button";
       button.className = "terminal";
@@ -145,7 +143,7 @@ export const components = {
   pd: {
     name: "USB-C PD",
     build(part) {
-      part.append(node("small", "Negotiated output"));
+      part.querySelector("h3").title = "Negotiated output";
       supply(part);
     },
   },
@@ -157,6 +155,55 @@ export const components = {
   fan: { name: "4-pin fan", build: fan },
 };
 
+// The drawing owns the drag handle and the terminals around its edges.
+export function buildBody(part, name, item) {
+  const kind = part.dataset.kind;
+  const title = node("h3", name);
+  const body = node("div");
+  body.className = "component";
+  const grip = node("button");
+  grip.type = "button";
+  grip.className = "grip";
+  grip.dataset.ownArrows = "";
+  grip.setAttribute("aria-label", name);
+  const art = partIcon(kind);
+  const crop = {
+    sensor: "22 3 100 74",
+    oled: "23 1 98 78",
+    pot: "40 0 64 80",
+    boost: "4 11 136 58",
+    pd: "7 8 124 64",
+    supply: "4 2 136 76",
+    buck: "3 3 138 74",
+    series: "4 22 136 36",
+    parallel: "4 12 136 56",
+    switch: "12 7 120 66",
+  };
+  if (crop[kind]) art.setAttribute("viewBox", crop[kind]);
+  grip.append(art);
+  body.append(grip);
+  part.prepend(title, body);
+  if (item) components[kind].build(part, item);
+  body.append(...part.querySelectorAll(".terminal"));
+  const fields = part.querySelectorAll(
+    ":scope > .ratings,:scope > label,:scope > input,#sensor-settings,#sensor-instructions",
+  );
+  if (fields.length) {
+    const settings = node("div");
+    settings.className = "part-settings";
+    settings.popover = "auto";
+    settings.append(node("strong", name), ...fields);
+    const done = node("button", "Done");
+    done.type = "button";
+    done.popoverTargetElement = settings;
+    done.popoverTargetAction = "hide";
+    settings.append(done);
+    part.append(settings);
+    grip.popoverTargetElement = settings;
+    grip.setAttribute("aria-label", name + " settings");
+  }
+}
+
 export function makePart(item, remove) {
   const spec = components[item.kind];
   const part = node("section");
@@ -164,18 +211,10 @@ export function makePart(item, remove) {
   part.className = "part extra";
   part.dataset.kind = item.kind;
   part.setAttribute("aria-label", spec.name);
-  const title = node("h3");
-  const grip = node("button", "⠿ " + spec.name);
-  grip.type = "button";
-  grip.className = "grip";
-  grip.dataset.ownArrows = "";
-  grip.setAttribute("aria-label", "Move " + spec.name);
-  title.append(grip);
-  part.append(title, partIcon(item.kind));
-  spec.build(part, item);
+  buildBody(part, spec.name, item);
   const note = node("p");
   note.className = "reading";
-  const erase = node("button", "Remove");
+  const erase = node("button", "×");
   erase.className = "erase";
   erase.type = "button";
   erase.setAttribute("aria-label", "Remove " + spec.name);
@@ -254,7 +293,9 @@ export function updateReadings(parts, target, gpioFor) {
     if (invalid) issues.push("Enter positive ratings.");
     if (kind === "switch") {
       const closed = settings.closed;
-      part.querySelector(".toggle").textContent = closed ? "On · closed" : "Off · open";
+      part
+        .querySelector(".toggle")
+        .setAttribute("aria-label", closed ? "Switch on · click to open" : "Switch off · click to close");
     }
     if (kind === "pot") {
       part.style.setProperty("--knob-angle", (Number(settings.position) - 50) * 2.7 + "deg");
@@ -294,6 +335,11 @@ export function updateReadings(parts, target, gpioFor) {
             issues.push("Output rating exceeds input power.");
         }
       }
+    }
+    if (kind === "switch") info = settings.closed ? "On · closed" : "Off · open";
+    if (["supply", "pd", "buck", "boost"].includes(kind) && settings.volts) {
+      const rating = settings.volts + " V" + (settings.amps ? " · " + settings.amps + " A" : "");
+      info = kind === "buck" || kind === "boost" ? (info ? info + " → " : "") + rating : rating;
     }
     const text = [info, ...issues].filter(Boolean).join(" · ");
     if (note.textContent !== text) note.textContent = text;

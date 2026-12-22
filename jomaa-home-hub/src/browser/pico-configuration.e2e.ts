@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
+import { chromium, type Locator } from "playwright-core";
 import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { configurationMock } from "./pico-configuration-mock.js";
 import { MockBrowser } from "./mock-browser.js";
+
+async function editPart(part: Locator, values: Record<string, string>) {
+  await part.locator(".grip").click();
+  for (const [key, value] of Object.entries(values)) await part.locator(`[data-setting="${key}"]`).fill(value);
+  await part.getByRole("button", { name: "Done" }).click();
+}
 
 test("Pico wiring board shows imaged features, saved connections and applies only supported wiring", async () => {
   const browser = await chromium.launch({
@@ -522,8 +528,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   const port = (type: string, key: string) => part(type).locator(`[data-port][data-kind="${key}"]`);
   const output = (type: string) => part(type).locator("[data-source][data-kind=external]");
   const set = async (type: string, v: string, a: string) => {
-    await part(type).locator("[data-setting=volts]").fill(v);
-    await part(type).locator("[data-setting=amps]").fill(a);
+    await editPart(part(type), { volts: v, amps: a });
   };
   assert.ok(
     await p.evaluate(`[...document.querySelectorAll("#parts-drawer button, #wire-menu button, #canvas .part")].every(owner=>{
@@ -537,7 +542,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
     p.evaluate(`getComputedStyle(document.querySelector('${selector}')).transform`);
   const open = await transform(".extra .rocker");
   const middle = await transform(".extra .knob-mark");
-  await part("pot").locator("[data-setting=position]").fill("90");
+  await editPart(part("pot"), { position: "90" });
   const turned = await transform(".extra .knob-mark");
   assert.notEqual(turned, middle);
   await set("pd", "20", "3");
@@ -598,11 +603,9 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   for (const type of ["supply", "fan", "fan", "oled"]) await p.locator(`[data-add="${type}"]`).click();
   const fans = p.locator('.extra[data-kind="fan"]');
   const supply = p.locator('.extra[data-kind="supply"]');
-  await supply.locator("[data-setting=volts]").fill("12");
-  await supply.locator("[data-setting=amps]").fill("1");
+  await editPart(supply, { volts: "12", amps: "1" });
   for (const f of await fans.all()) {
-    await f.locator("[data-setting=volts]").fill("12");
-    await f.locator("[data-setting=amps]").fill("0.75");
+    await editPart(f, { volts: "12", amps: "0.75" });
   }
   const load = fans.first().locator('[data-port][data-kind="external"]');
   await supply.locator('[data-source][data-kind="external"]').click();
@@ -667,13 +670,17 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
   assert.ok(await p.locator("#save").isDisabled());
   for (const width of [1230, 390]) {
     await p.setViewportSize({ width, height: 700 });
+    let drawerTop;
     for (const distance of [160, 420]) {
       await p.evaluate(
-        `window.scrollTo(0,document.getElementById('diagram-cell').getBoundingClientRect().top+scrollY+${distance})`,
+        `document.getElementById('diagram-cell').scrollIntoView();document.getElementById('board-scroll').scrollTop=${distance}`,
       );
       await p.evaluate("new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))");
       const box = await p.locator("#parts-drawer").boundingBox();
-      assert.ok(box && box.y >= 0 && box.y < 12 && box.y + box.height < 700);
+      assert.ok(box && box.y >= 0 && box.y + box.height < 700);
+      drawerTop ??= box.y;
+      assert.equal(box.y, drawerTop);
+      assert.equal(await p.evaluate("document.getElementById('board-scroll').scrollTop"), distance);
     }
     assert.ok(await p.evaluate("document.documentElement.scrollWidth<=innerWidth"));
   }
@@ -751,8 +758,7 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   for (const type of ["supply", "buck"]) await p.locator(`[data-add="${type}"]`).click();
   const supply = p.locator(".extra[data-kind=supply]");
   const buck = p.locator(".extra[data-kind=buck]");
-  await supply.locator("[data-setting=volts]").fill("12");
-  await supply.locator("[data-setting=amps]").fill("3");
+  await editPart(supply, { volts: "12", amps: "3" });
   for (const [rail, fan] of [
     ["external", "fan-power"],
     ["return", "fan-ground"],
@@ -797,13 +803,12 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   await format.click();
   assert.deepEqual(await boxes(), positions);
   const vsys = p.getByRole("button", { name: "Pin 39, VSYS", exact: true });
-  const volts = buck.locator("[data-setting=volts]");
   const output = buck.locator("[data-source][data-kind=external]");
-  await volts.fill("9");
+  await editPart(buck, { volts: "9" });
   await output.click();
   assert.ok(await vsys.isDisabled());
   await output.click();
-  await volts.fill("5");
+  await editPart(buck, { volts: "5" });
   await output.click();
   await vsys.click();
   await p.locator('[data-source="38"]').click();
@@ -812,9 +817,9 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   assert.equal(await wires.count(), 10);
   assert.equal(await board.locator(".flow").count(), 8);
   if (dir) await board.screenshot({ path: dir + "/powered.png" });
-  await volts.fill("12");
+  await editPart(buck, { volts: "12" });
   assert.match(await p.locator("#vsys-warning").innerText(), /outside/);
-  await volts.fill("5");
+  await editPart(buck, { volts: "5" });
   assert.ok(await p.locator("#vsys-warning").isHidden());
   await p.locator("#reset-layout").click();
   assert.equal(await wires.count(), 10);
@@ -895,4 +900,61 @@ test("Power pulses follow a switched buck and boost circuit and only the fan bla
   await socket("buck", "port", "return").click();
   assert.equal(await fan.count(), 0);
   assert.equal(await pulses.count(), 0);
+});
+
+test("Dragging the grid pans the entire drawing and dragging a component moves only that part", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1440, height: 1050 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(6000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#sensor-fields").waitFor();
+  await p.locator('[data-add="buck"]').click();
+  await p.locator("#format-layout").click();
+  await p.locator("#board-scroll").scrollIntoViewIfNeeded();
+  const box = async (selector: string) => {
+    const rect = await p.locator(selector).boundingBox();
+    assert.ok(rect);
+    return rect;
+  };
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + dx, y + dy, { steps: 6 });
+    await p.mouse.up();
+  };
+  const buck = ".extra[data-kind=buck] .part-icon";
+  const board = await box("#canvas");
+  const pico = await box("#pico-board");
+  const initial = await box(buck);
+  const path = await p.locator("#wire-traces [data-wire=sda]").getAttribute("d");
+  await drag(board.x + 25, board.y + 40, 84, 54);
+  for (const [selector, before] of [
+    [buck, initial],
+    ["#pico-board", pico],
+  ] as const) {
+    const after = await box(selector);
+    assert.ok(
+      Math.abs(after.x - before.x - 84) < 2 && Math.abs(after.y - before.y - 54) < 2,
+      JSON.stringify({ before, after }),
+    );
+  }
+  assert.equal(await p.locator("#wire-traces [data-wire=sda]").getAttribute("d"), path);
+  await p.locator("#center-view").click();
+  await p.locator("#zoom-out").click();
+  await p.locator("#board-scroll").scrollIntoViewIfNeeded();
+  const start = await box(buck);
+  const other = await box("#pico-board");
+  await drag(start.x + start.width / 2, start.y + start.height / 2, 59, -36);
+  const end = await box(buck);
+  assert.ok(Math.abs(end.x - start.x - 59) < 2 && Math.abs(end.y - start.y + 36) < 2, JSON.stringify({ start, end }));
+  assert.deepEqual(await box("#pico-board"), other);
+  assert.equal(await p.locator(".part-settings:popover-open").count(), 0);
+  await editPart(p.locator(".extra[data-kind=buck]"), { volts: "5" });
+  assert.equal(await p.locator("#canvas .eligible").count(), 0);
+  assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
 });

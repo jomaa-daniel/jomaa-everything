@@ -90,7 +90,7 @@
   z-index: 5;
   background: var(--surface);
   padding: 0;
-  height: 0;
+  min-height: 32px;
   pointer-events: none;
   align-items: flex-start;
   font-size: 13px;
@@ -276,26 +276,42 @@
   opacity: 0.45;
 }
 .part {
-  padding: 14px;
-  border-radius: 9px;
-  box-shadow: 0 8px 24px #0005;
   font-size: 13px;
   text-align: center;
   min-width: 0;
+  --contact: 64px;
+  --spacing: 32px;
+  --component-width: 204px;
 }
 .part h3 {
-  margin: 0 0 4px;
-  font-size: 16px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: #e2eaf1;
+}
+.part h3 small {
+  margin-left: 8px;
+  font-size: 11px;
+  color: #b3c3cf;
 }
 .part.sensor {
   grid-area: 1/1;
-  background: #313955;
-  border: 2px solid #808dc5;
 }
 .part.fan {
   grid-area: 2/3;
-  background: #273b42;
-  border: 2px solid #719da9;
+}
+.part:is([data-kind="fan"], [data-kind="switch"]) {
+  --component-width: 148px;
+}
+.part:is([data-kind="sensor"], [data-kind="oled"]) {
+  --component-width: 176px;
+}
+.part[data-kind="pot"] {
+  --component-width: 106px;
+}
+.part[data-rail] {
+  --component-width: 112px;
 }
 .part-art {
   position: absolute;
@@ -313,10 +329,6 @@
 .rotor {
   width: min(105px, 90%);
   color: #8bb7bc;
-}
-[data-rail] .part-icon {
-  width: min(100px, 100%);
-  margin: 0 auto;
 }
 [data-rail="return"] .part-icon,
 [data-rail="GND"] .part-icon {
@@ -345,13 +357,113 @@
   flex: none;
   margin: 0;
 }
-.tui-page .terminal {
-  width: calc(100% + 28px);
-  margin-inline: -14px;
-  justify-content: center;
-  border-top-color: #ffffff28;
+.component {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: calc(2 * var(--spacing));
 }
-
+.component:has(.terminal:nth-of-type(4)) {
+  min-height: calc(3 * var(--spacing));
+}
+.component:has(.terminal:nth-of-type(5)) {
+  min-height: calc(4 * var(--spacing));
+}
+#canvas .component .terminal {
+  position: absolute;
+  top: calc(50% + var(--row) * var(--spacing));
+  translate: 0 -50%;
+  justify-content: center;
+  padding: 0 5px;
+  width: var(--contact);
+  min-height: calc(var(--spacing) - 3px);
+  font-size: 11px;
+  line-height: 1.1;
+  color: var(--wire, #e1eaf2);
+  background: #15212bec;
+  border: 1px solid #4a5968;
+  border-radius: 5px;
+  box-shadow: 0 2px 3px #0004;
+}
+.component .terminal[data-side="left"] {
+  left: 0;
+}
+.component .terminal[data-side="right"] {
+  right: 0;
+}
+#canvas .component .terminal.eligible {
+  border-color: var(--success);
+}
+#canvas .component .terminal:hover,
+#canvas .component .terminal[aria-pressed="true"] {
+  background: #364859;
+}
+#canvas .component .terminal::after {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  border-radius: 50%;
+}
+#canvas .part .component .grip {
+  background: none;
+  border: none;
+  padding: 0;
+  width: calc(100% - var(--contact) * 2);
+  min-height: 0;
+  display: block;
+  outline: none;
+}
+.component .part-icon {
+  margin: 0;
+  width: 100%;
+  filter: drop-shadow(0 5px 5px #0007);
+}
+#canvas .grip:is(:focus-visible, :hover) .part-icon,
+#canvas .moving .part-icon {
+  filter: drop-shadow(0 0 5px #85dcef99);
+}
+#canvas .part button.erase {
+  position: absolute;
+  top: -3px;
+  right: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  min-height: 26px;
+  width: 26px;
+  font-size: 18px;
+  opacity: 0;
+  cursor: pointer;
+}
+#canvas .part:is(:hover, :focus-within) button.erase {
+  opacity: 1;
+}
+@media (hover: none) {
+  #canvas .part button.erase {
+    opacity: 1;
+  }
+}
+.part-settings {
+  zoom: calc(1 / var(--zoom, 1));
+  background: var(--field);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 40px #0009;
+  width: min(270px, 90vw);
+  padding: 14px;
+  font-size: 13px;
+  text-align: left;
+}
+.part-settings:popover-open {
+  display: grid;
+  gap: 12px;
+}
+.part-settings button {
+  justify-self: end;
+}
 #sensor-settings {
   display: flex;
   flex-wrap: wrap;
@@ -369,9 +481,6 @@
   font-size: 12px;
   max-width: 100%;
   padding: 6px;
-}
-.part button[id] {
-  margin-top: 10px;
 }
 #temperature-reading {
   overflow-wrap: anywhere;
@@ -412,6 +521,7 @@
 @media (max-width: 850px) {
   #canvas {
     --pitch: 12px;
+    --board-min: 720px;
     grid-template-columns: 54% 37%;
     column-gap: 9%;
     padding-inline: 12px;
@@ -425,13 +535,6 @@
   }
   .part.fan {
     grid-area: 3/2;
-  }
-  .part {
-    padding: 8px;
-  }
-  .tui-page .terminal {
-    width: calc(100% + 16px);
-    margin-inline: -8px;
   }
 }
 @media (max-width: 600px) {
@@ -589,19 +692,8 @@
   font-weight: bold;
   user-select: none;
 }
-#canvas .part .grip {
-  font-size: inherit;
-  min-height: 32px;
-  width: 100%;
-  padding: 3px;
-  border-color: transparent;
-  background: #0002;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #canvas .moving {
   z-index: 3;
-  outline: 2px solid var(--accent);
 }
 #canvas .moving .grip {
   cursor: grabbing;
@@ -612,8 +704,9 @@
   position: relative;
   cursor: grab;
 }
-#canvas .part-icon,
-#canvas .board-core {
+#canvas .part,
+#canvas .board-core,
+#pico-board {
   touch-action: none;
 }
 #canvas [data-wire="vdd"] {
@@ -640,9 +733,6 @@
 #canvas button.eligible::after {
   border-color: var(--success);
 }
-#canvas .part h3 {
-  margin: 0 0 6px;
-}
 #canvas button {
   scroll-margin-block: 120px;
 }
@@ -655,11 +745,26 @@
 #board-scroll {
   overflow: auto;
   overscroll-behavior-inline: contain;
+  max-height: 76dvh;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  background: #202733;
+  cursor: grab;
+  touch-action: none;
   max-width: 100%;
+}
+#pan-plane {
+  box-sizing: content-box;
+  width: 100%;
+  user-select: none;
+  background: radial-gradient(#425162 1px, transparent 1px) 0 0 / 18px 18px;
+}
+#board-scroll.panning {
+  cursor: grabbing;
 }
 #canvas {
   margin-inline: 0;
-  min-width: max(100%, calc(100% * var(--zoom, 1)));
+  min-width: max(100%, calc(100% * var(--zoom, 1)), var(--board-min, 1100px));
   grid-template-rows: minmax(425px, auto) minmax(425px, auto);
 }
 #pico-board {
@@ -670,7 +775,7 @@
 #canvas .part {
   justify-self: center;
   width: 100%;
-  max-width: 315px;
+  max-width: calc(var(--component-width) + 2 * var(--contact));
 }
 .zoom-tools,
 #palette {
@@ -686,7 +791,7 @@
   grid-column: 1/-1;
   grid-row: 3;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(302px, 100%), 1fr));
   gap: 56px 64px;
   align-items: center;
   margin-block: 24px;
@@ -694,31 +799,11 @@
 #extensions:empty {
   display: none;
 }
-#canvas .extra {
-  background: #303e52;
-  border: 2px solid #80a5c1;
-}
-#canvas .extra:is([data-kind="supply"], [data-kind="pd"]) {
-  border-color: #c0926b;
-  background: #493b33;
-}
-#canvas .extra:is([data-kind="buck"], [data-kind="boost"]) {
-  background: #39324b;
-  border-color: #ad91d4;
-}
-#canvas .extra:is([data-kind="oled"], [data-kind="fan"]) {
-  background: #243d41;
-  border-color: #719da9;
-}
-#canvas .extra[data-kind="switch"] {
-  background: #414031;
-  border-color: #bead6c;
-}
 #canvas .ratings {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(85px, 100%), 1fr));
   gap: 8px;
-  margin: 10px 0;
+  margin: 0;
 }
 #canvas label {
   display: grid;
@@ -739,19 +824,6 @@
 }
 #canvas .reading:empty {
   display: none;
-}
-#canvas .erase,
-#canvas .toggle {
-  font-size: 12px;
-  margin-top: 10px;
-}
-#canvas .toggle {
-  width: 100%;
-  margin-bottom: 10px;
-}
-#canvas .toggle[aria-pressed="true"] {
-  background: #284a3d;
-  color: #b5e7b0;
 }
 #canvas [data-wire$="-ground"] {
   --wire: #d2dde8;
@@ -831,12 +903,6 @@
   stroke-width: 6;
   filter: drop-shadow(0 0 3px var(--wire, var(--accent)));
 }
-#canvas .extra[data-rail] {
-  max-width: 220px;
-  background: #273b43;
-  border-style: dashed;
-  border-color: var(--accent);
-}
 #canvas [data-wire$="-out"],
 #canvas [data-wire$="-branch"] {
   --wire: #bfdbff;
@@ -876,8 +942,7 @@
   color: var(--accent);
 }
 .sim-output {
-  border-top: 1px solid currentColor;
-  padding-top: 10px;
+  margin: 5px 0;
   overflow-wrap: anywhere;
 }
 #simulator output {
@@ -1051,7 +1116,7 @@
   grid-template: none;
   grid-auto-columns: max-content;
   gap: 54px 108px;
-  padding: 54px;
+  padding: 90px 54px 54px;
   align-items: start;
   justify-content: center;
   align-content: center;
@@ -1063,7 +1128,7 @@
   display: contents;
 }
 #canvas.formatted .part {
-  width: 300px;
+  width: calc(var(--component-width) + 2 * var(--contact));
 }
 #canvas.formatted #pico-board {
   width: 390px;
