@@ -12,7 +12,7 @@ class SimulatorTests(unittest.TestCase):
     def simulate(self, **changes):
         payload = {"wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
                               "fan": {"enabled": True, "pwm": 15, "tach": 14}},
-                   "fans": [{"powered": True, "pwm": 15, "tach": 14}, {"powered": False, "pwm": 22, "tach": None}],
+                   "fans": [{"powered": True, "override": None, "pwm": 15, "tach": 14}, {"powered": False, "override": None, "pwm": 22, "tach": None}],
                    "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30, **changes}
         return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
                                                   input=json.dumps(payload), text=True))
@@ -25,6 +25,16 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual(hot["fans"][0]["rpm"], CONFIG["simulation"]["maxRpm"])
         self.assertEqual(hot["fans"][1]["motorRpm"], 0)
         self.assertIsNone(hot["fans"][1]["rpm"])
+
+    def test_shared_pwm_and_independent_channels(self):
+        result = self.simulate(fans=[
+            {"powered": True, "pwm": 15, "tach": 14, "override": 25},
+            {"powered": True, "pwm": 15, "tach": None, "override": 25},
+            {"powered": True, "pwm": 22, "tach": None, "override": None},
+        ])
+        self.assertEqual([fan["percent"] for fan in result["fans"]], [25, 25, 50])
+        self.assertEqual(result["fans"][0]["tach"]["pulses"], 20)
+        self.assertEqual(result["transfers"][-1]["bytes"], [2, 128])
 
     def test_manual_and_sensor_failure(self):
         result = self.simulate(automatic=False)

@@ -58,7 +58,9 @@ export interface PicoWiring {
 export function wiringCatalog() {
   const config = JSON.parse(readFileSync(new URL("jomaa-images/config.json", releaseRoot), "utf8")) as {
     vsys: { minVolts: number; maxVolts: number };
+    telemetry: { referenceVolts: number };
     simulation: {
+      oled: { model: string; width: number; height: number; addresses: string[] };
       minCelsius: number;
       maxCelsius: number;
       idleCelsius: number;
@@ -76,6 +78,7 @@ export function wiringCatalog() {
   const runtime = JSON.parse(
     readFileSync(new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot), "utf8"),
   ) as {
+    frequencyHz: number;
     buses: { id: number; sda: number; scl: number }[];
     espUart: { tx: number; rx: number };
   };
@@ -84,7 +87,18 @@ export function wiringCatalog() {
   const bus = runtime.buses.find((item) => item.id === config.sensor.bus);
   if (!bus) throw new Error("MCP9808 default bus is not configured");
   return {
-    simulation: { minCelsius, maxCelsius, idleCelsius, fullCelsius, maxRpm, maxFans, inputDelayMilliseconds },
+    simulation: {
+      oled: config.simulation.oled,
+      referenceVolts: config.telemetry.referenceVolts,
+      i2cHz: runtime.frequencyHz,
+      minCelsius,
+      maxCelsius,
+      idleCelsius,
+      fullCelsius,
+      maxRpm,
+      maxFans,
+      inputDelayMilliseconds,
+    },
     features: config.features,
     defaultWifiTransport: config.defaultWifiTransport,
     vsys: config.vsys,

@@ -141,8 +141,23 @@ requests full duty in automatic mode.
 
 The model assumes a linear motor response and nominal ratings when left blank.
 Power and signal leads, switches, and incompatible ratings affect the result.
-The OLED and potentiometer are diagram components. The simulation does not
-emulate an RP2040 processor, negotiate USB-C power or verify electrical safety.
+The **Pin monitor** shows inputs and outputs relative to the Pico for the
+latest run. Expand **I²C register reads** for sensor address, register and
+response bytes. Enter duty beside a PWM pin and choose **Send** to override
+the default for every fan sharing that pin. **Follow default** restores
+automatic or manual control. Tach readings show pulse counts and sample times.
+
+**Load OLED example** replaces the simulator drawing with a powered display
+and temperature sensor sharing SDA and SCL, plus a fan. **Send text** writes
+the message to the display in the drawing. **Live readings** restores the
+temperature and fan dashboard. **Clear** blanks the screen. Click the display
+to change its address. Each powered display on a shared bus needs a distinct
+address. The display profile comes from `simulation.oled` in the
+[image configuration](../jomaa-images/config.md).
+
+The browser models the display pixels and potentiometer wiper voltage from
+the simulated wiring. The simulation does not emulate a display controller
+or RP2040 processor, negotiate USB-C power or verify electrical safety.
 
 ### Live pin readings
 

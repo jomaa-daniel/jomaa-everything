@@ -47,6 +47,11 @@
 | `simulation.command` | Fixed interpreter and simulator script, relative to the release. |
 | `simulation.maxConcurrent` | Maximum simultaneous simulation jobs on a hub. |
 | `simulation.maxFans` | Maximum simulated fan channels in a request. |
+| `simulation.oled` | Virtual monochrome I²C display. |
+| `simulation.oled.model` | Board marking shown by the display controls. |
+| `simulation.oled.width` | Display width in pixels. |
+| `simulation.oled.height` | Display height in pixels. |
+| `simulation.oled.addresses` | Selectable seven-bit I²C addresses in hexadecimal. |
 | `simulation.minCelsius` | Lower MCP9808 input bound. |
 | `simulation.maxCelsius` | Upper MCP9808 input bound. |
 | `simulation.idleCelsius` | Temperature at which the simulated hub requests zero duty. |

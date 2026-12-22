@@ -1139,3 +1139,155 @@
 #canvas [data-return] {
   --wire: #d2dde8;
 }
+
+#pin-monitor {
+  border-top: 1px solid var(--border-quiet);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.pin-heading,
+#pin-outputs form,
+#pin-outputs label,
+.screen-command div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pin-heading h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.pin-heading span,
+#pin-outputs small,
+#pin-transfers {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pin-columns {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.pin-sample {
+  display: grid;
+  grid-template-columns: 5ch 4ch 1fr minmax(0, 1.5fr);
+  gap: 8px;
+  font-size: 12px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border-quiet);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.pin-sample small {
+  color: #92dfaf;
+  font-weight: bold;
+}
+.pin-sample[data-direction="OUT"] small {
+  color: #b4a0f8;
+}
+.pin-sample strong {
+  color: var(--accent);
+  white-space: pre-line;
+}
+#pin-transfers {
+  padding: 9px 4px;
+}
+#pin-transfers summary {
+  cursor: pointer;
+}
+#pin-transfers code {
+  display: block;
+  margin-top: 6px;
+}
+#pin-outputs {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+#pin-outputs input {
+  width: 7ch;
+  min-width: 72px;
+}
+#pin-outputs form {
+  font-size: 13px;
+}
+.screen-command {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 12px;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-quiet);
+  font-size: 13px;
+}
+.screen-command > :is(strong, small) {
+  grid-column: 1/-1;
+}
+#pin-outputs .warning {
+  color: var(--warning);
+}
+.screen-command canvas,
+.oled-pixels {
+  image-rendering: pixelated;
+}
+.screen-command canvas {
+  width: clamp(128px, 14vw, 228px);
+  grid-row: span 2;
+  max-width: 100%;
+  border: 1px solid #446379;
+}
+.screen-command textarea {
+  font: inherit;
+  min-width: 0;
+  resize: vertical;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--border);
+  padding: 6px;
+}
+#canvas .component .grip:has(.oled-pixels) {
+  position: relative;
+}
+.oled-pixels {
+  position: absolute;
+  top: 30.5%;
+  left: 9%;
+  width: 82%;
+  height: auto;
+  pointer-events: none;
+}
+.pin-bank [data-sample]::before {
+  content: attr(data-sample);
+  color: var(--ink);
+  font-size: 10px;
+  order: 1;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .pin-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pin-bank [data-sample]::before {
+    position: absolute;
+    bottom: 1px;
+    right: 6px;
+    font-size: 9px;
+  }
+  #right-pins [data-sample]::before {
+    right: auto;
+    left: 6px;
+  }
+}
+@media (max-width: 560px) {
+  .screen-command {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pin-sample {
+    grid-template-columns: 5ch 4ch 1fr;
+  }
+  .pin-sample strong {
+    grid-column: 3;
+  }
+}

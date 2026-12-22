@@ -45,6 +45,7 @@ const assetFiles: Record<string, [string, string]> = {
   "/join/app.js": ["join.js", js],
   "/secrets/app.js": ["secrets.js", js],
   "/secrets/style.css": ["secrets.css", css],
+  "/manage/pin-monitor.js": ["pin-monitor.js", js],
   "/manage/circuit.js": ["circuit.js", js],
   "/manage/imaging.js": ["imaging.js", js],
   "/manage/imaging.css": ["imaging.css", css],

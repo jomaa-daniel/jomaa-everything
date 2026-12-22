@@ -195,7 +195,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       percent: 30,
       automatic: true,
       sensorPowered: true,
-      fans: [{ pwm: 15, tach: 14, powered: true }],
+      fans: [{ pwm: 15, tach: 14, powered: true, override: null }],
     };
     assert.equal((await call(simulatePath, "POST", sim, token)).status, 401);
     assert.equal(
@@ -209,8 +209,42 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     assert.equal(result.body["raw"], 640);
     assert.equal(result.body["temperature"], 40);
     assert.deepEqual(result.body["fans"], [
-      { percent: 50, hz: 25000, pwm: 15, powered: true, rpm: 1200, motorRpm: 1200 },
+      {
+        percent: 50,
+        hz: 25000,
+        pwm: 15,
+        powered: true,
+        rpm: 1200,
+        motorRpm: 1200,
+        inverted: true,
+        tach: { gpio: 14, pulses: 40, pulsesPerRevolution: 2, elapsedMilliseconds: 1000 },
+      },
     ]);
+    const reads = [
+      { address: 24, register: 6, bytes: [0, 84] },
+      { address: 24, register: 7, bytes: [4, 0] },
+      { address: 24, register: 5, bytes: [2, 128] },
+    ];
+    assert.deepEqual(result.body["transfers"], [...reads, ...reads]);
+    const channels = [
+      { pwm: 15, tach: 14, powered: true, override: 0 },
+      { pwm: 12, tach: null, powered: true, override: 75 },
+    ];
+    const custom = await call(simulatePath, "POST", { ...sim, fans: channels }, guest);
+    assert.equal(custom.status, 200);
+    assert.deepEqual(
+      (custom.body["fans"] as { motorRpm: number }[]).map((f) => f.motorRpm),
+      [0, 1800],
+    );
+    for (const override of [101, -1, 2.5, "50"])
+      assert.equal(
+        (await call(simulatePath, "POST", { ...sim, fans: [{ ...channels[0], override }] }, guest)).status,
+        400,
+      );
+    assert.equal(
+      (await call(simulatePath, "POST", { ...sim, fans: [channels[0], { ...channels[1], pwm: 15 }] }, guest)).status,
+      400,
+    );
     assert.equal(store.configurations.get("pico-api"), null);
     const configurationPath = "/api/devices/pico-api/configuration";
     const configurationReport = {

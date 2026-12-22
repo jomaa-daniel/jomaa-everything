@@ -1,3 +1,4 @@
+import { renderMonitor, clearMonitor } from "/manage/pin-monitor.js";
 import {
   components,
   makePart,
@@ -435,6 +436,7 @@ function removePart(part) {
   delete diagram.positions[part.id];
   if (diagram.grid) delete diagram.grid[part.id];
   delete diagram.settings[part.id];
+  if (virtual()) delete diagram.outputs.screens[part.id];
   diagram.items = diagram.items.filter((item) => item.id !== part.id);
   layout.unobserve(part);
   part.remove();
@@ -444,7 +446,7 @@ function removePart(part) {
   renderDiagram();
 }
 function insertPart(item) {
-  const part = makePart(item, removePart);
+  const part = makePart(item, removePart, catalog.simulation.oled);
   $("extensions").append(part);
   bindMovement(part);
   layout.observe(part);
@@ -478,7 +480,7 @@ canvas.addEventListener("input", (event) => {
   const part = event.target.closest(".part");
   diagram.settings[part.id] = readSettings(part);
   saveDiagram();
-  updateReadings(parts, powerTarget, gpioFor);
+  updateReadings(parts, powerTarget, gpioFor, catalog.simulation.referenceVolts);
   showSupplyWarning();
   if (virtual()) queueSimulation();
   drawWires();
@@ -554,6 +556,7 @@ function loadDiagram() {
   for (const old of $("extensions").children) layout.unobserve(old);
   $("extensions").replaceChildren();
   diagram = { power: {}, positions: {}, settings: {}, items: [], grid: saved?.grid };
+  if (virtual()) diagram.outputs = saved?.outputs ?? { pwm: {}, screens: {} };
   setZoom(saved?.zoom);
   if (Array.isArray(saved?.items))
     for (const item of saved.items) {
@@ -776,7 +779,7 @@ function renderDiagram() {
     source.dataset.wire = port?.dataset.port ?? "";
     source.title = port ? "Disconnect " + port.getAttribute("aria-label") : source.getAttribute("aria-label");
   }
-  updateReadings(parts, powerTarget, gpioFor);
+  updateReadings(parts, powerTarget, gpioFor, catalog.simulation.referenceVolts);
   showSupplyWarning();
   if (virtual()) queueSimulation();
   for (const part of parts) {
@@ -1784,6 +1787,7 @@ function showMode() {
   setText("configuration-title", sim ? "Simulator" : "Wiring board");
 }
 function stopSimulation() {
+  clearMonitor(pins);
   clearTimeout(simulationTimer);
   requests.cancel("simulate");
   for (const node of canvas.querySelectorAll(".sim-output")) node.remove();
@@ -1792,13 +1796,13 @@ function stopSimulation() {
     part.querySelector(".rotor")?.style.removeProperty("--speed");
   }
 }
-function example() {
+function example(display) {
   const initial = structuredClone(catalog.defaults);
   initial.sensor.enabled = initial.fan.enabled = true;
   const headers = (label) => catalog.header.flatMap((name, i) => (name === label ? [String(i + 1)] : []));
-  const [sensorGround, common] = headers(ground);
+  const [sensorGround, common, oledGround] = headers(ground);
   const id = "part-" + crypto.randomUUID();
-  return {
+  const drawing = {
     wiring: initial,
     items: [{ kind: "supply", id }],
     power: {
@@ -1809,8 +1813,26 @@ function example() {
       "fan-ground": id + "-return",
     },
   };
+  if (display) {
+    const add = (kind, settings = {}) => {
+      const id = "part-" + crypto.randomUUID();
+      drawing.items.push({ kind, id, ...settings });
+      return id;
+    };
+    const oled = add("oled");
+    const rail = add("parallel", { rail: sensorSupply });
+    drawing.power[rail + "-input"] = drawing.power.vdd;
+    drawing.power.vdd = rail + "-out";
+    drawing.power[oled + "-vcc"] = rail + "-branch";
+    drawing.power[oled + "-ground"] = oledGround;
+    for (const signal of ["sda", "scl"]) {
+      const junction = add("parallel", { rail: signal, signal });
+      drawing.power[oled + "-" + signal] = junction + "-branch";
+    }
+  }
+  return drawing;
 }
-function openSimulator(copy = false, reset = false) {
+function openSimulator(copy = false, reset = false, display = false) {
   if (busy || !catalog) return;
   if (!copy && dirty() && !confirm("Discard unsaved hardware changes and open the simulator?")) return;
   if (
@@ -1829,7 +1851,7 @@ function openSimulator(copy = false, reset = false) {
       } catch {
         simulationDrawing = null;
       }
-    if (!simulationDrawing?.wiring) simulationDrawing = example();
+    if (!simulationDrawing?.wiring) simulationDrawing = example(display);
   }
   closeWireMenu();
   stopDebug();
@@ -1857,6 +1879,7 @@ function openSimulator(copy = false, reset = false) {
   $("sim-mode").value = simulationDrawing.controls?.mode === "manual" ? "manual" : "auto";
   $("sim-duty").value = simulationDrawing.controls?.duty ?? $("sim-duty").defaultValue;
   render();
+  if (display) $("format-layout").click();
   $("simulator").scrollIntoView({ block: "nearest" });
 }
 function queueSimulation() {
@@ -1912,7 +1935,7 @@ async function runSimulation() {
       continue;
     }
     driven.push(part);
-    fans.push({ pwm, tach, powered: true });
+    fans.push({ pwm, tach, powered: true, override: diagram.outputs.pwm[pwm] ?? null });
   }
   if (fans.length > catalog.simulation.maxFans) {
     setText("sim-state", `Connect up to ${catalog.simulation.maxFans} simulated fans.`);
@@ -1959,6 +1982,25 @@ async function runSimulation() {
           : "Stopped · check power, return and ratings",
       );
     });
+    renderMonitor({
+      result,
+      wiring,
+      active,
+      driven,
+      parts,
+      pins,
+      model: catalog.simulation,
+      outputs: diagram.outputs,
+      gpioFor,
+      powerTarget,
+      pinBus,
+      rawText,
+      run: () => {
+        if (!virtual()) return;
+        saveDiagram();
+        void runSimulation();
+      },
+    });
     setText("sim-state", `Ran ${result.firmware} · virtual hardware · ideal motor model`);
     drawWires();
   } catch (err) {
@@ -1974,4 +2016,5 @@ $("open-simulator").onclick = () => openSimulator();
 $("simulate-copy").onclick = () => openSimulator(true);
 $("sim-example").onclick = () => openSimulator(false, true);
 $("sim-run").onclick = runSimulation;
-$("simulator").oninput = queueSimulation;
+$("sim-oled-example").onclick = () => openSimulator(false, true, true);
+$("simulator").querySelector(".sim-controls").oninput = queueSimulation;

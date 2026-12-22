@@ -52,6 +52,7 @@
     "command": ["python3", "-I", "jomaa-images/simulator.py"],
     "maxConcurrent": 2,
     "maxFans": 12,
+    "oled": {"model": "MN096-12864-4G", "width": 128, "height": 64, "addresses": ["0x3C", "0x3D"]},
     "minCelsius": -40,
     "maxCelsius": 125,
     "idleCelsius": 20,

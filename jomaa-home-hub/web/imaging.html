@@ -56,6 +56,7 @@
             <div class="toolbar">
               <h3>Virtual Pico</h3>
               <button type="button" id="sim-example">Load example</button>
+              <button type="button" id="sim-oled-example">Load OLED example</button>
               <button type="button" class="primary" id="sim-run">Run firmware</button>
             </div>
             <p class="muted">
@@ -78,10 +79,26 @@
             <p id="sim-curve" class="muted"></p>
             <div class="sim-results">
               <div><small>Sensor register</small><strong id="sim-reading">—</strong></div>
-              <div><small>Fan command</small><strong id="sim-command">—</strong></div>
+              <div><small>Default PWM</small><strong id="sim-command">—</strong></div>
               <div><small>Virtual fans</small><strong id="sim-fans">—</strong></div>
             </div>
             <p id="sim-state" role="status"></p>
+            <section id="pin-monitor" aria-label="Simulated pin monitor">
+              <div class="pin-heading">
+                <h4>Pin monitor</h4>
+                <span>Direction relative to Pico · Latest run</span>
+              </div>
+              <div class="pin-columns">
+                <div>
+                  <div id="pin-values"></div>
+                  <details id="pin-transfers">
+                    <summary>I²C register reads</summary>
+                    <div></div>
+                  </details>
+                </div>
+                <div id="pin-outputs"></div>
+              </div>
+            </section>
           </section>
           <section id="debug-panel" hidden aria-label="Live pin readings">
             <div id="debug-view" hidden>

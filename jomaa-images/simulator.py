@@ -53,7 +53,9 @@ class SensorBus:
             raise OSError("No response")
         value = {MANUFACTURER_REGISTER: MANUFACTURER_ID, DEVICE_REGISTER: DEVICE_ID << 8,
                  AMBIENT_REGISTER: round(inputs["temperature"] * 16) & 0x1fff}[register]
-        return value.to_bytes(length, "big")
+        data = value.to_bytes(length, "big")
+        transfers.append({"address": address, "register": register, "bytes": list(data)})
+        return data
 
 
 class Finished(BaseException):
@@ -63,6 +65,7 @@ class Finished(BaseException):
 class VirtualHub:
     def __init__(self):
         self.percent = inputs["percent"]
+        self.overrides = {fan["pwm"]: fan["override"] for fan in inputs["fans"] if fan["override"] is not None}
 
     def post(self, payload, action):
         if action == "health":
@@ -78,7 +81,8 @@ class VirtualHub:
                     self.percent = max(0, min(100, round(100 * (measured - low) / span)))
             return {"revision": 0, "debug": None}
         if action == "fan/report":
-            return {"command": {"revision": 1, "percentSetting": self.percent}}
+            duty = self.overrides.get(payload["gpio"], self.percent)
+            return {"command": {"revision": 1, "percentSetting": duty}}
         raise ValueError("Unexpected firmware action")
 
     def close(self):
@@ -108,7 +112,8 @@ class FanBank:
 
 
 def run():
-    global inputs, config, model
+    global inputs, config, model, transfers
+    transfers = []
     inputs = json.load(sys.stdin)
     config = images.load_config()
     model = config["simulation"]
@@ -123,6 +128,8 @@ def run():
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
         raise ValueError("Invalid simulation inputs")
     for fan in inputs["fans"]:
+        if fan["override"] is not None and (type(fan["override"]) is not int or not 0 <= fan["override"] <= 100):
+            raise ValueError("Invalid PWM duty")
         if type(fan["powered"]) is not bool:
             raise ValueError("Invalid fan supply")
         wiring.validate({"sensor":wire["sensor"],"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
@@ -191,9 +198,9 @@ def run():
             rpm = (round(tach["pulses"] * 60000 / tach["pulsesPerRevolution"] / tach["elapsedMilliseconds"])
                    if tach else None)
             readings.append({"percent":state["percentCurrent"],"hz":state["frequencyHz"],"pwm":state["gpio"],
-                             "powered":item["powered"],"rpm":rpm,
+                             "powered":item["powered"],"rpm":rpm, "tach":tach,"inverted":state["inverted"],
                              "motorRpm":round(state["percentCurrent"]*model["maxRpm"]/100) if item["powered"] else 0})
-        print(json.dumps({"firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
+        print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
                           "error":status.sensor_error,"percent":hub.percent,"fans":readings}))
 

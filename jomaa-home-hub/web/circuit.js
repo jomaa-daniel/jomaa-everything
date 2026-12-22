@@ -86,8 +86,15 @@ function fan(part) {
   socket(part, "4 PWM", "pwm", "pwm");
   ratings(part, "Rated", "Draw");
 }
-function oled(part) {
-  field(part, "Address", "address", null, ["0x3C", "0x3D"]);
+function oled(part, item, model) {
+  field(part, "Address", "address", null, model.addresses);
+  part.querySelector("h3").title = model.model;
+  const display = node("canvas");
+  display.width = model.width;
+  display.height = model.height;
+  display.className = "oled-pixels";
+  display.hidden = true;
+  part.querySelector(".grip").append(display);
   socket(part, "VCC", "vcc", "3V3");
   socket(part, "GND", "ground", "GND");
   socket(part, "SDA", "sda", "sda");
@@ -156,7 +163,7 @@ export const components = {
 };
 
 // The drawing owns the drag handle and the terminals around its edges.
-export function buildBody(part, name, item) {
+export function buildBody(part, name, item, model) {
   const kind = part.dataset.kind;
   const title = node("h3", name);
   const body = node("div");
@@ -183,7 +190,7 @@ export function buildBody(part, name, item) {
   grip.append(art);
   body.append(grip);
   part.prepend(title, body);
-  if (item) components[kind].build(part, item);
+  if (item) components[kind].build(part, item, model);
   body.append(...part.querySelectorAll(".terminal"));
   const fields = part.querySelectorAll(
     ":scope > .ratings,:scope > label,:scope > input,#sensor-settings,#sensor-instructions",
@@ -204,14 +211,14 @@ export function buildBody(part, name, item) {
   }
 }
 
-export function makePart(item, remove) {
+export function makePart(item, remove, model) {
   const spec = components[item.kind];
   const part = node("section");
   part.id = item.id;
   part.className = "part extra";
   part.dataset.kind = item.kind;
   part.setAttribute("aria-label", spec.name);
-  buildBody(part, spec.name, item);
+  buildBody(part, spec.name, item, model);
   const note = node("p");
   note.className = "reading";
   const erase = node("button", "×");
@@ -276,7 +283,7 @@ export function supplyVoltage(pin, target) {
   const { source } = trace(pin.closest(".part"), target);
   return source && positive(source, "volts");
 }
-export function updateReadings(parts, target, gpioFor) {
+export function updateReadings(parts, target, gpioFor, referenceVolts) {
   const loads = new Map();
   for (const part of parts) {
     if (part.hidden || !part.matches(".part")) continue;
@@ -299,7 +306,7 @@ export function updateReadings(parts, target, gpioFor) {
     }
     if (kind === "pot") {
       part.style.setProperty("--knob-angle", (Number(settings.position) - 50) * 2.7 + "deg");
-      info = `${settings.position}% · ${((Number(settings.position) * 3.3) / 100).toFixed(2)} V at 3V3`;
+      info = `${settings.position}% · ${((Number(settings.position) * referenceVolts) / 100).toFixed(2)} V at 3V3`;
     }
     if (kind === "oled") {
       const data = gpioFor(part.querySelector('[data-kind="sda"]'));

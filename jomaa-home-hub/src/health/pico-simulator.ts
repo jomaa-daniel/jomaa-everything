@@ -54,15 +54,22 @@ export async function simulate(value: unknown) {
   try {
     wiring = picoWiring(input.value("wiring"), transport);
     const sensor = wiring.sensor;
+    const channels = new Map<number, number | null>();
     fans = input.list("fans").map((item) => {
-      const f = new Fields(item, "virtual fan").only("powered", "tach", "pwm").required("powered", "tach", "pwm");
+      const f = new Fields(item, "virtual fan")
+        .only("powered", "tach", "pwm", "override")
+        .required("powered", "tach", "pwm", "override");
       const powered = f.bool("powered");
       if (powered === null) throw new Error("Missing fan power");
       const { fan } = picoWiring(
         { sensor, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
         transport,
       );
-      return { pwm: fan.pwm, tach: fan.tach, powered };
+      const override = f.int("override");
+      if (override !== null && (override < 0 || override > 100)) throw new Error("PWM duty must be 0–100%");
+      if (channels.has(fan.pwm) && channels.get(fan.pwm) !== override) throw new Error("Shared PWM pins need one duty");
+      channels.set(fan.pwm, override);
+      return { pwm: fan.pwm, tach: fan.tach, powered, override };
     });
   } catch (error) {
     throw new HealthError(400, error instanceof Error ? error.message : "Invalid pins");
