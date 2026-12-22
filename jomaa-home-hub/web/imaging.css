@@ -110,10 +110,6 @@
 }
 #canvas {
   --pitch: 18px;
-  background:
-    radial-gradient(#425162 1px, transparent 1px) 0 0 / var(--pitch) var(--pitch),
-    #202733;
-  border: 1px solid var(--border-quiet);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -301,7 +297,10 @@
 .part.fan {
   grid-area: 2/3;
 }
-.part:is([data-kind="fan"], [data-kind="switch"]) {
+.part[data-kind="switch"] {
+  --component-width: 180px;
+}
+.part[data-kind="fan"] {
   --component-width: 148px;
 }
 .part:is([data-kind="sensor"], [data-kind="oled"]) {
@@ -338,10 +337,22 @@
   transform-origin: 72px 33px;
   transform: rotate(var(--knob-angle, 0deg));
 }
-.part:has(.toggle[aria-pressed="true"]) .rocker {
-  transform-origin: center;
-  transform: scaleX(-1);
-  filter: hue-rotate(135deg);
+.part-icon.slide-switch {
+  color: #a15c35;
+}
+.toggle[aria-pressed="true"] .slide-switch {
+  color: #4bd5a0;
+}
+.toggle[aria-pressed="true"] .switch-thumb {
+  transform: translateX(40px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .switch-thumb {
+    transition: transform 0.14s ease-out;
+  }
+  .slide-switch {
+    transition: color 0.14s linear;
+  }
 }
 #wire-menu button:not([hidden]),
 #parts-drawer button:not([hidden]) {
@@ -745,19 +756,21 @@
 #board-scroll {
   overflow: auto;
   overscroll-behavior-inline: contain;
-  max-height: 76dvh;
+  height: 76dvh;
   overflow-anchor: none;
   scrollbar-width: thin;
-  background: #202733;
+  background:
+    radial-gradient(#425162 1px, transparent 1px) 0 0 / var(--dot-gap) var(--dot-gap) local,
+    #202733;
   cursor: grab;
   touch-action: none;
   max-width: 100%;
 }
 #pan-plane {
+  min-height: 100%;
   box-sizing: content-box;
   width: 100%;
   user-select: none;
-  background: radial-gradient(#425162 1px, transparent 1px) 0 0 / 18px 18px;
 }
 #board-scroll.panning {
   cursor: grabbing;

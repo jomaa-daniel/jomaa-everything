@@ -24,8 +24,8 @@ export function partIcon(kind) {
   }
   if (kind === "pot") layer("knob-mark").classList.add("knob-mark");
   if (kind === "switch") {
-    layer("rocker").classList.add("rocker");
-    layer("switch-marks");
+    svg.classList.add("slide-switch");
+    layer("switch-thumb").classList.add("switch-thumb");
   }
   return svg;
 }
@@ -156,7 +156,7 @@ export const components = {
   },
   buck: { name: "Buck converter", build: converter },
   boost: { name: "Boost converter", build: converter },
-  switch: { name: "On/off switch", build: toggle },
+  switch: { name: "Slide switch", build: toggle },
   oled: { name: "I²C OLED", build: oled },
   pot: { name: "Potentiometer", build: potentiometer },
   fan: { name: "4-pin fan", build: fan },
@@ -184,7 +184,7 @@ export function buildBody(part, name, item, model) {
     buck: "3 3 138 74",
     series: "4 22 136 36",
     parallel: "4 12 136 56",
-    switch: "12 7 120 66",
+    switch: "0 8 144 63",
   };
   if (crop[kind]) art.setAttribute("viewBox", crop[kind]);
   grip.append(art);

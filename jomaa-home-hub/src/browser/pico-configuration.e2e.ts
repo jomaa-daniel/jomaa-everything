@@ -540,7 +540,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   );
   const transform = (selector: string) =>
     p.evaluate(`getComputedStyle(document.querySelector('${selector}')).transform`);
-  const open = await transform(".extra .rocker");
+  const open = await transform(".extra .switch-thumb");
   const middle = await transform(".extra .knob-mark");
   await editPart(part("pot"), { position: "90" });
   const turned = await transform(".extra .knob-mark");
@@ -575,7 +575,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   await p.reload();
   await part("fan").waitFor();
   await p.locator("#sensor-fields").waitFor();
-  assert.notEqual(await transform(".extra .rocker"), open);
+  assert.notEqual(await transform(".extra .switch-thumb"), open);
   assert.equal(await transform(".extra .knob-mark"), turned);
   assert.equal(await part("fan").locator("[data-setting=amps]").inputValue(), "0.5");
   assert.equal(await p.locator("#zoom-reset").innerText(), "67%");
@@ -957,4 +957,79 @@ test("Dragging the grid pans the entire drawing and dragging a component moves o
   await editPart(p.locator(".extra[data-kind=buck]"), { volts: "5" });
   assert.equal(await p.locator("#canvas .eligible").count(), 0);
   assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
+});
+
+test("A wired sensor can cross every layout edge, and the slide switch moves without changing state", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1460, height: 1300 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(7000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#sensor-fields").waitFor();
+  await p.locator('[data-add="switch"]').click();
+  await p.locator("#format-layout").click();
+  await p.locator("#zoom-out").click();
+  await p.locator("#board-scroll").scrollIntoViewIfNeeded();
+  const box = async (selector: string) => {
+    const rect = await p.locator(selector).boundingBox();
+    assert.ok(rect);
+    return rect;
+  };
+  const move = async (selector: string, x: number, y: number) => {
+    const before = await box(selector);
+    await p.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(x, y, { steps: 6 });
+    await p.mouse.up();
+    const after = await box(selector);
+    assert.ok(
+      Math.abs(after.x + after.width / 2 - x) < 2 && Math.abs(after.y + after.height / 2 - y) < 2,
+      JSON.stringify({ before, after, x, y }),
+    );
+  };
+  const grid = await box("#canvas");
+  const sensor = "#sensor-fields .grip";
+  const verifyWire = async () => {
+    assert.ok(
+      await p.evaluate(`(()=>{
+ const path=document.querySelector('#wire-traces [data-wire=sda]');
+ const port=document.querySelector('[data-signal=sda]').getBoundingClientRect();
+ const point=path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+ return Math.abs(point.y-port.top-port.height/2)<2 && Math.min(Math.abs(point.x-port.left),Math.abs(point.x-port.right))<2;
+ })()`),
+    );
+  };
+  await move(sensor, grid.x + 24, grid.y + 24);
+  const top = await box("#sensor-fields");
+  assert.ok(top.x < grid.x && top.y < grid.y);
+  await verifyWire();
+  await move(sensor, grid.x + grid.width - 28, grid.y + grid.height - 32);
+  const bottom = await box("#sensor-fields");
+  assert.ok(bottom.x + bottom.width > grid.x + grid.width && bottom.y + bottom.height > grid.y + grid.height);
+  await verifyWire();
+  const slide = ".extra[data-kind=switch]";
+  const button = p.locator(slide + " .toggle");
+  const dir = process.env["PICO_SCREENSHOT_DIR"];
+  if (dir) await p.locator(slide).screenshot({ path: dir + "/slide-off.png" });
+  await button.click();
+  assert.equal(await button.getAttribute("aria-pressed"), "true");
+  await p.evaluate('Promise.all(document.querySelector(".toggle").getAnimations({subtree:true}).map(a=>a.finished))');
+  if (dir) await p.locator(slide).screenshot({ path: dir + "/slide-on.png" });
+  const lever = await box(slide + " .switch-thumb");
+  const body = await box(slide + " .slide-switch");
+  assert.ok(lever.x > body.x + body.width / 2 && lever.x + lever.width < body.x + body.width);
+  await move(slide + " .grip", body.x + body.width, body.y + body.height + 48);
+  assert.equal(await button.getAttribute("aria-pressed"), "true");
+  await button.click();
+  assert.equal(await button.getAttribute("aria-pressed"), "false");
+  await p.reload();
+  await p.locator("#sensor-fields").waitFor();
+  const restored = await box("#sensor-fields");
+  const area = await box("#canvas");
+  assert.ok(restored.x + restored.width > area.x + area.width && restored.y + restored.height > area.y + area.height);
+  await verifyWire();
 });

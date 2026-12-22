@@ -416,18 +416,45 @@
         </g>
         <circle id="fan-hub" cx="60" cy="60" r="14" fill="url(#graphite)" stroke="#849fab" stroke-width="2" />
         <path id="knob-mark" d="M72 12v15" stroke="#f6ebc4" stroke-width="4" stroke-linecap="round" />
+        <linearGradient id="switch-shell" x2="0" y2="1">
+          <stop stop-color="#586471" />
+          <stop offset=".13" stop-color="#344351" />
+          <stop offset=".78" stop-color="#202b35" />
+          <stop offset="1" stop-color="#111a24" />
+        </linearGradient>
+        <linearGradient id="switch-grip" x2="0" y2="1">
+          <stop stop-color="#ffffff" />
+          <stop offset=".16" stop-color="#e2e8e9" />
+          <stop offset=".82" stop-color="#aebbc3" />
+          <stop offset="1" stop-color="#72838e" />
+        </linearGradient>
         <g id="part-switch">
-          <path d="M13 40h118" stroke="url(#alloy)" stroke-width="14" />
-          <rect x="23" y="9" width="98" height="62" rx="9" fill="#10161d" stroke="#73818c" stroke-width="2" />
+          <path d="M1 40h142" stroke="#8d5424" stroke-width="16" />
+          <path d="M1 39h142" stroke="#e3ad64" stroke-width="11" />
+          <rect x="9" y="13" width="126" height="56" rx="9" fill="#0c1219" stroke="#111820" stroke-width="2" />
+          <rect
+            x="9"
+            y="10"
+            width="126"
+            height="55"
+            rx="9"
+            fill="url(#switch-shell)"
+            stroke="#7e919f"
+            stroke-width="1.5"
+          />
+          <use href="#screw" x="20" y="40" />
+          <use href="#screw" x="124" y="40" />
+          <rect x="31" y="26" width="82" height="33" rx="6" fill="#0b1017" stroke="#64717d" stroke-width="1.5" />
+          <rect x="35" y="30" width="74" height="25" rx="4" fill="currentColor" />
+          <path d="M38 41h68" stroke="#08121c" stroke-width="5" stroke-linecap="round" />
+          <circle cx="52" cy="19" r="4" stroke="#eef5fa" stroke-width="2" fill="none" />
+          <path d="M92 15v8" stroke="#eef5fa" stroke-width="2.5" stroke-linecap="round" />
+          <rect x="65" y="16" width="14" height="6" rx="3" fill="currentColor" stroke="#0f1b23" />
         </g>
-        <g id="rocker">
-          <rect x="30" y="15" width="84" height="50" rx="5" fill="#771e27" />
-          <path d="M32 16h78v40l-78 8Z" fill="#cf4542" />
-          <path d="m32 16 37 4v40l-37 4Z" fill="#fa6556" />
-        </g>
-        <g id="switch-marks">
-          <path d="M49 30v19" stroke="#fff5e6" stroke-width="4" />
-          <circle cx="91" cy="39" r="9" fill="none" stroke="#fff5e6" stroke-width="3" />
+        <g id="switch-thumb">
+          <rect x="34" y="28" width="36" height="30" rx="5" fill="#050b10" />
+          <rect x="35" y="27" width="34" height="27" rx="4" fill="url(#switch-grip)" stroke="#e6edf2" />
+          <path d="M44 33v14m5-14v14m6-14v14m5-14v14" stroke="#6a7d88" stroke-width="2" stroke-linecap="round" />
         </g>
         <g id="lever">
           <rect width="25" height="46" rx="5" fill="#aab4b9" stroke="#e8f0ed" />

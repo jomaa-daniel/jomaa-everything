@@ -488,27 +488,57 @@ canvas.addEventListener("input", (event) => {
 const viewport = $("board-scroll");
 const plane = $("pan-plane");
 let pan;
-function centerView() {
+let margin = { left: 0, top: 0, right: 0, bottom: 0 };
+function resetPlane() {
+  margin = { left: 0, top: 0, right: 0, bottom: 0 };
   plane.style.padding = "";
-  viewport.scrollTo((viewport.scrollWidth - viewport.clientWidth) / 2, 0);
+  viewport.style.backgroundPosition = "";
+  viewport.scrollTo(0, 0);
+}
+// Preserve the grid origin in the viewport when extending its top or left edge.
+function extendPlane(left, top, right, bottom) {
+  const x = viewport.scrollLeft - margin.left;
+  const y = viewport.scrollTop - margin.top;
+  const next = {
+    left: Math.max(margin.left, Math.ceil(left)),
+    top: Math.max(margin.top, Math.ceil(top)),
+    right: Math.max(margin.right, Math.ceil(right)),
+    bottom: Math.max(margin.bottom, Math.ceil(bottom)),
+  };
+  if (Object.keys(next).every((key) => margin[key] === next[key])) return;
+  margin = next;
+  plane.style.padding = `${margin.top}px ${margin.right}px ${margin.bottom}px ${margin.left}px`;
+  viewport.style.backgroundPosition = margin.left + "px " + margin.top + "px";
+  viewport.scrollTo(x + margin.left, y + margin.top);
+}
+function centerView() {
+  const bounds = parts.filter((part) => part.offsetWidth).map((part) => part.getBoundingClientRect());
+  if (!bounds.length) return;
+  const view = viewport.getBoundingClientRect();
+  const middle = (start, end) =>
+    (Math.min(...bounds.map((box) => box[start])) + Math.max(...bounds.map((box) => box[end]))) / 2;
+  viewport.scrollBy(
+    middle("left", "right") - view.left - viewport.clientWidth / 2,
+    middle("top", "bottom") - view.top - viewport.clientHeight / 2,
+  );
 }
 $("center-view").onclick = centerView;
 viewport.addEventListener("pointerdown", (event) => {
   if (!event.isPrimary || event.button !== 0 || event.target.closest(".part,#pico-board,.hit,button")) return;
-  if (!plane.style.padding) {
-    const x = viewport.scrollLeft;
-    const y = viewport.scrollTop;
-    const width = viewport.clientWidth / 2;
-    const height = viewport.clientHeight / 2;
-    plane.style.padding = height + "px " + width + "px";
-    viewport.scrollTo(x + width, y + height);
-  }
-  pan = { id: event.pointerId, x: viewport.scrollLeft + event.clientX, y: viewport.scrollTop + event.clientY };
+  pan = {
+    id: event.pointerId,
+    x: viewport.scrollLeft - margin.left + event.clientX,
+    y: viewport.scrollTop - margin.top + event.clientY,
+  };
   viewport.setPointerCapture(event.pointerId);
   viewport.classList.add("panning");
 });
 viewport.addEventListener("pointermove", (event) => {
-  if (pan?.id === event.pointerId) viewport.scrollTo(pan.x - event.clientX, pan.y - event.clientY);
+  if (pan?.id !== event.pointerId) return;
+  const x = pan.x - event.clientX,
+    y = pan.y - event.clientY;
+  extendPlane(-x, -y, x, y);
+  viewport.scrollTo(x + margin.left, y + margin.top);
 });
 viewport.addEventListener("lostpointercapture", (event) => {
   if (pan?.id !== event.pointerId) return;
@@ -544,7 +574,7 @@ function loadDiagram() {
   const key = JSON.stringify([storageKey, "diagram", id]);
   if (key === diagramKey) return;
   closeWireMenu();
-  plane.style.padding = "";
+  resetPlane();
   diagramKey = key;
   moving = null;
   let saved;
@@ -913,9 +943,10 @@ function placeSplice(part, point) {
     .map((other) => other.getBoundingClientRect());
   const step = parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch")) * scale;
   let best = Infinity;
-  for (let y = 0; y <= area.y * scale; y += step) {
+  const region = $("wire-traces").getBoundingClientRect();
+  for (let y = region.top - board.top; y <= region.bottom - board.bottom + area.y * scale; y += step) {
     const top = board.top + area.top * scale + y;
-    for (let x = 0; x <= area.x * scale; x += step) {
+    for (let x = region.left - board.left; x <= region.right - board.right + area.x * scale; x += step) {
       const left = board.left + 10 * scale + x;
       const score = (left + box.width / 2 - point.x) ** 2 + (top + box.height / 2 - point.y) ** 2;
       if (
@@ -1143,6 +1174,38 @@ function powerFlow() {
   return flowing;
 }
 
+// The CSS grid supplies default positions. Routing covers the actual drawing.
+function sizeDrawing(svg) {
+  const box = canvas.getBoundingClientRect();
+  const scale = box.width / canvas.offsetWidth;
+  const pitch = parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch"));
+  viewport.style.setProperty("--dot-gap", pitch * diagram.zoom + "px");
+  const step = pitch * scale;
+  const extra = (distance) => (distance > 0 ? (Math.ceil(distance / step) + 2) * pitch : 0);
+  let left = 0,
+    top = 0,
+    right = 0,
+    bottom = 0;
+  for (const part of [...parts, canvas.querySelector(".usb-port")]) {
+    if (!part.offsetWidth) continue;
+    const rect = part.getBoundingClientRect();
+    left = Math.max(left, extra(box.left - rect.left));
+    top = Math.max(top, extra(box.top - rect.top));
+    right = Math.max(right, extra(rect.right - box.right));
+    bottom = Math.max(bottom, extra(rect.bottom - box.bottom));
+  }
+  svg.style.left = -left + "px";
+  svg.style.top = -top + "px";
+  svg.style.width = `calc(100% + ${left + right}px)`;
+  svg.style.height = `calc(100% + ${top + bottom}px)`;
+  extendPlane(
+    left * diagram.zoom,
+    top * diagram.zoom,
+    (canvas.offsetWidth + right) * diagram.zoom - viewport.clientWidth,
+    bottom * diagram.zoom,
+  );
+}
+
 let drag = null;
 function drawWires() {
   const svg = $("wire-traces");
@@ -1150,6 +1213,7 @@ function drawWires() {
   if (!selected || !wiring || !diagram || !canvas.offsetWidth) return;
   const links = connections();
   faceConnections(links);
+  sizeDrawing(svg);
   const origin = svg.getBoundingClientRect();
   svg.setAttribute("viewBox", `0 0 ${origin.width} ${origin.height}`);
   const route = wireGrid(origin);
@@ -1200,8 +1264,8 @@ function space(part) {
   const top = Math.max(0, -grip.offsetTop) + 10;
   return {
     top,
-    x: Math.max(0, canvas.clientWidth - part.offsetWidth - 20),
-    y: Math.max(0, canvas.clientHeight - part.offsetHeight - top - 10),
+    x: Math.max(1, canvas.clientWidth - part.offsetWidth - 20),
+    y: Math.max(1, canvas.clientHeight - part.offsetHeight - top - 10),
   };
 }
 function positionParts() {
@@ -1233,8 +1297,7 @@ function positionOf(part) {
 }
 function movePart(part, origin, dx, dy) {
   const area = space(part);
-  const clamp = (value) => Math.min(1, Math.max(0, value));
-  diagram.positions[part.id] = { x: clamp(origin.x + dx / (area.x || 1)), y: clamp(origin.y + dy / (area.y || 1)) };
+  diagram.positions[part.id] = { x: origin.x + dx / area.x, y: origin.y + dy / area.y };
   positionParts();
   drawWires();
 }
@@ -1332,22 +1395,22 @@ $("format-layout").onclick = () => {
     column.forEach((part, i) => (grid[part.id] = i + 1 + " / " + (level + 1)));
   }
   grid[pico.id] = "1 / " + (columns.size + 1) + " / span " + rows;
+  resetPlane();
   diagram.grid = grid;
   diagram.positions = {};
   setZoom(1);
   positionParts();
   const fit = $("board-scroll").clientWidth / canvas.offsetWidth;
   setZoom(zooms.findLast((value) => value <= Math.min(1, fit)) ?? zooms[0]);
-  centerView();
   drawWires();
   saveDiagram();
 };
 $("reset-layout").onclick = () => {
+  resetPlane();
   delete diagram.grid;
   diagram.positions = {};
   saveDiagram();
   positionParts();
-  centerView();
   drawWires();
 };
 
