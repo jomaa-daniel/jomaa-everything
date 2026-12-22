@@ -123,9 +123,14 @@ component's settings and the configured Pico stream bus.
 
 ### Simulate a Pico
 
-Choose **Open simulator** for a prewired example, or select a Pico and choose
-**Simulate a copy** to try its drawing separately. A virtual board stays in
-this browser. **Load example** resets it. Turn the mock temperature slider,
+Select a Pico and choose **Simulate board** to run the drawing as it stands,
+including unsaved connections. Wiring edits stay on the same board. **Stop
+simulation** restores hardware controls. Only **Save connections** applies
+GPIO changes to the device. Simulation inputs and overrides stay local to
+each drawing.
+
+With no board selected, **Open simulator** opens a standalone drawing.
+**Load example** resets that drawing. Turn the mock temperature slider,
 select manual PWM or change connections to rerun the application. The simulator
 shows the MCP9808 register, decoded temperature, fan command, and motor and tach
 speeds. Physical device saves and live debug are unavailable in this mode.

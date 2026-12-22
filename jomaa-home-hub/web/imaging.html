@@ -20,7 +20,7 @@
       <div class="heading">
         <h1>Pico wiring</h1>
         <button id="refresh" type="button" hidden>Refresh devices</button>
-        <button type="button" id="open-simulator" hidden disabled>Open simulator</button>
+        <button type="button" id="open-simulator" aria-controls="simulator" hidden disabled>Open simulator</button>
       </div>
       <section id="login-section" hidden>
         <form id="login-form" class="login">
@@ -45,7 +45,6 @@
             <button id="debug-toggle" type="button" aria-pressed="false" aria-controls="debug-view" hidden>
               Start debug
             </button>
-            <button type="button" id="simulate-copy">Simulate a copy</button>
           </div>
           <p id="selection-status" role="status" aria-live="polite"></p>
           <button id="retry-inspection" type="button" hidden>Retry reading</button>
@@ -54,7 +53,7 @@
           </p>
           <section id="simulator" hidden aria-label="Pico simulator">
             <div class="toolbar">
-              <h3>Virtual Pico</h3>
+              <h3 id="simulation-title">Virtual Pico</h3>
               <button type="button" id="sim-example">Load example</button>
               <button type="button" id="sim-oled-example">Load OLED example</button>
               <button type="button" class="primary" id="sim-run">Run firmware</button>

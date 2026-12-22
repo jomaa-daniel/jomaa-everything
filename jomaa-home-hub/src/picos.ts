@@ -10,7 +10,7 @@ import { releaseRoot } from "./settings.js";
 
 export const imageConfigFile = new URL("jomaa-images/config.json", releaseRoot);
 const terminal = (status: string) => status === "passed" || status === "failed";
-const wifiTransports = ["native", "esp8285"] as const;
+export const wifiTransports = ["native", "esp8285"] as const;
 const runStatuses = ["queued", "running", "passed", "failed"] as const;
 const checkStatuses = ["pending", "running", "passed", "failed"] as const;
 const reportedStatuses = ["running", "passed", "failed"] as const;

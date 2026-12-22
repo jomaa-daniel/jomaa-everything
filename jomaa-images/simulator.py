@@ -120,7 +120,7 @@ def run():
     _, setup = images.helpers(config)
     module = setup.provisioner()
     runtime = json.loads(module.STREAM_SETTINGS.read_text())
-    wire = wiring.validate(inputs["wiring"], config["defaultWifiTransport"], runtime)
+    wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime)
     if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
@@ -133,7 +133,7 @@ def run():
         if type(fan["powered"]) is not bool:
             raise ValueError("Invalid fan supply")
         wiring.validate({"sensor":wire["sensor"],"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
-                        config["defaultWifiTransport"],runtime)
+                        inputs["transport"],runtime)
     if not model["idleCelsius"] < model["fullCelsius"]:
         raise ValueError("Invalid fan curve")
 
@@ -167,7 +167,7 @@ def run():
             Path(name).write_text(json.dumps(value))
         save(images.IMAGE_FILE, {"installId":"simulation","features":["health","wifi"]})
         save(images.DEVICE_CONFIG_FILE, {"interval_seconds":config["healthIntervalSeconds"],
-                                         "wifi_transport":config["defaultWifiTransport"]})
+                                         "wifi_transport":inputs["transport"]})
         save("wiring.json", {"revision":0,"wiring":wire})
         save("image_settings.json", config["telemetry"])
         save("sensor_runtime.json", runtime)

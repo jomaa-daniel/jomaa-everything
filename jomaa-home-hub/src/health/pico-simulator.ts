@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { Fields, parseJson } from "../json.js";
-import { imageConfigFile, imageSettings } from "../picos.js";
+import { imageConfigFile, imageSettings, wifiTransports } from "../picos.js";
 import { picoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
 import { HealthError } from "./store.js";
@@ -25,6 +25,7 @@ let jobs = 0;
 export async function simulate(value: unknown) {
   const input = new Fields(value, "simulation").only(
     "wiring",
+    "transport",
     "temperature",
     "sensorPowered",
     "automatic",
@@ -49,7 +50,9 @@ export async function simulate(value: unknown) {
     input.list("fans").length > maxFans
   )
     throw new HealthError(400, "Invalid simulator inputs");
-  const transport = config.string("defaultWifiTransport");
+  const transport = input.string("transport");
+  if (!wifiTransports.some((value) => value === transport))
+    throw new HealthError(400, "Invalid virtual board transport");
   let wiring, fans;
   try {
     wiring = picoWiring(input.value("wiring"), transport);
@@ -89,7 +92,7 @@ export async function simulate(value: unknown) {
     });
     job.child.stdin
       ?.on("error", () => {})
-      .end(JSON.stringify({ wiring, temperature, percent, automatic, sensorPowered, fans }));
+      .end(JSON.stringify({ wiring, transport, temperature, percent, automatic, sensorPowered, fans }));
     return parseJson((await job).stdout);
   } catch {
     throw new HealthError(503, "The virtual Pico could not complete this run");

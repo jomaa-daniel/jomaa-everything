@@ -190,6 +190,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     const wiring = wiringCatalog().defaults;
     const simulatePath = "/api/devices/picos/simulate";
     const sim = {
+      transport: "esp8285",
       wiring: { sensor: { ...wiring.sensor, enabled: true }, fan: { ...wiring.fan, enabled: true } },
       temperature: 40,
       percent: 30,
@@ -204,6 +205,10 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     );
     assert.equal((await call(simulatePath, "POST", { ...sim, script: "unexpected" }, admin)).status, 400);
     assert.equal((await call(simulatePath, "POST", { ...sim, temperature: 9999 }, admin)).status, 400);
+    assert.equal((await call(simulatePath, "POST", { ...sim, transport: "unknown" }, admin)).status, 400);
+    const radioPins = { ...sim, wiring: { ...sim.wiring, sensor: { ...sim.wiring.sensor, sda: 0, scl: 1 } } };
+    assert.equal((await call(simulatePath, "POST", radioPins, guest)).status, 400);
+    assert.equal((await call(simulatePath, "POST", { ...radioPins, transport: "native" }, guest)).status, 200);
     const result = await call(simulatePath, "POST", sim, guest);
     assert.equal(result.status, 200);
     assert.equal(result.body["raw"], 640);

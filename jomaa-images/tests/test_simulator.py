@@ -10,7 +10,7 @@ CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
 
 class SimulatorTests(unittest.TestCase):
     def simulate(self, **changes):
-        payload = {"wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
+        payload = {"transport": CONFIG["defaultWifiTransport"], "wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
                               "fan": {"enabled": True, "pwm": 15, "tach": 14}},
                    "fans": [{"powered": True, "override": None, "pwm": 15, "tach": 14}, {"powered": False, "override": None, "pwm": 22, "tach": None}],
                    "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30, **changes}

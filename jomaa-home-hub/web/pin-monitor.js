@@ -290,7 +290,7 @@ export function renderMonitor({
     );
     signal(scl, "OUT", "SCL · OLED " + address, fault || clock, fault ? "—" : clock);
   }
-  if (!displays.length) controls.append(element("small", "Add an I²C OLED or load the OLED example to send text."));
+  if (!displays.length) controls.append(element("small", "Connect an I²C OLED to send text."));
   for (const [gpio, entries] of [...lines].sort(([a], [b]) => a - b)) {
     const group = element("div");
     group.id = "pin-value-" + gpio;
