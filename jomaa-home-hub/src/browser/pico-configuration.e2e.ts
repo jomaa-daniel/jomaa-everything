@@ -34,7 +34,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await capture("desktop-unconfigured");
     assert.equal(await page.locator("#pico-list button").count(), 5);
     assert.equal(await page.locator("#pico-list [aria-pressed=true]").count(), 1);
-    assert.doesNotMatch(await page.locator("#feature-status").innerText(), /\[x\]|\[ \]/i);
+    assert.equal(await page.locator(".feature-summary").count(), 0);
     await page.locator("#remove-sensor").click();
     await page.locator('[data-gpio="10"]').click();
     assert.match(await page.locator("#diagram-hint").innerText(), /I²C1 SDA/);
@@ -55,7 +55,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator('[data-gpio="11"]').click();
     assert.equal(await page.locator("#bus").innerText(), "I²C1");
     assert.equal(await page.locator("#wire-traces .sensor-wire").count(), 2);
-    assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not configured/);
+    assert.ok(await page.locator("#add-fan").isVisible());
     await page.locator("#add-fan").click();
     await page.locator('[data-signal="pwm"]').click();
     assert.ok(await page.locator('[data-gpio="10"]').isDisabled());
@@ -68,17 +68,17 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     assert.equal(await page.locator("#wire-traces .fan-wire").count(), 2);
 
     await page.getByRole("button", { name: "Save connections", exact: true }).click();
-    await page.locator("#sensor-queued", { hasText: "Queued revision 1" }).waitFor();
+    await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-gpio="18"]').click();
-    assert.match((await page.locator("#sensor-queued").textContent()) ?? "", /GP10/);
-    assert.match((await page.locator("#sensor-draft").textContent()) ?? "", /GP18/);
+    assert.equal(await page.locator('[data-gpio="18"]').getAttribute("data-wire"), "sda");
+    assert.ok(await page.locator("#discard").isVisible());
     await capture("pending-and-draft");
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-gpio="10"]').click();
-    await page.locator("#apply-status", { hasText: "Revision 1 applied" }).waitFor();
+    await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
     assert.equal(await page.locator('[data-gpio="10"]').getAttribute("data-wire"), "sda");
     if (screenshotDirectory) await page.screenshot({ path: `${screenshotDirectory}/desktop.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -108,7 +108,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator("#sensor-fields").waitFor();
     assert.ok(await page.locator("#fan-fields").isHidden());
     assert.equal(await page.locator("[data-signal]:visible").count(), 2);
-    assert.match((await page.locator("#fan-status").textContent()) ?? "", /Not imaged/);
+    assert.ok(await page.locator("#add-fan").isHidden());
     await capture("mobile-sensor-only");
     await page.locator(`[data-target="wifi:health-pico"]`).click();
     await page.locator("#features-empty").waitFor();
@@ -118,7 +118,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator(`[data-target="wifi:old-pico"]`).click();
     await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
-    assert.match((await page.locator("#feature-status").textContent()) ?? "", /Unknown/);
+    assert.equal(await page.locator(".feature-summary").count(), 0);
     await capture("mobile-unknown");
     await page.locator(`[data-target="usb:runtime-usb"]`).click();
     await page.locator("#sensor-fields").waitFor();
@@ -126,8 +126,8 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator('[data-signal="pwm"]').click();
     await page.locator('[data-gpio="22"]').click();
     await page.getByRole("button", { name: "Save connections", exact: true }).click();
-    await page.locator("#apply-status", { hasText: "Connections saved on the Pico" }).waitFor();
-    assert.match((await page.locator("#fan-status").textContent()) ?? "", /Configured/);
+    await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
+    assert.ok(await page.locator("#add-fan").isHidden());
     assert.equal(site.network.requests.filter((request) => request.url.pathname.endsWith("/flash")).length, 0);
     await page.locator('[data-signal="pwm"]').click();
     await page.locator('[data-signal="pwm"]').click();
@@ -183,7 +183,7 @@ test("USB imaging and failed inspection show the correct status and can be refre
     assert.ok(await page.locator("#save").isDisabled());
     await page.getByRole("button", { name: "Retry reading" }).click();
     await page.locator("#sensor-fields").waitFor();
-    assert.match((await page.locator("#feature-status").textContent()) ?? "", /MCP9808/);
+    assert.equal(await page.locator(".feature-summary").count(), 0);
     site.network.use({
       name: "USB disconnected",
       routes: [{ method: "GET", path: "/api/picos", respond: () => ({ json: { targets: [], activeRunId: null } }) }],
@@ -259,9 +259,9 @@ test("An image change keeps a draft visible and clears the warning on save or di
     assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
     assert.ok(await page.locator("#fan-fields").isHidden());
     await page.getByRole("button", { name: "Save connections", exact: true }).click();
-    await page.locator("#apply-status", { hasText: "Revision 1" }).waitFor();
+    await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
     assert.doesNotMatch((await page.locator("#selection-status").textContent()) ?? "", /image changed/);
-    await page.locator("#apply-status", { hasText: "Revision 1 applied" }).waitFor();
+    await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-gpio="12"]').click();
@@ -277,7 +277,7 @@ test("An image change keeps a draft visible and clears the warning on save or di
     await page.locator("#selection-status", { hasText: "The Pico image changed" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
     assert.ok(await page.getByRole("button", { name: "Discard draft" }).isEnabled());
-    assert.match((await page.locator("#sensor-draft").textContent()) ?? "", /not imaged.*GP12/);
+    assert.ok(await page.locator("#discard").isVisible());
     const directory = process.env["PICO_SCREENSHOT_DIR"];
     if (directory) await page.screenshot({ path: `${directory}/image-changed-draft.png`, fullPage: true });
     await page.getByRole("button", { name: "Discard draft" }).click();
@@ -394,24 +394,26 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   assert.equal(await sensor.getAttribute("style"), position);
   assert.equal(await drawn.count(), 2);
   await page.locator("#add-fan").click();
+  await page.locator('[data-add="supply"]').click();
   await port("fan-power").click();
   assert.equal(await page.locator(".pin-bank button:enabled").count(), 0);
   assert.equal(await page.locator("#canvas .eligible").count(), 1);
-  await source("external").click();
+  assert.equal(await page.locator("#supply").count(), 0);
+  const supply = page.locator('.extra[data-kind="supply"]');
+  await supply.locator('[data-source][data-kind="external"]').click();
   await port("fan-ground").click();
   assert.ok(await source(8).isDisabled());
   assert.ok(await source(18).isDisabled());
-  await source("return").click();
+  await supply.locator('[data-source][data-kind="return"]').click();
   await source(38).click();
-  await port("supply-ground").click();
-  assert.ok(await page.locator("#power-guide").isHidden());
+  await supply.locator('[data-port][data-kind="GND"]').click();
+  assert.equal(await page.locator("#power-guide").count(), 0);
   assert.equal(await drawn.count(), 5);
   await signal("pwm").click();
   await gpio(15).click();
   await gpio(14).click();
   await signal("tach").click();
-  for (const id of ["pico-board", "fan-fields", "supply"]) {
-    const part = page.locator("#" + id);
+  for (const part of [page.locator("#pico-board"), page.locator("#fan-fields"), supply]) {
     const grip = part.locator(".grip");
     const prior = await part.getAttribute("style");
     await grip.press("ArrowDown");
@@ -428,7 +430,7 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   if (dir) await page.locator("#canvas").screenshot({ path: dir + "/power-phone.png" });
   assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
   await page.locator("#save").click();
-  await page.locator("#apply-status", { hasText: "Revision 1 applied" }).waitFor();
+  await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
   const body = site.network.requests.find((r) => r.method === "PUT")?.body as PicoWiring;
   assert.deepEqual(Object.keys(body).sort(), ["fan", "sensor"]);
   assert.deepEqual(body.fan, { enabled: true, pwm: 15, tach: 14 });
@@ -513,7 +515,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   await p.locator("#zoom-out").click();
   await p.locator("#zoom-out").click();
   assert.ok(width && ((await p.locator("#pico-board").boundingBox())?.width ?? 0) < width);
-  await p.locator("#parts-drawer summary").click();
+
   for (const type of ["pd", "buck", "switch", "fan", "boost", "oled", "pot", "supply"])
     await p.locator(`[data-add="${type}"]`).click();
   const part = (type: string) => p.locator(`.extra[data-kind="${type}"]`);
@@ -574,7 +576,7 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   const p = site.page;
   p.setDefaultTimeout(7000);
   await p.locator('[data-target="wifi:office-pico"]').click();
-  await p.locator("#parts-drawer summary").click();
+
   for (const type of ["supply", "fan", "fan", "oled"]) await p.locator(`[data-add="${type}"]`).click();
   const fans = p.locator('.extra[data-kind="fan"]');
   const supply = p.locator('.extra[data-kind="supply"]');
@@ -628,4 +630,38 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   assert.match(await fans.first().innerText(), /Switch open/);
   assert.match(await fans.last().innerText(), /Connect input power/);
   assert.ok(await p.locator("#save").isDisabled());
+});
+
+test("Parts stay within reach while editing an incomplete circuit", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/manage/imaging",
+    viewport: { width: 1230, height: 700 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(6000);
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#add-fan").click();
+  assert.ok(await p.locator("#save").isDisabled());
+  assert.equal(await p.locator("#supply, #connections, #power-guide, #fan-guide, #save-description").count(), 0);
+  await p.locator('[data-add="buck"]').click();
+  await p.locator(".extra[data-kind=buck]").waitFor();
+  assert.ok(await p.locator("#save").isDisabled());
+  for (const width of [1230, 390]) {
+    await p.setViewportSize({ width, height: 700 });
+    for (const distance of [160, 420]) {
+      await p.evaluate(
+        `window.scrollTo(0,document.getElementById('diagram-cell').getBoundingClientRect().top+scrollY+${distance})`,
+      );
+      await p.evaluate("new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))");
+      const box = await p.locator("#parts-drawer").boundingBox();
+      assert.ok(box && box.y >= 0 && box.y < 12 && box.y + box.height < 700);
+    }
+    assert.ok(await p.evaluate("document.documentElement.scrollWidth<=innerWidth"));
+  }
+  await p.locator('[data-add="supply"]').click();
+  assert.equal(await p.locator('.extra[data-kind="supply"]').count(), 1);
+  assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
+  await p.locator("#discard").click();
 });

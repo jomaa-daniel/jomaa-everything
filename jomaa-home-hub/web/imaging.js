@@ -94,7 +94,7 @@ function endSession() {
   $("workspace").hidden = true;
   $("login-section").hidden = false;
   $("logout").hidden = true;
-  $("refresh").hidden = true;
+  $("refresh").hidden = $("open-simulator").hidden = true;
   $("pico-list").replaceChildren();
   drag = null;
   choice = null;
@@ -168,11 +168,7 @@ async function refresh() {
       else render();
     }
     renderTargets();
-    notice(
-      usb.status === "rejected"
-        ? `Wi-Fi devices loaded. USB discovery failed: ${usb.reason.message}`
-        : `${targets.length} Picos available to select.`,
-    );
+    notice(usb.status === "rejected" ? `Wi-Fi devices loaded. USB discovery failed: ${usb.reason.message}` : "");
   } catch (error) {
     if (request.isCurrent()) fail(error);
   } finally {
@@ -217,7 +213,7 @@ async function choose(target) {
   requests.cancel("poll");
   clearTimeout(timer);
   choice = drag = null;
-  if (virtual()) notice("Simulator closed.");
+  if (virtual()) notice("");
   selected = target;
   showMode();
   installed = null;
@@ -297,18 +293,6 @@ function validation() {
   ];
   return new Set(used).size !== used.length ? "Each connection needs a separate GPIO." : "";
 }
-function status(id) {
-  if (features() === null) return "Unknown · installed image unavailable";
-  if (!hasFeature(id)) return "Not imaged";
-  const saved = savedWiring();
-  if (id === "mcp9808" || id === "fan") {
-    if (!saved) return "Unknown · wiring unavailable";
-    const connection = id === "mcp9808" ? saved.sensor : saved.fan;
-    if (!connection.enabled) return "Not configured";
-    return `Configured · ${connectionSummary(id, saved)}`;
-  }
-  return "Not configured";
-}
 function connectionSummary(id, value) {
   const connection = id === "mcp9808" ? value.sensor : value.fan;
   if (!connection.enabled) return "Not configured";
@@ -317,58 +301,10 @@ function connectionSummary(id, value) {
     ? `I²C${connection.bus} / 0x${connection.address.toString(16)} / SDA ${pin(connection.sda)} / SCL ${pin(connection.scl)}`
     : `PWM ${pin(connection.pwm)} / tach ${pin(connection.tach)}`;
 }
-function connectionChange(id, draft) {
-  const configuration = selected.configuration,
-    key = id === "mcp9808" ? "sensor" : "fan";
-  if (draft)
-    return desiredWiring() && !equal(wiring[key], desiredWiring()[key])
-      ? `Draft${!hasFeature(id) ? ` for ${id === "mcp9808" ? "MCP9808" : "PWM"} (${features() === null ? "image unavailable" : "not imaged"})` : ""} · ${connectionSummary(id, wiring)}`
-      : "";
-  if (!hasFeature(id)) return "";
-  return selected.connection === "wifi" &&
-    pending(configuration) &&
-    !equal(configuration.wiring[key], configuration.reportedWiring[key])
-    ? `Queued revision ${configuration.revision} · ${connectionSummary(id, configuration.wiring)}`
-    : "";
-}
-function renderFeatureStatus() {
-  setText(
-    "feature-status",
-    features() === null
-      ? "Unknown"
-      : catalog.features
-          .filter((f) => hasFeature(f.id))
-          .map((f) => f.label)
-          .join(" · ") || "None",
-  );
-  $("features-empty").hidden = features() === null || hasFeature("mcp9808") || hasFeature("fan");
-  for (const [prefix, id] of [
-    ["sensor", "mcp9808"],
-    ["fan", "fan"],
-  ]) {
-    setText(prefix + "-status", `On Pico · ${status(id)}`);
-    for (const draft of [false, true]) {
-      const change = connectionChange(id, draft),
-        line = prefix + (draft ? "-draft" : "-queued");
-      setText(line, change);
-      $(line).hidden = !change;
-    }
-    $(prefix + "-summary").hidden = !hasFeature(id) && !connectionChange(id, true);
-  }
-}
 function updateApplyStatus() {
   if (selected?.connection !== "wifi") return;
-  const configuration = selected.configuration;
-  setText(
-    "apply-status",
-    pending(configuration)
-      ? `Revision ${configuration.revision} queued / waiting for the Pico to report its connections.`
-      : configuration
-        ? configuration.revision
-          ? `Revision ${configuration.revision} applied / connections reported by the Pico.`
-          : "Connections reported by the Pico."
-        : "",
-  );
+  if (pending(selected.configuration)) setText("apply-status", "Saving to Pico…");
+  else if ($("apply-status").textContent === "Saving to Pico…") setText("apply-status", "Saved");
 }
 const canvas = $("canvas");
 const terminals = [...canvas.querySelectorAll("[data-signal]")];
@@ -391,7 +327,7 @@ function compatible(signal, gpio) {
   const partner = assigned(signal === "sda" ? "scl" : "sda");
   return gpio % 2 === (signal === "sda" ? 0 : 1) && (partner === null || pinBus(gpio) === pinBus(partner));
 }
-ratings($("supply"), "Output", "Max");
+
 ratings($("fan-fields"), "Rated", "Draw");
 let ports = [...canvas.querySelectorAll("[data-port]")];
 const sources = new Map([...canvas.querySelectorAll("[data-source]")].map((pin) => [pin.dataset.source, pin]));
@@ -487,7 +423,7 @@ function insertPart(item) {
 }
 for (const [kind, spec] of Object.entries(components)) {
   if (spec.inline) continue;
-  const add = element("button", "+ " + spec.name);
+  const add = element("button", "+ " + (kind === "fan" ? "Extra fan" : spec.name));
   add.dataset.add = kind;
   add.type = "button";
   add.onclick = () => {
@@ -574,10 +510,7 @@ function saveDiagram() {
   try {
     localStorage.setItem(diagramKey, JSON.stringify(virtual() ? { ...diagram, wiring } : diagram));
   } catch {
-    setText(
-      "layout-note",
-      "This browser cannot save the diagram. Positions and power wires will last until you leave.",
-    );
+    notice("This browser cannot save the diagram.", true);
   }
 }
 function attached(button) {
@@ -736,7 +669,7 @@ function renderDiagram() {
     $(group + "-fields").hidden = !supported || !wiring[group].enabled;
     $("remove-" + group).disabled = !enabled;
   }
-  $("supply").hidden = $("fan-guide").hidden = $("fan-fields").hidden;
+
   if (choice?.closest("[hidden]")) choice = null;
   $("sensor-settings").hidden = assigned("sda") === null || assigned("scl") === null;
   $("sensor-address").value = String(wiring.sensor.address);
@@ -781,12 +714,6 @@ function renderDiagram() {
       };
     }
   }
-  const missing = ports
-    .filter((port) => !port.closest("[hidden]") && !powerTarget(port))
-    .map((port) => port.getAttribute("aria-label"));
-  $("power-guide").hidden = !missing.length;
-  setText("power-guide", "Open terminals · " + missing.join(" · "));
-
   const roles =
     selectedPin === undefined
       ? []
@@ -801,7 +728,7 @@ function renderDiagram() {
           );
 
   $("cancel-wire").hidden = !choice && !spliceMode;
-  let hint = "Tap a wired pin to disconnect. Tap two free pins or drag between them to connect.";
+  let hint = "";
   if (signal) hint = signalLabels[signal] + " → choose a highlighted GPIO.";
   else if (selectedPin !== undefined) hint = `GP${selectedPin} → ${roles.join(" · ")}`;
   else if (choice) {
@@ -1172,8 +1099,6 @@ function render() {
   if (!selected || !wiring) return;
   if (!dirty()) imageChanged = false;
   $("configuration").hidden = false;
-  $("selected-device").textContent = `${selected.name} / ${selected.ip || selected.uniqueId || selected.id}`;
-  $("connection-kind").textContent = virtual() ? "SIMULATION" : selected.connection === "usb" ? "USB" : "Wi-Fi";
   $("simulate-copy").disabled = busy || inspecting || !savedWiring();
   $("open-simulator").disabled = busy;
   setText(
@@ -1196,13 +1121,15 @@ function render() {
   $("selection-status").classList.toggle("error", Boolean(inspectionError));
   $("selection-status").classList.toggle("warning", imageChanged);
   const wifi = selected.connection === "wifi" && savedWiring() && (hasFeature("fan") || hasFeature("mcp9808"));
-  $("debug-panel").hidden = !wifi;
+  $("debug-panel").hidden = $("debug-toggle").hidden = !wifi;
   if (!wifi || !configurable() || pending(selected.configuration)) stopDebug();
   $("debug-toggle").disabled = !wifi || !configurable() || pending(selected.configuration) || busy;
-  renderFeatureStatus();
+  $("features-empty").hidden = features() === null || hasFeature("mcp9808") || hasFeature("fan");
   $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
   $("wiring-fields").disabled = busy;
-  setText("wiring-error", inspecting ? "" : validation());
+  $("save").hidden = !dirty() && !busy;
+  $("save").title = validation() || "Save GPIO settings and restart this Pico";
+  if (dirty() && $("apply-status").textContent === "Saved") setText("apply-status", "");
   $("discard").hidden = !dirty();
   $("discard").disabled = busy;
   $("save").disabled =
@@ -1212,12 +1139,6 @@ function render() {
     Boolean(validation()) ||
     (selected.connection === "usb" && Boolean(activeRunId));
   $("save").textContent = busy ? "Saving…" : "Save connections";
-  $("save-description").textContent =
-    activeRunId && selected.connection === "usb"
-      ? "A USB imaging operation is active. Wait for it to finish."
-      : dirty()
-        ? "Unsaved connection changes. Saving preserves the installed features and restarts the Pico."
-        : "Configure connections for the installed image. Its features remain unchanged.";
   const configuration = selected.configuration;
   setText(
     "temperature-reading",
@@ -1295,7 +1216,7 @@ $("wiring-form").addEventListener("submit", async (event) => {
       installed = result;
       wiring = structuredClone(result.wiring);
       imageChanged = false;
-      setText("apply-status", "Connections saved on the Pico / restarting with the same installed features.");
+      setText("apply-status", "Saved");
     }
   } catch (error) {
     if (request.isCurrent()) {
@@ -1350,7 +1271,7 @@ async function start() {
     $("login-section").hidden = true;
     $("workspace").hidden = false;
     $("logout").hidden = false;
-    $("refresh").hidden = false;
+    $("refresh").hidden = $("open-simulator").hidden = false;
     await refresh();
   } catch (error) {
     endSession();
@@ -1565,17 +1486,8 @@ function showMode() {
   const sim = virtual();
   $("simulator").hidden = !sim;
   $("simulate-copy").hidden = sim;
-  document.querySelector(".feature-summary").hidden = sim;
-  document.querySelector(".configuration-actions").hidden = sim;
-  $("connections").hidden = sim;
   $("open-simulator").setAttribute("aria-pressed", String(sim));
-  setText(
-    "layout-note",
-    sim
-      ? "Simulator only. Connect power, ground and signal pins. Edits rerun the firmware."
-      : "Drag parts to move them. Positions and power wires are saved in this browser. Save connections sends signal changes to the Pico.",
-  );
-  setText("configuration-title", sim ? "02 / Simulate connections" : "02 / Configure connections");
+  setText("configuration-title", sim ? "Simulator" : "Wiring board");
 }
 function stopSimulation() {
   clearTimeout(simulationTimer);
@@ -1588,14 +1500,16 @@ function example() {
   initial.sensor.enabled = initial.fan.enabled = true;
   const headers = (label) => catalog.header.flatMap((name, i) => (name === label ? [String(i + 1)] : []));
   const [sensorGround, common] = headers(ground);
+  const id = "part-" + crypto.randomUUID();
   return {
     wiring: initial,
+    items: [{ kind: "supply", id }],
     power: {
       vdd: headers(sensorSupply)[0],
       "sensor-ground": sensorGround,
-      "supply-ground": common,
-      "fan-power": "external",
-      "fan-ground": "return",
+      [id + "-common-ground"]: common,
+      "fan-power": id + "-out",
+      "fan-ground": id + "-return",
     },
   };
 }
@@ -1628,7 +1542,7 @@ function openSimulator(copy = false, reset = false) {
   diagramKey = null;
   selected = { key: "simulator", id: "Host Python", name: "Simulated Pico", connection: "simulator", available: true };
   remember(selected.key);
-  notice("Simulator open · physical devices unchanged.");
+  notice("");
   wiring = structuredClone(simulationDrawing.wiring);
   installed = { features: ["mcp9808", "fan"], wiring, wifi: { transport: catalog.defaultWifiTransport } };
   choice = drag = null;
@@ -1677,11 +1591,10 @@ async function runSimulation() {
   if (!virtual()) return;
   stopSimulation();
   for (const id of ["sim-command", "sim-reading", "sim-fans"]) setText(id, "—");
-  const problem = validation();
-  if (problem) {
-    setText("sim-state", problem);
-    return;
-  }
+  const ready = structuredClone(wiring);
+  if (!ready.sensor.enabled || ready.sensor.sda === null || ready.sensor.scl === null)
+    ready.sensor = catalog.defaults.sensor;
+  if (!ready.fan.enabled || ready.fan.pwm === null) ready.fan = catalog.defaults.fan;
   const active = parts.filter((part) => part.dataset.kind === "fan" && !part.hidden);
   const fans = [];
   const driven = [];
@@ -1706,13 +1619,13 @@ async function runSimulation() {
     return;
   }
   const sensorPowered =
-    wiring.sensor.enabled &&
+    ready.sensor.enabled &&
     Boolean(
       reachesHeader(canvas.querySelector('[data-port="vdd"]'), powerTarget) &&
       reachesHeader(canvas.querySelector('[data-port="sensor-ground"]'), powerTarget),
     );
   const body = {
-    wiring,
+    wiring: ready,
     fans,
     sensorPowered,
     temperature: Number($("sim-temp").value),
