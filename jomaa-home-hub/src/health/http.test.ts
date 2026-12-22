@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { fanReport, ownerSession } from "../testing.js";
 import { Hub } from "../hub.js";
 import { Accounts } from "../accounts.js";
@@ -63,9 +63,16 @@ await test("HTTPS API separates admin and device auth and persists authenticated
   );
   const ca = readFileSync(join(dir, "cert.pem"));
   const store = new HealthStore(join(dir, "health.sqlite"));
-  const accounts = new Accounts(":memory:");
-  const api = new Api(new Hub(), matter, "test-hub-password", accounts, new Clicks(":memory:"), silentLog, {
-    health: store,
+  const accounts = new Accounts(":memory:", settings.accounts);
+  const api = hubApi({
+    hub: new Hub(),
+    matter: matter,
+    password: "test-hub-password",
+    accounts: accounts,
+    log: silentLog,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
+    health: { store: store, i2c: settings.i2c, page: settings.health },
     layoutPath: null,
     organization: null,
     secrets: null,
@@ -444,10 +451,17 @@ await test("device inventory includes registered Matter nodes without issuing Pi
     },
   };
   const store = new HealthStore(":memory:");
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const server = httpServer(
-    new Api(new Hub(), controller, "inventory-test-password", accounts, new Clicks(":memory:"), silentLog, {
-      health: store,
+    hubApi({
+      hub: new Hub(),
+      matter: controller,
+      password: "inventory-test-password",
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: store, i2c: settings.i2c, page: settings.health },
       layoutPath: null,
       organization: null,
       secrets: null,

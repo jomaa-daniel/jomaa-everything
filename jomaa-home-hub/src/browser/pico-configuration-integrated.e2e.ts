@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright-core";
 import { Accounts } from "../accounts.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
+import { settings } from "../settings.js";
 import { Clicks } from "../clicks.js";
 import { HealthStore } from "../health/store.js";
 import { Hub } from "../hub.js";
@@ -288,13 +289,20 @@ async function openFixture(t: TestContext, viewport: { width: number; height: nu
     { stdio: "ignore" },
   );
   const ca = readFileSync(join(directory, "cert.pem"));
-  const accounts = (resources.accounts = new Accounts(join(directory, "accounts.sqlite")));
+  const accounts = (resources.accounts = new Accounts(join(directory, "accounts.sqlite"), settings.accounts));
   const clicks = (resources.clicks = new Clicks(":memory:"));
   let health = (resources.health = new HealthStore(join(directory, "health.sqlite")));
   const usb = new UsbPico(new PicoFiles(join(directory, "usb"), ["health", "wifi", "mcp9808"]));
   const makeApi = () => {
-    return new Api(new Hub(), matter, password, accounts, clicks, silentLog, {
-      health,
+    return hubApi({
+      hub: new Hub(),
+      matter,
+      password,
+      accounts,
+      prefetch: { clicks, settings: settings.prefetch },
+      log: silentLog,
+      tailscale: null,
+      health: { store: health, i2c: settings.i2c, page: settings.health },
       layoutPath: null,
       organization: null,
       secrets: null,

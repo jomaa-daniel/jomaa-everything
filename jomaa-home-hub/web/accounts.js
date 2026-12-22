@@ -45,7 +45,7 @@ export function when(timestamp) {
  * Runs an owner-only page: the hub password sign-in when signed out, a notice
  * for accounts, and load for the owner. Returns the function that starts it.
  */
-export function ownerPage(load) {
+export function ownerPage(load, onReady = () => {}) {
   let state = "loading";
   const show = (next) => {
     state = next;
@@ -71,6 +71,7 @@ export function ownerPage(load) {
       if (!(reason instanceof ApiError && reason.status === 401)) notify(reason.message);
     } finally {
       if (state === "loading") show(owner ? "owner" : "signed-out");
+      if (state === "owner") onReady();
     }
   };
   $("login-form").addEventListener("submit", async (event) => {

@@ -4,15 +4,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AccountError, Accounts, inviteLifetimeMs, sessionLifetimeMs } from "./accounts.js";
+import { AccountError, Accounts } from "./accounts.js";
 import { settings } from "./settings.js";
 
 test("invites and sessions expire", async () => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   let now = 1_000_000;
   accounts.now = () => now;
   const { token } = accounts.createInvite();
-  now += inviteLifetimeMs;
+  now += accounts.inviteLifetimeMs;
   assert.throws(() => accounts.checkInvite(token), AccountError);
   assert.equal(accounts.invites()[0]?.status, "expired");
 
@@ -21,14 +21,14 @@ test("invites and sessions expire", async () => {
   assert.equal(account.username, "sam");
   const session = accounts.createSession("sam");
   assert.equal(accounts.session(session)?.username, "sam");
-  now += sessionLifetimeMs;
+  now += accounts.sessionLifetimeMs;
   assert.equal(accounts.session(session), null);
   accounts.prune();
   assert.equal(accounts.session(session), null);
 });
 
 test("daily opens retain zero days, lifetime totals, and unusable link attempts", (t) => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   t.after(() => {
     accounts.close();
   });
@@ -60,7 +60,7 @@ test("daily opens retain zero days, lifetime totals, and unusable link attempts"
 });
 
 test("expiration can expire and renew an unused link without erasing history", (t) => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   t.after(() => {
     accounts.close();
   });
@@ -68,9 +68,9 @@ test("expiration can expire and renew an unused link without erasing history", (
   accounts.now = () => now;
   const { invite, token } = accounts.createInvite();
   accounts.openInvite(token);
-  now += inviteLifetimeMs;
+  now += accounts.inviteLifetimeMs;
   assert.equal(accounts.invite(invite.id).status, "expired");
-  const renewed = accounts.setInviteExpiration(invite.id, now + inviteLifetimeMs);
+  const renewed = accounts.setInviteExpiration(invite.id, now + accounts.inviteLifetimeMs);
   assert.equal(renewed.status, "pending");
   assert.equal(accounts.checkInvite(token).expiresAt, renewed.expiresAt);
   accounts.setInviteExpiration(invite.id, now);
@@ -81,7 +81,7 @@ test("expiration can expire and renew an unused link without erasing history", (
     assert.throws(() => accounts.setInviteExpiration(invite.id, invalid), AccountError);
   accounts.revokeInvite(invite.id);
   assert.equal(accounts.invite(invite.id).status, "revoked");
-  assert.throws(() => accounts.setInviteExpiration(invite.id, now + inviteLifetimeMs), AccountError);
+  assert.throws(() => accounts.setInviteExpiration(invite.id, now + accounts.inviteLifetimeMs), AccountError);
 });
 
 test("the created account and access history persist after account deletion and reopening", async (t) => {
@@ -90,7 +90,7 @@ test("the created account and access history persist after account deletion and 
     rmSync(directory, { recursive: true, force: true });
   });
   const path = join(directory, "accounts.sqlite");
-  let accounts = new Accounts(path);
+  let accounts = new Accounts(path, settings.accounts);
   t.after(() => {
     accounts.close();
   });
@@ -110,7 +110,7 @@ test("the created account and access history persist after account deletion and 
   assert.equal(accounts.inviteActivity(invite.id).total, 2, "joining does not count as another opening");
   accounts.deleteAccount(account.username);
   accounts.close();
-  accounts = new Accounts(path);
+  accounts = new Accounts(path, settings.accounts);
   const detail = accounts.invite(invite.id);
   assert.equal(detail.status, "used");
   assert.deepEqual(detail.account, { username: "sarah", createdAt: account.createdAt });
@@ -122,7 +122,7 @@ test("the created account and access history persist after account deletion and 
 });
 
 test("passwords are verified without storing them", async () => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   await accounts.join(accounts.createInvite().token, "sam", "a long enough password");
   assert.equal((await accounts.verify("sam", "a long enough password"))?.username, "sam");
   assert.equal(await accounts.verify("sam", "the wrong password"), null);
@@ -130,7 +130,7 @@ test("passwords are verified without storing them", async () => {
 });
 
 test("unused link access edits apply at signup and failed edits preserve its grants", async (t) => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   t.after(() => {
     accounts.close();
   });
@@ -146,11 +146,11 @@ test("unused link access edits apply at signup and failed edits preserve its gra
     ]),
   );
   assert.deepEqual(accounts.invite(invite.id).grants, grants, "a failed update rolls back the deleted grants");
-  now += inviteLifetimeMs;
+  now += accounts.inviteLifetimeMs;
   assert.deepEqual(accounts.setInviteGrants(invite.id, [{ node: catalog.defaultNode, scopes: ["lights"] }]).grants, [
     { node: catalog.defaultNode, scopes: ["lights"] },
   ]);
-  accounts.setInviteExpiration(invite.id, now + inviteLifetimeMs);
+  accounts.setInviteExpiration(invite.id, now + accounts.inviteLifetimeMs);
   assert.deepEqual((await accounts.join(token, "changed-access", "a long enough password")).grants, [
     { node: catalog.defaultNode, scopes: ["lights"] },
   ]);
@@ -161,7 +161,7 @@ test("unused link access edits apply at signup and failed edits preserve its gra
 });
 
 test("an account keeps its newest sessions up to the configured count", async () => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   await accounts.join(accounts.createInvite().token, "sam", "a long enough password");
   const sessions = Array.from({ length: settings.accounts.sessionsPerAccount + 1 }, () =>
     accounts.createSession("sam"),
@@ -171,11 +171,29 @@ test("an account keeps its newest sessions up to the configured count", async ()
 });
 
 test("scopes are stored in a fixed order without duplicates", async () => {
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   await accounts.join(accounts.createInvite().token, "sam", "a long enough password");
   assert.deepEqual(
     accounts.setGrants("sam", [{ node: catalog.defaultNode, scopes: ["manage", "lights", "manage"] }]).grants,
     [{ node: catalog.defaultNode, scopes: ["lights", "manage"] }],
   );
   assert.throws(() => accounts.setGrants("nobody", [{ node: catalog.defaultNode, scopes: [] }]), AccountError);
+});
+
+test("two concurrent joins with one invite create one account", async () => {
+  const accounts = new Accounts(":memory:", settings.accounts);
+  const { token } = accounts.createInvite();
+  const results = await Promise.allSettled([
+    accounts.join(token, "first", "a long enough password"),
+    accounts.join(token, "second", "a long enough password"),
+  ]);
+  assert.deepEqual(results.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
+  const refused = results.find((result) => result.status === "rejected");
+  assert.ok(refused?.reason instanceof AccountError);
+  assert.equal(accounts.accounts().length, 1);
+  assert.deepEqual(
+    accounts.invites().map((invite) => invite.status),
+    ["used"],
+  );
+  assert.throws(() => accounts.checkInvite(token), AccountError);
 });

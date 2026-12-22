@@ -33,6 +33,8 @@ export class HealthHttp {
     private readonly matter: MatterAdmin,
     private readonly hub: Hub,
     private readonly organization: Organization | null,
+    private readonly i2c = settings.i2c,
+    private readonly page = settings.health,
   ) {
     this.#debug = new PicoDebug(store);
     this.#connectivity = new Connectivity(hub);
@@ -74,7 +76,7 @@ export class HealthHttp {
       } else if (ping[2] === "fan/report") {
         json(res, 200, this.store.fan.record(id, await body(req)));
       } else if (ping[2] === "i2c") {
-        const result = this.store.i2c.record(id, await body(req, settings.i2c.maxRequestBytes));
+        const result = this.store.i2c.record(id, await body(req, this.i2c.maxRequestBytes));
         json(res, 200, { ok: true, duplicate: result.duplicate });
       } else {
         const result = this.store.record(id, await body(req));
@@ -91,8 +93,8 @@ export class HealthHttp {
       const id = decodeURIComponent(capture[1] ?? "");
       if (capture[2] === "events") this.live(req, res, id, currentAccess);
       else {
-        const limit = Number(url.searchParams.get("limit") ?? settings.i2c.historyLimit);
-        if (limit > settings.i2c.historyLimit) throw new HealthError(400, "limit too large");
+        const limit = Number(url.searchParams.get("limit") ?? this.i2c.historyLimit);
+        if (limit > this.i2c.historyLimit) throw new HealthError(400, "limit too large");
         json(
           res,
           200,
@@ -202,11 +204,11 @@ export class HealthHttp {
           : [],
         matterConnected: this.matter.ready,
         retentionDays: this.store.retentionDays,
-        health: settings.health,
+        health: this.page,
         i2c: {
-          historyLimit: settings.i2c.historyLimit,
-          liveRows: settings.i2c.liveRows,
-          reconnectMilliseconds: settings.i2c.reconnectMilliseconds,
+          historyLimit: this.i2c.historyLimit,
+          liveRows: this.i2c.liveRows,
+          reconnectMilliseconds: this.i2c.reconnectMilliseconds,
         },
         groups: this.hub
           .list()
@@ -247,7 +249,7 @@ export class HealthHttp {
   }
 
   private live(req: IncomingMessage, res: ServerResponse, id: string, currentAccess: () => Access): void {
-    const snapshot = this.store.i2c.logs(id, settings.i2c.liveRows);
+    const snapshot = this.store.i2c.logs(id, this.i2c.liveRows);
     let closed = false;
     let blocked = false;
     const pending: [string, unknown][] = [];
@@ -278,7 +280,7 @@ export class HealthHttp {
         return;
       }
       pending.push([event, value]);
-      if (pending.length > settings.i2c.liveRows) close();
+      if (pending.length > this.i2c.liveRows) close();
       else flush();
     };
     const unsubscribe = this.store.i2c.subscribe(id, (entry) => {
@@ -296,10 +298,10 @@ export class HealthHttp {
       "X-Accel-Buffering": "no",
     });
     res.flushHeaders();
-    res.write(`retry: ${settings.i2c.reconnectMilliseconds}\n\n`);
+    res.write(`retry: ${this.i2c.reconnectMilliseconds}\n\n`);
     const timer = setInterval(() => {
       send("keepalive", {});
-    }, settings.i2c.keepaliveSeconds * 1000);
+    }, this.i2c.keepaliveSeconds * 1000);
     timer.unref();
     send("snapshot", snapshot);
     req.on("aborted", close);

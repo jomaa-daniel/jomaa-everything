@@ -9,6 +9,19 @@ export interface AccountSettings {
   inviteLifetimeDays: number;
   inviteChartDays: number;
   passwordLength: { min: number; max: number };
+  busyTimeoutMs: number;
+}
+
+export interface TailscaleSettings {
+  /** Python interpreter that runs tailnet.py. */
+  python: string;
+  /** tailnet.py, resolved against the hub directory. */
+  script: string;
+  commandTimeoutSeconds: number;
+  syncIntervalSeconds: number;
+  observationMaxAgeSeconds: number;
+  downloadUrl: string;
+  adminUsersUrl: string;
 }
 
 export interface SecretSettings {
@@ -29,21 +42,25 @@ export interface PrefetchSettings {
   concurrency: number;
 }
 
+/** Refresh and history limits for the device health views. */
+export interface HealthPageSettings {
+  refreshSeconds: number;
+  historyLimit: number;
+  discoveryRefreshSeconds: number;
+  goveeStatusCacheSeconds: number;
+  goveeStatusConcurrency: number;
+  goveeStatusTimeoutSeconds: number;
+}
+
 export interface Settings {
   cameraConfigFile: string;
   cameraMonitoringConfigFile: string;
   accounts: AccountSettings;
+  tailscale: TailscaleSettings;
   prefetch: PrefetchSettings;
   secrets: SecretSettings;
   i2c: I2CSettings;
-  health: {
-    refreshSeconds: number;
-    historyLimit: number;
-    discoveryRefreshSeconds: number;
-    goveeStatusCacheSeconds: number;
-    goveeStatusConcurrency: number;
-    goveeStatusTimeoutSeconds: number;
-  };
+  health: HealthPageSettings;
 }
 
 export interface I2CSettings {
@@ -101,6 +118,47 @@ function positive(fields: Fields, key: string, where: string): number {
   const value = fields.required(key).int(key);
   if (value === null || value < 1) throw new Error(`${where}.${key} must be a whole number of at least 1`);
   return value;
+}
+
+function text(fields: Fields, key: string, where: string): string {
+  const value = fields.required(key).string(key) ?? "";
+  if (value.trim() === "") throw new Error(`${where}.${key} must be a non-empty string`);
+  return value;
+}
+
+function httpsUrl(fields: Fields, key: string, where: string): string {
+  const value = text(fields, key, where);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${where}.${key} must be an https URL`);
+  }
+  if (url.protocol !== "https:") throw new Error(`${where}.${key} must be an https URL`);
+  return value;
+}
+
+function parseTailscale(value: unknown): TailscaleSettings {
+  const where = "tailscale";
+  const fields = new Fields(value, "settings.json tailscale").only(
+    "python",
+    "script",
+    "commandTimeoutSeconds",
+    "syncIntervalSeconds",
+    "observationMaxAgeSeconds",
+    "downloadUrl",
+    "adminUsersUrl",
+  );
+  const result: TailscaleSettings = {
+    python: text(fields, "python", where),
+    script: text(fields, "script", where),
+    commandTimeoutSeconds: positive(fields, "commandTimeoutSeconds", where),
+    syncIntervalSeconds: positive(fields, "syncIntervalSeconds", where),
+    observationMaxAgeSeconds: positive(fields, "observationMaxAgeSeconds", where),
+    downloadUrl: httpsUrl(fields, "downloadUrl", where),
+    adminUsersUrl: httpsUrl(fields, "adminUsersUrl", where),
+  };
+  return result;
 }
 
 /** A path relative to the release root that stays inside it. */
@@ -179,8 +237,26 @@ export function parseDeploySettings(text: string): DeploySettings {
 /** Parses settings.json; throws naming the first missing or invalid setting. */
 export function parseSettings(text: string): Settings {
   const root = new Fields(parseJson(text), "settings.json")
-    .only("accounts", "prefetch", "secrets", "i2c", "health", "cameraConfigFile", "cameraMonitoringConfigFile")
-    .required("accounts", "prefetch", "secrets", "i2c", "health", "cameraConfigFile", "cameraMonitoringConfigFile");
+    .only(
+      "accounts",
+      "tailscale",
+      "prefetch",
+      "secrets",
+      "i2c",
+      "health",
+      "cameraConfigFile",
+      "cameraMonitoringConfigFile",
+    )
+    .required(
+      "accounts",
+      "tailscale",
+      "prefetch",
+      "secrets",
+      "i2c",
+      "health",
+      "cameraConfigFile",
+      "cameraMonitoringConfigFile",
+    );
   const health = new Fields(root.value("health"), "settings.json health").only(
     "refreshSeconds",
     "historyLimit",
@@ -197,6 +273,7 @@ export function parseSettings(text: string): Settings {
       "inviteLifetimeDays",
       "inviteChartDays",
       "passwordLength",
+      "busyTimeoutMs",
     )
     .required("databaseFile", "passwordLength");
   const length = new Fields(accounts.value("passwordLength"), "settings.json accounts.passwordLength").only(
@@ -218,7 +295,9 @@ export function parseSettings(text: string): Settings {
       inviteLifetimeDays: positive(accounts, "inviteLifetimeDays", "accounts"),
       inviteChartDays: positive(accounts, "inviteChartDays", "accounts"),
       passwordLength: { min, max },
+      busyTimeoutMs: positive(accounts, "busyTimeoutMs", "accounts"),
     },
+    tailscale: parseTailscale(root.value("tailscale")),
     prefetch: parsePrefetch(root.value("prefetch")),
     secrets: parseSecrets(root.value("secrets")),
     i2c: parseI2C(root.value("i2c")),

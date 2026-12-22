@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { Accounts } from "../accounts.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { CameraMonitoring, parseMonitoringConfig } from "../camera-monitoring.js";
 import { Cameras, parseCameraConfig } from "../cameras.js";
 import { Clicks } from "../clicks.js";
@@ -233,12 +233,19 @@ const monitoringConfig = parseMonitoringConfig(
 );
 monitoringConfig.origin = historyOrigin;
 const monitoring = new CameraMonitoring(monitoringConfig, config, environment);
-const accounts = new Accounts(":memory:");
+const accounts = new Accounts(":memory:", settings.accounts);
 const password = "camera browser test password";
 await accounts.join(accounts.createInvite().token, "viewer", password);
 accounts.setGrants("viewer", [{ node: catalog.defaultNode, scopes: ["cameras"] }]);
 const origin = await serve(
-  new Api(new Hub(), noMatter, password, accounts, new Clicks(":memory:"), silentLog, {
+  hubApi({
+    hub: new Hub(),
+    matter: noMatter,
+    password: password,
+    accounts: accounts,
+    log: silentLog,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
     health: null,
     organization: null,
     layoutPath: null,

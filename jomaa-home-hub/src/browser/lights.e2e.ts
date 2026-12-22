@@ -1,3 +1,4 @@
+import { settings } from "../settings.js";
 // Drives the lights panel in Chrome against the real API and built pages with
 // lamps that keep reporting their old state after taking a command, and one
 // lamp that rejects every command.
@@ -6,7 +7,7 @@ import { after, test } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "../device.js";
 import { Group } from "../group.js";
 import { HealthStore } from "../health/store.js";
@@ -63,8 +64,15 @@ const hub = new Hub();
 for (const lamp of [...lamps, kitchen, desk]) hub.addDevice("test", lamp);
 hub.addRoom(new Group("living-room", "Living room", [...lamps, kitchen]));
 hub.addRoom(new Group("office", "Office", [desk]));
-const api = new Api(hub, noMatter, password, new Accounts(":memory:"), new Clicks(":memory:"), silentLog, {
-  health: new HealthStore(":memory:"),
+const api = hubApi({
+  hub: hub,
+  matter: noMatter,
+  password: password,
+  accounts: new Accounts(":memory:", settings.accounts),
+  log: silentLog,
+  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  tailscale: null,
+  health: { store: new HealthStore(":memory:"), i2c: settings.i2c, page: settings.health },
   layoutPath: null,
   organization: null,
   secrets: null,

@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { Hub } from "./hub.js";
 import { Fields, parseJson } from "./json.js";
 import { newLog } from "./log.js";
@@ -149,7 +149,7 @@ async function setup(ghCommand: string = gh.loggedIn): Promise<Env> {
   const logs: string[] = [];
   const fake = new FakeGitHub();
   const fakeUrl = await serve(fake.handle);
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const { token: invite } = accounts.createInvite();
   await accounts.join(invite, "guest", "guest password for the test");
   accounts.setGrants("guest", [{ node: catalog.defaultNode, scopes: ["lights", "devices", "manage"] }]);
@@ -160,11 +160,19 @@ async function setup(ghCommand: string = gh.loggedIn): Promise<Env> {
     timeoutMs: 5000,
   });
   const log = newLog({}, (line) => logs.push(line));
-  const api = new Api(new Hub(), noMatter, ownerPassword, accounts, new Clicks(":memory:"), log, {
+  const api = hubApi({
+    hub: new Hub(),
+    matter: noMatter,
+    password: ownerPassword,
+    accounts: accounts,
+    log: log,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
     health: null,
     layoutPath: null,
     organization: null,
     secrets: {
+      redeployPollSeconds: settings.secrets.redeployPollSeconds,
       files: envFiles(root),
       workflow,
       cli: new GitHubCli(ghCommand, deploySettings.githubTimeoutSeconds * 1000),

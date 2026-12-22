@@ -1,3 +1,4 @@
+import { settings } from "./settings.js";
 import { wiringCatalog } from "./pico-wiring.js";
 import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
@@ -5,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { Hub } from "./hub.js";
@@ -93,7 +94,7 @@ const passedTemperature: unknown[] = [
 test("Pico APIs require Devices access before discovering or launching, and refuse cross-origin flashes", async () => {
   const imager = new Imager();
   const runs = new PicoRuns(imager, imageSettings(), null);
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const clicks = new Clicks(":memory:");
   const { token } = accounts.createInvite();
   await accounts.join(token, "guest", "guest test password");
@@ -101,7 +102,14 @@ test("Pico APIs require Devices access before discovering or launching, and refu
   const guest = accounts.createSession("guest");
   const password = "pico api owner password";
   const origin = await serve(
-    new Api(new Hub(), matter, password, accounts, clicks, silentLog, {
+    hubApi({
+      hub: new Hub(),
+      matter: matter,
+      password: password,
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: clicks, settings: settings.prefetch },
+      tailscale: null,
       health: null,
       layoutPath: null,
       organization: null,

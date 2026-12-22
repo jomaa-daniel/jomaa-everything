@@ -1,6 +1,7 @@
+import { settings } from "./settings.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { Accounts, type Grant } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "./device.js";
@@ -78,25 +79,24 @@ async function setup(data: NodeCatalog = structuredClone(config)) {
   const make = (lamp: Lamp, federation: Federation, accounts: Accounts) => {
     const hub = new Hub();
     hub.addDevice("test", lamp);
-    return new Api(
-      hub,
-      noMatter,
-      ownerPassword,
-      accounts,
-      new Clicks(":memory:"),
-      silentLog,
-      {
-        health: new HealthStore(":memory:"),
-        layoutPath: null,
-        organization: new Organization(":memory:"),
-        secrets: null,
-        picos: null,
-      },
-      federation,
-    );
+    return hubApi({
+      hub: hub,
+      matter: noMatter,
+      password: ownerPassword,
+      accounts: accounts,
+      log: silentLog,
+      federation: federation,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: new HealthStore(":memory:"), i2c: settings.i2c, page: settings.health },
+      layoutPath: null,
+      organization: new Organization(":memory:"),
+      secrets: null,
+      picos: null,
+    });
   };
   const remote = new Federation(data, "remote", { REMOTE_KEY: key });
-  const remoteURL = await serve(make(remoteLamp, remote, new Accounts(":memory:")).handle);
+  const remoteURL = await serve(make(remoteLamp, remote, new Accounts(":memory:", settings.accounts)).handle);
   const forwarded: { url: string; init: RequestInit }[] = [];
   const transport: typeof fetch = (url, init) => {
     const request = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
@@ -105,7 +105,7 @@ async function setup(data: NodeCatalog = structuredClone(config)) {
     const path = new URL(request).pathname + new URL(request).search;
     return fetch(remoteURL + path, options);
   };
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const gateway = new Federation(data, "gateway", { REMOTE_KEY: key }, transport);
   const gatewayURL = await serve(make(localLamp, gateway, accounts).handle);
   const call = (path: string, token: string, method = "GET", body?: unknown, headers: Record<string, string> = {}) =>

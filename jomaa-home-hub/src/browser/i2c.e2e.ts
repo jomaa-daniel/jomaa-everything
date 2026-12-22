@@ -1,9 +1,10 @@
+import { settings } from "../settings.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { HealthStore } from "../health/store.js";
 import { Hub } from "../hub.js";
 import { silentLog } from "../log.js";
@@ -25,16 +26,23 @@ const matter: MatterAdmin = {
 
 await test("device details show live raw captures, condensed idle spans, pause, reconnect and device isolation", async () => {
   const store = new HealthStore(":memory:");
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const password = "i2c browser owner password";
   store.enroll({ id: "pico-test", name: "Stream Pico" });
   store.enroll({ id: "pico-other", name: "Other Pico" });
   const organization = new Organization(":memory:");
   const origin = await serve(
-    new Api(new Hub(), matter, password, accounts, new Clicks(":memory:"), silentLog, {
-      health: store,
+    hubApi({
+      hub: new Hub(),
+      matter: matter,
+      password: password,
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: store, i2c: settings.i2c, page: settings.health },
       layoutPath: null,
-      organization,
+      organization: organization,
       secrets: null,
       picos: null,
     }).handle,

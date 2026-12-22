@@ -1,10 +1,11 @@
+import { settings } from "../settings.js";
 import { catalog } from "../nodes.js";
 import assert from "node:assert/strict";
 import { isFocused } from "./dom.js";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
 import { Accounts } from "../accounts.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { Clicks } from "../clicks.js";
 import { HealthStore } from "../health/store.js";
 import { Hub } from "../hub.js";
@@ -14,7 +15,7 @@ import { Organization } from "../organization.js";
 import { serve } from "../testing.js";
 
 const password = "navigation browser owner password";
-const accounts = new Accounts(":memory:");
+const accounts = new Accounts(":memory:", settings.accounts);
 const health = new HealthStore(":memory:");
 const organization = new Organization(":memory:");
 const matter: MatterAdmin = {
@@ -35,10 +36,17 @@ for (const name of ["alpha", "beta"]) {
 }
 accounts.setGrants("alpha", [{ node: catalog.defaultNode, scopes: ["devices"] }]);
 const origin = await serve(
-  new Api(new Hub(), matter, password, accounts, new Clicks(":memory:"), silentLog, {
-    health,
+  hubApi({
+    hub: new Hub(),
+    matter: matter,
+    password: password,
+    accounts: accounts,
+    log: silentLog,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
+    health: { store: health, i2c: settings.i2c, page: settings.health },
     layoutPath: null,
-    organization,
+    organization: organization,
     secrets: null,
     picos: null,
   }).handle,

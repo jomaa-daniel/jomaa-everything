@@ -1,7 +1,8 @@
+import { settings } from "./settings.js";
 import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "./device.js";
 import { Group } from "./group.js";
 import { Hub } from "./hub.js";
@@ -137,13 +138,20 @@ async function setup(): Promise<Env> {
   const a = new Light("a");
   const b = new Light("b");
   const matter = new FakeMatter();
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const hub = new Hub();
   hub.addDevice("test", a);
   hub.addDevice("test", b);
   hub.addRoom(new Group("room", "Room", [a, b]));
   const url = await serve(
-    new Api(hub, matter, "hunter2", accounts, new Clicks(":memory:"), silentLog, {
+    hubApi({
+      hub: hub,
+      matter: matter,
+      password: "hunter2",
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
       health: null,
       layoutPath: null,
       organization: null,
@@ -242,7 +250,14 @@ test("owner sessions are random, end at sign-out, and end when the hub password 
   assert.equal((await call({ url: fresh.url, token: phone }, "GET", "/api/targets")).status, 401, "sign-out kept it");
   assert.equal((await call({ url: fresh.url, token: laptop }, "GET", "/api/targets")).status, 200);
   const changed = await serve(
-    new Api(new Hub(), fresh.matter, "a new password", fresh.accounts, new Clicks(":memory:"), silentLog, {
+    hubApi({
+      hub: new Hub(),
+      matter: fresh.matter,
+      password: "a new password",
+      accounts: fresh.accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
       health: null,
       layoutPath: null,
       organization: null,
@@ -933,6 +948,7 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     "/manage",
     "/manage/imaging",
     "/secrets",
+    "/tailscale",
   ]);
   const assets = (path: string) =>
     pages.find((page) => page.path === path)?.assets.map((url) => url.replace(/\?v=[\w-]+$/, ""));

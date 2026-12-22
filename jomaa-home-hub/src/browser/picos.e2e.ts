@@ -1,9 +1,10 @@
+import { settings as hubSettings } from "../settings.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { HealthStore } from "../health/store.js";
 import { Hub } from "../hub.js";
 import { Organization } from "../organization.js";
@@ -83,17 +84,24 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     },
   };
   const store = new HealthStore(":memory:");
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", hubSettings.accounts);
   const clicks = new Clicks(":memory:");
   const organization = new Organization(":memory:");
   const password = "pico browser owner password";
   store.enroll({ id: "existing-health", name: "Existing device" });
   const runs = new PicoRuns(imager, settings, null);
   const origin = await serve(
-    new Api(new Hub(), matter, password, accounts, clicks, silentLog, {
-      health: store,
+    hubApi({
+      hub: new Hub(),
+      matter: matter,
+      password: password,
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: clicks, settings: hubSettings.prefetch },
+      tailscale: null,
+      health: { store: store, i2c: hubSettings.i2c, page: hubSettings.health },
       layoutPath: null,
-      organization,
+      organization: organization,
       secrets: null,
       picos: runs,
     }).handle,

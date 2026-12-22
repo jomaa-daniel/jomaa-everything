@@ -1,9 +1,10 @@
+import { settings } from "./settings.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { parseConfig } from "./config.js";
 import { GoveeClient } from "./govee.js";
 import { Hub } from "./hub.js";
@@ -66,12 +67,19 @@ test("management edits categories, rooms and assignments without changing report
   const health = new HealthStore(":memory:");
   health.enroll({ id: "pico-test", name: "Pico" });
   const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", "http://127.0.0.1:1"), matter);
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const origin = await serve(
-    new Api(hub, matter, "management-test", accounts, new Clicks(":memory:"), silentLog, {
-      health,
+    hubApi({
+      hub: hub,
+      matter: matter,
+      password: "management-test",
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: health, i2c: settings.i2c, page: settings.health },
       layoutPath: path,
-      organization,
+      organization: organization,
       secrets: null,
       picos: null,
     }).handle,

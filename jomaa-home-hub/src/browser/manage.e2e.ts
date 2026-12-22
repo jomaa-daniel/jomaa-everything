@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { chromium, type Browser } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { parseConfig } from "../config.js";
 import { GoveeClient } from "../govee.js";
 import { HealthError, HealthStore } from "../health/store.js";
@@ -102,12 +102,19 @@ const cloud = await serve((req, res) => {
   );
 });
 const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", cloud), matter);
-const accounts = new Accounts(":memory:");
+const accounts = new Accounts(":memory:", settings.accounts);
 const origin = await serve(
-  new Api(hub, matter, password, accounts, new Clicks(":memory:"), silentLog, {
-    health,
+  hubApi({
+    hub: hub,
+    matter: matter,
+    password: password,
+    accounts: accounts,
+    log: silentLog,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
+    health: { store: health, i2c: settings.i2c, page: settings.health },
     layoutPath: path,
-    organization,
+    organization: organization,
     secrets: null,
     picos: null,
   }).handle,

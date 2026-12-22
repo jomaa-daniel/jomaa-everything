@@ -1,3 +1,4 @@
+import { settings } from "../settings.js";
 import { catalog } from "../nodes.js";
 // Drives the Secrets page in Chrome against the real API and built pages,
 // with temporary env files linked into a release the way deployment links
@@ -23,7 +24,7 @@ import { test } from "node:test";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { Hub } from "../hub.js";
 import { silentLog } from "../log.js";
 import { MatterNotReadyError, type MatterAdmin } from "../matter/nodes.js";
@@ -99,15 +100,23 @@ const noMatter: MatterAdmin = {
   removeNode: () => Promise.reject(new MatterNotReadyError()),
 };
 
-const accounts = new Accounts(":memory:");
+const accounts = new Accounts(":memory:", settings.accounts);
 const { token: invite } = accounts.createInvite();
 await accounts.join(invite, "guest", guestPassword);
 accounts.setGrants("guest", [{ node: catalog.defaultNode, scopes: ["lights", "devices", "manage"] }]);
-const api = new Api(new Hub(), noMatter, ownerPassword, accounts, new Clicks(":memory:"), silentLog, {
+const api = hubApi({
+  hub: new Hub(),
+  matter: noMatter,
+  password: ownerPassword,
+  accounts: accounts,
+  log: silentLog,
+  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  tailscale: null,
   health: null,
   layoutPath: null,
   organization: null,
   secrets: {
+    redeployPollSeconds: settings.secrets.redeployPollSeconds,
     files: new EnvFiles(root, Object.keys(contents), deploySettings.hubPasswordMinLength),
     workflow: new DeployWorkflow({
       api: fakeGitHub,

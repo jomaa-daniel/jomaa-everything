@@ -1,9 +1,10 @@
+import { settings } from "./settings.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { parseConfig } from "./config.js";
 import { GoveeClient } from "./govee.js";
 import { Hub } from "./hub.js";
@@ -63,10 +64,17 @@ test("group edits persist room membership and update the running fan-out", async
   };
   const store = new HealthStore(":memory:");
   const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", "http://127.0.0.1:1"), controller);
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   const origin = await serve(
-    new Api(hub, controller, "test-password", accounts, new Clicks(":memory:"), silentLog, {
-      health: store,
+    hubApi({
+      hub: hub,
+      matter: controller,
+      password: "test-password",
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
+      health: { store: store, i2c: settings.i2c, page: settings.health },
       layoutPath: path,
       organization: null,
       secrets: null,

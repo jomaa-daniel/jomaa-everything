@@ -14,6 +14,7 @@ export type PageAccess = Scope | "owner" | null | readonly Scope[];
 const pageFiles: Record<string, [string, PageAccess, string]> = {
   "/home": ["home.html", null, "Home"],
   "/cameras": ["cameras.html", "cameras", "Cameras"],
+  "/tailscale": ["tailscale.html", "owner", "Tailscale"],
   "/accounts": ["accounts.html", "owner", "Accounts"],
   "/join": ["join.html", null, "Create account"],
   "/secrets": ["secrets.html", "owner", "Secrets"],
@@ -41,6 +42,8 @@ const assetFiles: Record<string, [string, string]> = {
   "/home/request-scope.js": ["request-scope.js", js],
   "/home/prefetch.js": ["prefetch.js", js],
   "/home/host.js": ["host.js", js],
+  "/tailscale/app.js": ["tailscale.js", js],
+  "/tailscale/style.css": ["tailscale.css", css],
   "/accounts/app.js": ["accounts-page.js", js],
   "/join/app.js": ["join.js", js],
   "/secrets/app.js": ["secrets.js", js],

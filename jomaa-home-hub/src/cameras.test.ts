@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Cameras, parseCameraConfig } from "./cameras.js";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { Hub } from "./hub.js";
@@ -69,20 +69,27 @@ test("camera playlists and segments require camera access and proxy bounded loca
   config.server.hlsAddress = new URL(upstream).host;
   const first = config.cameras[0];
   assert.ok(first);
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   await accounts.join(accounts.createInvite().token, "viewer", password);
   accounts.setGrants("viewer", [{ node: catalog.defaultNode, scopes: ["cameras"] }]);
   await accounts.join(accounts.createInvite().token, "lights", password);
   accounts.setGrants("lights", [{ node: catalog.defaultNode, scopes: ["lights"] }]);
   const cameras = new Cameras(config, { [first.sourceEnv]: "rtsp://fixture-source/live" });
   const origin = await serve(
-    new Api(new Hub(), noMatter, password, accounts, new Clicks(":memory:"), silentLog, {
+    hubApi({
+      hub: new Hub(),
+      matter: noMatter,
+      password: password,
+      accounts: accounts,
+      log: silentLog,
+      prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+      tailscale: null,
       health: null,
       organization: null,
       layoutPath: null,
       secrets: null,
       picos: null,
-      cameras,
+      cameras: cameras,
     }).handle,
   );
   const path = `/api/cameras/${first.id}/hls/index.m3u8`;

@@ -1,3 +1,4 @@
+import { settings } from "../settings.js";
 // Drives the accounts and join pages in Chrome against the real API and built
 // pages: the owner invites someone, they create an account through the share
 // link, and the owner grants and removes access.
@@ -6,7 +7,7 @@ import { test } from "node:test";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { Accounts } from "../accounts.js";
 import { Clicks } from "../clicks.js";
-import { Api } from "../api.js";
+import { hubApi } from "../hub-api.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "../device.js";
 import { Group } from "../group.js";
 import { HealthStore } from "../health/store.js";
@@ -80,44 +81,42 @@ const remoteLamp = new Lamp();
 const remoteHub = new Hub();
 remoteHub.addDevice("test", remoteLamp);
 remoteHub.addRoom(new Group("living-room", "Remote room", [remoteLamp]));
-const remoteApi = new Api(
-  remoteHub,
-  noMatter,
-  ownerPassword,
-  new Accounts(":memory:"),
-  new Clicks(":memory:"),
-  silentLog,
-  {
-    health: null,
-    layoutPath: null,
-    organization: null,
-    secrets: null,
-    picos: null,
-  },
-  new Federation(config, "remote", keys),
-);
+const remoteApi = hubApi({
+  hub: remoteHub,
+  matter: noMatter,
+  password: ownerPassword,
+  accounts: new Accounts(":memory:", settings.accounts),
+  log: silentLog,
+  federation: new Federation(config, "remote", keys),
+  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  tailscale: null,
+  health: null,
+  layoutPath: null,
+  organization: null,
+  secrets: null,
+  picos: null,
+});
 const remoteOrigin = await serve(remoteApi.handle);
 const transport: typeof fetch = (url, init) => {
   const target = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url);
   return fetch(remoteOrigin + target.pathname + target.search, init);
 };
-const apiAccounts = new Accounts(":memory:");
-const api = new Api(
-  hub,
-  noMatter,
-  ownerPassword,
-  apiAccounts,
-  new Clicks(":memory:"),
-  silentLog,
-  {
-    health: new HealthStore(":memory:"),
-    layoutPath: null,
-    organization: null,
-    secrets: null,
-    picos: null,
-  },
-  new Federation(config, config.defaultNode, keys, transport),
-);
+const apiAccounts = new Accounts(":memory:", settings.accounts);
+const api = hubApi({
+  hub: hub,
+  matter: noMatter,
+  password: ownerPassword,
+  accounts: apiAccounts,
+  log: silentLog,
+  federation: new Federation(config, config.defaultNode, keys, transport),
+  prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+  tailscale: null,
+  health: { store: new HealthStore(":memory:"), i2c: settings.i2c, page: settings.health },
+  layoutPath: null,
+  organization: null,
+  secrets: null,
+  picos: null,
+});
 const origin = await serve(api.handle);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const owner = await browser.newContext();

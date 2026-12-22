@@ -189,7 +189,10 @@ function entryRow(entry) {
         remove.disabled = false;
       }
     });
-    actions.append(remove);
+    const setup = element("a", "Tailscale");
+    setup.href = `/tailscale?user=${encodeURIComponent(username)}`;
+    setup.setAttribute("aria-label", `Tailscale setup for ${username}`);
+    actions.append(setup, remove);
   }
   const actionCell = element("td");
   actionCell.append(actions);

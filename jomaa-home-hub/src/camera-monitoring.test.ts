@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { CameraMonitoring, parseMonitoringConfig } from "./camera-monitoring.js";
 import { Cameras, parseCameraConfig } from "./cameras.js";
-import { Api } from "./api.js";
+import { hubApi } from "./hub-api.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { Hub } from "./hub.js";
@@ -90,17 +90,23 @@ async function fixture() {
   return { camera, monitoring, calls };
 }
 
-function api(cameras: Cameras, accounts: Accounts, federation?: Federation) {
-  return new Api(
-    new Hub(),
-    noMatter,
-    ownerPassword,
-    accounts,
-    new Clicks(":memory:"),
-    silentLog,
-    { health: null, organization: null, layoutPath: null, secrets: null, picos: null, cameras },
-    federation,
-  ).handle;
+function api(cameras: Cameras, accounts: Accounts, federation = new Federation()) {
+  return hubApi({
+    hub: new Hub(),
+    matter: noMatter,
+    password: ownerPassword,
+    accounts: accounts,
+    log: silentLog,
+    federation: federation,
+    prefetch: { clicks: new Clicks(":memory:"), settings: settings.prefetch },
+    tailscale: null,
+    health: null,
+    organization: null,
+    layoutPath: null,
+    secrets: null,
+    picos: null,
+    cameras: cameras,
+  }).handle;
 }
 
 test("monitoring returns sanitized object and motion history and validates private origins", async () => {
@@ -128,7 +134,7 @@ test("monitoring returns sanitized object and motion history and validates priva
 
 test("all history and media require Cameras access, enforce camera identity, ranges, limits and revocation", async () => {
   const f = await fixture();
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   for (const name of ["viewer", "lights"]) await accounts.join(accounts.createInvite().token, name, ownerPassword);
   accounts.setGrants("viewer", [{ node: catalog.defaultNode, scopes: ["cameras"] }]);
   accounts.setGrants("lights", [{ node: catalog.defaultNode, scopes: ["lights"] }]);
@@ -196,7 +202,7 @@ test("recording forwarding uses the assigned node, preserves ranges and rejects 
   };
   nodes.transport = { ...nodes.transport, maxResponseBytes: 2 };
   const remote = new Federation(nodes, "camera-node", { CAMERA_NODE_KEY: remoteKey });
-  const remoteAccounts = new Accounts(":memory:");
+  const remoteAccounts = new Accounts(":memory:", settings.accounts);
   const remoteURL = await serve(api(new Cameras(f.camera, env, fetch, f.monitoring), remoteAccounts, remote));
   let signed: RequestInit | undefined;
   let changeRange = true;
@@ -211,7 +217,7 @@ test("recording forwarding uses the assigned node, preserves ranges and rejects 
     return fetch(remoteURL + path, init);
   };
   const gateway = new Federation(nodes, nodes.defaultNode, { CAMERA_NODE_KEY: remoteKey }, transport);
-  const accounts = new Accounts(":memory:");
+  const accounts = new Accounts(":memory:", settings.accounts);
   await accounts.join(accounts.createInvite().token, "viewer", ownerPassword);
   accounts.setGrants("viewer", [{ node: "camera-node", scopes: ["cameras"] }]);
   const origin = await serve(api(new Cameras(f.camera, env, fetch, f.monitoring), accounts, gateway));
