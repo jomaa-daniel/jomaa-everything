@@ -525,6 +525,21 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
     await part(type).locator("[data-setting=volts]").fill(v);
     await part(type).locator("[data-setting=amps]").fill(a);
   };
+  assert.ok(
+    await p.evaluate(`[...document.querySelectorAll("#parts-drawer button, #wire-menu button, #canvas .part")].every(owner=>{
+    const icon=owner.querySelector(".part-icon");
+    return icon && icon.getAttribute("aria-hidden")==="true" &&
+      [...icon.querySelectorAll("use")].every(layer=>document.querySelector(layer.getAttribute("href"))) &&
+      (!owner.offsetWidth || icon.getBBox().width>0);
+  })`),
+  );
+  const transform = (selector: string) =>
+    p.evaluate(`getComputedStyle(document.querySelector('${selector}')).transform`);
+  const open = await transform(".extra .rocker");
+  const middle = await transform(".extra .knob-mark");
+  await part("pot").locator("[data-setting=position]").fill("90");
+  const turned = await transform(".extra .knob-mark");
+  assert.notEqual(turned, middle);
   await set("pd", "20", "3");
   await set("buck", "24", "1");
   await output("pd").click();
@@ -554,6 +569,9 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   assert.match(await part("oled").innerText(), /I²C1/);
   await p.reload();
   await part("fan").waitFor();
+  await p.locator("#sensor-fields").waitFor();
+  assert.notEqual(await transform(".extra .rocker"), open);
+  assert.equal(await transform(".extra .knob-mark"), turned);
   assert.equal(await part("fan").locator("[data-setting=amps]").inputValue(), "0.5");
   assert.equal(await p.locator("#zoom-reset").innerText(), "67%");
   assert.match(await part("fan").innerText(), /12 V/);
@@ -622,6 +640,7 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   await p.locator(".extra[data-kind=oled] [data-kind=sda]").click();
   await p.reload();
   await p.locator("[data-trunk=sda]").waitFor();
+  await p.locator("#sensor-fields").waitFor();
   assert.equal(await p.locator("#wire-traces path[data-wire]").count(), 10);
   assert.match(await fans.first().innerText(), /Switch open/);
   await split.locator(".erase").click();

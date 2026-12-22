@@ -175,8 +175,7 @@
   padding: 16px 6px;
   font-size: 11px;
 }
-.board-core i,
-.breakout i {
+.board-core i {
   height: 14px;
   width: 14px;
   background: #19242c;
@@ -298,23 +297,53 @@
   background: #273b42;
   border: 2px solid #719da9;
 }
-.breakout {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 14px 0;
-  background: repeating-linear-gradient(0deg, transparent 0 8px, #7382b7 9px 10px);
+.part-art {
+  position: absolute;
+  pointer-events: none;
 }
-.breakout b {
-  background: #141c2c;
-  padding: 12px;
-  border: 3px double #92a0c6;
+.part-icon {
+  display: block;
+  width: min(148px, 100%);
+  height: auto;
+  margin: 10px auto;
+  color: #ffae77;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 2px #0005);
 }
 .rotor {
-  display: block;
-  margin: 10px auto;
   width: min(105px, 90%);
   color: #8bb7bc;
+}
+[data-rail] .part-icon {
+  width: min(100px, 100%);
+  margin: 0 auto;
+}
+[data-rail="return"] .part-icon,
+[data-rail="GND"] .part-icon {
+  color: #d2dde8;
+}
+.knob-mark {
+  transform-origin: 72px 33px;
+  transform: rotate(var(--knob-angle, 0deg));
+}
+.part:has(.toggle[aria-pressed="true"]) .rocker {
+  transform-origin: center;
+  transform: scaleX(-1);
+  filter: hue-rotate(135deg);
+}
+#wire-menu button:not([hidden]),
+#parts-drawer button:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+}
+#parts-drawer .part-icon,
+#wire-menu .part-icon {
+  width: 38px;
+  height: 28px;
+  flex: none;
+  margin: 0;
 }
 .tui-page .terminal {
   width: calc(100% + 28px);
@@ -583,8 +612,7 @@
   position: relative;
   cursor: grab;
 }
-#canvas .rotor,
-#canvas .breakout,
+#canvas .part-icon,
 #canvas .board-core {
   touch-action: none;
 }
@@ -724,22 +752,6 @@
 #canvas .toggle[aria-pressed="true"] {
   background: #284a3d;
   color: #b5e7b0;
-}
-#canvas .usb-c {
-  display: block;
-  border: 3px solid #9eacbc;
-  border-radius: 20px;
-  width: 72px;
-  padding: 2px;
-  margin: 10px auto;
-  background: #20242d;
-}
-#canvas .oled-screen {
-  background: #07131b;
-  color: #8fdefb;
-  margin: 10px auto;
-  border: 4px double #52737a;
-  padding: 18px 6px;
 }
 #canvas [data-wire$="-ground"] {
   --wire: #d2dde8;
@@ -930,7 +942,7 @@
 }
 #diagram-cell {
   display: grid;
-  grid-template-columns: 185px minmax(0, 1fr);
+  grid-template-columns: 202px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
 }

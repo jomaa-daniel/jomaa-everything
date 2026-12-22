@@ -5,6 +5,31 @@ function node(tag, text = "") {
   return el;
 }
 
+export function partIcon(kind) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("part-icon");
+  svg.setAttribute("viewBox", kind === "fan" ? "0 0 120 120" : "0 0 144 80");
+  function layer(id) {
+    const use = document.createElementNS(svg.namespaceURI, "use");
+    use.setAttribute("href", "#" + id);
+    svg.append(use);
+    return use;
+  }
+  layer("part-" + kind);
+  if (kind === "fan") {
+    svg.classList.add("rotor");
+    layer("fan-blades").classList.add("blades");
+    layer("fan-hub");
+  }
+  if (kind === "pot") layer("knob-mark").classList.add("knob-mark");
+  if (kind === "switch") {
+    layer("rocker").classList.add("rocker");
+    layer("switch-marks");
+  }
+  return svg;
+}
+
 function field(parent, label, key, unit, choices) {
   const wrapper = node("label", label);
   const input = node(choices ? "select" : "input");
@@ -55,7 +80,6 @@ function converter(part) {
   ratings(part, "Output", "Max out");
 }
 function fan(part) {
-  part.append(document.querySelector("#fan-fields .rotor").cloneNode(true));
   socket(part, "1 · GND", "fan-ground", "return");
   socket(part, "2 · Supply", "input", "external");
   socket(part, "3 · Tach", "tach", "tach");
@@ -63,9 +87,6 @@ function fan(part) {
   ratings(part, "Rated", "Draw");
 }
 function oled(part) {
-  const screen = node("div", "I²C OLED");
-  screen.className = "oled-screen";
-  part.append(screen);
   field(part, "Address", "address", null, ["0x3C", "0x3D"]);
   socket(part, "VCC · 3V3", "vcc", "3V3");
   socket(part, "GND", "ground", "GND");
@@ -124,9 +145,7 @@ export const components = {
   pd: {
     name: "USB-C PD",
     build(part) {
-      const port = node("div", "USB-C");
-      port.className = "usb-c";
-      part.append(port, node("small", "Negotiated output"));
+      part.append(node("small", "Negotiated output"));
       supply(part);
     },
   },
@@ -152,7 +171,7 @@ export function makePart(item, remove) {
   grip.dataset.ownArrows = "";
   grip.setAttribute("aria-label", "Move " + spec.name);
   title.append(grip);
-  part.append(title);
+  part.append(title, partIcon(item.kind));
   spec.build(part, item);
   const note = node("p");
   note.className = "reading";
@@ -237,8 +256,10 @@ export function updateReadings(parts, target, gpioFor) {
       const closed = settings.closed;
       part.querySelector(".toggle").textContent = closed ? "On · closed" : "Off · open";
     }
-    if (kind === "pot")
+    if (kind === "pot") {
+      part.style.setProperty("--knob-angle", (Number(settings.position) - 50) * 2.7 + "deg");
       info = `${settings.position}% · ${((Number(settings.position) * 3.3) / 100).toFixed(2)} V at 3V3`;
+    }
     if (kind === "oled") {
       const data = gpioFor(part.querySelector('[data-kind="sda"]'));
       const clock = gpioFor(part.querySelector('[data-kind="scl"]'));

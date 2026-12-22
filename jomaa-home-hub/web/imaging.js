@@ -1,6 +1,7 @@
 import {
   components,
   makePart,
+  partIcon,
   ratings,
   readSettings,
   writeSettings,
@@ -448,9 +449,17 @@ function insertPart(item) {
   layout.observe(part);
   return part;
 }
+for (const kind of ["sensor", "fan"]) {
+  $("add-" + kind).prepend(partIcon(kind));
+  $(kind + "-fields")
+    .querySelector("h3 + span")
+    .after(partIcon(kind));
+}
+for (const button of $("wire-menu").querySelectorAll("[data-mode]")) button.prepend(partIcon(button.dataset.mode));
 for (const [kind, spec] of Object.entries(components)) {
   if (spec.inline) continue;
-  const add = element("button", "+ " + (kind === "fan" ? "Extra fan" : spec.name));
+  const add = element("button", kind === "fan" ? "Extra fan" : spec.name);
+  add.prepend(partIcon(kind));
   add.dataset.add = kind;
   add.type = "button";
   add.onclick = () => {

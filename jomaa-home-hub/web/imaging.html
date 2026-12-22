@@ -156,8 +156,8 @@
                 <aside id="parts-drawer" aria-label="Add parts">
                   <h3>Add parts</h3>
                   <div id="pin-parts">
-                    <button type="button" id="add-sensor">+ MCP9808</button>
-                    <button type="button" id="add-fan">+ PWM fan</button>
+                    <button type="button" id="add-sensor">MCP9808</button>
+                    <button type="button" id="add-fan">PWM fan</button>
                   </div>
                   <div id="palette"></div>
                 </aside>
@@ -186,7 +186,6 @@
                           </button>
                         </h3>
                         <span>Temperature</span>
-                        <div class="breakout" aria-hidden="true"><i></i><b>°C</b><i></i></div>
                         <button type="button" class="terminal" data-port="vdd" aria-label="Sensor VDD">
                           VDD · 3V3
                         </button>
@@ -207,49 +206,6 @@
                           <button type="button" data-own-arrows class="grip" aria-label="Move fan">⠿ 4-pin fan</button>
                         </h3>
                         <span>PWM control</span>
-                        <svg class="rotor" viewBox="0 0 120 120" aria-hidden="true">
-                          <rect x="2" y="2" width="116" height="116" rx="12" fill="#18232b" stroke="currentColor" />
-                          <circle cx="60" cy="60" r="52" fill="#112027" stroke="#6e9386" />
-
-                          <g class="blades">
-                            <path
-                              transform="rotate(0.00 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                            <path
-                              transform="rotate(51.43 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                            <path
-                              transform="rotate(102.86 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                            <path
-                              transform="rotate(154.29 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                            <path
-                              transform="rotate(205.71 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                            <path
-                              transform="rotate(257.14 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                            <path
-                              transform="rotate(308.57 60 60)"
-                              d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
-                              fill="currentColor"
-                            />
-                          </g>
-                          <circle cx="60" cy="60" r="14" fill="#314446" stroke="currentColor" />
-                        </svg>
                         <button type="button" class="terminal" data-port="fan-ground" aria-label="Fan GND">
                           1 · GND
                         </button>
@@ -279,5 +235,242 @@
       <button type="button" data-mode="buck">Insert buck</button>
       <button type="button" data-mode="boost">Insert boost</button>
     </div>
+    <svg width="0" height="0" aria-hidden="true" class="part-art">
+      <defs>
+        <linearGradient id="alloy" x2="0.35" y2="1">
+          <stop stop-color="#f9fcff" />
+          <stop offset=".4" stop-color="#b6c1ce" />
+          <stop offset=".68" stop-color="#8998aa" />
+          <stop offset="1" stop-color="#d1dce2" />
+        </linearGradient>
+        <linearGradient id="graphite" x2="0" y2="1">
+          <stop stop-color="#52606b" />
+          <stop offset=".42" stop-color="#293039" />
+          <stop offset="1" stop-color="#10151b" />
+        </linearGradient>
+        <linearGradient id="copper" x2="0" y2="1">
+          <stop stop-color="#9d4521" />
+          <stop offset=".36" stop-color="#ffcf81" />
+          <stop offset=".7" stop-color="#da742c" />
+          <stop offset="1" stop-color="#83401a" />
+        </linearGradient>
+        <pattern id="vents" width="10" height="9" patternUnits="userSpaceOnUse">
+          <path d="M2 2h5l2 3-2 3H2L0 5Z" fill="#38444e" stroke="#edf0ef" stroke-width=".7" />
+        </pattern>
+        <g id="pad">
+          <circle r="5" fill="#eac980" />
+          <circle r="2.8" fill="#152029" />
+        </g>
+        <g id="screw">
+          <circle r="7" fill="#132936" />
+          <circle r="5.7" fill="url(#alloy)" />
+          <path d="m-3 3 6-6" stroke="#354455" stroke-width="2.5" />
+        </g>
+        <g id="block">
+          <rect x="-10" y="-20" width="20" height="42" rx="3" fill="#093f44" />
+          <rect x="-10" y="-21" width="20" height="40" rx="3" fill="#2db79e" stroke="#8ce6c8" />
+          <path d="M-10-1h20" stroke="#197061" />
+          <use href="#screw" y="-11" />
+          <use href="#screw" y="9" />
+        </g>
+        <g id="trimmer">
+          <rect x="-17" y="-9" width="34" height="20" rx="2" fill="#0c2855" />
+          <rect x="-17" y="-11" width="34" height="19" rx="2" fill="#2786e7" stroke="#71c3ff" />
+          <circle cx="9" cy="-2" r="6" fill="#f9ce69" />
+          <path d="M5-2h8" stroke="#804b12" stroke-width="2" />
+          <path d="M-13-6h10m-10 4h6" stroke="#c4dcff" stroke-width="1.5" />
+        </g>
+        <g id="cap">
+          <circle cy="2" r="12" fill="#0b1722" />
+          <circle r="10" fill="url(#alloy)" stroke="#293543" stroke-width="2" />
+          <path d="M-5-5 5 5M-5 5 5-5" stroke="#586574" stroke-width="1.5" />
+        </g>
+        <g id="ic">
+          <path d="M-9-15v30m6-30v30m6-30v30m6-30v30" stroke="url(#alloy)" stroke-width="4" />
+          <rect x="-14" y="-10" width="28" height="20" rx="2" fill="url(#graphite)" stroke="#13191e" />
+          <circle cx="-9" cy="-5" r="1.5" fill="#a0acb4" />
+        </g>
+        <g id="part-supply">
+          <rect x="6" y="6" width="132" height="70" rx="5" fill="#647281" />
+          <rect x="6" y="4" width="132" height="67" rx="4" fill="url(#alloy)" stroke="#eaf5ff" />
+          <rect x="12" y="9" width="120" height="36" rx="2" fill="url(#vents)" />
+          <rect x="13" y="48" width="118" height="20" rx="2" fill="#20272f" />
+          <path d="M33 48v20m20-20v20m20-20v20m20-20v20m20-20v20" stroke="#77838d" stroke-width="2" />
+          <use href="#screw" x="23" y="58" />
+          <use href="#screw" x="43" y="58" />
+          <use href="#screw" x="63" y="58" />
+          <use href="#screw" x="83" y="58" />
+          <use href="#screw" x="103" y="58" />
+          <circle cx="122" cy="58" r="4" fill="#85f198" />
+          <path d="M74 46h18" stroke="#37434e" stroke-width="4" />
+          <path d="M94 46h18" stroke="#d84336" stroke-width="4" />
+        </g>
+        <g id="part-buck">
+          <rect x="5" y="5" width="134" height="70" rx="5" fill="#165899" stroke="#7ebef5" stroke-width="2" />
+          <path
+            d="M16 28h22l17 17h25l13 13h35M16 51h14l22-23h51l13 12h12"
+            fill="none"
+            stroke="#4083c2"
+            stroke-width="4"
+          />
+          <use href="#block" x="16" y="40" />
+          <use href="#block" x="128" y="40" />
+          <use href="#cap" x="41" y="51" />
+          <use href="#cap" x="103" y="51" />
+          <use href="#trimmer" x="49" y="21" />
+          <use href="#ic" transform="translate(91 23) scale(.85)" />
+          <circle cx="72" cy="51" r="18" fill="#19212b" stroke="#91a0b0" />
+          <circle
+            cx="72"
+            cy="51"
+            r="12"
+            fill="none"
+            stroke="url(#copper)"
+            stroke-width="9"
+            stroke-dasharray="3.5 1.5"
+          />
+          <path d="M10 11h10m-5-5v10m108-5h10m-5-5v10" stroke="white" stroke-width="2" />
+        </g>
+        <g id="part-boost">
+          <rect x="6" y="13" width="132" height="54" rx="5" fill="#8d3448" stroke="#ff998a" stroke-width="2" />
+          <path d="M15 25h40l28 30h46M15 55h50l25-30h39" fill="none" stroke="#bc5261" stroke-width="4" />
+          <use href="#pad" x="16" y="25" />
+          <use href="#pad" x="16" y="55" />
+          <use href="#pad" x="128" y="25" />
+          <use href="#pad" x="128" y="55" />
+          <rect x="27" y="20" width="39" height="40" rx="6" fill="url(#graphite)" stroke="#111820" stroke-width="2" />
+          <circle cx="46.5" cy="40" r="17" fill="#41464d" stroke="#757f88" />
+          <text x="46" y="44" text-anchor="middle" font-size="13" fill="#dae0e5">220</text>
+          <use href="#trimmer" x="96" y="32" />
+          <use href="#ic" transform="translate(80 53) scale(.6)" />
+          <path d="M98 53h16" stroke="#f5daac" stroke-width="9" />
+          <path d="M102 53h8" stroke="#ac7855" stroke-width="9" />
+        </g>
+        <g id="part-pd">
+          <rect x="22" y="10" width="107" height="60" rx="5" fill="#17675d" stroke="#66c0b2" stroke-width="2" />
+          <path d="M45 28h32l22 22h15M45 54h30l25-26h14" stroke="#318678" stroke-width="3" fill="none" />
+          <rect x="10" y="21" width="48" height="38" rx="6" fill="url(#alloy)" />
+          <rect x="10" y="21" width="19" height="38" rx="9" fill="#18232c" stroke="#e7eef1" stroke-width="3" />
+          <rect x="17" y="28" width="5" height="24" rx="2" fill="#8b9bab" />
+          <use href="#ic" x="78" y="40" />
+          <use href="#block" x="116" y="40" />
+          <path d="M61 17h7m4 0h7m4 0h7M61 62h7m4 0h7m4 0h7" stroke="#efc978" stroke-width="4" />
+        </g>
+        <g id="part-sensor">
+          <rect x="24" y="5" width="96" height="70" rx="6" fill="#5646a0" stroke="#b4a5ff" stroke-width="2" />
+          <path d="M49 64V43l15-14m30 34V42L81 29M64 64V37m16 27V37" fill="none" stroke="#9586da" stroke-width="2" />
+          <use href="#pad" x="35" y="16" />
+          <use href="#pad" x="109" y="16" />
+          <use href="#ic" x="72" y="31" />
+          <use href="#pad" x="48" y="64" />
+          <use href="#pad" x="64" y="64" />
+          <use href="#pad" x="80" y="64" />
+          <use href="#pad" x="96" y="64" />
+          <path d="M39 30v13m65-13v13" stroke="#e4cfb9" stroke-width="7" />
+          <path d="M39 33v7m65-7v7" stroke="#996c55" stroke-width="7" />
+        </g>
+        <g id="part-oled">
+          <rect x="25" y="3" width="94" height="74" rx="5" fill="#194c88" stroke="#6194cb" stroke-width="2" />
+          <use href="#pad" x="51" y="11" />
+          <use href="#pad" x="65" y="11" />
+          <use href="#pad" x="79" y="11" />
+          <use href="#pad" x="93" y="11" />
+          <rect x="30" y="20" width="84" height="50" rx="3" fill="#080f1b" stroke="#687e97" stroke-width="2" />
+          <path
+            d="M37 28h29m-29 5h17M37 51h12l5-10 9 19 9-24 9 15h8l5-7 6 7h7"
+            stroke="#69e5ff"
+            stroke-width="2.5"
+            fill="none"
+          />
+          <path d="M61 72h22" stroke="url(#copper)" stroke-width="5" />
+        </g>
+        <g id="part-pot">
+          <path d="M53 52v24m19-24v24m19-24v24" stroke="url(#alloy)" stroke-width="8" />
+          <rect x="46" y="48" width="52" height="17" rx="4" fill="#bc7443" />
+          <circle cx="72" cy="33" r="30" fill="url(#alloy)" />
+          <circle
+            cx="72"
+            cy="33"
+            r="25"
+            fill="url(#graphite)"
+            stroke="#162430"
+            stroke-width="5"
+            stroke-dasharray="3 2"
+          />
+          <circle cx="72" cy="33" r="20" fill="#303c4b" stroke="#738390" />
+        </g>
+        <circle id="fan-hub" cx="60" cy="60" r="14" fill="url(#graphite)" stroke="#849fab" stroke-width="2" />
+        <path id="knob-mark" d="M72 12v15" stroke="#f6ebc4" stroke-width="4" stroke-linecap="round" />
+        <g id="part-switch">
+          <path d="M13 40h118" stroke="url(#alloy)" stroke-width="14" />
+          <rect x="23" y="9" width="98" height="62" rx="9" fill="#10161d" stroke="#73818c" stroke-width="2" />
+        </g>
+        <g id="rocker">
+          <rect x="30" y="15" width="84" height="50" rx="5" fill="#771e27" />
+          <path d="M32 16h78v40l-78 8Z" fill="#cf4542" />
+          <path d="m32 16 37 4v40l-37 4Z" fill="#fa6556" />
+        </g>
+        <g id="switch-marks">
+          <path d="M49 30v19" stroke="#fff5e6" stroke-width="4" />
+          <circle cx="91" cy="39" r="9" fill="none" stroke="#fff5e6" stroke-width="3" />
+        </g>
+        <g id="lever">
+          <rect width="25" height="46" rx="5" fill="#aab4b9" stroke="#e8f0ed" />
+          <rect x="4" y="3" width="17" height="30" rx="3" fill="#ff882e" stroke="#ffc272" />
+          <path d="M7 9h11m-11 5h11m-11 5h11" stroke="#c45917" stroke-width="2" />
+          <rect x="6" y="36" width="13" height="7" rx="2" fill="#28323d" />
+        </g>
+        <g id="part-parallel">
+          <path d="M6 40h55m12-10h40l15-13h11m-66 33h40l15 13h11" fill="none" stroke="currentColor" stroke-width="7" />
+          <use href="#lever" x="34" y="17" />
+          <use href="#lever" x="60" y="17" />
+          <use href="#lever" x="86" y="17" />
+        </g>
+        <g id="part-series">
+          <path d="M6 40h132" stroke="currentColor" stroke-width="7" />
+          <rect x="26" y="25" width="92" height="30" rx="7" fill="#c4cfd5" stroke="#f5fcff" />
+          <rect x="31" y="29" width="35" height="22" rx="3" fill="#f68a31" />
+          <rect x="78" y="29" width="35" height="22" rx="3" fill="#f68a31" />
+          <path d="M40 33v14m6-14v14m6-14v14m40-14v14m6-14v14m6-14v14" stroke="#bd5019" stroke-width="2" />
+        </g>
+        <g id="part-fan">
+          <rect x="2" y="2" width="116" height="116" rx="12" fill="url(#graphite)" stroke="#93a8b5" stroke-width="2" />
+          <circle cx="60" cy="60" r="51" fill="#0b151f" stroke="#657987" stroke-width="2" />
+          <use href="#screw" x="13" y="13" />
+          <use href="#screw" x="107" y="13" />
+          <use href="#screw" x="13" y="107" />
+          <use href="#screw" x="107" y="107" />
+        </g>
+        <g id="fan-blades">
+          <path transform="rotate(0.00 60 60)" d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z" fill="currentColor" />
+          <path transform="rotate(51.43 60 60)" d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z" fill="currentColor" />
+          <path
+            transform="rotate(102.86 60 60)"
+            d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+            fill="currentColor"
+          />
+          <path
+            transform="rotate(154.29 60 60)"
+            d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+            fill="currentColor"
+          />
+          <path
+            transform="rotate(205.71 60 60)"
+            d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+            fill="currentColor"
+          />
+          <path
+            transform="rotate(257.14 60 60)"
+            d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+            fill="currentColor"
+          />
+          <path
+            transform="rotate(308.57 60 60)"
+            d="M55 48 Q32 25 55 13 Q68 8 77 19 Q58 21 66 49Z"
+            fill="currentColor"
+          />
+        </g>
+      </defs>
+    </svg>
   </body>
 </html>
