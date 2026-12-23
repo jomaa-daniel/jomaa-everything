@@ -1033,3 +1033,56 @@ test("A wired sensor can cross every layout edge, and the slide switch moves wit
   assert.ok(restored.x + restored.width > area.x + area.width && restored.y + restored.height > area.y + area.height);
   await verifyWire();
 });
+
+test("Zoom scales the full drawing around the viewport center without rearranging parts", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/debug",
+    viewport: { width: 1500, height: 1100 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator("#sensor-fields").waitFor();
+  await p.locator("#add-fan").click();
+  for (const kind of ["supply", "buck", "switch", "boost"]) await p.locator(`[data-add="${kind}"]`).click();
+  const measure = () =>
+    p.evaluate<number[][]>(`(()=>{
+ const view=document.querySelector("#board-scroll");
+ const box=view.getBoundingClientRect();
+ return [...document.querySelectorAll("#pico-board,.part")].map(part=>{
+ const rect=part.getBoundingClientRect();
+ return [rect.left+rect.width/2-box.left-view.clientWidth/2,rect.top+rect.height/2-box.top-view.clientHeight/2,rect.width,rect.height];
+ });
+ })()`);
+  for (const formatted of [false, true]) {
+    if (formatted) await p.locator("#format-layout").click();
+    await p.locator("#zoom-reset").click();
+    await p.locator(".extra[data-kind=supply] .grip").press("ArrowRight");
+    await p.locator("#center-view").click();
+    const initial = await measure();
+    for (const step of ["out", "out", "out", "out", "out", "reset", "in", "in", "reset"]) {
+      await p.locator("#zoom-" + step).click();
+      const scale = parseInt(await p.locator("#zoom-reset").innerText()) / 100;
+      const current = await measure();
+      assert.equal(current.length, initial.length);
+      initial.forEach((part, i) => {
+        part.forEach((value, j) => {
+          const actual = current[i]?.[j];
+          assert.ok(
+            actual !== undefined && Math.abs(actual - value * scale) < 2,
+            JSON.stringify({ formatted, scale, i, j, actual, expected: value * scale }),
+          );
+        });
+      });
+      assert.ok(
+        await p.evaluate(`(()=>{
+      const path=document.querySelector('#wire-traces [data-wire=sda]');
+      const point=path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+      const pin=document.querySelector('.pin-bank [data-wire=sda]').getBoundingClientRect();
+      return Math.abs(point.y-pin.top-pin.height/2)<2 && Math.min(Math.abs(point.x-pin.left),Math.abs(point.x-pin.right))<2;
+    })()`),
+      );
+    }
+  }
+});

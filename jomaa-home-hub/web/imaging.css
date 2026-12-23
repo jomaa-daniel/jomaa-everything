@@ -457,7 +457,6 @@
   }
 }
 .part-settings {
-  zoom: calc(1 / var(--zoom, 1));
   background: var(--field);
   color: var(--ink);
   border: 1px solid var(--border);
@@ -777,7 +776,8 @@
 }
 #canvas {
   margin-inline: 0;
-  min-width: max(100%, calc(100% * var(--zoom, 1)), var(--board-min, 1100px));
+  min-width: max(100%, var(--board-min, 1100px));
+  transform-origin: top left;
   grid-template-rows: minmax(425px, auto) minmax(425px, auto);
 }
 #pico-board {

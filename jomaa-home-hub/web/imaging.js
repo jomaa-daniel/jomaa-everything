@@ -509,8 +509,10 @@ canvas.addEventListener("input", (event) => {
 const viewport = $("board-scroll");
 const plane = $("pan-plane");
 let pan;
+let zoomFocus;
 let margin = { left: 0, top: 0, right: 0, bottom: 0 };
 function resetPlane() {
+  zoomFocus = null;
   margin = { left: 0, top: 0, right: 0, bottom: 0 };
   plane.style.padding = "";
   viewport.style.backgroundPosition = "";
@@ -532,15 +534,19 @@ function extendPlane(left, top, right, bottom) {
   viewport.style.backgroundPosition = margin.left + "px " + margin.top + "px";
   viewport.scrollTo(x + margin.left, y + margin.top);
 }
+function panTo(x, y) {
+  extendPlane(-x, -y, x, y);
+  viewport.scrollTo(x + margin.left, y + margin.top);
+}
 function centerView() {
   const bounds = parts.filter((part) => part.offsetWidth).map((part) => part.getBoundingClientRect());
   if (!bounds.length) return;
   const view = viewport.getBoundingClientRect();
   const middle = (start, end) =>
     (Math.min(...bounds.map((box) => box[start])) + Math.max(...bounds.map((box) => box[end]))) / 2;
-  viewport.scrollBy(
-    middle("left", "right") - view.left - viewport.clientWidth / 2,
-    middle("top", "bottom") - view.top - viewport.clientHeight / 2,
+  panTo(
+    viewport.scrollLeft - margin.left + middle("left", "right") - view.left - viewport.clientWidth / 2,
+    viewport.scrollTop - margin.top + middle("top", "bottom") - view.top - viewport.clientHeight / 2,
   );
 }
 $("center-view").onclick = centerView;
@@ -558,8 +564,7 @@ viewport.addEventListener("pointermove", (event) => {
   if (pan?.id !== event.pointerId) return;
   const x = pan.x - event.clientX,
     y = pan.y - event.clientY;
-  extendPlane(-x, -y, x, y);
-  viewport.scrollTo(x + margin.left, y + margin.top);
+  panTo(x, y);
 });
 viewport.addEventListener("lostpointercapture", (event) => {
   if (pan?.id !== event.pointerId) return;
@@ -569,11 +574,10 @@ viewport.addEventListener("lostpointercapture", (event) => {
 const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
 function setZoom(value) {
   diagram.zoom = zooms.includes(value) ? value : 1;
-  canvas.style.zoom = String(diagram.zoom);
+  canvas.style.transform = `scale(${diagram.zoom})`;
   $("zoom-reset").textContent = Math.round(diagram.zoom * 100) + "%";
   $("zoom-out").disabled = diagram.zoom === zooms[0];
   $("zoom-in").disabled = diagram.zoom === zooms.at(-1);
-  canvas.style.setProperty("--zoom", String(diagram.zoom));
 }
 for (const [id, step] of [
   ["zoom-out", -1],
@@ -581,9 +585,17 @@ for (const [id, step] of [
   ["zoom-reset", 0],
 ]) {
   $(id).onclick = () => {
+    const halfWidth = viewport.clientWidth / 2;
+    const halfHeight = viewport.clientHeight / 2;
+    const cx = viewport.scrollLeft - margin.left + halfWidth;
+    const cy = viewport.scrollTop - margin.top + halfHeight;
+    // Keep the exact board point across rounded browser scroll offsets.
+    if (zoomFocus?.cx !== cx || zoomFocus.cy !== cy) zoomFocus = { x: cx / diagram.zoom, y: cy / diagram.zoom };
     setZoom(step ? zooms[zooms.indexOf(diagram.zoom) + step] : 1);
+    panTo(zoomFocus.x * diagram.zoom - halfWidth, zoomFocus.y * diagram.zoom - halfHeight);
+    zoomFocus.cx = viewport.scrollLeft - margin.left + halfWidth;
+    zoomFocus.cy = viewport.scrollTop - margin.top + halfHeight;
     saveDiagram();
-    positionParts();
     drawWires();
   };
 }
