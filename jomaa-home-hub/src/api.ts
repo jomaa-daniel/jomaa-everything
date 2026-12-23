@@ -1,5 +1,4 @@
-// The hub's HTTP interface. Every client (the phone apps, a web panel,
-// scripts) uses the same endpoints regardless of device brand.
+// The hub's HTTP interface serves the web panel and scripts across device brands.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { hostname, networkInterfaces } from "node:os";

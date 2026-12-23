@@ -1,9 +1,0 @@
-<resources>
-    <style name="Theme.DevicePanel" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#1A1A2E</item>
-        <item name="android:navigationBarColor">#16213E</item>
-        <item name="android:windowActionModeOverlay">true</item>
-    </style>
-</resources>

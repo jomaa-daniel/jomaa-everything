@@ -327,7 +327,7 @@ group, and status.
 `https://jomaa.org/lights` controls rooms, one at a time. It does not control
 individual devices. It needs the owner or an account with the `lights`
 scope. Power, brightness, white
-temperature, and color use the same API as the phone apps. Controls appear
+temperature, and color use the hub's HTTP API. Controls appear
 according to the selected room's capabilities. Brightness, temperature, and
 color changes turn the room on. The power button turns the room off if any
 responding light is on. Otherwise it turns the room on. The page shows each
@@ -355,8 +355,7 @@ wrong passwords per address every 15 minutes, and 50 across all addresses.
 
 The owner signs in with the hub password from the private `.env`, leaving the
 username blank. The owner can open every page and is the only one who can
-invite people and change permissions. The phone apps and scripts sign in as the
-owner.
+invite people and change permissions. Management scripts sign in as the owner.
 
 `/accounts` lists accounts and invite links in one table. A link and the account
 it created share a row; accounts without a retained link have their own row.

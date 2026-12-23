@@ -1,4 +1,0 @@
-#include "Shared.xcconfig"
-
-SWIFT_COMPILATION_MODE = wholemodule
-VALIDATE_PRODUCT = YES

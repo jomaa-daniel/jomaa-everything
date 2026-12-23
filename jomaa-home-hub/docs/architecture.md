@@ -25,8 +25,8 @@ at home, because Matter only works on the local network.
   brightness, so brightness commands skip it and sync doesn't try to fix it.
 - **Layout.** Devices and rooms are listed in `config.json`. Pairing a device
   doesn't add it to a room.
-- **Login.** One shared password is exchanged for a token derived from it. The
-  cookie and the phone apps store the token, not the password.
+- **Login.** The hub exchanges valid credentials for a session token. The
+  browser stores the session token in a cookie.
 - **Updates.** Clients poll state; the hub doesn't push.
 - **Govee.** The hub uses Govee's cloud API.
 
