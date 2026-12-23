@@ -294,7 +294,7 @@ def installed_state(installed, config):
     connections = installed["wiring"]["wiring"] if installed.get("wiring") else None
     return {"features": [x["id"] for x in config["features"] if x["id"] in selected],
             "wifi": {"ssid": wifi["ssid"], "transport": wifi["transport"]} if wifi else None,
-            **({"wiring": connections} if isinstance(connections, dict) and "strip" in connections else {})}
+            **({"wiring": connections} if isinstance(connections, dict) else {})}
 
 
 def prepare(output, request, config, device_config=None, certificate=None):

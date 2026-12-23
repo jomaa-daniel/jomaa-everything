@@ -1595,7 +1595,7 @@ function render() {
     Boolean(selected.connection === "usb" && activeRunId) ||
     !selected.available ||
     canSimulateBoard();
-  $("diagram-cell").hidden = !hasWiringFeature();
+  $("diagram-cell").hidden = $("layout-tools").hidden = !canSimulateBoard();
   $("wiring-fields").disabled = busy;
   $("share-board").hidden = !owner || !!shared || $("diagram-cell").hidden;
   $("share-board").disabled = busy || inspecting || !savedWiring();
@@ -1759,7 +1759,7 @@ async function start() {
         return;
       }
       const data = await sharedDrawing(client, id);
-      if (!data.snapshot.drawing?.wiring?.strip) throw new Error("Ask the owner to share a new copy of this board.");
+      if (!data.snapshot.drawing?.wiring) throw new Error("Ask the owner to share a new copy of this board.");
       shared = { id, ...data.snapshot };
       catalog = data.catalog;
       $("workspace").setAttribute("data-shared", "");
@@ -2095,7 +2095,7 @@ function openExample(reset = false, display = false) {
     } catch {
       simulationDrawing = null;
     }
-  if (!simulationDrawing?.wiring?.strip) simulationDrawing = example(display);
+  if (!simulationDrawing?.wiring) simulationDrawing = example(display);
   closeWireMenu();
   stopDebug();
   stopSimulation();
@@ -2106,7 +2106,7 @@ function openExample(reset = false, display = false) {
   selected = { key: "simulator", id: "Host Python", name: "Simulated Pico", connection: "simulator", available: true };
   if (!shared) remember(selected.key);
   notice("");
-  wiring = structuredClone(simulationDrawing.wiring);
+  wiring = structuredClone({ ...catalog.defaults, ...simulationDrawing.wiring });
   installed = {
     features: Object.values(wiringFeatures),
     wiring,

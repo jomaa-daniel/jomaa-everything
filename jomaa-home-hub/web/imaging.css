@@ -1160,6 +1160,9 @@
 .board-tools {
   margin-bottom: 8px;
 }
+#layout-tools:not([hidden]) {
+  display: contents;
+}
 .save-actions {
   margin-left: auto;
 }
@@ -1169,7 +1172,7 @@
 }
 #diagram-cell {
   display: grid;
-  grid-template-columns: 202px minmax(0, 1fr);
+  grid-template-columns: clamp(104px, 27%, 202px) minmax(0, 1fr);
   align-items: start;
   gap: 10px;
 }
@@ -1194,11 +1197,14 @@
 #pin-parts,
 #palette {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 #parts-drawer button {
   text-align: left;
+  min-width: 0;
   width: 100%;
+  overflow-wrap: anywhere;
   border-color: transparent;
   background: transparent;
 }
@@ -1218,41 +1224,24 @@
   container-type: inline-size;
   min-width: 0;
 }
-@media (max-width: 940px) {
-  #diagram-cell {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
+@media (max-width: 600px) {
   #parts-drawer {
-    display: flex;
-    align-items: center;
-    top: 0;
     padding: 5px;
-    gap: 5px;
-    overflow-x: auto;
   }
   #parts-drawer h3 {
     font-size: 12px;
-    white-space: nowrap;
-    margin: 0 4px;
+    margin-inline: 2px;
   }
-  #pin-parts,
-  #palette {
-    display: flex;
-    flex-wrap: nowrap;
-    white-space: nowrap;
-    border: 0;
-    padding: 0;
+  #workspace #parts-drawer button:not([hidden]) {
+    display: grid;
+    justify-content: stretch;
+    justify-items: center;
+    gap: 2px;
+    padding: 4px 2px;
+    font-size: 11px;
+    text-align: center;
+    white-space: normal;
   }
-  #parts-drawer button {
-    width: auto;
-    border-color: var(--border-quiet);
-  }
-  .guide {
-    top: 48px;
-  }
-}
-@media (max-width: 600px) {
   .heading h1 {
     font-size: 14px;
   }

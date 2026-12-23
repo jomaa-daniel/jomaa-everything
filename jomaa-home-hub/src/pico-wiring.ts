@@ -62,6 +62,25 @@ export interface PicoWiring {
   strip: { enabled: boolean; data: number; pixels: number; color: string };
 }
 
+export function picoDeviceWiring(value: unknown, transport: string | null, features: readonly string[]): PicoWiring {
+  const reported = new Fields(value, "Pico device wiring")
+    .only("sensor", "fan", "encoder", "strip")
+    .required("sensor", "fan");
+  const { defaults } = wiringCatalog();
+  const wiring = picoWiring(
+    {
+      sensor: reported.value("sensor"),
+      fan: reported.value("fan"),
+      encoder: reported.has("encoder") || features.includes("encoder") ? reported.value("encoder") : defaults.encoder,
+      strip: reported.has("strip") || features.includes("ws2815") ? reported.value("strip") : defaults.strip,
+    },
+    transport,
+    features,
+  );
+  wiringFeatures(features, wiring);
+  return wiring;
+}
+
 function stripSettings(fields: Fields, maxPixels: number) {
   const pixels = fields.int("pixels");
   const color = fields.string("color");

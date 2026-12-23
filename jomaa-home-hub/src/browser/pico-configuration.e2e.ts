@@ -124,6 +124,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator(`[data-target="wifi:old-pico"]`).click();
     await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
+    assert.ok(await page.getByRole("group", { name: "Canvas zoom" }).isHidden());
     assert.equal(await page.locator(".feature-summary").count(), 0);
     const imaging = page.getByRole("link", { name: "Open Pico Imaging" });
     await imaging.waitFor();
@@ -674,7 +675,7 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
   await p.locator('[data-add="buck"]').click();
   await p.locator(".extra[data-kind=buck]").waitFor();
   assert.ok(await p.locator("#save").isDisabled());
-  for (const width of [1230, 390]) {
+  for (const width of [1230, 768, 390]) {
     await p.setViewportSize({ width, height: 700 });
     let drawerTop;
     for (const distance of [160, 420]) {
@@ -683,13 +684,26 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
       );
       await p.evaluate("new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))");
       const box = await p.locator("#parts-drawer").boundingBox();
+      const canvas = await p.locator("#board-scroll").boundingBox();
       assert.ok(box && box.y >= 0 && box.y + box.height < 700);
+      assert.ok(canvas && box.x + box.width < canvas.x);
       drawerTop ??= box.y;
       assert.equal(box.y, drawerTop);
       assert.equal(await p.evaluate("document.getElementById('board-scroll').scrollTop"), distance);
     }
+    const drawerWidths = await p.locator("#parts-drawer").evaluate((drawer) => ({
+      scroll: drawer.scrollWidth,
+      visible: drawer.clientWidth,
+    }));
+    assert.ok(
+      drawerWidths.scroll <= drawerWidths.visible,
+      `Parts tray overflows at ${width}px: ${JSON.stringify(drawerWidths)}`,
+    );
     assert.ok(await p.evaluate("document.documentElement.scrollWidth<=innerWidth"));
   }
+  const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"];
+  if (screenshotDirectory)
+    await p.locator("#diagram-cell").screenshot({ path: screenshotDirectory + "/mobile-parts-left.png" });
   await p.locator('[data-add="supply"]').click();
   assert.equal(await p.locator('.extra[data-kind="supply"]').count(), 1);
   assert.equal(site.network.requests.filter((r) => r.method === "PUT").length, 0);
@@ -709,12 +723,15 @@ test("Clicking the wire itself opens a small menu there and inserts a joint", as
   await p.locator('[data-splice="sda"]').waitFor();
   for (const width of [1280, 390]) {
     await p.setViewportSize({ width, height: 860 });
-    await p.evaluate("document.querySelector('[data-signal=sda]').scrollIntoView({block:'center',behavior:'instant'})");
+    if (width === 390) await p.locator("#zoom-out").click();
+    await p.evaluate(
+      "document.querySelector('[data-signal=sda]').scrollIntoView({block:'center',inline:'center',behavior:'instant'})",
+    );
     await p.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
     const point = await p.evaluate<{ x: number; y: number }>(`(()=>{
     const path=document.querySelector('[data-splice="sda"]');
-    for(const step of [0.5,0.25,0.75,0.1,0.9]){
-      const p=path.getPointAtLength(step*path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    for(let distance=4;distance<path.getTotalLength();distance+=4){
+      const p=path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
       if(document.elementFromPoint(p.x,p.y)===path)return {x:p.x,y:p.y};
     }
     throw Error("No clickable point on wire")

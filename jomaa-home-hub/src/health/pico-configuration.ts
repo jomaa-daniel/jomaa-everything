@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
-import { picoWiring, wiringFeatures, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
+import { picoDeviceWiring, picoWiring, wiringFeatures, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { HealthError, type ManagedDevice } from "./store.js";
 
 interface Configuration {
@@ -29,7 +29,12 @@ export class PicoConfigurations {
     this.device(id);
     const row = this.db.prepare("SELECT value FROM pico_configuration WHERE device_id=?").get(id);
     const value = typeof row?.["value"] === "string" ? (parseJson(row["value"]) as Configuration) : null;
-    return value?.wiring && Object.hasOwn(value.wiring, "strip") ? value : null;
+    if (!value) return null;
+    return {
+      ...value,
+      wiring: picoDeviceWiring(value.wiring, value.transport, value.features),
+      reportedWiring: picoDeviceWiring(value.reportedWiring, value.transport, value.features),
+    };
   }
   private save(id: string, value: Configuration) {
     this.db
@@ -96,8 +101,7 @@ export class PicoConfigurations {
       throw new HealthError(400, "Invalid Pico configuration report");
     let wiring: PicoWiring;
     try {
-      wiring = picoWiring(f.value("wiring"), transport, features);
-      wiringFeatures(features, wiring);
+      wiring = picoDeviceWiring(f.value("wiring"), transport, features);
     } catch {
       throw new HealthError(400, "Invalid reported wiring");
     }

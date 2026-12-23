@@ -4,7 +4,14 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { encoderReading, picoWiring, stripReading, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
+import {
+  encoderReading,
+  picoDeviceWiring,
+  picoWiring,
+  stripReading,
+  wiringFeatures,
+  type PicoWiring,
+} from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -450,7 +457,7 @@ export class ImageCommand implements PicoImager {
     return {
       features,
       wifi,
-      ...(f.has("wiring") ? { wiring: picoWiring(f.value("wiring"), wifi?.transport ?? null, features) } : {}),
+      ...(f.has("wiring") ? { wiring: picoDeviceWiring(f.value("wiring"), wifi?.transport ?? null, features) } : {}),
     };
   }
 }
