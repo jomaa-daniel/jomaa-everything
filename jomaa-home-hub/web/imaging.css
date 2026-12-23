@@ -1172,7 +1172,7 @@
 }
 #diagram-cell {
   display: grid;
-  grid-template-columns: clamp(104px, 27%, 202px) minmax(0, 1fr);
+  grid-template-columns: clamp(114px, 27%, 202px) minmax(0, 1fr);
   align-items: start;
   gap: 10px;
 }
