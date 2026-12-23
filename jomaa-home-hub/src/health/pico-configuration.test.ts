@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { PicoConfigurations } from "./pico-configuration.js";
+import { PicoDebug } from "./pico-debug.js";
 import { HealthStore } from "./store.js";
 import { picoWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 
@@ -78,6 +81,73 @@ test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins"
   } finally {
     store.close();
   }
+});
+
+test("Fan and sensor wiring and live samples work without encoder or strip fields", (t) => {
+  const store = new HealthStore(":memory:");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    db.close();
+    store.close();
+  });
+  const id = "pico-test";
+  const bootId = "a".repeat(16);
+  store.enroll({ id, name: "Desk Pico" });
+  store.record(id, {
+    bootId,
+    sequence: 0,
+    firmware: "jomaa-pico-health/1.1.1",
+    uptimeSeconds: 1,
+    freeHeapBytes: 100000,
+    status: "healthy",
+  });
+
+  const defaults = wiringCatalog().defaults;
+  const saved = {
+    sensor: { ...defaults.sensor, enabled: true },
+    fan: { ...defaults.fan, enabled: true },
+  };
+  const revision = 5;
+  const { installId, features, uniqueId, transport } = report();
+  db.exec("CREATE TABLE credentials (id TEXT PRIMARY KEY)");
+  db.prepare("INSERT INTO credentials (id) VALUES (?)").run(id);
+  const configurations = new PicoConfigurations(db, (deviceId) => store.get(deviceId));
+  db.prepare("INSERT INTO pico_configuration VALUES (?, ?)").run(
+    id,
+    JSON.stringify({
+      installId,
+      features,
+      uniqueId,
+      transport,
+      revision,
+      appliedRevision: revision,
+      wiring: saved,
+      reportedWiring: saved,
+      celsius: 24.5,
+      sensorError: null,
+    }),
+  );
+  assert.deepEqual(configurations.get(id)?.reportedWiring, { ...defaults, ...saved });
+  const current = { ...report(), appliedRevision: revision, wiring: saved };
+  assert.deepEqual(configurations.report(id, current), { revision, wiring: { ...defaults, ...saved } });
+  assert.throws(
+    () => configurations.report(id, { ...current, features: [...features, "encoder"] }),
+    /Invalid reported wiring/,
+  );
+
+  store.configurations.report(id, current);
+  const debug = new PicoDebug(store);
+  debug.view(id);
+  const session = debug.report(id, undefined, installId, revision);
+  assert.ok(session);
+  debug.report(id, { session, bootId, samples: [[0, 0, 0x0188, 24.5, null, 32768, 25000, 8, 1]] }, installId, revision);
+  assert.equal(debug.view(id).samples[0]?.celsius, 24.5);
+  assert.equal(debug.view(id).samples[0]?.encoder, null);
+
+  const next = configurations.write(id, { ...defaults, ...saved, fan: { ...saved.fan, pwm: 22 } });
+  assert.deepEqual(configurations.report(id, current), { revision: revision + 1, wiring: next.wiring });
+  configurations.report(id, { ...current, appliedRevision: revision + 1, wiring: next.wiring });
+  assert.equal(configurations.get(id)?.appliedRevision, revision + 1);
 });
 
 test("Reported image features limit Wi-Fi configuration without changing the installed image", () => {

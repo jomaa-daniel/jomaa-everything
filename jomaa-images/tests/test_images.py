@@ -117,6 +117,15 @@ class ImagesTests(unittest.TestCase):
                 self.assertEqual(state, {"features": expected, "wifi": {"ssid": "saved-network", "transport": "native"}})
                 self.assertNotIn("private", json.dumps(state))
 
+    def test_state_reveals_wiring_for_only_the_fan_and_sensor(self):
+        installed = self.installed(features=["wifi", "health", "fan", "mcp9808"])
+        connections = {
+            "sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
+            "fan": {"enabled": True, "pwm": 15, "tach": 14},
+        }
+        installed["wiring"] = {"revision": 5, "wiring": connections}
+        self.assertEqual(images.installed_state(installed, self.config)["wiring"], connections)
+
     def test_inspection_restarts_only_selected_board_and_cleans_temporary_tools_on_failure(self):
         target = {"id": "selected", "mode": "runtime", "uniqueId": "5303284720e42a9c",
                   "available": True, "port": "selected-port"}

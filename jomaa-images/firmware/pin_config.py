@@ -76,8 +76,10 @@ class PinConfiguration:
                 level = fan.tach.pin.value()
         if len(self.samples) >= self.settings["bufferSamples"]:
             self.samples.pop(0)
-        encoder = status.encoder.state() if status.encoder is not None else None
-        self.samples.append((self.sequence, self.elapsed, raw, celsius, error, duty, frequency, edges, level, encoder))
+        sample = (self.sequence, self.elapsed, raw, celsius, error, duty, frequency, edges, level)
+        if status.encoder is not None:
+            sample += (status.encoder.state(),)
+        self.samples.append(sample)
         self.sequence += 1
 
     def exchange(self, client, status):

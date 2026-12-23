@@ -33,8 +33,9 @@ function unsigned(value: unknown, max = Number.MAX_SAFE_INTEGER): value is numbe
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
 }
 function sample(value: unknown) {
-  if (!Array.isArray(value) || value.length !== 10) throw new HealthError(400, "Invalid sample format");
-  const [sequence, elapsed, raw, celsius, error, duty, hz, edges, level, rotation] = value as unknown[];
+  if (!Array.isArray(value) || value.length < 9 || value.length > 10)
+    throw new HealthError(400, "Invalid sample format");
+  const [sequence, elapsed, raw, celsius, error, duty, hz, edges, level, rotation = null] = value as unknown[];
   if (
     !unsigned(sequence) ||
     !unsigned(elapsed) ||

@@ -196,14 +196,16 @@
           <form id="wiring-form" novalidate>
             <fieldset id="wiring-fields">
               <div class="board-tools">
-                <div class="zoom-tools" role="group" aria-label="Canvas zoom">
-                  <button type="button" id="zoom-out" aria-label="Zoom out">−</button
-                  ><button type="button" id="zoom-reset" title="Reset zoom">100%</button
-                  ><button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+                <div id="layout-tools">
+                  <div class="zoom-tools" role="group" aria-label="Canvas zoom">
+                    <button type="button" id="zoom-out" aria-label="Zoom out">−</button
+                    ><button type="button" id="zoom-reset" title="Reset zoom">100%</button
+                    ><button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+                  </div>
+                  <button type="button" id="center-view">Center view</button>
+                  <button type="button" id="format-layout">Format</button>
+                  <button type="button" id="reset-layout">Reset positions</button>
                 </div>
-                <button type="button" id="center-view">Center view</button>
-                <button type="button" id="format-layout">Format</button>
-                <button type="button" id="reset-layout">Reset positions</button>
                 <span id="apply-status" role="status"></span><span id="apply-error" class="error" role="alert"></span>
                 <div class="save-actions">
                   <button id="discard" type="button" hidden>Discard draft</button
