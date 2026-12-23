@@ -395,7 +395,6 @@ test("matter endpoints", async () => {
   let res = await call(fresh, "POST", "/api/matter/commission", '{"code":"MT:Y.K90AFN00KA0648G00","networkOnly":true}');
   assert.equal(res.status, 200);
   assert.equal(fresh.matter.code, "MT:Y.K90AFN00KA0648G00");
-  // The phone apps read node.node_id.
   assert.equal((res.body["node"] as Json)["node_id"], 5);
   res = await call(fresh, "GET", "/api/matter/nodes");
   assert.deepEqual(res.body, {

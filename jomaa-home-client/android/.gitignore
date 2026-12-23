@@ -1,8 +1,0 @@
-.gradle/
-build/
-local.properties
-*.iml
-captures/
-.kotlin/
-*.keystore
-*.jks
