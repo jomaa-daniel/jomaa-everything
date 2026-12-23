@@ -207,6 +207,22 @@ export function renderMonitor({
     );
   }
   const channels = new Map();
+  if (wiring.encoder.enabled) {
+    const reading = result.encoder;
+    for (const pin of ["clk", "dt"]) {
+      signal(
+        wiring.encoder[pin],
+        "IN",
+        "Encoder · " + pin.toUpperCase(),
+        reading ? `Level ${reading[pin]} · position ${reading.position}` : "Waiting for encoder",
+        reading ? String(reading[pin]) : "—",
+      );
+    }
+  }
+  if (result.strip) {
+    const { gpio, pixels, color } = result.strip;
+    signal(gpio, "OUT", "WS2815 · DIN", `${pixels} pixels · ${color}`, color);
+  }
   for (const fan of result.fans) {
     if (!channels.has(fan.pwm)) {
       channels.set(fan.pwm, fan);

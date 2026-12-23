@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Fields, parseJson } from "../json.js";
 import { imageConfigFile } from "../picos.js";
+import { encoderReading } from "../pico-wiring.js";
 import { HealthError, type HealthStore } from "./store.js";
 
 function settings() {
@@ -32,8 +33,8 @@ function unsigned(value: unknown, max = Number.MAX_SAFE_INTEGER): value is numbe
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
 }
 function sample(value: unknown) {
-  if (!Array.isArray(value) || value.length !== 9) throw new HealthError(400, "Invalid sample format");
-  const [sequence, elapsed, raw, celsius, error, duty, hz, edges, level] = value as unknown[];
+  if (!Array.isArray(value) || value.length !== 10) throw new HealthError(400, "Invalid sample format");
+  const [sequence, elapsed, raw, celsius, error, duty, hz, edges, level, rotation] = value as unknown[];
   if (
     !unsigned(sequence) ||
     !unsigned(elapsed) ||
@@ -51,7 +52,22 @@ function sample(value: unknown) {
   )
     throw new HealthError(400, "Invalid Pico observation");
   const percent = duty === null ? null : Math.round((100 * (capture.inverted ? maxDuty - duty : duty)) / maxDuty);
-  return { sequence, elapsed, raw, celsius, error, percent, hz, edges, level };
+  try {
+    return {
+      sequence,
+      elapsed,
+      raw,
+      celsius,
+      error,
+      percent,
+      hz,
+      edges,
+      level,
+      encoder: rotation === null ? null : encoderReading(rotation),
+    };
+  } catch {
+    throw new HealthError(400, "Invalid rotary encoder reading");
+  }
 }
 type Sample = ReturnType<typeof sample>;
 interface Capture {

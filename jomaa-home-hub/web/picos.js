@@ -63,6 +63,8 @@ function renderHistory(history, features) {
 }
 
 const evidenceDetails = {
+  ws2815: ({ gpio, pixels, color }) => `GP${gpio} · ${pixels} pixels · ${color}`,
+  encoder: (evidence) => `Position ${evidence.position} · CLK ${evidence.clk} / DT ${evidence.dt}`,
   mcp9808: (evidence) => `${evidence.celsius.toFixed(1)} °C · MCP9808`,
   temperature: (evidence) => `${evidence.celsius.toFixed(1)} °C`,
   wifi: (evidence) => `${evidence.transport === "esp8285" ? "ESP8285" : "Native Pico W"} · ${evidence.ip}`,
@@ -236,7 +238,13 @@ export class PicoPanel {
         input.value = feature.id;
         input.addEventListener("change", () => this.#controller.select(feature.id, input.checked));
         const text = node("span");
-        text.append(node("strong", feature.label), node("span", feature.description, "muted"));
+        const name = node("strong", feature.label);
+        name.id = "pico-feature-name-" + feature.id;
+        const description = node("span", feature.description, "muted");
+        description.id = "pico-feature-description-" + feature.id;
+        input.setAttribute("aria-labelledby", name.id);
+        input.setAttribute("aria-describedby", description.id);
+        text.append(name, description);
         label.append(input, text);
         return label;
       }),

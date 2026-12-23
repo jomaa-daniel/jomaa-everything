@@ -28,7 +28,8 @@ export class PicoConfigurations {
   get(id: string): Configuration | null {
     this.device(id);
     const row = this.db.prepare("SELECT value FROM pico_configuration WHERE device_id=?").get(id);
-    return typeof row?.["value"] === "string" ? (parseJson(row["value"]) as Configuration) : null;
+    const value = typeof row?.["value"] === "string" ? (parseJson(row["value"]) as Configuration) : null;
+    return value?.wiring && Object.hasOwn(value.wiring, "strip") ? value : null;
   }
   private save(id: string, value: Configuration) {
     this.db
@@ -45,7 +46,7 @@ export class PicoConfigurations {
       throw new HealthError(409, "Install the current imaging firmware over USB to configure this Pico over Wi-Fi.");
     let wiring: PicoWiring;
     try {
-      wiring = picoWiring(value, current.transport);
+      wiring = picoWiring(value, current.transport, current.features);
       wiringFeatures(current.features, wiring);
     } catch (error) {
       throw new HealthError(400, error instanceof Error ? error.message : "Invalid wiring");
@@ -95,7 +96,7 @@ export class PicoConfigurations {
       throw new HealthError(400, "Invalid Pico configuration report");
     let wiring: PicoWiring;
     try {
-      wiring = picoWiring(f.value("wiring"), transport);
+      wiring = picoWiring(f.value("wiring"), transport, features);
       wiringFeatures(features, wiring);
     } catch {
       throw new HealthError(400, "Invalid reported wiring");

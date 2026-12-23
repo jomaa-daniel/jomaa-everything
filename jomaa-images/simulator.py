@@ -1,4 +1,4 @@
-"""Run a Pico image against virtual MCP9808 registers, GPIOs, PWM and tach interrupts."""
+"""Run a Pico image against virtual MCP9808 registers, GPIOs, PWM and interrupts."""
 import contextlib
 import gc
 import importlib.util
@@ -18,13 +18,41 @@ import wiring
 
 
 class Pin:
-    IN, PULL_UP, IRQ_FALLING = range(3)
+    IN, PULL_UP, OUT = range(3)
+    IRQ_FALLING, IRQ_RISING = 1, 2
+    by_gpio = {}
 
     def __init__(self, gpio, *args):
         self.gpio = gpio
+        self.level = 1
+        self.trigger = 0
+        self.by_gpio[gpio] = self
 
     def irq(self, *, trigger, handler, hard):
+        self.trigger = trigger
         self.edge = handler
+
+    def value(self, level=None):
+        if level is not None:
+            self.drive(level)
+        return self.level
+
+    def drive(self, level):
+        if level == self.level:
+            return
+        self.level = level
+        if self.trigger & (self.IRQ_RISING if level else self.IRQ_FALLING):
+            self.edge(self)
+
+
+def rotate(connection, steps):
+    clock = Pin.by_gpio[connection["clk"]]
+    data = Pin.by_gpio[connection["dt"]]
+    phases = ((0, 1), (0, 0), (1, 0)) if steps > 0 else ((1, 0), (0, 0), (0, 1))
+    for _ in range(abs(steps)):
+        for clk, dt in (*phases, (1, 1)):
+            clock.drive(clk)
+            data.drive(dt)
 
 
 class PWM:
@@ -108,7 +136,8 @@ class FanBank:
             if driver.tach:
                 pulses = round(rpm * driver.tach.pulses_per_revolution * milliseconds / 60000)
                 for _ in range(pulses):
-                    driver.tach.pin.edge(driver.tach.pin)
+                    driver.tach.pin.drive(0)
+                    driver.tach.pin.drive(1)
 
 
 def run():
@@ -120,11 +149,14 @@ def run():
     _, setup = images.helpers(config)
     module = setup.provisioner()
     runtime = json.loads(module.STREAM_SETTINGS.read_text())
-    wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime)
+    max_pixels = config["strip"]["maxPixels"]
+    wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime, max_pixels)
     if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
             or type(inputs["automatic"]) is not bool or type(inputs["sensorPowered"]) is not bool
+            or type(inputs["encoderPowered"]) is not bool or type(inputs["encoderSteps"]) is not int
+            or abs(inputs["encoderSteps"]) > model["maxEncoderSteps"]
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
         raise ValueError("Invalid simulation inputs")
     for fan in inputs["fans"]:
@@ -132,8 +164,8 @@ def run():
             raise ValueError("Invalid PWM duty")
         if type(fan["powered"]) is not bool:
             raise ValueError("Invalid fan supply")
-        wiring.validate({"sensor":wire["sensor"],"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
-                        inputs["transport"],runtime)
+        wiring.validate({**wire,"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
+                        inputs["transport"],runtime,max_pixels)
     if not model["idleCelsius"] < model["fullCelsius"]:
         raise ValueError("Invalid fan curve")
 
@@ -146,13 +178,26 @@ def run():
     health = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(health)
     sys.modules["health"] = health
+    strip = None
+
+    def bitstream(pin, encoding, timing, buffer):
+        nonlocal strip
+        if encoding != 0 or timing != tuple(config["strip"]["bitTimingNanoseconds"]):
+            raise ValueError("Unexpected WS2815 signal format")
+        green, red, blue = buffer[:3]
+        if buffer != buffer[:3] * wire["strip"]["pixels"]:
+            raise ValueError("Unexpected WS2815 pixel data")
+        strip = {"gpio": pin.gpio, "pixels": len(buffer) // 3, "color": f"#{red:02x}{green:02x}{blue:02x}"}
+
     sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, unique_id=lambda:bytes(8),
+                                             bitstream=bitstream,
                                              disable_irq=lambda:0, enable_irq=lambda _:None)
     sys.path.insert(0, str(images.FIRMWARE.resolve()))
     now = 0
     time.ticks_ms = lambda:now
     time.ticks_add = lambda a,b:a+b
     time.ticks_diff = lambda a,b:a-b
+    time.sleep_us = lambda _:None
     gc.mem_free = lambda:runtime["lowHeapBytes"]
     hub = VirtualHub()
     radio = SimpleNamespace(connect=lambda:None, ifconfig=lambda:(None,), sync_clock=lambda:None)
@@ -165,16 +210,25 @@ def run():
     with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
         def save(name, value):
             Path(name).write_text(json.dumps(value))
-        save(images.IMAGE_FILE, {"installId":"simulation","features":["health","wifi"]})
+        features = ["health", "wifi"]
+        if wire["encoder"]["enabled"]:
+            features.append("encoder")
+        if wire["strip"]["enabled"]:
+            features.append("ws2815")
+        save(images.IMAGE_FILE, {"installId":"simulation","features":features})
         save(images.DEVICE_CONFIG_FILE, {"interval_seconds":config["healthIntervalSeconds"],
                                          "wifi_transport":inputs["transport"]})
         save("wiring.json", {"revision":0,"wiring":wire})
-        save("image_settings.json", config["telemetry"])
+        save("image_settings.json", {**config["telemetry"], "strip": config["strip"]})
         save("sensor_runtime.json", runtime)
         save("fan_settings.json", config["fan"])
         save(health.STREAM_SETTINGS_FILE, runtime)
         import main
         status = main.status
+        encoder = None
+        if status.encoder is not None and inputs["encoderPowered"]:
+            rotate(wire["encoder"], inputs["encoderSteps"])
+            encoder = status.encoder.state()
         fans = FanBank(status)
         status.fan = fans
 
@@ -202,7 +256,7 @@ def run():
                              "motorRpm":round(state["percentCurrent"]*model["maxRpm"]/100) if item["powered"] else 0})
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
-                          "error":status.sensor_error,"percent":hub.percent,"fans":readings}))
+                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip}))
 
 
 if __name__ == "__main__":

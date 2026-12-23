@@ -112,7 +112,7 @@ jobs:
         working-directory: candidate/jomaa-home-hub
         run: |
           mkdir -p "$REVIEW_DIR"
-          node --test --test-concurrency=1 --test-reporter=tap "dist/browser/*.e2e.js" | tee "$REVIEW_DIR/browser-tests.tap"
+          PICO_SCREENSHOT_DIR="$REVIEW_DIR/pico" node --test --test-concurrency=1 --test-reporter=tap "dist/browser/*.e2e.js" | tee "$REVIEW_DIR/browser-tests.tap"
       - name: Attach screenshots and test evidence
         if: always()
         id: evidence-artifact

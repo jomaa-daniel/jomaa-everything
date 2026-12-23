@@ -76,7 +76,8 @@ class PinConfiguration:
                 level = fan.tach.pin.value()
         if len(self.samples) >= self.settings["bufferSamples"]:
             self.samples.pop(0)
-        self.samples.append((self.sequence, self.elapsed, raw, celsius, error, duty, frequency, edges, level))
+        encoder = status.encoder.state() if status.encoder is not None else None
+        self.samples.append((self.sequence, self.elapsed, raw, celsius, error, duty, frequency, edges, level, encoder))
         self.sequence += 1
 
     def exchange(self, client, status):
@@ -102,11 +103,24 @@ class PinConfiguration:
             raise ValueError("Invalid wiring revision")
         if revision != self.saved["revision"]:
             self.stop()
+            wiring = response["wiring"]
+            update = {"revision": revision, "wiring": wiring}
+            previous = self.saved["wiring"]
+            strip = wiring["strip"]
+            color_only = status.strip is not None and previous == {
+                **wiring, "strip": {**strip, "color": previous["strip"]["color"]}
+            }
             with open(WIRING_FILE + ".new", "w") as output:
-                json.dump({"revision": revision, "wiring": response["wiring"]}, output)
+                json.dump(update, output)
                 output.flush()
             os.rename(WIRING_FILE + ".new", WIRING_FILE)
             os.sync()
+            if color_only:
+                status.strip.set_color(strip["color"])
+                self.saved = update
+                self.session = None
+                self.due = now
+                return
             client.close()
             machine.reset()
             return

@@ -222,7 +222,7 @@ class ImagesTests(unittest.TestCase):
     def test_unselected_temperature_does_not_access_adc(self):
         machine = SimpleNamespace(ADC=Mock(), unique_id=lambda: b"12345678")
         clock = SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
-        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"sensor": {"enabled": False}, "fan": {"enabled": False}}}}
+        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"strip": {"enabled": False}, "encoder": {"enabled": False}, "sensor": {"enabled": False}, "fan": {"enabled": False}}}}
         def fake_open(name, *args, **kwargs): return io.StringIO(json.dumps(data[name]))
         with patch.dict(sys.modules, {"machine": machine, "time": clock}), patch("builtins.open", fake_open), contextlib.redirect_stdout(io.StringIO()):
             status = runpy.run_path(str(HERE / "firmware/image_status.py"))
@@ -350,6 +350,13 @@ class ImagesTests(unittest.TestCase):
                                  {"device": {"status": "offline", "latest": {"bootId": boot}}})
         with self.assertRaises(images.ImageError):
             self.verify(["health", "wifi"], [{"ip": "192.0.2.1"}], client, {"id": "pico-test", "health": 0, "captures": {}})
+
+    def test_encoder_verification_requires_valid_input_levels(self):
+        with self.assertRaises(images.ImageError):
+            self.verify(["encoder"], [{"encoder": {"position": 0, "clk": 2, "dt": 1}}])
+        reading = {"position": -2, "clk": 0, "dt": 1}
+        events = self.verify(["encoder"], [{"encoder": reading}])
+        self.assertEqual(events[-1]["check"]["evidence"], reading)
 
     def test_wifi_image_applies_settings_and_reconnects(self):
         connected = [True]

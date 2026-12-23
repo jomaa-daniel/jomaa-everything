@@ -107,9 +107,25 @@ GET and PUT require an owner session or the Devices scope. Fan modes follow Matt
 
 `percentCurrent` reports the PWM peripheral's logical duty. With a valid sample, `report.tach` provides `gpio`, `pulses`, `elapsedMilliseconds` and `pulsesPerRevolution`. The hub divides the pulse count by the pulses per revolution and the measured time in minutes, then rounds to whole `rpm`. An interval without pulses yields zero and can indicate a disconnected wire. A missing sample yields null. Both `rpm` and `percentCurrent` become null when reports are older than `fan.staleMilliseconds` or health is offline. `report` retains the last observation and its identity. A fan that keeps spinning at zero PWM cannot be physically turned off through its PWM input alone. Firmware readback does not establish an electrical waveform or fan rotation.
 
+## Rotary encoder
+
+Select **Rotary encoder** in Pico Imaging. The pinout sheet shows the CLK and DT GPIOs. Connect **+** to **3V3** and **GND** to Pico ground. The decoder enables pull-ups and counts a signed step for each complete quadrature cycle. Position starts at zero on boot and appears with the CLK and DT levels in the USB status stream.
+
+In **Pico Debug**, select the physical Pico, add or move its encoder wires, then choose **Save connections**. The Pico restarts with the selected signal GPIOs. If you simulated the connected board first, stop the simulation to save those edits. **Health check** and **Wi-Fi** enable wireless saving and the **Start debug** live view. For a USB-only image, select the Pico's USB connection to save. Use the wiring drawing to place power and ground and to plan simulation-only parts.
+
+In the simulator, wire all four terminals and use the turn buttons. The virtual knob sends CLK and DT transitions through the same firmware decoder. The pin monitor shows the decoded position and input levels.
+
+## WS2815 RGB strip
+
+Select **WS2815 RGB strip** in Pico Imaging. Connect the GPIO shown on the pinout to the strip's **DIN** through a 3.3 V to 5 V logic level shifter. Use a separate supply at the voltage shown on the pinout, size it for the strip, and connect the supply, strip and Pico grounds. Follow the strip's wiring instructions for the backup data input.
+
+In **Pico Debug**, select the Pico, wire the strip's DIN to an available GPIO, set the pixel count and choose a color. **Save connections** applies and persists these settings. With **Wi-Fi** and **Health check**, a color-only update takes effect without restarting. Use the USB connection to save on a USB-only image.
+
+In the simulator, connect the strip to a supply using the voltage shown on the pinout, share ground with the Pico, and choose a color. The preview shows the color sent by the firmware, and the pin monitor lists the DIN output and pixel count.
+
 ## Verification
 
-The installed startup emits its unique install ID, runtime UID, boot ID and selected features. The host reads these without entering raw REPL. Health passes after the configured count of new persisted reports from this boot, Wi-Fi after an observed valid IP, temperature after a finite Celsius sample, and I²C after a new persisted capture without capture errors. Fan control requires PWM peripheral readback from this installation that matches a fresh hub report acknowledging the requested revision. With tach enabled, the hub must also receive a sample from the configured input with the expected pulse count per revolution. A sample with zero pulses passes this check and does not confirm rotation. Empty captures are described as having no responding devices. Overall success requires all selected checks and installed startup execution after reset.
+The installed startup emits its unique install ID, runtime UID, boot ID and selected features. The host reads these without entering raw REPL. Health passes after the configured count of new persisted reports from this boot, Wi-Fi after an observed valid IP, temperature after a finite Celsius sample, and I²C after a new persisted capture without capture errors. Fan control requires PWM peripheral readback from this installation that matches a fresh hub report acknowledging the requested revision. With tach enabled, the hub must also receive a sample from the configured input with the expected pulse count per revolution. A sample with zero pulses passes this check and does not confirm rotation. The encoder check reads the initialized decoder over USB. Turn the physical knob to check that its position changes in both directions. Empty captures are described as having no responding devices. Overall success requires all selected checks and installed startup execution after reset.
 
 ```
 python3 -m unittest discover -s jomaa-images/tests -v

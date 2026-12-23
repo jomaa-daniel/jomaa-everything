@@ -52,6 +52,7 @@
     "command": ["python3", "-I", "jomaa-images/simulator.py"],
     "maxConcurrent": 2,
     "maxFans": 12,
+    "maxEncoderSteps": 256,
     "oled": {"model": "MN096-12864-4G", "width": 128, "height": 64, "addresses": ["0x3C", "0x3D"]},
     "minCelsius": -40,
     "maxCelsius": 125,
@@ -68,6 +69,16 @@
     "leaseMilliseconds": 6000
   },
   "sensor": {"bus": 0, "address": 24},
+  "encoder": {"clk": 16, "dt": 17},
+  "strip": {
+    "gpio": 20,
+    "pixels": 60,
+    "maxPixels": 300,
+    "color": "#000000",
+    "supplyVolts": 12,
+    "bitTimingNanoseconds": [300, 950, 750, 500],
+    "resetMicroseconds": 300
+  },
   "fan": {
     "gpio": 15,
     "tachGpio": 14,
@@ -86,6 +97,8 @@
     {"id": "temperature", "label": "Temperature reading", "description": "Read the Pico's built-in temperature sensor and report Celsius over USB.", "requires": [], "default": false},
     {"id": "i2c", "label": "I²C raw logging", "description": "Actively read the configured I²C buses and send raw captures to the hub.", "requires": ["health", "wifi"], "default": false},
     {"id": "fan", "label": "PWM fan control", "description": "Set PWM duty and read fan speed in RPM from a standard four-wire fan's tachometer.", "requires": ["health", "wifi"], "default": false},
-    {"id": "mcp9808", "label": "MCP9808 temperature monitor", "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.", "requires": [], "default": false}
+    {"id": "mcp9808", "label": "MCP9808 temperature monitor", "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.", "requires": [], "default": false},
+    {"id": "encoder", "label": "Rotary encoder", "description": "Decode CLK and DT into a signed position. Read it over USB or in Pico Debug with Health check and Wi-Fi.", "requires": [], "default": false},
+    {"id": "ws2815", "label": "WS2815 RGB strip", "description": "Set the data GPIO, pixel count, and strip color in Pico Debug.", "requires": [], "default": false}
   ]
 }

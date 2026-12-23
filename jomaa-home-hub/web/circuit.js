@@ -178,6 +178,8 @@ export function buildBody(part, name, item, model) {
     sensor: "22 3 100 74",
     oled: "23 1 98 78",
     pot: "40 0 64 80",
+    encoder: "32 5 80 75",
+    strip: "2 18 140 44",
     boost: "4 11 136 58",
     pd: "7 8 124 64",
     supply: "4 2 136 76",
@@ -412,7 +414,11 @@ export function loadPath(part, target) {
 
 export function fanPower(path, board, target) {
   if (!path) return "Stopped · check power, return and ratings";
-  const common = path.supply.querySelector('[data-port$="-common-ground"]');
-  if (board?.supply === path.supply || reachesHeader(common, target)) return "";
+  if (hasCommonGround(path, board, target)) return "";
   return "Missing common ground · PWM and tach unavailable";
+}
+
+export function hasCommonGround(path, board, target) {
+  const common = path.supply.querySelector('[data-port$="-common-ground"]');
+  return board?.supply === path.supply || reachesHeader(common, target);
 }
