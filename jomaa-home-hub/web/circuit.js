@@ -178,6 +178,7 @@ export function buildBody(part, name, item, model) {
     sensor: "22 3 100 74",
     oled: "23 1 98 78",
     pot: "40 0 64 80",
+    encoder: "32 5 80 75",
     boost: "4 11 136 58",
     pd: "7 8 124 64",
     supply: "4 2 136 76",

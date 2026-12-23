@@ -207,6 +207,18 @@ export function renderMonitor({
     );
   }
   const channels = new Map();
+  if (wiring.encoder.enabled) {
+    const reading = result.encoder;
+    for (const pin of ["clk", "dt"]) {
+      signal(
+        wiring.encoder[pin],
+        "IN",
+        "Encoder · " + pin.toUpperCase(),
+        reading ? `Level ${reading[pin]} · position ${reading.position}` : "Waiting for encoder",
+        reading ? String(reading[pin]) : "—",
+      );
+    }
+  }
   for (const fan of result.fans) {
     if (!channels.has(fan.pwm)) {
       channels.set(fan.pwm, fan);

@@ -24,15 +24,20 @@ class WiringTests(unittest.TestCase):
     def test_custom_pins_are_written_to_the_image(self):
         self.wiring["sensor"].update(enabled=True, sda=8, scl=9)
         self.wiring["fan"].update(enabled=True, pwm=22, tach=14)
+        self.wiring["encoder"].update(enabled=True, clk=18, dt=19)
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "image"
-            images.prepare(output, {"features": ["mcp9808", "fan", "wifi", "health"],
+            images.prepare(output, {"features": ["mcp9808", "fan", "encoder", "wifi", "health"],
                                    "wifi": {"ssid": "fixture", "password": "", "transport": "esp8285"},
                                    "wiring": self.wiring}, self.config)
             self.assertEqual(json.loads((output / "wiring.json").read_text())["wiring"], self.wiring)
             self.assertIn("MCP9808", (output / "pinout.html").read_text())
             self.assertTrue((output / "fan.py").is_file())
             self.assertTrue((output / "mcp9808.py").is_file())
+            self.assertTrue((output / "rotary_encoder.py").is_file())
+            sheet = (output / "pinout.html").read_text()
+            self.assertIn("Rotary encoder · CLK", sheet)
+            self.assertIn("Rotary encoder · DT", sheet)
 
     def test_invalid_wiring_is_rejected_before_preparing_files(self):
         for changes in ({"sda": 0, "scl": 1}, {"sda": 4, "scl": 7}, {"sda": 23}, {"address": 32}):
@@ -96,6 +101,7 @@ class WiringTests(unittest.TestCase):
         debug = self.config["debug"]
         settings = {**self.config["telemetry"], "debug": debug}
         status = SimpleNamespace(settings=settings, sensor_celsius=None, sensor_error=None,
+            encoder=SimpleNamespace(state=lambda: {"position": -6, "clk": 0, "dt": 1}),
             sensor=SimpleNamespace(read=Mock(return_value=25.5), raw=0x0198),
             fan=SimpleNamespace(pwm=SimpleNamespace(duty_u16=lambda:1000, freq=lambda:25000),
                                 tach=SimpleNamespace(edges=8, pin=SimpleNamespace(value=lambda:1))),
@@ -115,7 +121,7 @@ class WiringTests(unittest.TestCase):
                 tick(timer)
             self.assertEqual(len(config.samples), debug["bufferSamples"])
             self.assertEqual(config.samples[0][0],2)
-            self.assertEqual(config.samples[0][2:],(0x0198,25.5,None,1000,25000,8,1))
+            self.assertEqual(config.samples[0][2:],(0x0198,25.5,None,1000,25000,8,1,{"position": -6, "clk": 0, "dt": 1}))
             client.post.side_effect=OSError("network")
             with self.assertRaises(OSError): config.exchange(client,status)
             pending = client.post.call_args.args[0]["debug"]
@@ -140,11 +146,13 @@ class UsbConfigurationTests(unittest.TestCase):
         _, setup = images.helpers(config)
         runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
         connections = wiring.defaults(config, runtime)
-        desired = {**connections, "sensor": {**connections["sensor"], "enabled": True, "sda": 8, "scl": 9}}
+        desired = {**connections, "sensor": {**connections["sensor"], "enabled": True, "sda": 8, "scl": 9},
+                   "encoder": {"enabled": True, "clk": 20, "dt": 21}}
+        features = ["wifi", "health", "mcp9808", "encoder"]
         uid = "0123456789abcdef"
         target = {"id": "selected", "mode": "runtime", "uniqueId": uid, "available": True, "port": "selected-port"}
         with tempfile.TemporaryDirectory() as temp:
-            files = {"image.json": {"installId": "a"*32, "features": ["wifi", "health", "mcp9808"]},
+            files = {"image.json": {"installId": "a"*32, "features": features},
                      "wiring.json": {"revision": 0, "wiring": connections},
                      "device_config.json": {"wifi_ssid": "fixture", "wifi_password": "private-fixture", "wifi_transport": "native"},
                      "notes.txt": "keep my file"}
@@ -172,8 +180,8 @@ class UsbConfigurationTests(unittest.TestCase):
             host.usb.side_effect = usb
             with patch.object(images, "ROOT", Path(temp)), patch.object(images, "discover", return_value=[target]):
                 result = images.configure("selected", desired, config, host)
-                self.assertEqual(set(result["features"]), {"wifi", "health", "mcp9808"})
-                self.assertEqual(files["image.json"]["features"], ["wifi", "health", "mcp9808"])
+                self.assertEqual(set(result["features"]), set(features))
+                self.assertEqual(files["image.json"]["features"], features)
                 self.assertEqual(result["wiring"], desired)
                 self.assertEqual(files["notes.txt"], "keep my file")
                 self.assertEqual(files["device_config.json"]["wifi_password"], "private-fixture")

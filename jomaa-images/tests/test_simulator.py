@@ -9,13 +9,21 @@ CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
 
 
 class SimulatorTests(unittest.TestCase):
-    def simulate(self, **changes):
+    def simulate(self, encoder=False, **changes):
         payload = {"transport": CONFIG["defaultWifiTransport"], "wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
-                              "fan": {"enabled": True, "pwm": 15, "tach": 14}},
+                              "fan": {"enabled": True, "pwm": 15, "tach": 14},
+                              "encoder": {"enabled": encoder, "clk": 20, "dt": 21}},
                    "fans": [{"powered": True, "override": None, "pwm": 15, "tach": 14}, {"powered": False, "override": None, "pwm": 22, "tach": None}],
-                   "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30, **changes}
+                   "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30,
+                   "encoderPowered": False, "encoderSteps": 0, **changes}
         return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
                                                   input=json.dumps(payload), text=True))
+
+    def test_encoder_translates_both_directions_only_when_powered(self):
+        for steps in (-3, 4):
+            result = self.simulate(encoder=True, encoderPowered=True, encoderSteps=steps)
+            self.assertEqual(result["encoder"], {"position": steps, "clk": 1, "dt": 1})
+        self.assertIsNone(self.simulate(encoder=True, encoderSteps=3)["encoder"])
 
     def test_register_decode_and_temperature_response(self):
         cold = self.simulate(temperature=-10.5)

@@ -48,11 +48,24 @@ export const picoHeader = [
 export function wiringFeatures(features: readonly string[], wiring: PicoWiring): void {
   if (wiring.sensor.enabled && !features.includes("mcp9808")) throw new Error("MCP9808 is not imaged on this Pico");
   if (wiring.fan.enabled && !features.includes("fan")) throw new Error("PWM control is not imaged on this Pico");
+  if (wiring.encoder.enabled && !features.includes("encoder"))
+    throw new Error("Rotary encoder is not imaged on this Pico");
 }
 
 export interface PicoWiring {
   sensor: { enabled: boolean; bus: number; sda: number; scl: number; address: number };
   fan: { enabled: boolean; pwm: number; tach: number | null };
+  encoder: { enabled: boolean; clk: number; dt: number };
+}
+
+export function encoderReading(value: unknown) {
+  const reading = new Fields(value, "rotary encoder").only("position", "clk", "dt").required("position", "clk", "dt");
+  const position = reading.int("position");
+  const clk = reading.int("clk");
+  const dt = reading.int("dt");
+  if (position === null || !Number.isSafeInteger(position) || (clk !== 0 && clk !== 1) || (dt !== 0 && dt !== 1))
+    throw new Error("Invalid rotary encoder reading");
+  return { position, clk, dt };
 }
 
 export function wiringCatalog() {
@@ -67,10 +80,12 @@ export function wiringCatalog() {
       fullCelsius: number;
       maxRpm: number;
       maxFans: number;
+      maxEncoderSteps: number;
       inputDelayMilliseconds: number;
     };
     sensor: { bus: number; address: number };
     fan: { gpio: number; tachGpio: number | null };
+    encoder: { clk: number; dt: number };
     pollMilliseconds: number;
     defaultWifiTransport: string;
     features: { id: string; label: string; requires: string[] }[];
@@ -97,6 +112,7 @@ export function wiringCatalog() {
       fullCelsius,
       maxRpm,
       maxFans,
+      maxEncoderSteps: config.simulation.maxEncoderSteps,
       inputDelayMilliseconds,
     },
     features: config.features,
@@ -104,22 +120,27 @@ export function wiringCatalog() {
     vsys: config.vsys,
     header: picoHeader,
     reserved: [runtime.espUart.tx, runtime.espUart.rx],
+    loggingPins: runtime.buses.flatMap(({ sda, scl }) => [sda, scl]),
     pollMilliseconds: config.pollMilliseconds,
     defaults: {
       sensor: { enabled: false, bus: bus.id, sda: bus.sda, scl: bus.scl, address: config.sensor.address },
       fan: { enabled: false, pwm: config.fan.gpio, tach: config.fan.tachGpio },
+      encoder: { enabled: false, ...config.encoder },
     } satisfies PicoWiring,
   };
 }
 
-export function picoWiring(value: unknown, transport: string | null): PicoWiring {
-  const root = new Fields(value, "Pico wiring").only("sensor", "fan").required("sensor", "fan");
+export function picoWiring(value: unknown, transport: string | null, features: readonly string[] = []): PicoWiring {
+  const root = new Fields(value, "Pico wiring").only("sensor", "fan", "encoder").required("sensor", "fan", "encoder");
   const sensor = new Fields(root.value("sensor"), "MCP9808")
     .only("enabled", "bus", "sda", "scl", "address")
     .required("enabled", "bus", "sda", "scl", "address");
   const fan = new Fields(root.value("fan"), "PWM controller")
     .only("enabled", "pwm", "tach")
     .required("enabled", "pwm", "tach");
+  const encoder = new Fields(root.value("encoder"), "rotary encoder")
+    .only("enabled", "clk", "dt")
+    .required("enabled", "clk", "dt");
   const enabled = (f: Fields) => {
     const value = f.value("enabled");
     if (typeof value !== "boolean") throw new Error("Enabled must be true or false");
@@ -138,6 +159,7 @@ export function picoWiring(value: unknown, transport: string | null): PicoWiring
   const result: PicoWiring = {
     sensor: { enabled: enabled(sensor), bus, sda: pin(sensor, "sda"), scl: pin(sensor, "scl"), address },
     fan: { enabled: enabled(fan), pwm: pin(fan, "pwm"), tach: fan.value("tach") === null ? null : pin(fan, "tach") },
+    encoder: { enabled: enabled(encoder), clk: pin(encoder, "clk"), dt: pin(encoder, "dt") },
   };
   if (
     result.sensor.sda % 2 !== 0 ||
@@ -149,9 +171,13 @@ export function picoWiring(value: unknown, transport: string | null): PicoWiring
   const used = [
     ...(result.sensor.enabled ? [result.sensor.sda, result.sensor.scl] : []),
     ...(result.fan.enabled ? [result.fan.pwm, ...(result.fan.tach === null ? [] : [result.fan.tach])] : []),
+    ...(result.encoder.enabled ? [result.encoder.clk, result.encoder.dt] : []),
   ];
   if (new Set(used).size !== used.length) throw new Error("Each connection needs a separate GPIO");
-  if (transport === "esp8285" && used.some((gpio) => wiringCatalog().reserved.includes(gpio)))
+  const catalog = wiringCatalog();
+  if ((transport ?? catalog.defaultWifiTransport) === "esp8285" && used.some((gpio) => catalog.reserved.includes(gpio)))
     throw new Error("Leave the ESP8285 radio pins clear");
+  if (features.includes("i2c") && used.some((gpio) => catalog.loggingPins.includes(gpio)))
+    throw new Error("Leave the raw I²C logging pins clear");
   return result;
 }

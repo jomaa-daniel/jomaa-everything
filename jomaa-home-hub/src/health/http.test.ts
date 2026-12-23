@@ -191,11 +191,13 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     const simulatePath = "/api/devices/picos/simulate";
     const sim = {
       transport: "esp8285",
-      wiring: { sensor: { ...wiring.sensor, enabled: true }, fan: { ...wiring.fan, enabled: true } },
+      wiring: { ...wiring, sensor: { ...wiring.sensor, enabled: true }, fan: { ...wiring.fan, enabled: true } },
       temperature: 40,
       percent: 30,
       automatic: true,
       sensorPowered: true,
+      encoderPowered: false,
+      encoderSteps: 0,
       fans: [{ pwm: 15, tach: 14, powered: true, override: null }],
     };
     assert.equal((await call(simulatePath, "POST", sim, token)).status, 401);
@@ -294,11 +296,11 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       call(configurationPath + "/report", "POST", { ...configurationReport, appliedRevision: 1, debug }, token);
     const session = (await debugReport()).body["debug"];
     assert.equal(typeof session, "string");
-    const sample = [0, 50, 408, 25.5, null, 0, 25000, 2, 0];
+    const sample = [0, 50, 408, 25.5, null, 0, 25000, 2, 0, null];
     const batch = {
       session,
       bootId: ping.bootId,
-      samples: [sample, [1, 100, null, null, "No response", 65535, 25000, 4, 1]],
+      samples: [sample, [1, 100, null, null, "No response", 65535, 25000, 4, 1, null]],
     };
     assert.equal((await debugReport({ ...batch, samples: [[0, 1]] })).status, 400);
     await debugReport({ ...batch, bootId: "old" });
@@ -308,7 +310,18 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     const observed = (await call(debugPath, "POST", {}, guest)).body;
     assert.equal(observed["rpm"], 1200);
     assert.deepEqual(observed["samples"], [
-      { sequence: 0, elapsed: 50, raw: 408, celsius: 25.5, error: null, percent: 100, hz: 25000, edges: 2, level: 0 },
+      {
+        sequence: 0,
+        elapsed: 50,
+        raw: 408,
+        celsius: 25.5,
+        error: null,
+        percent: 100,
+        hz: 25000,
+        edges: 2,
+        level: 0,
+        encoder: null,
+      },
       {
         sequence: 1,
         elapsed: 100,
@@ -319,6 +332,7 @@ await test("HTTPS API separates admin and device auth and persists authenticated
         hz: 25000,
         edges: 4,
         level: 1,
+        encoder: null,
       },
     ]);
     await debugReport({ ...batch, samples: [[4, 250, ...sample.slice(2)]] });

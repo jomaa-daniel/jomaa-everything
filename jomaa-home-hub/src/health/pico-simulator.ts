@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { Fields, parseJson } from "../json.js";
 import { imageConfigFile, imageSettings, wifiTransports } from "../picos.js";
-import { picoWiring } from "../pico-wiring.js";
+import { picoWiring, type PicoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
 import { HealthError } from "./store.js";
 
@@ -16,6 +16,7 @@ function positive(key: string) {
 }
 const maxConcurrent = positive("maxConcurrent");
 const maxFans = positive("maxFans");
+const maxEncoderSteps = positive("maxEncoderSteps");
 const minCelsius = simulator.int("minCelsius");
 const maxCelsius = positive("maxCelsius");
 const command = simulator.list("command").filter((arg): arg is string => typeof arg === "string" && arg.length > 0);
@@ -31,11 +32,15 @@ export async function simulate(value: unknown) {
     "automatic",
     "percent",
     "fans",
+    "encoderPowered",
+    "encoderSteps",
   );
   const temperature = input.number("temperature"),
     percent = input.int("percent"),
     automatic = input.bool("automatic"),
-    sensorPowered = input.bool("sensorPowered");
+    sensorPowered = input.bool("sensorPowered"),
+    encoderPowered = input.bool("encoderPowered"),
+    encoderSteps = input.int("encoderSteps");
   if (
     minCelsius === null ||
     temperature === null ||
@@ -46,6 +51,9 @@ export async function simulate(value: unknown) {
     percent > 100 ||
     automatic === null ||
     sensorPowered === null ||
+    encoderPowered === null ||
+    encoderSteps === null ||
+    Math.abs(encoderSteps) > maxEncoderSteps ||
     !Array.isArray(input.value("fans")) ||
     input.list("fans").length > maxFans
   )
@@ -53,10 +61,10 @@ export async function simulate(value: unknown) {
   const transport = input.string("transport");
   if (!wifiTransports.some((value) => value === transport))
     throw new HealthError(400, "Invalid virtual board transport");
-  let wiring, fans;
+  let wiring: PicoWiring;
+  let fans;
   try {
     wiring = picoWiring(input.value("wiring"), transport);
-    const sensor = wiring.sensor;
     const channels = new Map<number, number | null>();
     fans = input.list("fans").map((item) => {
       const f = new Fields(item, "virtual fan")
@@ -65,7 +73,7 @@ export async function simulate(value: unknown) {
       const powered = f.bool("powered");
       if (powered === null) throw new Error("Missing fan power");
       const { fan } = picoWiring(
-        { sensor, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
+        { ...wiring, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
         transport,
       );
       const override = f.int("override");
@@ -92,7 +100,19 @@ export async function simulate(value: unknown) {
     });
     job.child.stdin
       ?.on("error", () => {})
-      .end(JSON.stringify({ wiring, transport, temperature, percent, automatic, sensorPowered, fans }));
+      .end(
+        JSON.stringify({
+          wiring,
+          transport,
+          temperature,
+          percent,
+          automatic,
+          sensorPowered,
+          fans,
+          encoderPowered,
+          encoderSteps,
+        }),
+      );
     return parseJson((await job).stdout);
   } catch {
     throw new HealthError(503, "The virtual Pico could not complete this run");

@@ -172,7 +172,7 @@ class FanTests(unittest.TestCase):
                                             {**self.config, "fan": {**self.config["fan"], "gpio": gpio}})
             self.machine.unique_id = lambda: b"12345678"
             data = {"image.json": image, "image_settings.json": self.config["telemetry"],
-                    "fan_settings.json": self.config["fan"], "wiring.json": {"wiring": {"sensor": {"enabled": False}, "fan": {"enabled": True, "pwm": 15, "tach": 14}}}}
+                    "fan_settings.json": self.config["fan"], "wiring.json": {"wiring": {"encoder": {"enabled": False}, "sensor": {"enabled": False}, "fan": {"enabled": True, "pwm": 15, "tach": 14}}}}
             def fake_open(name, *args): return io.StringIO(json.dumps(data[name]))
             with patch("builtins.open", fake_open), patch.dict(sys.modules, {
                     "machine": self.machine,

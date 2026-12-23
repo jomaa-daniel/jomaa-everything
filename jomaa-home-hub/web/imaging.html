@@ -69,9 +69,7 @@
           </div>
           <p id="selection-status" role="status" aria-live="polite"></p>
           <button id="retry-inspection" type="button" hidden>Retry reading</button>
-          <p id="features-empty" hidden>
-            This image has no MCP9808 or PWM function. Install one over USB to configure its pins.
-          </p>
+          <p id="features-empty" hidden>Select a wiring feature in Pico Imaging to configure its pins here.</p>
           <section id="simulator" hidden aria-label="Pico simulator">
             <div class="sim-header">
               <h3 id="simulation-title">Virtual Pico</h3>
@@ -162,6 +160,12 @@
                     aria-label="PWM duty and tach pulses per sample"
                   ></svg>
                 </section>
+                <section id="encoder-stream" hidden>
+                  <h4>Rotary encoder</h4>
+                  <div id="debug-encoder-pins"></div>
+                  <strong id="debug-encoder-position"></strong>
+                  <div id="debug-encoder-levels"></div>
+                </section>
               </div>
               <div id="debug-stats"></div>
               <details id="debug-details">
@@ -178,6 +182,8 @@
                         <th>Hz</th>
                         <th>Tach edges</th>
                         <th>Tach level</th>
+                        <th>Encoder position</th>
+                        <th>CLK / DT</th>
                       </tr>
                     </thead>
                     <tbody id="debug-rows"></tbody>
@@ -209,6 +215,7 @@
                   <div id="pin-parts">
                     <button type="button" id="add-sensor">MCP9808</button>
                     <button type="button" id="add-fan">PWM fan</button>
+                    <button type="button" id="add-encoder">Rotary encoder</button>
                   </div>
                   <div id="palette"></div>
                 </aside>
@@ -263,6 +270,42 @@
                           <button type="button" class="terminal" data-signal="pwm">4 PWM</button>
                           <p class="reading"></p>
                           <button type="button" id="remove-fan" class="erase" aria-label="Remove fan">×</button>
+                        </section>
+                        <section
+                          class="part encoder"
+                          id="encoder-fields"
+                          data-kind="encoder"
+                          aria-label="Rotary encoder"
+                          hidden
+                        >
+                          <button type="button" class="terminal" data-signal="clk">CLK</button>
+                          <button type="button" class="terminal" data-signal="dt">DT</button>
+                          <button
+                            type="button"
+                            class="terminal"
+                            data-port="encoder-power"
+                            data-kind="3V3"
+                            aria-label="Encoder + (3V3)"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            class="terminal"
+                            data-port="encoder-ground"
+                            data-kind="GND"
+                            aria-label="Encoder GND"
+                          >
+                            GND
+                          </button>
+                          <div id="encoder-controls" role="group" aria-label="Turn virtual rotary encoder" hidden>
+                            <button type="button" id="encoder-left" aria-label="Turn counterclockwise">−</button>
+                            <button type="button" id="encoder-right" aria-label="Turn clockwise">+</button>
+                            <button type="button" id="encoder-reset">Reset</button>
+                          </div>
+                          <button type="button" id="remove-encoder" class="erase" aria-label="Remove rotary encoder">
+                            ×
+                          </button>
                         </section>
                         <div id="extensions"></div>
                       </div>
@@ -446,6 +489,21 @@
             stroke-dasharray="3 2"
           />
           <circle cx="72" cy="33" r="20" fill="#303c4b" stroke="#738390" />
+        </g>
+        <g id="part-encoder">
+          <rect x="33" y="8" width="78" height="58" rx="5" fill="#174144" stroke="#81b3aa" stroke-width="2" />
+          <path d="M51 63v13m14-13v13m14-13v13m14-13v13" stroke="url(#alloy)" stroke-width="5" />
+          <circle cx="72" cy="35" r="25" fill="url(#alloy)" />
+          <circle
+            cx="72"
+            cy="35"
+            r="20"
+            fill="url(#graphite)"
+            stroke="#1a2732"
+            stroke-width="4"
+            stroke-dasharray="3 2"
+          />
+          <path d="M72 19v9" stroke="#f6ebc4" stroke-width="3" stroke-linecap="round" />
         </g>
         <circle id="fan-hub" cx="60" cy="60" r="14" fill="url(#graphite)" stroke="#849fab" stroke-width="2" />
         <path id="knob-mark" d="M72 12v15" stroke="#f6ebc4" stroke-width="4" stroke-linecap="round" />

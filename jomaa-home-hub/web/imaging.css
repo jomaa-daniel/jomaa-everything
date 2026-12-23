@@ -251,6 +251,12 @@
 #canvas [data-wire="tach"] {
   --wire: var(--tach);
 }
+#canvas [data-wire="clk"] {
+  --wire: #f2cf70;
+}
+#canvas [data-wire="dt"] {
+  --wire: #71d8c3;
+}
 #canvas button[data-wire]:not([data-wire=""]) {
   color: var(--wire);
   background: #102229b3;
@@ -296,6 +302,10 @@
 }
 .part.fan {
   grid-area: 2/3;
+}
+.part.encoder {
+  grid-area: 2/1;
+  --component-width: 138px;
 }
 .part[data-kind="switch"] {
   --component-width: 180px;
@@ -546,6 +556,9 @@
   .part.fan {
     grid-area: 3/2;
   }
+  .part.encoder {
+    grid-area: 2/2;
+  }
 }
 @media (max-width: 600px) {
   .tui-page main {
@@ -720,6 +733,9 @@
   touch-action: none;
 }
 #canvas [data-wire="vdd"] {
+  --wire: #ff9cab;
+}
+#canvas [data-wire="encoder-power"] {
   --wire: #ff9cab;
 }
 #canvas [data-wire="fan-power"] {

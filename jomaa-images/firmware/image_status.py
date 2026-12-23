@@ -32,6 +32,10 @@ fan = None
 if wiring["fan"]["enabled"]:
     from fan import Fan
     fan = Fan(boot_id, image["installId"], wiring["fan"])
+encoder = None
+if wiring["encoder"]["enabled"]:
+    from rotary_encoder import RotaryEncoder
+    encoder = RotaryEncoder(wiring["encoder"])
 
 def tick(ip=None):
     global due, sequence, sensor_celsius, sensor_error
@@ -57,6 +61,8 @@ def tick(ip=None):
     if sensor_error is not None: result["sensorError"] = sensor_error
     if fan is not None:
         result["fan"] = fan.state()
+    if encoder is not None:
+        result["encoder"] = encoder.state()
     print(MARKER + json.dumps(result))
     sequence += 1
     due = time.ticks_add(now, settings["sampleMilliseconds"])

@@ -30,8 +30,9 @@ def capabilities(gpio):
     return " · ".join([i2c, uart, spi, pwm] + ([f"ADC{gpio - 26}"] if gpio >= 26 else []))
 
 
-def assignments(selected, transport, runtime, fan):
+def assignments(selected, transport, runtime, config):
     uses = {}
+    fan = config["fan"]
 
     def assign(gpio, text, kind):
         if gpio in uses:
@@ -56,12 +57,15 @@ def assignments(selected, transport, runtime, fan):
         assign(fan["gpio"], "Fan speed · PWM to driver", "fan")
         if fan["tachGpio"] is not None:
             assign(fan["tachGpio"], "Fan tach · 3.3 V input", "fan")
+    if "encoder" in selected:
+        for signal, gpio in config["encoder"].items():
+            assign(gpio, "Rotary encoder · " + signal.upper(), "encoder")
     return uses
 
 
 def diagram(selected, transport, runtime, config):
     hardware = selected is None
-    uses = {} if hardware else assignments(selected, transport, runtime, config["fan"])
+    uses = {} if hardware else assignments(selected, transport, runtime, config)
     board = "RP2040 Pico W-2023" if transport == "esp8285" else "Pico W · native Wi-Fi"
 
     def edge(number, right):
@@ -99,6 +103,8 @@ def diagram(selected, transport, runtime, config):
             notes.append(f'Sensors on each I²C bus share data and clock at {runtime["frequencyHz"]:,} Hz. Use distinct addresses.')
         if "fan" in selected:
             notes.append(f'Fan PWM requests {config["fan"]["frequencyHz"]:,} Hz. Use a driver, a separate fan supply and common ground.')
+        if "encoder" in selected:
+            notes.append("Connect rotary encoder + to 3V3 and GND to Pico ground.")
         if "temperature" in selected:
             notes.append("Temperature uses the internal sensor and needs no header pins.")
         if "health" in selected:

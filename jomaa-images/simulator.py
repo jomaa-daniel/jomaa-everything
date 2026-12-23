@@ -1,4 +1,4 @@
-"""Run a Pico image against virtual MCP9808 registers, GPIOs, PWM and tach interrupts."""
+"""Run a Pico image against virtual MCP9808 registers, GPIOs, PWM and interrupts."""
 import contextlib
 import gc
 import importlib.util
@@ -18,13 +18,39 @@ import wiring
 
 
 class Pin:
-    IN, PULL_UP, IRQ_FALLING = range(3)
+    IN, PULL_UP = range(2)
+    IRQ_FALLING, IRQ_RISING = 1, 2
+    by_gpio = {}
 
     def __init__(self, gpio, *args):
         self.gpio = gpio
+        self.level = 1
+        self.trigger = 0
+        self.by_gpio[gpio] = self
 
     def irq(self, *, trigger, handler, hard):
+        self.trigger = trigger
         self.edge = handler
+
+    def value(self):
+        return self.level
+
+    def drive(self, level):
+        if level == self.level:
+            return
+        self.level = level
+        if self.trigger & (self.IRQ_RISING if level else self.IRQ_FALLING):
+            self.edge(self)
+
+
+def rotate(connection, steps):
+    clock = Pin.by_gpio[connection["clk"]]
+    data = Pin.by_gpio[connection["dt"]]
+    phases = ((0, 1), (0, 0), (1, 0)) if steps > 0 else ((1, 0), (0, 0), (0, 1))
+    for _ in range(abs(steps)):
+        for clk, dt in (*phases, (1, 1)):
+            clock.drive(clk)
+            data.drive(dt)
 
 
 class PWM:
@@ -108,7 +134,8 @@ class FanBank:
             if driver.tach:
                 pulses = round(rpm * driver.tach.pulses_per_revolution * milliseconds / 60000)
                 for _ in range(pulses):
-                    driver.tach.pin.edge(driver.tach.pin)
+                    driver.tach.pin.drive(0)
+                    driver.tach.pin.drive(1)
 
 
 def run():
@@ -125,6 +152,8 @@ def run():
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
             or type(inputs["automatic"]) is not bool or type(inputs["sensorPowered"]) is not bool
+            or type(inputs["encoderPowered"]) is not bool or type(inputs["encoderSteps"]) is not int
+            or abs(inputs["encoderSteps"]) > model["maxEncoderSteps"]
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
         raise ValueError("Invalid simulation inputs")
     for fan in inputs["fans"]:
@@ -132,7 +161,7 @@ def run():
             raise ValueError("Invalid PWM duty")
         if type(fan["powered"]) is not bool:
             raise ValueError("Invalid fan supply")
-        wiring.validate({"sensor":wire["sensor"],"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
+        wiring.validate({**wire,"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
                         inputs["transport"],runtime)
     if not model["idleCelsius"] < model["fullCelsius"]:
         raise ValueError("Invalid fan curve")
@@ -165,7 +194,10 @@ def run():
     with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
         def save(name, value):
             Path(name).write_text(json.dumps(value))
-        save(images.IMAGE_FILE, {"installId":"simulation","features":["health","wifi"]})
+        features = ["health", "wifi"]
+        if wire["encoder"]["enabled"]:
+            features.append("encoder")
+        save(images.IMAGE_FILE, {"installId":"simulation","features":features})
         save(images.DEVICE_CONFIG_FILE, {"interval_seconds":config["healthIntervalSeconds"],
                                          "wifi_transport":inputs["transport"]})
         save("wiring.json", {"revision":0,"wiring":wire})
@@ -175,6 +207,10 @@ def run():
         save(health.STREAM_SETTINGS_FILE, runtime)
         import main
         status = main.status
+        encoder = None
+        if status.encoder is not None and inputs["encoderPowered"]:
+            rotate(wire["encoder"], inputs["encoderSteps"])
+            encoder = status.encoder.state()
         fans = FanBank(status)
         status.fan = fans
 
@@ -202,7 +238,7 @@ def run():
                              "motorRpm":round(state["percentCurrent"]*model["maxRpm"]/100) if item["powered"] else 0})
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
-                          "error":status.sensor_error,"percent":hub.percent,"fans":readings}))
+                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder}))
 
 
 if __name__ == "__main__":

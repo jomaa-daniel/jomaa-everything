@@ -31,12 +31,16 @@ const element = (tag, text) => {
   node.textContent = text;
   return node;
 };
-const signalFeatures = { sda: "mcp9808", scl: "mcp9808", pwm: "fan", tach: "fan" };
+const wiringFeatures = { sensor: "mcp9808", fan: "fan", encoder: "encoder" };
+const wiringGroups = Object.keys(wiringFeatures);
+const signalGroups = { sda: "sensor", scl: "sensor", pwm: "fan", tach: "fan", clk: "encoder", dt: "encoder" };
 const signalLabels = {
   sda: "MCP9808 / SDA",
   scl: "MCP9808 / SCL",
   pwm: "PWM controller / PWM",
   tach: "PWM controller / tach",
+  clk: "Rotary encoder / CLK",
+  dt: "Rotary encoder / DT",
 };
 let catalog;
 let targets = [];
@@ -75,6 +79,7 @@ const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const features = () =>
   selected?.connection === "wifi" ? (selected.configuration?.features ?? null) : (installed?.features ?? null);
 const hasFeature = (id) => Boolean(features()?.includes(id));
+const hasWiringFeature = () => Object.values(wiringFeatures).some(hasFeature);
 const savedWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.reportedWiring ?? null) : (installed?.wiring ?? null);
 const desiredWiring = () =>
@@ -84,9 +89,7 @@ const standalone = () => selected?.connection === "simulator";
 const virtual = () => simulating || standalone();
 const dirty = () => Boolean(!standalone() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
 const configurable = () =>
-  Boolean(
-    !shared && !inspecting && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")),
-  );
+  Boolean(!shared && !inspecting && selected?.available && savedWiring() && hasWiringFeature());
 function setText(id, message) {
   if ($(id).textContent !== message) $(id).textContent = message;
 }
@@ -290,18 +293,23 @@ function boardTransport() {
 function availablePins() {
   const transport = boardTransport();
   return catalog.header.filter(
-    (gpio) => typeof gpio === "number" && (transport !== "esp8285" || !catalog.reserved.includes(gpio)),
+    (gpio) =>
+      typeof gpio === "number" &&
+      (transport !== "esp8285" || !catalog.reserved.includes(gpio)) &&
+      (!hasFeature("i2c") || !catalog.loggingPins.includes(gpio)),
   );
 }
 function validation() {
-  const sensor = wiring.sensor,
-    fan = wiring.fan,
-    pins = availablePins();
+  const { sensor, fan, encoder } = wiring;
+  const pins = availablePins();
   if (sensor.enabled && !hasFeature("mcp9808")) return "MCP9808 is not imaged on this Pico.";
   if (fan.enabled && !hasFeature("fan")) return "PWM control is not imaged on this Pico.";
+  if (encoder.enabled && !hasFeature("encoder")) return "Rotary encoder is not imaged on this Pico.";
   if (sensor.enabled && (sensor.sda === null || sensor.scl === null))
     return "Connect both SDA and SCL to finish the temperature sensor.";
   if (fan.enabled && fan.pwm === null) return "Connect PWM to finish the fan. Tach is optional.";
+  if (encoder.enabled && (encoder.clk === null || encoder.dt === null))
+    return "Connect both CLK and DT to finish the rotary encoder.";
   if (
     sensor.enabled &&
     (![sensor.sda, sensor.scl].every((p) => pins.includes(p)) ||
@@ -312,19 +320,23 @@ function validation() {
     return "Choose SDA and SCL pins on the selected I²C bus.";
   if (fan.enabled && (!pins.includes(fan.pwm) || (fan.tach !== null && !pins.includes(fan.tach))))
     return "Choose available PWM and tach pins.";
+  if (encoder.enabled && ![encoder.clk, encoder.dt].every((p) => pins.includes(p)))
+    return "Choose available CLK and DT pins.";
   const used = [
     ...(sensor.enabled ? [sensor.sda, sensor.scl] : []),
     ...(fan.enabled ? [fan.pwm, ...(fan.tach === null ? [] : [fan.tach])] : []),
+    ...(encoder.enabled ? [encoder.clk, encoder.dt] : []),
   ];
   return new Set(used).size !== used.length ? "Each connection needs a separate GPIO." : "";
 }
-function connectionSummary(id, value) {
-  const connection = id === "mcp9808" ? value.sensor : value.fan;
+function connectionSummary(group, value) {
+  const connection = value[group];
   if (!connection.enabled) return "Not configured";
   const pin = (gpio) => (gpio === null ? "unconnected" : `GP${gpio}`);
-  return id === "mcp9808"
-    ? `I²C${connection.bus} / 0x${connection.address.toString(16)} / SDA ${pin(connection.sda)} / SCL ${pin(connection.scl)}`
-    : `PWM ${pin(connection.pwm)} / tach ${pin(connection.tach)}`;
+  if (group === "sensor")
+    return `I²C${connection.bus} / 0x${connection.address.toString(16)} / SDA ${pin(connection.sda)} / SCL ${pin(connection.scl)}`;
+  if (group === "fan") return `PWM ${pin(connection.pwm)} / tach ${pin(connection.tach)}`;
+  return `CLK ${pin(connection.clk)} / DT ${pin(connection.dt)}`;
 }
 function updateApplyStatus() {
   if (selected?.connection !== "wifi") return;
@@ -334,9 +346,9 @@ function updateApplyStatus() {
 const canvas = $("canvas");
 const terminals = [...canvas.querySelectorAll("[data-signal]")];
 const pins = new Map();
-const signalGroup = (signal) => (signalFeatures[signal] === "fan" ? "fan" : "sensor");
+const signalGroup = (signal) => signalGroups[signal];
 const pinBus = (gpio) => Math.floor(gpio / 2) % 2;
-const signals = Object.keys(signalFeatures);
+const signals = Object.keys(signalGroups);
 function assigned(signal) {
   const part = wiring[signalGroup(signal)];
   return part.enabled ? part[signal] : null;
@@ -345,10 +357,10 @@ function onPin(gpio) {
   return signals.find((signal) => assigned(signal) === gpio);
 }
 function compatible(signal, gpio) {
-  if (!hasFeature(signalFeatures[signal]) || !availablePins().includes(gpio)) return false;
+  if (!hasFeature(wiringFeatures[signalGroup(signal)]) || !availablePins().includes(gpio)) return false;
   const taken = onPin(gpio);
   if (taken && taken !== signal) return false;
-  if (signalGroup(signal) === "fan") return true;
+  if (signalGroup(signal) !== "sensor") return true;
   const partner = assigned(signal === "sda" ? "scl" : "sda");
   return gpio % 2 === (signal === "sda" ? 0 : 1) && (partner === null || pinBus(gpio) === pinBus(partner));
 }
@@ -471,9 +483,9 @@ function insertPart(item) {
   layout.observe(part);
   return part;
 }
-for (const kind of ["sensor", "fan"]) {
+for (const [kind, name] of Object.entries({ sensor: "MCP9808", fan: "4-pin fan", encoder: "Rotary encoder" })) {
   $("add-" + kind).prepend(partIcon(kind));
-  buildBody($(kind + "-fields"), kind === "fan" ? "4-pin fan" : "MCP9808");
+  buildBody($(kind + "-fields"), name);
 }
 for (const button of $("wire-menu").querySelectorAll("[data-mode]")) button.prepend(partIcon(button.dataset.mode));
 for (const [kind, spec] of Object.entries(components)) {
@@ -718,7 +730,7 @@ $("cancel-wire").onclick = cancelWire;
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && choice) cancelWire();
 });
-for (const group of ["sensor", "fan"]) {
+for (const group of wiringGroups) {
   $("add-" + group).onclick = () => {
     if (shared) return;
     const part = wiring[group];
@@ -790,29 +802,29 @@ function renderDiagram() {
     button.classList.toggle("eligible", eligible);
   }
   const free = availablePins();
+  const radio = boardTransport() === "esp8285" ? catalog.reserved : [];
   for (const [gpio, pin] of pins) {
     const assignedSignal = onPin(gpio) ?? connectedPort(pin)?.dataset.kind;
-    const reserved = !free.includes(gpio);
+    const reserved = free.includes(gpio) ? "" : radio.includes(gpio) ? "RADIO" : "I²C LOGGING";
+    const role = reserved || assignedSignal?.toUpperCase();
     pin.dataset.wire = assignedSignal ?? "";
-    pin.setAttribute(
-      "aria-label",
-      `Pin ${catalog.header.indexOf(gpio) + 1}, GP${gpio}${reserved ? ", RADIO" : assignedSignal ? ", " + assignedSignal.toUpperCase() : ""}`,
-    );
+    pin.setAttribute("aria-label", `Pin ${catalog.header.indexOf(gpio) + 1}, GP${gpio}${role ? ", " + role : ""}`);
     showConnector(
       pin,
       !reserved &&
         (assignedSignal || signals.some((id) => compatible(id, gpio)) || ports.some((port) => matchesPort(port, pin))),
     );
-    pin.title = reserved ? "Reserved for Wi-Fi" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
+    pin.title = reserved ? "Reserved by the image" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
   }
-  for (const group of ["sensor", "fan"]) {
-    const supported = hasFeature(group === "fan" ? "fan" : "mcp9808");
+  for (const group of wiringGroups) {
+    const supported = hasFeature(wiringFeatures[group]);
     const add = $("add-" + group);
     add.hidden = !supported || wiring[group].enabled;
     add.disabled = !enabled;
     $(group + "-fields").hidden = !supported || !wiring[group].enabled;
     $("remove-" + group).disabled = !enabled;
   }
+  $("encoder-controls").hidden = !virtual() || !!shared;
 
   if (choice?.closest("[hidden]")) choice = null;
   $("sensor-settings").hidden = assigned("sda") === null || assigned("scl") === null;
@@ -880,13 +892,12 @@ function renderDiagram() {
       ? []
       : signals
           .filter((id) => compatible(id, Number(selectedPin)))
-          .map((id) =>
-            signalGroup(id) === "sensor"
-              ? `I²C${pinBus(Number(selectedPin))} ${id.toUpperCase()}`
-              : id === "pwm"
-                ? "Fan PWM"
-                : "Fan tach",
-          );
+          .map((id) => {
+            const group = signalGroup(id);
+            if (group === "sensor") return `I²C${pinBus(Number(selectedPin))} ${id.toUpperCase()}`;
+            if (group === "fan") return id === "pwm" ? "Fan PWM" : "Fan tach";
+            return signalLabels[id];
+          });
 
   $("cancel-wire").hidden = !choice;
   let hint = "Drag a part to move it · Drag the grid to pan · Click a part for settings";
@@ -1533,13 +1544,12 @@ function render() {
   $("retry-inspection").hidden = !inspectionError;
   $("selection-status").classList.toggle("error", Boolean(inspectionError));
   $("selection-status").classList.toggle("warning", imageChanged);
-  const wifi =
-    !simulating && selected.connection === "wifi" && savedWiring() && (hasFeature("fan") || hasFeature("mcp9808"));
+  const wifi = !simulating && selected.connection === "wifi" && savedWiring() && hasWiringFeature();
   $("debug-panel").hidden = $("debug-toggle").hidden = !wifi;
   if (!wifi || !configurable() || pending(selected.configuration)) stopDebug();
   $("debug-toggle").disabled = !wifi || !configurable() || pending(selected.configuration) || busy;
-  $("features-empty").hidden = features() === null || hasFeature("mcp9808") || hasFeature("fan");
-  $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
+  $("features-empty").hidden = features() === null || hasWiringFeature();
+  $("diagram-cell").hidden = !hasWiringFeature();
   $("wiring-fields").disabled = busy;
   $("share-board").hidden = !owner || !!shared || $("diagram-cell").hidden;
   $("share-board").disabled = busy || inspecting || !savedWiring();
@@ -1703,6 +1713,7 @@ async function start() {
         return;
       }
       const data = await sharedDrawing(client, id);
+      if (!data.snapshot.drawing?.wiring?.encoder) throw new Error("Ask the owner to share a new copy of this board.");
       shared = { id, ...data.snapshot };
       catalog = data.catalog;
       $("workspace").setAttribute("data-shared", "");
@@ -1771,7 +1782,7 @@ function stopDebug() {
   $("debug-view").hidden = true;
   $("debug-details").open = false;
   for (const id of ["debug-rows", "fan-plot", "sensor-plot"]) $(id).replaceChildren();
-  $("sensor-stream").hidden = $("fan-stream").hidden = $("fan-key").hidden = true;
+  $("sensor-stream").hidden = $("fan-stream").hidden = $("encoder-stream").hidden = $("fan-key").hidden = true;
   setText("debug-stats", "");
 }
 function rawText(sample) {
@@ -1802,9 +1813,10 @@ function plot(id, rows, key, low, high, style) {
 function showSamples(data) {
   const { samples, skipped, ageMilliseconds, leaseMilliseconds, sampleMilliseconds } = data;
   const last = samples.at(-1);
-  const { sensor, fan } = savedWiring();
+  const { sensor, fan, encoder } = savedWiring();
   $("sensor-stream").hidden = !hasFeature("mcp9808");
   $("fan-stream").hidden = !hasFeature("fan");
+  $("encoder-stream").hidden = !hasFeature("encoder");
   const stale = last && ageMilliseconds >= leaseMilliseconds;
   setText(
     "debug-state",
@@ -1816,8 +1828,11 @@ function showSamples(data) {
   );
   $("debug-state").className = stale ? "warning" : "";
   for (const id of ["sensor-plot", "fan-plot", "debug-rows"]) $(id).replaceChildren();
-  setText("debug-sensor-pins", connectionSummary("mcp9808", savedWiring()));
+  setText("debug-sensor-pins", connectionSummary("sensor", savedWiring()));
   setText("debug-fan-pins", connectionSummary("fan", savedWiring()));
+  setText("debug-encoder-pins", connectionSummary("encoder", savedWiring()));
+  setText("debug-encoder-position", encoder.enabled ? `Position ${last?.encoder?.position ?? "—"}` : "");
+  setText("debug-encoder-levels", last?.encoder ? `CLK ${last.encoder.clk} / DT ${last.encoder.dt}` : "");
   for (const id of ["debug-temperature", "debug-register", "debug-duty", "debug-rpm", "debug-stats"]) setText(id, "");
   $("fan-key").hidden = !fan.enabled || last?.edges == null;
   if (!last) return;
@@ -1875,6 +1890,8 @@ function showSamples(data) {
           row.hz,
           row.pulses,
           row.level,
+          row.encoder?.position,
+          row.encoder ? `${row.encoder.clk} / ${row.encoder.dt}` : null,
         ])
           tr.append(element("td", value ?? "—"));
         return tr;
@@ -2025,7 +2042,7 @@ function openExample(reset = false, display = false) {
     } catch {
       simulationDrawing = null;
     }
-  if (!simulationDrawing?.wiring) simulationDrawing = example(display);
+  if (!simulationDrawing?.wiring?.encoder) simulationDrawing = example(display);
   closeWireMenu();
   stopDebug();
   stopSimulation();
@@ -2038,7 +2055,7 @@ function openExample(reset = false, display = false) {
   notice("");
   wiring = structuredClone(simulationDrawing.wiring);
   installed = {
-    features: ["mcp9808", "fan"],
+    features: Object.values(wiringFeatures),
     wiring,
     wifi: { transport: shared?.transport ?? catalog.defaultWifiTransport },
   };
@@ -2056,7 +2073,12 @@ function openExample(reset = false, display = false) {
 }
 function queueSimulation() {
   if (!virtual()) return;
-  diagram.controls = { temperature: $("sim-temp").value, mode: $("sim-mode").value, duty: $("sim-duty").value };
+  diagram.controls = {
+    ...diagram.controls,
+    temperature: $("sim-temp").value,
+    mode: $("sim-mode").value,
+    duty: $("sim-duty").value,
+  };
   saveDiagram();
   clearTimeout(simulationTimer);
   requests.cancel("simulate");
@@ -2089,6 +2111,8 @@ function simulationInputs(snapshot = false) {
   if (!ready.sensor.enabled || ready.sensor.sda === null || ready.sensor.scl === null)
     ready.sensor = catalog.defaults.sensor;
   if (!ready.fan.enabled || ready.fan.pwm === null) ready.fan = catalog.defaults.fan;
+  if (!ready.encoder.enabled || ready.encoder.clk === null || ready.encoder.dt === null)
+    ready.encoder = catalog.defaults.encoder;
   const active = parts.filter((part) => part.dataset.kind === "fan" && !part.hidden);
   const fans = [];
   const driven = [];
@@ -2115,11 +2139,23 @@ function simulationInputs(snapshot = false) {
       reachesHeader(canvas.querySelector('[data-port="vdd"]'), powerTarget) &&
       reachesHeader(canvas.querySelector('[data-port="sensor-ground"]'), powerTarget),
     );
+  const encoderPowered =
+    ready.encoder.enabled &&
+    reachesHeader(canvas.querySelector('[data-port="encoder-power"]'), powerTarget) &&
+    reachesHeader(canvas.querySelector('[data-port="encoder-ground"]'), powerTarget);
+  const encoderSteps = diagram.controls?.encoderSteps ?? 0;
+  if (!snapshot && wiring.encoder.enabled) {
+    for (const id of ["encoder-left", "encoder-right", "encoder-reset"]) $(id).disabled = !encoderPowered;
+    if (!ready.encoder.enabled) simOutput($("encoder-fields"), "Connect CLK and DT");
+    else if (!encoderPowered) simOutput($("encoder-fields"), "Connect + to 3V3 and GND to ground");
+  }
   const body = {
     wiring: ready,
     transport: boardTransport(),
     fans,
     sensorPowered,
+    encoderPowered: Boolean(encoderPowered),
+    encoderSteps,
     temperature: Number($("sim-temp").value),
     automatic: $("sim-mode").value === "auto",
     percent: Number($("sim-duty").value),
@@ -2164,6 +2200,7 @@ async function runSimulation() {
     setText("sim-command", result.percent + "% PWM");
     setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
     if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
+    if (result.encoder) simOutput($("encoder-fields"), `Position ${result.encoder.position}`);
     if (result.fans.length === 1 && active.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
     result.fans.forEach((fan, index) => {
       const part = driven[index];
@@ -2217,3 +2254,16 @@ $("sim-example").onclick = () => openExample(true);
 $("sim-run").onclick = runSimulation;
 $("sim-oled-example").onclick = () => openExample(true, true);
 $("simulator").querySelector(".sim-controls").oninput = queueSimulation;
+for (const [id, turn] of [
+  ["encoder-left", -1],
+  ["encoder-right", 1],
+  ["encoder-reset", 0],
+]) {
+  $(id).onclick = () => {
+    if (!virtual() || shared) return;
+    const limit = catalog.simulation.maxEncoderSteps;
+    const steps = (diagram.controls?.encoderSteps ?? 0) + turn;
+    diagram.controls = { ...diagram.controls, encoderSteps: turn ? Math.max(-limit, Math.min(limit, steps)) : 0 };
+    queueSimulation();
+  };
+}

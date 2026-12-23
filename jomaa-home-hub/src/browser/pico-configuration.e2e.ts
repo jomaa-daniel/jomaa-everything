@@ -438,7 +438,7 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   await page.locator("#save").click();
   await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
   const body = site.network.requests.find((r) => r.method === "PUT")?.body as PicoWiring;
-  assert.deepEqual(Object.keys(body).sort(), ["fan", "sensor"]);
+  assert.deepEqual(Object.keys(body).sort(), ["encoder", "fan", "sensor"]);
   assert.deepEqual(body.fan, { enabled: true, pwm: 15, tach: 14 });
 });
 
@@ -1050,7 +1050,7 @@ test("Zoom scales the full drawing around the viewport center without rearrangin
     p.evaluate<number[][]>(`(()=>{
  const view=document.querySelector("#board-scroll");
  const box=view.getBoundingClientRect();
- return [...document.querySelectorAll("#pico-board,.part")].map(part=>{
+ return [...document.querySelectorAll("#pico-board,.part:not([hidden])")].map(part=>{
  const rect=part.getBoundingClientRect();
  return [rect.left+rect.width/2-box.left-view.clientWidth/2,rect.top+rect.height/2-box.top-view.clientHeight/2,rect.width,rect.height];
  });

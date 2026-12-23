@@ -230,7 +230,10 @@ class WifiPico {
     this.restarts++;
   }
   removeFanImage() {
-    this.files.write("image.json", { features: ["health", "wifi", "mcp9808"], installId: "b".repeat(32) });
+    this.files.write("image.json", {
+      features: this.files.image.features.filter((feature) => feature !== "fan"),
+      installId: "b".repeat(32),
+    });
     this.files.write("wiring.json", {
       revision: 0,
       wiring: { ...this.files.connections.wiring, fan: { ...this.files.connections.wiring.fan, enabled: false } },
@@ -321,7 +324,10 @@ async function openFixture(t: TestContext, viewport: { width: number; height: nu
   const client = new HttpsClient(origin, ca);
   const login = await client.post("/api/login", { password });
   assert.equal(login.status, 200);
-  const wifi = new WifiPico(new PicoFiles(join(directory, "wifi"), ["health", "wifi", "mcp9808", "fan"]), client);
+  const wifi = new WifiPico(
+    new PicoFiles(join(directory, "wifi"), ["health", "wifi", "mcp9808", "fan", "encoder"]),
+    client,
+  );
   await wifi.enroll((login.body as { token: string }).token);
   if (accountLogin) {
     const { token } = accounts.createInvite();
@@ -456,6 +462,24 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator("#add-fan").click();
   await page.locator('[data-signal="pwm"]').click();
   await page.locator('[data-gpio="22"]').click();
+  await page.locator("#open-simulator").click();
+  await page.locator("#add-encoder").click();
+  await page.locator('[data-signal="clk"]').click();
+  assert.ok(await page.locator('[data-gpio="22"]').isDisabled());
+  await page.locator('[data-gpio="18"]').click();
+  await page.locator('[data-signal="dt"]').click();
+  await page.locator('[data-gpio="19"]').click();
+  await page.locator('[data-port="encoder-power"]').click();
+  await page.locator('[data-source="36"]').click();
+  await page.locator('[data-port="encoder-ground"]').click();
+  await page.locator('[data-source="38"]').click();
+  await page.getByRole("button", { name: "Turn counterclockwise" }).click();
+  await page.locator("#encoder-fields .sim-output", { hasText: "Position -1" }).waitFor();
+  const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"];
+  if (screenshotDirectory)
+    await page.locator("#encoder-fields").screenshot({ path: join(screenshotDirectory, "encoder.png") });
+  assert.equal(fixture.store().configurations.get(wifiId)?.revision, 0);
+  await page.locator("#open-simulator").click();
   await page.getByRole("button", { name: "Save connections", exact: true }).click();
   await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
   const queued = fixture.store().configurations.get(wifiId);
@@ -465,6 +489,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(queued.wiring.sensor.sda, 8);
   assert.equal(queued.reportedWiring.sensor.sda, 4);
   assert.equal(queued.wiring.fan.pwm, 22);
+  assert.deepEqual(queued.wiring.encoder, { enabled: true, clk: 18, dt: 19 });
   assert.equal(queued.reportedWiring.fan.enabled, false);
   assert.equal(wifi.files.connections.wiring.sensor.sda, 4);
   const command = await wifi.report();
@@ -478,6 +503,8 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(fixture.store().configurations.get(wifiId)?.appliedRevision, 1);
   assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
   assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
+  assert.equal(await page.locator('[data-gpio="18"]').getAttribute("data-wire"), "clk");
+  assert.equal(await page.locator('[data-gpio="19"]').getAttribute("data-wire"), "dt");
   assert.equal(wifi.restarts, 1);
   await page.goto("about:blank");
   fixture.restartBackend();
@@ -515,11 +542,12 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   );
 });
 
-test("Live debugging shows buffered MCP9808 and PWM samples without changing wiring", async (t) => {
+test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples without changing wiring", async (t) => {
   const fixture = await openFixture(t, { width: 390, height: 844 }, true);
   const { page, wifi, requests } = fixture;
   const wiring = wifi.files.connections.wiring;
   wiring.fan.enabled = true;
+  wiring.encoder.enabled = true;
   const queued = fixture.store().configurations.write(wifiId, wiring);
   wifi.apply({ revision: queued.revision, wiring });
   await wifi.report();
@@ -532,19 +560,23 @@ test("Live debugging shows buffered MCP9808 and PWM samples without changing wir
   await wifi.report();
   assert.ok(wifi.debugSession);
   await wifi.report(queued.revision, [
-    [0, 50, 408, 25.5, null, 0, 25000, 0, 1],
-    [1, 100, 409, 25.5625, null, 0, 25000, 2, 0],
+    [0, 50, 408, 25.5, null, 0, 25000, 0, 1, { position: -3, clk: 1, dt: 1 }],
+    [1, 100, 409, 25.5625, null, 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
   ]);
   await page.locator("#debug-temperature", { hasText: "25.56" }).waitFor();
   assert.match(await page.locator("#debug-register").innerText(), /0x0199/);
   assert.match(await page.locator("#debug-rpm").innerText(), /1200 RPM/);
   assert.match(await page.locator("#debug-duty").innerText(), /100% duty/);
+  assert.equal(await page.locator("#debug-encoder-position").innerText(), "Position -2");
+  assert.equal(await page.locator("#debug-encoder-levels").innerText(), "CLK 0 / DT 1");
   await page.locator("#debug-details summary").click();
   await page.locator("#debug-rows tr").nth(1).waitFor();
   assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
   const directory = process.env["PICO_SCREENSHOT_DIR"];
   if (directory) await page.locator("#debug-panel").screenshot({ path: join(directory, "live-phone.png") });
-  await wifi.report(queued.revision, [[2, 150, null, null, "No response", 0, 25000, 2, 0]]);
+  await wifi.report(queued.revision, [
+    [2, 150, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
+  ]);
   await page.locator("#debug-temperature", { hasText: "No response" }).waitFor();
   await page.locator("#debug-toggle").click();
   assert.ok(await page.locator("#debug-view").isHidden());
