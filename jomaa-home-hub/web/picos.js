@@ -63,6 +63,7 @@ function renderHistory(history, features) {
 }
 
 const evidenceDetails = {
+  ws2815: ({ gpio, pixels, color }) => `GP${gpio} · ${pixels} pixels · ${color}`,
   encoder: (evidence) => `Position ${evidence.position} · CLK ${evidence.clk} / DT ${evidence.dt}`,
   mcp9808: (evidence) => `${evidence.celsius.toFixed(1)} °C · MCP9808`,
   temperature: (evidence) => `${evidence.celsius.toFixed(1)} °C`,

@@ -60,6 +60,8 @@ def assignments(selected, transport, runtime, config):
     if "encoder" in selected:
         for signal, gpio in config["encoder"].items():
             assign(gpio, "Rotary encoder · " + signal.upper(), "encoder")
+    if "ws2815" in selected:
+        assign(config["strip"]["gpio"], "WS2815 · DIN via level shifter", "encoder")
     return uses
 
 
@@ -105,6 +107,8 @@ def diagram(selected, transport, runtime, config):
             notes.append(f'Fan PWM requests {config["fan"]["frequencyHz"]:,} Hz. Use a driver, a separate fan supply and common ground.')
         if "encoder" in selected:
             notes.append("Connect rotary encoder + to 3V3 and GND to Pico ground.")
+        if "ws2815" in selected:
+            notes.append(f'Power the WS2815 from a separate {config["strip"]["supplyVolts"]} V supply. Share ground with the Pico.')
         if "temperature" in selected:
             notes.append("Temperature uses the internal sensor and needs no header pins.")
         if "health" in selected:

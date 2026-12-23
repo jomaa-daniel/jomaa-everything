@@ -12,6 +12,7 @@ import {
   supplyVoltage,
   updateReadings,
   fanPower,
+  hasCommonGround,
   powerPath,
   loadPath,
   reachesHeader,
@@ -31,9 +32,17 @@ const element = (tag, text) => {
   node.textContent = text;
   return node;
 };
-const wiringFeatures = { sensor: "mcp9808", fan: "fan", encoder: "encoder" };
+const wiringFeatures = { sensor: "mcp9808", fan: "fan", encoder: "encoder", strip: "ws2815" };
 const wiringGroups = Object.keys(wiringFeatures);
-const signalGroups = { sda: "sensor", scl: "sensor", pwm: "fan", tach: "fan", clk: "encoder", dt: "encoder" };
+const signalGroups = {
+  sda: "sensor",
+  scl: "sensor",
+  pwm: "fan",
+  tach: "fan",
+  clk: "encoder",
+  dt: "encoder",
+  data: "strip",
+};
 const signalLabels = {
   sda: "MCP9808 / SDA",
   scl: "MCP9808 / SCL",
@@ -41,6 +50,7 @@ const signalLabels = {
   tach: "PWM controller / tach",
   clk: "Rotary encoder / CLK",
   dt: "Rotary encoder / DT",
+  data: "WS2815 / DIN",
 };
 let catalog;
 let targets = [];
@@ -300,11 +310,15 @@ function availablePins() {
   );
 }
 function validation() {
-  const { sensor, fan, encoder } = wiring;
+  const { sensor, fan, encoder, strip } = wiring;
   const pins = availablePins();
   if (sensor.enabled && !hasFeature("mcp9808")) return "MCP9808 is not imaged on this Pico.";
   if (fan.enabled && !hasFeature("fan")) return "PWM control is not imaged on this Pico.";
   if (encoder.enabled && !hasFeature("encoder")) return "Rotary encoder is not imaged on this Pico.";
+  if (strip.enabled && !hasFeature("ws2815")) return "WS2815 is not imaged on this Pico.";
+  if (strip.enabled && !pins.includes(strip.data)) return "Connect DIN to an available GPIO.";
+  if (strip.enabled && (!Number.isInteger(strip.pixels) || strip.pixels < 1 || strip.pixels > catalog.strip.maxPixels))
+    return `Enter between 1 and ${catalog.strip.maxPixels} strip pixels.`;
   if (sensor.enabled && (sensor.sda === null || sensor.scl === null))
     return "Connect both SDA and SCL to finish the temperature sensor.";
   if (fan.enabled && fan.pwm === null) return "Connect PWM to finish the fan. Tach is optional.";
@@ -326,6 +340,7 @@ function validation() {
     ...(sensor.enabled ? [sensor.sda, sensor.scl] : []),
     ...(fan.enabled ? [fan.pwm, ...(fan.tach === null ? [] : [fan.tach])] : []),
     ...(encoder.enabled ? [encoder.clk, encoder.dt] : []),
+    ...(strip.enabled ? [strip.data] : []),
   ];
   return new Set(used).size !== used.length ? "Each connection needs a separate GPIO." : "";
 }
@@ -483,7 +498,12 @@ function insertPart(item) {
   layout.observe(part);
   return part;
 }
-for (const [kind, name] of Object.entries({ sensor: "MCP9808", fan: "4-pin fan", encoder: "Rotary encoder" })) {
+for (const [kind, name] of Object.entries({
+  sensor: "MCP9808",
+  fan: "4-pin fan",
+  encoder: "Rotary encoder",
+  strip: "WS2815 RGB strip",
+})) {
   $("add-" + kind).prepend(partIcon(kind));
   buildBody($(kind + "-fields"), name);
 }
@@ -757,6 +777,14 @@ $("sensor-address").onchange = () => {
   wiring.sensor.address = Number($("sensor-address").value);
   render();
 };
+$("strip-pixels").oninput = () => {
+  wiring.strip.pixels = $("strip-pixels").valueAsNumber;
+  render();
+};
+$("strip-color").oninput = () => {
+  wiring.strip.color = $("strip-color").value;
+  render();
+};
 
 function createPins() {
   pins.clear();
@@ -825,6 +853,15 @@ function renderDiagram() {
     $("remove-" + group).disabled = !enabled;
   }
   $("encoder-controls").hidden = !virtual() || !!shared;
+  const pixels = Number.isFinite(wiring.strip.pixels) ? String(wiring.strip.pixels) : "";
+  if ($("strip-pixels").value !== pixels) $("strip-pixels").value = pixels;
+  $("strip-pixels").max = catalog.strip.maxPixels;
+  $("strip-color").value = wiring.strip.color;
+  $("strip-pixels").disabled = $("strip-color").disabled = !enabled;
+  if (!virtual()) {
+    const applied = savedWiring()?.strip;
+    showStrip(applied?.enabled ? applied : null);
+  }
 
   if (choice?.closest("[hidden]")) choice = null;
   $("sensor-settings").hidden = assigned("sda") === null || assigned("scl") === null;
@@ -1232,6 +1269,7 @@ function powerFlow() {
       rotor.classList.toggle("spinning", Boolean(running));
       if (!running) continue;
     }
+    if (part.dataset.kind === "strip" && stripPower(board, path)) continue;
     if (path) for (const port of path.ports) flowing.add(port);
   }
   return flowing;
@@ -1555,7 +1593,7 @@ function render() {
   $("share-board").disabled = busy || inspecting || !savedWiring();
   $("open-simulator").disabled = busy || inspecting || !savedWiring() || $("diagram-cell").hidden;
   $("save").hidden = simulating || (!dirty() && !busy);
-  $("save").title = validation() || "Save GPIO settings and restart this Pico";
+  $("save").title = validation() || "Apply settings to this Pico";
   if (dirty() && $("apply-status").textContent === "Saved") setText("apply-status", "");
   $("discard").hidden = simulating || !dirty();
   $("discard").disabled = busy;
@@ -1713,7 +1751,7 @@ async function start() {
         return;
       }
       const data = await sharedDrawing(client, id);
-      if (!data.snapshot.drawing?.wiring?.encoder) throw new Error("Ask the owner to share a new copy of this board.");
+      if (!data.snapshot.drawing?.wiring?.strip) throw new Error("Ask the owner to share a new copy of this board.");
       shared = { id, ...data.snapshot };
       catalog = data.catalog;
       $("workspace").setAttribute("data-shared", "");
@@ -1961,6 +1999,7 @@ function stopSimulation() {
   clearTimeout(simulationTimer);
   requests.cancel("simulate");
   for (const node of canvas.querySelectorAll(".sim-output")) node.remove();
+  showStrip(null);
   for (const part of parts) {
     motorSpeeds.delete(part);
     part.querySelector(".rotor")?.style.removeProperty("--speed");
@@ -2042,7 +2081,7 @@ function openExample(reset = false, display = false) {
     } catch {
       simulationDrawing = null;
     }
-  if (!simulationDrawing?.wiring?.encoder) simulationDrawing = example(display);
+  if (!simulationDrawing?.wiring?.strip) simulationDrawing = example(display);
   closeWireMenu();
   stopDebug();
   stopSimulation();
@@ -2105,6 +2144,17 @@ function simOutput(part, text) {
   output.textContent = text;
   if (!output.isConnected) part.append(output);
 }
+function showStrip(state, fault = "") {
+  const color = !fault && state?.color;
+  if (color) $("strip-fields").style.setProperty("--strip-color", color);
+  else $("strip-fields").style.removeProperty("--strip-color");
+  setText("strip-reading", fault || (state ? `${state.pixels} pixels · ${state.color}` : ""));
+}
+function stripPower(board, path = loadPath($("strip-fields"), powerTarget)) {
+  if (!path || !hasCommonGround(path, board, powerTarget)) return "Connect strip power and common ground";
+  const volts = supplyVoltage(powerTarget($("strip-power")), powerTarget);
+  return volts === catalog.strip.supplyVolts ? "" : `Set the strip supply to ${catalog.strip.supplyVolts} V`;
+}
 function simulationInputs(snapshot = false) {
   const board = boardPower();
   const ready = structuredClone(wiring);
@@ -2113,6 +2163,13 @@ function simulationInputs(snapshot = false) {
   if (!ready.fan.enabled || ready.fan.pwm === null) ready.fan = catalog.defaults.fan;
   if (!ready.encoder.enabled || ready.encoder.clk === null || ready.encoder.dt === null)
     ready.encoder = catalog.defaults.encoder;
+  if (!ready.strip.enabled || !Number.isInteger(ready.strip.data) || !$("strip-pixels").validity.valid)
+    ready.strip = catalog.defaults.strip;
+  const stripFault = !wiring.strip.enabled
+    ? ""
+    : !ready.strip.enabled
+      ? "Connect DIN and set the pixel count"
+      : stripPower(board);
   const active = parts.filter((part) => part.dataset.kind === "fan" && !part.hidden);
   const fans = [];
   const driven = [];
@@ -2160,7 +2217,7 @@ function simulationInputs(snapshot = false) {
     automatic: $("sim-mode").value === "auto",
     percent: Number($("sim-duty").value),
   };
-  return { body, active, driven };
+  return { body, active, driven, stripFault };
 }
 
 setupSharing(client, () => {
@@ -2174,7 +2231,8 @@ async function runSimulation() {
   if (!virtual()) return;
   stopSimulation();
   drawWires();
-  const { body, active, driven } = simulationInputs();
+  const { body, active, driven, stripFault } = simulationInputs();
+  showStrip(null, stripFault);
   if (body.fans.length > catalog.simulation.maxFans) {
     setText("sim-state", `Connect up to ${catalog.simulation.maxFans} simulated fans.`);
     return;
@@ -2201,6 +2259,7 @@ async function runSimulation() {
     setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
     if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
     if (result.encoder) simOutput($("encoder-fields"), `Position ${result.encoder.position}`);
+    showStrip(result.strip, stripFault);
     if (result.fans.length === 1 && active.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
     result.fans.forEach((fan, index) => {
       const part = driven[index];

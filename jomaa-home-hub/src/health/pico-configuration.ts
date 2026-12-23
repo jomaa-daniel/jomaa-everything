@@ -29,7 +29,7 @@ export class PicoConfigurations {
     this.device(id);
     const row = this.db.prepare("SELECT value FROM pico_configuration WHERE device_id=?").get(id);
     const value = typeof row?.["value"] === "string" ? (parseJson(row["value"]) as Configuration) : null;
-    return value?.wiring && Object.hasOwn(value.wiring, "encoder") ? value : null;
+    return value?.wiring && Object.hasOwn(value.wiring, "strip") ? value : null;
   }
   private save(id: string, value: Configuration) {
     this.db

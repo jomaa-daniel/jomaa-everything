@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { Fields } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
+const rgbColor = /^#[0-9a-f]{6}$/;
+
 export const picoHeader = [
   0,
   1,
@@ -50,12 +52,29 @@ export function wiringFeatures(features: readonly string[], wiring: PicoWiring):
   if (wiring.fan.enabled && !features.includes("fan")) throw new Error("PWM control is not imaged on this Pico");
   if (wiring.encoder.enabled && !features.includes("encoder"))
     throw new Error("Rotary encoder is not imaged on this Pico");
+  if (wiring.strip.enabled && !features.includes("ws2815")) throw new Error("WS2815 is not imaged on this Pico");
 }
 
 export interface PicoWiring {
   sensor: { enabled: boolean; bus: number; sda: number; scl: number; address: number };
   fan: { enabled: boolean; pwm: number; tach: number | null };
   encoder: { enabled: boolean; clk: number; dt: number };
+  strip: { enabled: boolean; data: number; pixels: number; color: string };
+}
+
+function stripSettings(fields: Fields, maxPixels: number) {
+  const pixels = fields.int("pixels");
+  const color = fields.string("color");
+  if (pixels === null || pixels < 1 || pixels > maxPixels || !color || !rgbColor.test(color))
+    throw new Error("Choose a valid WS2815 pixel count and RGB color");
+  return { pixels, color };
+}
+
+export function stripReading(value: unknown) {
+  const reading = new Fields(value, "WS2815 strip").only("gpio", "pixels", "color").required("gpio", "pixels", "color");
+  const gpio = reading.int("gpio");
+  if (gpio === null || !picoHeader.some((pin) => pin === gpio)) throw new Error("Invalid WS2815 data GPIO");
+  return { gpio, ...stripSettings(reading, wiringCatalog().strip.maxPixels) };
 }
 
 export function encoderReading(value: unknown) {
@@ -86,6 +105,7 @@ export function wiringCatalog() {
     sensor: { bus: number; address: number };
     fan: { gpio: number; tachGpio: number | null };
     encoder: { clk: number; dt: number };
+    strip: { gpio: number; pixels: number; color: string; maxPixels: number; supplyVolts: number };
     pollMilliseconds: number;
     defaultWifiTransport: string;
     features: { id: string; label: string; requires: string[] }[];
@@ -121,17 +141,21 @@ export function wiringCatalog() {
     header: picoHeader,
     reserved: [runtime.espUart.tx, runtime.espUart.rx],
     loggingPins: runtime.buses.flatMap(({ sda, scl }) => [sda, scl]),
+    strip: { maxPixels: config.strip.maxPixels, supplyVolts: config.strip.supplyVolts },
     pollMilliseconds: config.pollMilliseconds,
     defaults: {
       sensor: { enabled: false, bus: bus.id, sda: bus.sda, scl: bus.scl, address: config.sensor.address },
       fan: { enabled: false, pwm: config.fan.gpio, tach: config.fan.tachGpio },
       encoder: { enabled: false, ...config.encoder },
+      strip: { enabled: false, data: config.strip.gpio, pixels: config.strip.pixels, color: config.strip.color },
     } satisfies PicoWiring,
   };
 }
 
 export function picoWiring(value: unknown, transport: string | null, features: readonly string[] = []): PicoWiring {
-  const root = new Fields(value, "Pico wiring").only("sensor", "fan", "encoder").required("sensor", "fan", "encoder");
+  const catalog = wiringCatalog();
+  const groups = ["sensor", "fan", "encoder", "strip"];
+  const root = new Fields(value, "Pico wiring").only(...groups).required(...groups);
   const sensor = new Fields(root.value("sensor"), "MCP9808")
     .only("enabled", "bus", "sda", "scl", "address")
     .required("enabled", "bus", "sda", "scl", "address");
@@ -141,6 +165,9 @@ export function picoWiring(value: unknown, transport: string | null, features: r
   const encoder = new Fields(root.value("encoder"), "rotary encoder")
     .only("enabled", "clk", "dt")
     .required("enabled", "clk", "dt");
+  const strip = new Fields(root.value("strip"), "WS2815 strip")
+    .only("enabled", "data", "pixels", "color")
+    .required("enabled", "data", "pixels", "color");
   const enabled = (f: Fields) => {
     const value = f.value("enabled");
     if (typeof value !== "boolean") throw new Error("Enabled must be true or false");
@@ -160,6 +187,7 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     sensor: { enabled: enabled(sensor), bus, sda: pin(sensor, "sda"), scl: pin(sensor, "scl"), address },
     fan: { enabled: enabled(fan), pwm: pin(fan, "pwm"), tach: fan.value("tach") === null ? null : pin(fan, "tach") },
     encoder: { enabled: enabled(encoder), clk: pin(encoder, "clk"), dt: pin(encoder, "dt") },
+    strip: { enabled: enabled(strip), data: pin(strip, "data"), ...stripSettings(strip, catalog.strip.maxPixels) },
   };
   if (
     result.sensor.sda % 2 !== 0 ||
@@ -172,9 +200,9 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     ...(result.sensor.enabled ? [result.sensor.sda, result.sensor.scl] : []),
     ...(result.fan.enabled ? [result.fan.pwm, ...(result.fan.tach === null ? [] : [result.fan.tach])] : []),
     ...(result.encoder.enabled ? [result.encoder.clk, result.encoder.dt] : []),
+    ...(result.strip.enabled ? [result.strip.data] : []),
   ];
   if (new Set(used).size !== used.length) throw new Error("Each connection needs a separate GPIO");
-  const catalog = wiringCatalog();
   if ((transport ?? catalog.defaultWifiTransport) === "esp8285" && used.some((gpio) => catalog.reserved.includes(gpio)))
     throw new Error("Leave the ESP8285 radio pins clear");
   if (features.includes("i2c") && used.some((gpio) => catalog.loggingPins.includes(gpio)))

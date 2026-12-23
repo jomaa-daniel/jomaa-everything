@@ -216,6 +216,7 @@
                     <button type="button" id="add-sensor">MCP9808</button>
                     <button type="button" id="add-fan">PWM fan</button>
                     <button type="button" id="add-encoder">Rotary encoder</button>
+                    <button type="button" id="add-strip">WS2815 RGB strip</button>
                   </div>
                   <div id="palette"></div>
                 </aside>
@@ -306,6 +307,40 @@
                           <button type="button" id="remove-encoder" class="erase" aria-label="Remove rotary encoder">
                             ×
                           </button>
+                        </section>
+                        <section
+                          class="part strip"
+                          id="strip-fields"
+                          data-kind="strip"
+                          aria-label="WS2815 RGB strip"
+                          hidden
+                        >
+                          <button type="button" class="terminal" data-signal="data">DIN</button>
+                          <button
+                            type="button"
+                            class="terminal"
+                            id="strip-power"
+                            data-port="strip-power"
+                            data-kind="external"
+                            aria-label="Strip power input"
+                          >
+                            V+
+                          </button>
+                          <button
+                            type="button"
+                            class="terminal"
+                            data-port="strip-ground"
+                            data-kind="return"
+                            aria-label="Strip ground"
+                          >
+                            GND
+                          </button>
+                          <div class="strip-settings">
+                            <label>Pixels <input type="number" id="strip-pixels" min="1" step="1" required /></label>
+                            <label>Color <input type="color" id="strip-color" /></label>
+                          </div>
+                          <p id="strip-reading" role="status"></p>
+                          <button type="button" id="remove-strip" class="erase" aria-label="Remove RGB strip">×</button>
                         </section>
                         <div id="extensions"></div>
                       </div>
@@ -504,6 +539,17 @@
             stroke-dasharray="3 2"
           />
           <path d="M72 19v9" stroke="#f6ebc4" stroke-width="3" stroke-linecap="round" />
+        </g>
+        <g id="part-strip">
+          <rect x="4" y="22" width="136" height="36" rx="5" fill="#29464a" stroke="#7b9b9d" stroke-width="2" />
+          <path d="M6 27h132m-132 26h132" stroke="#b98d55" stroke-width="2" />
+          <g fill="var(--strip-color, #d5d3c6)" stroke="#152b32" stroke-width="2">
+            <rect x="11" y="32" width="16" height="16" rx="3" />
+            <rect x="37" y="32" width="16" height="16" rx="3" />
+            <rect x="64" y="32" width="16" height="16" rx="3" />
+            <rect x="91" y="32" width="16" height="16" rx="3" />
+            <rect x="117" y="32" width="16" height="16" rx="3" />
+          </g>
         </g>
         <circle id="fan-hub" cx="60" cy="60" r="14" fill="url(#graphite)" stroke="#849fab" stroke-width="2" />
         <path id="knob-mark" d="M72 12v15" stroke="#f6ebc4" stroke-width="4" stroke-linecap="round" />

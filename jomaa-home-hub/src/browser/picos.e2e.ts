@@ -156,6 +156,11 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(!(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked()));
     assert.ok(await page.locator("#pico-flash").isEnabled());
     await encoder.uncheck();
+    const strip = page.getByRole("checkbox", { name: "WS2815 RGB strip" });
+    await strip.check();
+    assert.ok(!(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked()));
+    assert.ok(await page.locator("#pico-flash").isEnabled());
+    await strip.uncheck();
     await page.getByRole("checkbox", { name: /Temperature reading/ }).check();
     page.once("dialog", (dialog) => {
       void dialog.dismiss();

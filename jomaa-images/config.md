@@ -80,6 +80,14 @@
 | `encoder` | Default rotary encoder signal GPIOs for a prepared image. |
 | `encoder.clk` | Header GPIO for the CLK input with an internal pull-up. |
 | `encoder.dt` | Separate header GPIO for the DT input with an internal pull-up. |
+| `strip` | WS2815 image defaults, simulator supply voltage and firmware timing. |
+| `strip.gpio` | Default Pico output for the strip's DIN connection. |
+| `strip.pixels` | Initial number of RGB pixels. |
+| `strip.maxPixels` | Largest pixel count accepted by Pico Debug and imaging. |
+| `strip.color` | Initial uniform RGB color in lowercase `#rrggbb` format. |
+| `strip.supplyVolts` | Strip supply voltage required in the simulator. |
+| `strip.bitTimingNanoseconds` | High and low durations for a zero bit followed by high and low durations for a one bit. |
+| `strip.resetMicroseconds` | Low interval before and after a data frame, allowing the strip to latch the color. |
 | `fan` | Hardware PWM output and Matter Fan Control attribute mapping. |
 | `fan.gpio` | Pico GPIO connected to the fan's PWM driver input; must not overlap the selected radio or I²C pins. |
 | `fan.tachGpio` | Tachometer input enabled with PWM fan control. The Pico pulls this pin up to 3.3 V. It must be separate from PWM, radio and I²C. Set both tach settings to null for an image with PWM alone. |

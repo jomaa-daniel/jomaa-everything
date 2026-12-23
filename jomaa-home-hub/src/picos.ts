@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { encoderReading, picoWiring, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
+import { encoderReading, picoWiring, stripReading, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -164,7 +164,8 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
   if (
     wiring.sensor.enabled !== ordered.includes("mcp9808") ||
     wiring.fan.enabled !== ordered.includes("fan") ||
-    wiring.encoder.enabled !== ordered.includes("encoder")
+    wiring.encoder.enabled !== ordered.includes("encoder") ||
+    wiring.strip.enabled !== ordered.includes("ws2815")
   )
     throw new PicoError(400, "Wiring must match the selected functions");
   if (ordered.includes("i2c") && wiring.sensor.enabled)
@@ -663,6 +664,7 @@ function evidence(feature: string, value: unknown, request: FlashRequest): Recor
     return { celsius };
   }
   if (feature === "encoder") return encoderReading(value);
+  if (feature === "ws2815") return stripReading(value);
   if (feature === "health")
     return { deviceId: string("deviceId"), bootId: string("bootId"), reports: integer("reports", 3) };
   if (feature === "fan") {

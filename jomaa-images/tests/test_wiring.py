@@ -25,9 +25,10 @@ class WiringTests(unittest.TestCase):
         self.wiring["sensor"].update(enabled=True, sda=8, scl=9)
         self.wiring["fan"].update(enabled=True, pwm=22, tach=14)
         self.wiring["encoder"].update(enabled=True, clk=18, dt=19)
+        self.wiring["strip"].update(enabled=True, data=20, pixels=37, color="#d72946")
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "image"
-            images.prepare(output, {"features": ["mcp9808", "fan", "encoder", "wifi", "health"],
+            images.prepare(output, {"features": ["mcp9808", "fan", "encoder", "ws2815", "wifi", "health"],
                                    "wifi": {"ssid": "fixture", "password": "", "transport": "esp8285"},
                                    "wiring": self.wiring}, self.config)
             self.assertEqual(json.loads((output / "wiring.json").read_text())["wiring"], self.wiring)
@@ -35,18 +36,20 @@ class WiringTests(unittest.TestCase):
             self.assertTrue((output / "fan.py").is_file())
             self.assertTrue((output / "mcp9808.py").is_file())
             self.assertTrue((output / "rotary_encoder.py").is_file())
+            self.assertTrue((output / "ws2815.py").is_file())
             sheet = (output / "pinout.html").read_text()
             self.assertIn("Rotary encoder · CLK", sheet)
             self.assertIn("Rotary encoder · DT", sheet)
+            self.assertIn("WS2815 · DIN", sheet)
 
     def test_invalid_wiring_is_rejected_before_preparing_files(self):
         for changes in ({"sda": 0, "scl": 1}, {"sda": 4, "scl": 7}, {"sda": 23}, {"address": 32}):
             invalid = {**self.wiring, "sensor": {**self.wiring["sensor"], "enabled": True, **changes}}
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                wiring.validate(invalid, "esp8285", self.runtime)
+                wiring.validate(invalid, "esp8285", self.runtime, self.config["strip"]["maxPixels"])
         invalid = {**self.wiring, "fan": {"enabled": True, "pwm": 14, "tach": 14}}
         with self.assertRaises(ValueError):
-            wiring.validate(invalid, "native", self.runtime)
+            wiring.validate(invalid, "native", self.runtime, self.config["strip"]["maxPixels"])
 
     def test_mcp9808_decodes_signed_temperature_and_checks_device_identity(self):
         responses = {6: b"\x00\x54", 7: b"\x04\x00", 5: b"\x01\x98"}
@@ -81,7 +84,7 @@ class WiringTests(unittest.TestCase):
         with patch.dict(sys.modules, {"machine": machine, "time": clock, "os": os}), patch("builtins.open", open_file):
             module = runpy.run_path(str(HERE / "firmware/pin_config.py"))
             config = module["PinConfiguration"]()
-            status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "mcp9808", "fan"]}, sensor_celsius=24.5, sensor_error=None, settings={"sampleMilliseconds":1000})
+            status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "mcp9808", "fan"]}, sensor_celsius=24.5, sensor_error=None, strip=None, settings={"sampleMilliseconds":1000})
             client = SimpleNamespace(post=Mock(return_value=desired), close=Mock())
             config.exchange(client, status)
         os.rename.assert_called_once_with("wiring.json.new", "wiring.json")
@@ -90,6 +93,37 @@ class WiringTests(unittest.TestCase):
         machine.reset.assert_called_once()
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 0)
 
+    def test_strip_color_is_persisted_and_applied_without_restart(self):
+        from unittest.mock import Mock
+
+        self.wiring["strip"]["enabled"] = True
+        color = "#23aef1"
+        desired = {**self.wiring, "strip": {**self.wiring["strip"], "color": color}}
+        saved = {"revision": 0, "wiring": self.wiring}
+        machine = SimpleNamespace(reset=Mock())
+        clock = SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
+        status = SimpleNamespace(unique_id="0123456789abcdef", image={"installId": "a"*32, "features": ["wifi", "health", "ws2815"]},
+                                 sensor_celsius=None, sensor_error=None, settings=self.config["telemetry"], strip=Mock())
+        command = {"revision": 1, "wiring": desired, "debug": None}
+        client = SimpleNamespace(post=Mock(return_value=command), close=Mock())
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "wiring.json").write_text(json.dumps(saved))
+            (path / "device_config.json").write_text(json.dumps({"wifi_transport": "native"}))
+            real_open = open
+            os = SimpleNamespace(
+                rename=lambda source, destination: (path / source).replace(path / destination), sync=lambda: None)
+            with patch.dict(sys.modules, {"machine": machine, "time": clock, "os": os}):
+                module = runpy.run_path(str(HERE / "firmware/pin_config.py"))
+            with patch("builtins.open", lambda name, mode="r": real_open(path / name, mode)):
+                config = module["PinConfiguration"]()
+                config.exchange(client, status)
+                self.assertEqual(json.loads((path / "wiring.json").read_text()), {"revision": 1, "wiring": desired})
+                config.exchange(client, status)
+        status.strip.set_color.assert_called_once_with(color)
+        machine.reset.assert_not_called()
+        client.close.assert_not_called()
+        self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 1)
 
     def test_debug_buffer_retries_expires_and_keeps_raw_samples(self):
         import io

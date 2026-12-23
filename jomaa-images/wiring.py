@@ -1,8 +1,10 @@
 """Validate per-device Pico connections and read imaging defaults."""
 from copy import deepcopy
+import re
 import pinout
 
-MODULE_FEATURES = {"sensor": "mcp9808", "fan": "fan", "encoder": "encoder"}
+MODULE_FEATURES = {"sensor": "mcp9808", "fan": "fan", "encoder": "encoder", "strip": "ws2815"}
+RGB_COLOR = re.compile(r"#[0-9a-f]{6}")
 
 
 def defaults(config, runtime):
@@ -10,14 +12,17 @@ def defaults(config, runtime):
     return {"sensor": {"enabled": False, "bus": bus["id"], "sda": bus["sda"], "scl": bus["scl"],
                        "address": config["sensor"]["address"]},
             "fan": {"enabled": False, "pwm": config["fan"]["gpio"], "tach": config["fan"]["tachGpio"]},
-            "encoder": {"enabled": False, **config["encoder"]}}
+            "encoder": {"enabled": False, **config["encoder"]},
+            "strip": {"enabled": False, "data": config["strip"]["gpio"], "pixels": config["strip"]["pixels"],
+                      "color": config["strip"]["color"]}}
 
 
-def validate(value, transport, runtime, features=()):
-    fields = {"sensor": {"sda", "scl", "bus", "address"}, "fan": {"pwm", "tach"}, "encoder": {"clk", "dt"}}
+def validate(value, transport, runtime, max_pixels, features=()):
+    fields = {"sensor": {"sda", "scl", "bus", "address"}, "fan": {"pwm", "tach"}, "encoder": {"clk", "dt"},
+              "strip": {"data", "pixels", "color"}}
     if not isinstance(value, dict) or set(value) != fields.keys():
-        raise ValueError("Supply MCP9808, PWM controller and rotary encoder wiring")
-    pins = {"sensor": ("sda", "scl"), "fan": ("pwm", "tach"), "encoder": ("clk", "dt")}
+        raise ValueError("Supply all Pico module wiring")
+    pins = {"sensor": ("sda", "scl"), "fan": ("pwm", "tach"), "encoder": ("clk", "dt"), "strip": ("data",)}
     used = []
     for group, keys in fields.items():
         module = value[group]
@@ -34,6 +39,10 @@ def validate(value, transport, runtime, features=()):
             if module["enabled"]:
                 used.append(gpio)
     sensor = value["sensor"]
+    strip = value["strip"]
+    if (type(strip["pixels"]) is not int or not 1 <= strip["pixels"] <= max_pixels
+            or not isinstance(strip["color"], str) or not RGB_COLOR.fullmatch(strip["color"])):
+        raise ValueError("Choose a valid WS2815 pixel count and RGB color")
     if type(sensor["bus"]) is not int or sensor["bus"] not in (0, 1) or type(sensor["address"]) is not int or not 0x18 <= sensor["address"] <= 0x1f:
         raise ValueError("Choose a hardware I²C bus and an MCP9808 address from 0x18 to 0x1f")
     if sensor["sda"] % 2 or not sensor["scl"] % 2 or any(p // 2 % 2 != sensor["bus"] for p in (sensor["sda"], sensor["scl"])):

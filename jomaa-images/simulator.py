@@ -18,7 +18,7 @@ import wiring
 
 
 class Pin:
-    IN, PULL_UP = range(2)
+    IN, PULL_UP, OUT = range(3)
     IRQ_FALLING, IRQ_RISING = 1, 2
     by_gpio = {}
 
@@ -32,7 +32,9 @@ class Pin:
         self.trigger = trigger
         self.edge = handler
 
-    def value(self):
+    def value(self, level=None):
+        if level is not None:
+            self.drive(level)
         return self.level
 
     def drive(self, level):
@@ -147,7 +149,8 @@ def run():
     _, setup = images.helpers(config)
     module = setup.provisioner()
     runtime = json.loads(module.STREAM_SETTINGS.read_text())
-    wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime)
+    max_pixels = config["strip"]["maxPixels"]
+    wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime, max_pixels)
     if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
@@ -162,7 +165,7 @@ def run():
         if type(fan["powered"]) is not bool:
             raise ValueError("Invalid fan supply")
         wiring.validate({**wire,"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
-                        inputs["transport"],runtime)
+                        inputs["transport"],runtime,max_pixels)
     if not model["idleCelsius"] < model["fullCelsius"]:
         raise ValueError("Invalid fan curve")
 
@@ -175,13 +178,26 @@ def run():
     health = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(health)
     sys.modules["health"] = health
+    strip = None
+
+    def bitstream(pin, encoding, timing, buffer):
+        nonlocal strip
+        if encoding != 0 or timing != tuple(config["strip"]["bitTimingNanoseconds"]):
+            raise ValueError("Unexpected WS2815 signal format")
+        green, red, blue = buffer[:3]
+        if buffer != buffer[:3] * wire["strip"]["pixels"]:
+            raise ValueError("Unexpected WS2815 pixel data")
+        strip = {"gpio": pin.gpio, "pixels": len(buffer) // 3, "color": f"#{red:02x}{green:02x}{blue:02x}"}
+
     sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, unique_id=lambda:bytes(8),
+                                             bitstream=bitstream,
                                              disable_irq=lambda:0, enable_irq=lambda _:None)
     sys.path.insert(0, str(images.FIRMWARE.resolve()))
     now = 0
     time.ticks_ms = lambda:now
     time.ticks_add = lambda a,b:a+b
     time.ticks_diff = lambda a,b:a-b
+    time.sleep_us = lambda _:None
     gc.mem_free = lambda:runtime["lowHeapBytes"]
     hub = VirtualHub()
     radio = SimpleNamespace(connect=lambda:None, ifconfig=lambda:(None,), sync_clock=lambda:None)
@@ -197,11 +213,13 @@ def run():
         features = ["health", "wifi"]
         if wire["encoder"]["enabled"]:
             features.append("encoder")
+        if wire["strip"]["enabled"]:
+            features.append("ws2815")
         save(images.IMAGE_FILE, {"installId":"simulation","features":features})
         save(images.DEVICE_CONFIG_FILE, {"interval_seconds":config["healthIntervalSeconds"],
                                          "wifi_transport":inputs["transport"]})
         save("wiring.json", {"revision":0,"wiring":wire})
-        save("image_settings.json", config["telemetry"])
+        save("image_settings.json", {**config["telemetry"], "strip": config["strip"]})
         save("sensor_runtime.json", runtime)
         save("fan_settings.json", config["fan"])
         save(health.STREAM_SETTINGS_FILE, runtime)
@@ -238,7 +256,7 @@ def run():
                              "motorRpm":round(state["percentCurrent"]*model["maxRpm"]/100) if item["powered"] else 0})
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
-                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder}))
+                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip}))
 
 
 if __name__ == "__main__":

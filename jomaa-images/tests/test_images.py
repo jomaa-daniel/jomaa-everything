@@ -222,7 +222,7 @@ class ImagesTests(unittest.TestCase):
     def test_unselected_temperature_does_not_access_adc(self):
         machine = SimpleNamespace(ADC=Mock(), unique_id=lambda: b"12345678")
         clock = SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
-        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"encoder": {"enabled": False}, "sensor": {"enabled": False}, "fan": {"enabled": False}}}}
+        data = {"image.json": {"installId": "test", "features": ["wifi"]}, "image_settings.json": self.config["telemetry"], "wiring.json": {"wiring": {"strip": {"enabled": False}, "encoder": {"enabled": False}, "sensor": {"enabled": False}, "fan": {"enabled": False}}}}
         def fake_open(name, *args, **kwargs): return io.StringIO(json.dumps(data[name]))
         with patch.dict(sys.modules, {"machine": machine, "time": clock}), patch("builtins.open", fake_open), contextlib.redirect_stdout(io.StringIO()):
             status = runpy.run_path(str(HERE / "firmware/image_status.py"))

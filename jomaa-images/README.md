@@ -115,6 +115,14 @@ In **Pico Debug**, select the physical Pico, add or move its encoder wires, then
 
 In the simulator, wire all four terminals and use the turn buttons. The virtual knob sends CLK and DT transitions through the same firmware decoder. The pin monitor shows the decoded position and input levels.
 
+## WS2815 RGB strip
+
+Select **WS2815 RGB strip** in Pico Imaging. Connect the GPIO shown on the pinout to the strip's **DIN** through a 3.3 V to 5 V logic level shifter. Use a separate supply at the voltage shown on the pinout, size it for the strip, and connect the supply, strip and Pico grounds. Follow the strip's wiring instructions for the backup data input.
+
+In **Pico Debug**, select the Pico, wire the strip's DIN to an available GPIO, set the pixel count and choose a color. **Save connections** applies and persists these settings. With **Wi-Fi** and **Health check**, a color-only update takes effect without restarting. Use the USB connection to save on a USB-only image.
+
+In the simulator, connect the strip to a supply using the voltage shown on the pinout, share ground with the Pico, and choose a color. The preview shows the color sent by the firmware, and the pin monitor lists the DIN output and pixel count.
+
 ## Verification
 
 The installed startup emits its unique install ID, runtime UID, boot ID and selected features. The host reads these without entering raw REPL. Health passes after the configured count of new persisted reports from this boot, Wi-Fi after an observed valid IP, temperature after a finite Celsius sample, and I²C after a new persisted capture without capture errors. Fan control requires PWM peripheral readback from this installation that matches a fresh hub report acknowledging the requested revision. With tach enabled, the hub must also receive a sample from the configured input with the expected pulse count per revolution. A sample with zero pulses passes this check and does not confirm rotation. The encoder check reads the initialized decoder over USB. Turn the physical knob to check that its position changes in both directions. Empty captures are described as having no responding devices. Overall success requires all selected checks and installed startup execution after reset.

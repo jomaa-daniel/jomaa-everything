@@ -9,10 +9,11 @@ CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
 
 
 class SimulatorTests(unittest.TestCase):
-    def simulate(self, encoder=False, **changes):
+    def simulate(self, encoder=False, strip=False, **changes):
         payload = {"transport": CONFIG["defaultWifiTransport"], "wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
                               "fan": {"enabled": True, "pwm": 15, "tach": 14},
-                              "encoder": {"enabled": encoder, "clk": 20, "dt": 21}},
+                              "encoder": {"enabled": encoder, "clk": 20, "dt": 21},
+                              "strip": {"enabled": strip, "data": 18, "pixels": 37, "color": "#d72946"}},
                    "fans": [{"powered": True, "override": None, "pwm": 15, "tach": 14}, {"powered": False, "override": None, "pwm": 22, "tach": None}],
                    "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30,
                    "encoderPowered": False, "encoderSteps": 0, **changes}
@@ -24,6 +25,10 @@ class SimulatorTests(unittest.TestCase):
             result = self.simulate(encoder=True, encoderPowered=True, encoderSteps=steps)
             self.assertEqual(result["encoder"], {"position": steps, "clk": 1, "dt": 1})
         self.assertIsNone(self.simulate(encoder=True, encoderSteps=3)["encoder"])
+
+    def test_strip_decodes_the_firmware_frame_on_the_assigned_pin(self):
+        self.assertIsNone(self.simulate()["strip"])
+        self.assertEqual(self.simulate(strip=True)["strip"], {"gpio": 18, "pixels": 37, "color": "#d72946"})
 
     def test_register_decode_and_temperature_response(self):
         cold = self.simulate(temperature=-10.5)

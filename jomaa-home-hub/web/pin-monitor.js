@@ -219,6 +219,10 @@ export function renderMonitor({
       );
     }
   }
+  if (result.strip) {
+    const { gpio, pixels, color } = result.strip;
+    signal(gpio, "OUT", "WS2815 · DIN", `${pixels} pixels · ${color}`, color);
+  }
   for (const fan of result.fans) {
     if (!channels.has(fan.pwm)) {
       channels.set(fan.pwm, fan);

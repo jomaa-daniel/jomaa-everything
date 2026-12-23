@@ -29,7 +29,7 @@ CONFIG_FILE = Path(__file__).with_name("config.json")
 MARKER = b"JOMAA_IMAGE:"
 FEATURE_DEPENDENCIES = {
     "health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"],
-    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [],
+    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [],
 }
 MAX_PERCENT = 100
 MAX_GPIO = 28
@@ -106,6 +106,16 @@ def load_config(path=CONFIG_FILE):
     max_steps = config["simulation"].get("maxEncoderSteps")
     if type(max_steps) is not int or max_steps <= 0:
         raise ImageError("Invalid virtual encoder step limit")
+    strip = config["strip"]
+    if (set(strip) != {"gpio", "pixels", "maxPixels", "color", "supplyVolts", "bitTimingNanoseconds", "resetMicroseconds"}
+            or type(strip["gpio"]) is not int or strip["gpio"] not in pinout.HEADER
+            or any(type(strip[key]) is not int or strip[key] <= 0
+                   for key in ("pixels", "maxPixels", "supplyVolts", "resetMicroseconds"))
+            or strip["pixels"] > strip["maxPixels"]
+            or not isinstance(strip["color"], str) or not wiring.RGB_COLOR.fullmatch(strip["color"])
+            or len(strip["bitTimingNanoseconds"]) != 4
+            or any(type(value) is not int or value <= 0 for value in strip["bitTimingNanoseconds"])):
+        raise ImageError("Invalid WS2815 strip settings")
     fan = config.get("fan")
     if not isinstance(fan, dict) or set(fan) != {"gpio", "tachGpio", "pulsesPerRevolution", "frequencyHz", "inverted", "startupPercent",
             "lowPercent", "mediumPercent", "pollMilliseconds", "staleMilliseconds"}:
@@ -168,14 +178,15 @@ def validate_request(value, config):
 def image_wiring(request, config, runtime):
     features = request["features"]
     transport = request["wifi"]["transport"] if request["wifi"] else config["defaultWifiTransport"]
+    max_pixels = config["strip"]["maxPixels"]
     try:
         if "wiring" in request:
-            connections = wiring.validate(request["wiring"], transport, runtime, features)
+            connections = wiring.validate(request["wiring"], transport, runtime, max_pixels, features)
         else:
             connections = wiring.defaults(config, runtime)
             for group, feature in wiring.MODULE_FEATURES.items():
                 connections[group]["enabled"] = feature in features
-            return wiring.validate(connections, transport, runtime, features)
+            return wiring.validate(connections, transport, runtime, max_pixels, features)
     except ValueError as error:
         raise ImageError(str(error)) from None
     if any(connections[group]["enabled"] != (feature in features) for group, feature in wiring.MODULE_FEATURES.items()):
@@ -283,7 +294,7 @@ def installed_state(installed, config):
     connections = installed["wiring"]["wiring"] if installed.get("wiring") else None
     return {"features": [x["id"] for x in config["features"] if x["id"] in selected],
             "wifi": {"ssid": wifi["ssid"], "transport": wifi["transport"]} if wifi else None,
-            **({"wiring": connections} if isinstance(connections, dict) and "encoder" in connections else {})}
+            **({"wiring": connections} if isinstance(connections, dict) and "strip" in connections else {})}
 
 
 def prepare(output, request, config, device_config=None, certificate=None):
@@ -302,11 +313,13 @@ def prepare(output, request, config, device_config=None, certificate=None):
     shutil.copyfile(FIRMWARE / "pin_config.py", output / "pin_config.py")
     transport = None
     private_json(output / IMAGE_FILE, image)
-    private_json(output / "image_settings.json", {**config["telemetry"], "debug": config["debug"]})
+    private_json(output / "image_settings.json", {**config["telemetry"], "debug": config["debug"], "strip": config["strip"]})
     shutil.copyfile(FIRMWARE / "main.py", output / "main.py")
     shutil.copyfile(FIRMWARE / "image_status.py", output / "image_status.py")
     if "encoder" in request["features"]:
         shutil.copyfile(FIRMWARE / "rotary_encoder.py", output / "rotary_encoder.py")
+    if "ws2815" in request["features"]:
+        shutil.copyfile(FIRMWARE / "ws2815.py", output / "ws2815.py")
     if "fan" in request["features"] or "health" in request["features"]:
         private_json(output / "fan_settings.json", config["fan"])
         shutil.copyfile(FIRMWARE / "fan.py", output / "fan.py")
@@ -330,7 +343,8 @@ def prepare(output, request, config, device_config=None, certificate=None):
                 module.private_write(output / "health_ca.der", certificate)
     diagram_config = {**config, "fan": {**config["fan"], "gpio": connections["fan"]["pwm"],
                                       "tachGpio": connections["fan"]["tach"]},
-                      "encoder": {key: connections["encoder"][key] for key in config["encoder"]}}
+                      "encoder": {key: connections["encoder"][key] for key in config["encoder"]},
+                      "strip": {**config["strip"], "gpio": connections["strip"]["data"]}}
     diagram_runtime = runtime
     if "mcp9808" in image["features"]:
         sensor = connections["sensor"]
@@ -576,6 +590,13 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
                             and type(encoder.get("position")) is int
                             and all(type(encoder.get(key)) is int and encoder[key] in (0, 1) for key in ("clk", "dt"))):
                         passed("encoder", "The rotary encoder decoder reported its GPIO levels and position", encoder)
+                    if "ws2815" in remaining:
+                        strip = request.get("wiring", {}).get("strip")
+                        if strip is None:
+                            strip = {**self.config["strip"], "data": self.config["strip"]["gpio"]}
+                        expected = {"gpio": strip["data"], "pixels": strip["pixels"], "color": strip["color"]}
+                        if status.get("strip") == expected:
+                            passed("ws2815", "The strip driver sent the configured color frame", expected)
                     temperature = status.get("celsius")
                     if "temperature" in remaining and type(temperature) in (int, float) and math.isfinite(temperature):
                         passed("temperature", "A temperature sample arrived from the installed image", {"celsius": temperature})
@@ -690,7 +711,8 @@ def configure(target_id, value, config, host=None):
                 wifi = state["wifi"]
                 features = installed["features"]
                 try:
-                    desired = wiring.validate(value, wifi["transport"] if wifi else config["defaultWifiTransport"], runtime, features)
+                    desired = wiring.validate(value, wifi["transport"] if wifi else config["defaultWifiTransport"],
+                                              runtime, config["strip"]["maxPixels"], features)
                 except ValueError as error:
                     raise ImageError(str(error)) from None
                 if any(desired[group]["enabled"] and feature not in features for group, feature in wiring.MODULE_FEATURES.items()):

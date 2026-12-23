@@ -438,7 +438,7 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   await page.locator("#save").click();
   await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
   const body = site.network.requests.find((r) => r.method === "PUT")?.body as PicoWiring;
-  assert.deepEqual(Object.keys(body).sort(), ["encoder", "fan", "sensor"]);
+  assert.deepEqual(Object.keys(body).sort(), ["encoder", "fan", "sensor", "strip"]);
   assert.deepEqual(body.fan, { enabled: true, pwm: 15, tach: 14 });
 });
 
