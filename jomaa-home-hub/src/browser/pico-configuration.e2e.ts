@@ -125,7 +125,13 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
     assert.equal(await page.locator(".feature-summary").count(), 0);
+    const imaging = page.getByRole("link", { name: "Open Pico Imaging" });
+    await imaging.waitFor();
+    assert.equal(await imaging.getAttribute("href"), "/manage#imaging");
     await capture("mobile-unknown");
+    await page.getByRole("button", { name: "Open simulator" }).click();
+    await page.locator("#simulator").waitFor();
+    await page.locator("#sensor-fields").waitFor();
     await page.locator(`[data-target="usb:runtime-usb"]`).click();
     await page.locator("#sensor-fields").waitFor();
     await page.locator("#add-fan").click();

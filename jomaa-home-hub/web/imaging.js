@@ -94,6 +94,7 @@ const savedWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.reportedWiring ?? null) : (installed?.wiring ?? null);
 const desiredWiring = () =>
   selected?.connection === "wifi" ? (selected.configuration?.wiring ?? null) : (installed?.wiring ?? null);
+const canSimulateBoard = () => Boolean(savedWiring() && hasWiringFeature());
 let simulating = false;
 const standalone = () => selected?.connection === "simulator";
 const virtual = () => simulating || standalone();
@@ -173,7 +174,7 @@ async function refresh() {
         available: ["online", "degraded"].includes(target.status),
       })),
     ];
-    $("open-simulator").disabled = busy;
+    updateSimulationAction();
     if (virtual()) {
       render();
     } else if (!selected) {
@@ -1576,7 +1577,7 @@ function render() {
             : imageChanged
               ? "The Pico image changed while you were editing. Your draft is kept; review its saved connections or discard the draft."
               : !savedWiring()
-                ? "Image this Pico with the current firmware to read and configure its connections."
+                ? "Image this Pico with the current firmware over USB to read and configure its connections."
                 : "",
   );
   $("retry-inspection").hidden = !inspectionError;
@@ -1587,11 +1588,18 @@ function render() {
   if (!wifi || !configurable() || pending(selected.configuration)) stopDebug();
   $("debug-toggle").disabled = !wifi || !configurable() || pending(selected.configuration) || busy;
   $("features-empty").hidden = features() === null || hasWiringFeature();
+  $("open-imaging").hidden =
+    virtual() ||
+    inspecting ||
+    Boolean(inspectionError) ||
+    Boolean(selected.connection === "usb" && activeRunId) ||
+    !selected.available ||
+    canSimulateBoard();
   $("diagram-cell").hidden = !hasWiringFeature();
   $("wiring-fields").disabled = busy;
   $("share-board").hidden = !owner || !!shared || $("diagram-cell").hidden;
   $("share-board").disabled = busy || inspecting || !savedWiring();
-  $("open-simulator").disabled = busy || inspecting || !savedWiring() || $("diagram-cell").hidden;
+  updateSimulationAction();
   $("save").hidden = simulating || (!dirty() && !busy);
   $("save").title = validation() || "Apply settings to this Pico";
   if (dirty() && $("apply-status").textContent === "Saved") setText("apply-status", "");
@@ -1978,6 +1986,11 @@ document.addEventListener("visibilitychange", () => {
 
 let simulationDrawing;
 let simulationTimer;
+function updateSimulationAction() {
+  $("open-simulator").disabled = !catalog || busy || inspecting;
+  setText("open-simulator", simulating ? "Stop simulation" : canSimulateBoard() ? "Simulate board" : "Open simulator");
+}
+
 function showMode() {
   const sim = virtual();
   $("simulator").hidden = !sim;
@@ -1989,7 +2002,7 @@ function showMode() {
   $("apply-status").hidden = $("apply-error").hidden = simulating;
   $("open-simulator").hidden = standalone();
   $("open-simulator").setAttribute("aria-pressed", String(simulating));
-  setText("open-simulator", simulating ? "Stop simulation" : selected ? "Simulate board" : "Open simulator");
+  updateSimulationAction();
   setText("configuration-title", shared ? "Shared board" : standalone() ? "Simulator" : "Wiring board");
   setText("simulation-title", simulating ? "Simulating this board" : "Virtual Pico");
 }
@@ -2051,8 +2064,9 @@ function simulationControls(controls) {
 }
 
 function toggleSimulation() {
-  if (!selected) return openExample();
-  if (busy || inspecting || standalone() || !diagram) return;
+  if (busy || inspecting || standalone()) return;
+  if (!canSimulateBoard()) return openExample();
+  if (!diagram) return;
   closeWireMenu();
   choice = drag = null;
   if (simulating) {
@@ -2072,7 +2086,7 @@ function toggleSimulation() {
 }
 
 function openExample(reset = false, display = false) {
-  if (busy || !catalog || (selected && !standalone())) return;
+  if (busy || !catalog) return;
   if (reset && !confirm("Replace the saved simulator drawing? Physical wiring stays unchanged.")) return;
   simulationDrawing = shared?.drawing ?? null;
   if (!shared && !reset)
