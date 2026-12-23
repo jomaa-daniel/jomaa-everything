@@ -691,10 +691,12 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
       assert.equal(box.y, drawerTop);
       assert.equal(await p.evaluate("document.getElementById('board-scroll').scrollTop"), distance);
     }
-    const drawerWidths = await p.locator("#parts-drawer").evaluate((drawer) => ({
-      scroll: drawer.scrollWidth,
-      visible: drawer.clientWidth,
-    }));
+    const drawerWidths = await p.evaluate<{ scroll: number; visible: number }>(`
+      (() => {
+        const drawer = document.getElementById("parts-drawer");
+        return { scroll: drawer.scrollWidth, visible: drawer.clientWidth };
+      })()
+    `);
     assert.ok(
       drawerWidths.scroll <= drawerWidths.visible,
       `Parts tray overflows at ${width}px: ${JSON.stringify(drawerWidths)}`,
