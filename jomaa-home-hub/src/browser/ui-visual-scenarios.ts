@@ -186,7 +186,7 @@ export const visualScenarios: readonly VisualScenario[] = [
   },
   {
     name: "wiring",
-    path: "/manage/imaging",
+    path: "/debug",
     enter: async (page) => {
       await page.locator("#pico-list, #pico-select").waitFor();
       if (await page.locator("#pico-list").count()) await page.locator('[data-target="wifi:office-pico"]').click();

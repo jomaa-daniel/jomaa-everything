@@ -233,6 +233,7 @@ if (header && header.dataset.hubNav !== "off") {
   for (const [href, label] of [
     ["/home", "Home"],
     ["/manage", "Devices"],
+    ["/debug", "Pico Debug"],
     ["/lights", "Lights"],
     ["/cameras", "Cameras"],
     ["/accounts", "Accounts"],

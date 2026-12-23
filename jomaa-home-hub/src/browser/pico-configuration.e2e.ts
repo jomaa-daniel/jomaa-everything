@@ -19,7 +19,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
   const site = await MockBrowser.open({
     browser,
     modules: [configurationMock({ pollMilliseconds: 500 })],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1440, height: 1000 },
   });
   const { page } = site;
@@ -141,8 +141,8 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     page.once("dialog", (dialog) => {
       void dialog.dismiss();
     });
-    await page.getByRole("link", { name: "← Imaging" }).click();
-    assert.equal(new URL(page.url()).pathname, "/manage/imaging");
+    await page.locator("header > a[href='/home']").click();
+    assert.equal(new URL(page.url()).pathname, "/debug");
     page.once("dialog", (dialog) => {
       void dialog.dismiss();
     });
@@ -171,7 +171,7 @@ test("USB imaging and failed inspection show the correct status and can be refre
   const site = await MockBrowser.open({
     browser,
     modules: [configurationMock({ activeRunId: "active-run" })],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 390, height: 844 },
   });
   const { page } = site;
@@ -212,7 +212,7 @@ test("An image change keeps a draft visible and clears the warning on save or di
   const site = await MockBrowser.open({
     browser,
     modules: [configurationMock({ pollMilliseconds: 300 })],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 390, height: 844 },
   });
   const { page } = site;
@@ -333,7 +333,7 @@ test("An image change keeps a draft visible and clears the warning on save or di
 test("Power wires and movable parts stay on the drawing for one Pico", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1380, height: 1160 },
   });
   t.after(() => site.close());
@@ -445,7 +445,7 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
 test("Terminals face the Pico and wires turn on grid dots when parts cross the board", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1440, height: 1450 },
   });
   t.after(() => site.close());
@@ -509,7 +509,7 @@ test("Terminals face the Pico and wires turn on grid dots when parts cross the b
 test("Zoom, board ratings and compatible diagram terminals persist without changing GPIO settings", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1440, height: 1200 },
   });
   t.after(() => site.close());
@@ -592,7 +592,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
 test("Series insertion preserves the path and a parallel splice adds another load", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1360, height: 1200 },
   });
   t.after(() => site.close());
@@ -655,7 +655,7 @@ test("Series insertion preserves the path and a parallel splice adds another loa
 test("Parts stay within reach while editing an incomplete circuit", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1230, height: 700 },
   });
   t.after(() => site.close());
@@ -693,7 +693,7 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
 test("Clicking the wire itself opens a small menu there and inserts a joint", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1280, height: 860 },
   });
   t.after(() => site.close());
@@ -739,7 +739,7 @@ test("Clicking the wire itself opens a small menu there and inserts a joint", as
 test("Format arranges a split supply, fan and buck and preserves Pico power and GPIO wiring", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1440, height: 1200 },
   });
   t.after(() => site.close());
@@ -836,7 +836,7 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
 test("Power pulses follow a switched buck and boost circuit and only the fan blades spin", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1440, height: 1200 },
   });
   t.after(() => site.close());
@@ -905,7 +905,7 @@ test("Power pulses follow a switched buck and boost circuit and only the fan bla
 test("Dragging the grid pans the entire drawing and dragging a component moves only that part", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1440, height: 1050 },
   });
   t.after(() => site.close());
@@ -962,7 +962,7 @@ test("Dragging the grid pans the entire drawing and dragging a component moves o
 test("A wired sensor can cross every layout edge, and the slide switch moves without changing state", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
-    path: "/manage/imaging",
+    path: "/debug",
     viewport: { width: 1460, height: 1300 },
   });
   t.after(() => site.close());

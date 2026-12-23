@@ -52,10 +52,10 @@ the host. Thread devices also need a Thread border router on the network.
 Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 `notice`) for Matter detail in the journal.
 
-## Pico device configuration
+## Pico Debug
 
-Open **Devices → Imaging → Configure Pico connections** to use the full page at
-`/manage/imaging`. Choose a USB or Wi-Fi connection from the list. This browser
+Open **Home → Pico Debug** or choose **Pico Debug** in the main navigation at
+`/debug`. Choose a USB or Wi-Fi connection from the list. This browser
 remembers the last connection for your account and reopens it when available.
 Signing out of the page clears the selection.
 
@@ -121,6 +121,23 @@ selected MCP9808 and fan functions. `GET /api/picos/{targetId}/state` includes
 saved wiring when the installed image has it. Defaults come from the imaging
 component's settings and the configured Pico stream bus.
 
+### Share a Pico board
+
+The hub owner can choose **Share board** and select an existing account or
+create a one-use invite. **Create link** saves a fixed copy of the displayed
+drawing, including its unsaved wiring, simulation settings and OLED text.
+Copy the link before closing the dialog. New recipients create an account
+through the normal invitation flow. Existing recipients sign in with their
+own account.
+
+**Shared Pico boards** grants access only to copies assigned to that account.
+Recipients can pan, zoom, operate switches and change voltage values. Their
+changes reset on reload. Power checks use the copied wiring and simulated
+outputs. The shared view has no live device access or wiring editor.
+Use **Revoke** in **Share board** to remove a copy, or **Accounts** to
+manage the account's permissions. Other permissions already granted to
+that account remain independent.
+
 ### Simulate a Pico
 
 Select a Pico and choose **Simulate board** to run the drawing as it stands,
@@ -166,7 +183,7 @@ or RP2040 processor, negotiate USB-C power or verify electrical safety.
 
 ### Live pin readings
 
-Select the Wi-Fi connection at `/manage/imaging` and choose **Start debug**.
+Select the Wi-Fi connection at `/debug` and choose **Start debug**.
 The charts use the connections reported by the Pico. Save a draft and wait for
 the applied revision before testing different pins. **Sample log** shows the
 timestamped MCP9808 ambient register and temperature, I²C failures, PWM

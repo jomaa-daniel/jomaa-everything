@@ -179,3 +179,29 @@ test("scopes are stored in a fixed order without duplicates", async () => {
   );
   assert.throws(() => accounts.setGrants("nobody", [{ node: catalog.defaultNode, scopes: [] }]), AccountError);
 });
+
+test("Shared Pico copies follow invite and account lifetimes without inheriting other boards", async (t) => {
+  const accounts = new Accounts(":memory:");
+  t.after(() => {
+    accounts.close();
+  });
+  const node = catalog.defaultNode;
+  const pending = accounts.shareBoard(node, null, "first");
+  assert.ok(pending.token);
+  accounts.revokeInvite(accounts.checkInvite(pending.token).id);
+  assert.throws(() => accounts.board(pending.id, null), AccountError);
+  const invite = accounts.shareBoard(node, null, "second");
+  assert.ok(invite.token);
+  const user = await accounts.join(invite.token, "reader", "a long enough password");
+  assert.deepEqual(user.grants, [{ node, scopes: ["pico"] }]);
+  assert.equal(accounts.board(invite.id, user.username), "second");
+  accounts.setGrants(user.username, [{ node, scopes: ["lights"] }]);
+  const direct = accounts.shareBoard(node, user.username, "third");
+  assert.equal(direct.token, null);
+  assert.deepEqual(accounts.account(user.username)?.grants, [{ node, scopes: ["lights", "pico"] }]);
+  assert.equal(accounts.boards(user.username).length, 2);
+  accounts.deleteAccount(user.username);
+  await accounts.join(accounts.createInvite().token, user.username, "a different password");
+  assert.equal(accounts.boards(user.username).length, 0);
+  assert.throws(() => accounts.board(direct.id, user.username), AccountError);
+});

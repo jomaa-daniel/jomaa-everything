@@ -3,22 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Pico configuration · Jomaa Home</title>
+    <title>Pico Debug · Jomaa Home</title>
     <link rel="stylesheet" href="/home/base.css" />
     <link rel="stylesheet" href="/home/ui.css" />
     <link rel="stylesheet" href="/manage/imaging.css" />
+    <link rel="stylesheet" href="/debug/sharing.css" />
     <script type="module" src="/home/ui.js"></script>
     <script type="module" src="/manage/imaging.js"></script>
   </head>
   <body class="tui-page">
     <header>
-      <a href="/home">Jomaa Home <span class="header-path">/ imaging / pico configuration</span></a
+      <a href="/home">Jomaa Home <span class="header-path">/ pico debug</span></a
       ><button id="logout" class="quiet" hidden>Sign out</button>
     </header>
     <main>
-      <a href="/manage#imaging">← Imaging</a>
       <div class="heading">
-        <h1>Pico wiring</h1>
+        <h1>Pico Debug</h1>
+        <button type="button" id="share-board" hidden>Share board</button>
         <button id="refresh" type="button" hidden>Refresh devices</button>
         <button type="button" id="open-simulator" aria-controls="simulator" hidden disabled>Open simulator</button>
       </div>
@@ -33,7 +34,27 @@
         </form>
       </section>
       <p id="notice" role="status" aria-live="polite">Loading connected Picos…</p>
+      <dialog id="board-sharing" aria-labelledby="share-title">
+        <form id="create-share">
+          <h2 id="share-title">Share a copy</h2>
+          <p>
+            Recipients can flip switches and adjust voltages. The parts and wiring stay fixed. Nothing reaches your
+            hardware.
+          </p>
+          <label>Recipient<select id="board-recipient"></select></label>
+          <p id="share-help"></p>
+          <button class="primary" type="submit" id="create-board-link">Create link</button>
+        </form>
+        <div id="board-link" hidden>
+          <label>Share link<input type="text" id="board-url" readonly /></label>
+          <button type="button" id="copy-board">Copy link</button>
+        </div>
+        <p id="share-status" role="status"></p>
+        <div id="board-access"></div>
+        <button type="button" id="close-sharing">Done</button>
+      </dialog>
       <div id="workspace" hidden>
+        <nav id="shared-drawings" aria-label="Shared Pico boards" hidden></nav>
         <section class="imaging-devices" aria-labelledby="devices-title">
           <h2 id="devices-title" class="sr-only">Select a Pico</h2>
           <ul id="pico-list" aria-label="Pico connections"></ul>
@@ -52,52 +73,65 @@
             This image has no MCP9808 or PWM function. Install one over USB to configure its pins.
           </p>
           <section id="simulator" hidden aria-label="Pico simulator">
-            <div class="toolbar">
+            <div class="sim-header">
               <h3 id="simulation-title">Virtual Pico</h3>
-              <button type="button" id="sim-example">Load example</button>
-              <button type="button" id="sim-oled-example">Load OLED example</button>
-              <button type="button" class="primary" id="sim-run">Run firmware</button>
-            </div>
-            <p class="muted">
-              Runs the Pico application with simulated I²C, PWM and tach feedback. No commands reach your hardware.
-            </p>
-            <div class="sim-controls">
-              <label
-                >Mock MCP9808 <output id="sim-degrees"></output><input type="range" id="sim-temp" step="0.25"
-              /></label>
-              <label
-                >Fan control<select id="sim-mode">
-                  <option value="auto">Temperature curve</option>
-                  <option value="manual">Manual PWM</option>
-                </select></label
-              >
-              <label id="sim-manual" hidden
-                >Fan duty <output id="sim-percent"></output><input type="range" id="sim-duty"
-              /></label>
-            </div>
-            <p id="sim-curve" class="muted"></p>
-            <div class="sim-results">
-              <div><small>Sensor register</small><strong id="sim-reading">—</strong></div>
-              <div><small>Default PWM</small><strong id="sim-command">—</strong></div>
-              <div><small>Virtual fans</small><strong id="sim-fans">—</strong></div>
-            </div>
-            <p id="sim-state" role="status"></p>
-            <section id="pin-monitor" aria-label="Simulated pin monitor">
-              <div class="pin-heading">
-                <h4>Pin monitor</h4>
-                <span>Direction relative to Pico · Latest run</span>
+              <span class="sim-safety">Hardware unchanged</span>
+              <span id="sim-state" role="status"></span>
+              <div class="sim-actions">
+                <button type="button" id="sim-example">Load example</button>
+                <button type="button" id="sim-oled-example">Load OLED example</button>
+                <button type="button" class="primary" id="sim-run">Run again</button>
               </div>
-              <div class="pin-columns">
-                <div>
-                  <div id="pin-values"></div>
-                  <details id="pin-transfers">
-                    <summary>I²C register reads</summary>
-                    <div></div>
-                  </details>
+            </div>
+            <div id="pin-monitor">
+              <section class="sim-main" aria-label="Simulation controls and readings">
+                <div class="sim-controls">
+                  <label for="sim-mode">Fan control</label>
+                  <select id="sim-mode">
+                    <option value="auto">Temperature curve</option>
+                    <option value="manual">Manual PWM</option>
+                  </select>
+                  <label class="sim-range" id="sim-manual" hidden>
+                    Default duty
+                    <input type="range" id="sim-duty" />
+                    <output id="sim-percent" for="sim-duty"></output>
+                  </label>
+                  <label class="sim-range" id="sim-temperature">
+                    Temperature
+                    <input type="range" id="sim-temp" step="0.25" />
+                    <output id="sim-degrees" for="sim-temp"></output>
+                  </label>
+                  <p id="sim-curve"></p>
                 </div>
-                <div id="pin-outputs"></div>
-              </div>
-            </section>
+                <dl class="sim-results">
+                  <div>
+                    <dt>Motor estimate</dt>
+                    <dd id="sim-fans">—</dd>
+                  </div>
+                  <div>
+                    <dt>Default duty</dt>
+                    <dd id="sim-command">—</dd>
+                  </div>
+                  <div>
+                    <dt>MCP9808</dt>
+                    <dd id="sim-reading">—</dd>
+                  </div>
+                </dl>
+              </section>
+              <section id="pin-outputs" aria-labelledby="pin-heading">
+                <div class="pin-heading">
+                  <h4 id="pin-heading">Pin monitor</h4>
+                  <span><b>IN</b> to Pico</span>
+                  <span><b>OUT</b> from Pico</span>
+                </div>
+                <div id="pin-values"></div>
+                <details id="pin-transfers">
+                  <summary>I²C register reads</summary>
+                  <div></div>
+                </details>
+              </section>
+              <div id="screen-controls"></div>
+            </div>
           </section>
           <section id="debug-panel" hidden aria-label="Live pin readings">
             <div id="debug-view" hidden>

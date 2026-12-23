@@ -8,6 +8,8 @@ import { NotFoundError, type Desired, type Hub } from "./hub.js";
 import { Fields, JsonShapeError, parseJson } from "./json.js";
 import { clientIP, isHTTPS, LoginLimiter, throughTunnel, visitorScheme } from "./limiter.js";
 import type { Log } from "./log.js";
+import { simulate } from "./health/pico-simulator.js";
+import { wiringCatalog } from "./pico-wiring.js";
 import { HealthHttp } from "./health/http.js";
 import { HealthError, type HealthStore } from "./health/store.js";
 import { MatterError, MatterNotReadyError, type MatterAdmin } from "./matter/nodes.js";
@@ -230,6 +232,10 @@ export class Api {
       route("PUT", "/api/picos/{targetId}/configuration", "devices", this.#picoConfigure),
       route("POST", "/api/picos/{targetId}/flash", "devices", this.#picoFlash),
       route("GET", "/api/picos/runs/{runId}", "devices", this.#picoRun),
+      route("POST", "/api/pico-boards", "owner", this.#shareBoard),
+      route("GET", "/api/pico-boards", "pico", this.#boardList),
+      route("GET", "/api/pico-boards/{id}", "pico", this.#sharedBoard),
+      route("DELETE", "/api/pico-boards/{id}", "owner", this.#revokeBoard),
       route("GET", "/api/invites", "owner", this.#inviteList),
       route("POST", "/api/invites", "owner", this.#inviteCreate),
       route("GET", "/api/invites/{id}", "owner", this.#inviteDetail),
@@ -626,6 +632,58 @@ export class Api {
     if (page === undefined) throw new HttpError(404, "unknown page");
     this.clicks.record(page.path);
     writeJSON(res, 200, { ok: true });
+  }
+
+  async #shareBoard({ req, res }: RequestContext) {
+    requireSameOrigin(req);
+    const body = (await readBody(req))
+      .only("username", "drawing", "simulation", "fanIds")
+      .required("username", "drawing", "simulation", "fanIds");
+    const drawing = body.value("drawing");
+    new Fields(drawing, "drawing")
+      .only("items", "settings", "positions", "power", "grid", "wiring", "zoom", "outputs", "controls")
+      .required("wiring", "items", "power", "settings");
+    const simulation = body.value("simulation");
+    const inputs = new Fields(simulation, "simulation");
+    const fanIds = body.list("fanIds");
+    if (
+      fanIds.some((id) => typeof id !== "string") ||
+      fanIds.length !== inputs.list("fans").length ||
+      new Set(fanIds).size !== fanIds.length
+    )
+      throw new HttpError(400, "Invalid board fan mapping");
+    const username = body.string("username");
+    const node = this.federation.local.id;
+    this.federation.validateGrants([{ node, scopes: ["pico"] }]);
+    const result = await simulate(simulation);
+    const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport"), fanIds, result });
+    res.setHeader("Cache-Control", "no-store");
+    writeJSON(res, 201, this.accounts.shareBoard(node, username, snapshot));
+  }
+
+  #boardUser(principal: Principal | null) {
+    if (!principal || principal.kind === "delegated") throw new HttpError(403, "An account is required");
+    return principal.kind === "owner" ? null : principal.account.username;
+  }
+
+  async #boardList({ res, principal }: RequestContext) {
+    res.setHeader("Cache-Control", "no-store");
+    writeJSON(res, 200, { boards: this.accounts.boards(this.#boardUser(principal)) });
+    return Promise.resolve();
+  }
+
+  async #sharedBoard({ res, principal, params }: RequestContext) {
+    res.setHeader("Cache-Control", "no-store");
+    const snapshot = parseJson(this.accounts.board(params[0] ?? "", this.#boardUser(principal)));
+    writeJSON(res, 200, { snapshot, catalog: wiringCatalog() });
+    return Promise.resolve();
+  }
+
+  async #revokeBoard({ req, res, params }: RequestContext) {
+    requireSameOrigin(req);
+    this.accounts.revokeBoard(params[0] ?? "");
+    writeJSON(res, 200, { ok: true });
+    return Promise.resolve();
   }
 
   async #inviteCheck({ req, res }: RequestContext): Promise<void> {

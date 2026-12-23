@@ -1,3 +1,4 @@
+import { setupSharing, sharedLinks, sharedDrawing } from "/debug/sharing.js";
 import { renderMonitor, clearMonitor } from "/manage/pin-monitor.js";
 import {
   components,
@@ -46,6 +47,8 @@ let busy = false;
 let inspecting = false;
 let timer = null;
 let activeRunId = null;
+let owner = false;
+let shared = null;
 let signedIn = false;
 let choice = null;
 let storageKey;
@@ -81,7 +84,9 @@ const standalone = () => selected?.connection === "simulator";
 const virtual = () => simulating || standalone();
 const dirty = () => Boolean(!standalone() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
 const configurable = () =>
-  Boolean(!inspecting && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")));
+  Boolean(
+    !shared && !inspecting && selected?.available && savedWiring() && (hasFeature("mcp9808") || hasFeature("fan")),
+  );
 function setText(id, message) {
   if ($(id).textContent !== message) $(id).textContent = message;
 }
@@ -93,7 +98,12 @@ function endSession() {
   stopSimulation();
   stopDebug();
   simulating = false;
-  signedIn = false;
+  signedIn = owner = false;
+  $("board-sharing").close();
+  $("share-board").hidden = true;
+  $("shared-drawings").hidden = true;
+  $("shared-drawings").replaceChildren();
+  shared = diagramKey = simulationDrawing = null;
   requests.reset();
   clearTimeout(timer);
   selected = wiring = installed = null;
@@ -120,6 +130,7 @@ function pending(configuration) {
   );
 }
 async function refresh() {
+  if (shared) return;
   if (
     selected?.connection === "usb" &&
     dirty() &&
@@ -431,6 +442,7 @@ function indexParts() {
   for (const source of canvas.querySelectorAll("[data-source]")) sources.set(source.dataset.source, source);
 }
 function removePart(part) {
+  if (shared) return;
   const incoming = part.querySelector("[data-port]");
   const through = part.querySelector('[data-source$="-out"]');
   const destination = through && connectedPort(through);
@@ -471,6 +483,7 @@ for (const [kind, spec] of Object.entries(components)) {
   add.dataset.add = kind;
   add.type = "button";
   add.onclick = () => {
+    if (shared) return;
     const item = { kind, id: "part-" + crypto.randomUUID() };
     diagram.items.push(item);
     const part = insertPart(item);
@@ -484,6 +497,7 @@ for (const [kind, spec] of Object.entries(components)) {
 }
 canvas.addEventListener("input", (event) => {
   if (!event.target.dataset.setting) return;
+  if (shared && !event.target.matches('[data-setting="closed"],[data-setting="volts"]')) return;
   const part = event.target.closest(".part");
   diagram.settings[part.id] = readSettings(part);
   saveDiagram();
@@ -616,6 +630,7 @@ function loadDiagram() {
   }
 }
 function saveDiagram() {
+  if (shared) return;
   try {
     localStorage.setItem(diagramKey, JSON.stringify(standalone() ? { ...diagram, wiring } : diagram));
   } catch {
@@ -693,12 +708,14 @@ document.addEventListener("keydown", (event) => {
 });
 for (const group of ["sensor", "fan"]) {
   $("add-" + group).onclick = () => {
+    if (shared) return;
     const part = wiring[group];
     part.enabled = true;
     for (const signal of signals) if (signalGroup(signal) === group) part[signal] = null;
     render();
   };
   $("remove-" + group).onclick = () => {
+    if (shared) return;
     wiring[group] = { ...(standalone() ? catalog.defaults[group] : desiredWiring()[group]), enabled: false };
     choice = null;
     render();
@@ -790,6 +807,18 @@ function renderDiagram() {
   $("sensor-instructions").hidden = !$("sensor-settings").hidden;
   $("sensor-address").value = String(wiring.sensor.address);
   $("sensor-address").disabled = !enabled;
+  if (shared) {
+    for (const field of canvas.querySelectorAll(".part-settings input,.part-settings select"))
+      field.disabled = field.dataset.setting !== "volts";
+    for (const button of canvas.querySelectorAll(".erase")) button.disabled = true;
+    for (const part of parts) {
+      const grip = part.querySelector(".grip");
+      const editable = grip.matches(".toggle") || part.querySelector('[data-setting="volts"]');
+      grip.disabled = !editable;
+      grip.title = editable ? (grip.matches(".toggle") ? "Flip switch" : "Change voltage") : "Shared board";
+      if (editable && !grip.matches(".toggle")) grip.setAttribute("aria-haspopup", "dialog");
+    }
+  }
   setText("bus", "I²C" + wiring.sensor.bus);
   for (const button of terminals) {
     const id = button.dataset.signal;
@@ -886,7 +915,10 @@ function renderDiagram() {
     const warning = voltageWarning(choice);
     if (warning) hint += " " + warning;
   }
-  setText("diagram-hint", hint);
+  setText(
+    "diagram-hint",
+    shared ? "Shared copy · Flip switches and click components to adjust voltage. Changes reset on reload." : hint,
+  );
   positionParts();
   drawWires();
 }
@@ -1320,7 +1352,7 @@ function bindMovement(part) {
   grip.title = (grip.popoverTargetElement ? "Click to edit · " : "") + "Drag to move or focus and use the arrow keys";
   grip.addEventListener("keydown", (event) => {
     const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-    if (!delta || busy) return;
+    if (shared || !delta || busy) return;
     event.preventDefault();
     const step = event.shiftKey ? 1 : 10;
     movePart(part, positionOf(part), delta[0] * step, delta[1] * step);
@@ -1340,6 +1372,7 @@ function bindMovement(part) {
   );
   part.addEventListener("pointerdown", (event) => {
     dragged = false;
+    if (shared) return;
     if (busy || !event.isPrimary || event.button !== 0 || event.target.closest("button:not(.grip),label,select,input"))
       return;
     const box = canvas.getBoundingClientRect();
@@ -1367,6 +1400,7 @@ function bindMovement(part) {
   part.addEventListener("lostpointercapture", finishMove);
 }
 $("format-layout").onclick = () => {
+  if (shared) return;
   closeWireMenu();
   const pico = $("pico-board");
   const visible = parts.filter((part) => part !== pico && part.offsetWidth);
@@ -1414,6 +1448,7 @@ $("format-layout").onclick = () => {
   saveDiagram();
 };
 $("reset-layout").onclick = () => {
+  if (shared) return;
   resetPlane();
   delete diagram.grid;
   diagram.positions = {};
@@ -1494,6 +1529,8 @@ function render() {
   $("features-empty").hidden = features() === null || hasFeature("mcp9808") || hasFeature("fan");
   $("diagram-cell").hidden = !hasFeature("mcp9808") && !hasFeature("fan");
   $("wiring-fields").disabled = busy;
+  $("share-board").hidden = !owner || !!shared || $("diagram-cell").hidden;
+  $("share-board").disabled = busy || inspecting || !savedWiring();
   $("open-simulator").disabled = busy || inspecting || !savedWiring() || $("diagram-cell").hidden;
   $("save").hidden = simulating || (!dirty() && !busy);
   $("save").title = validation() || "Save GPIO settings and restart this Pico";
@@ -1633,13 +1670,35 @@ $("login-form").addEventListener("submit", async (event) => {
 async function start() {
   try {
     const session = await client.request("/api/session");
-    if (!session.owner && !session.scopes.includes("devices"))
-      throw new Error("Devices access is required to configure Picos.");
+    owner = session.owner;
+    const canEdit = owner || session.scopes.includes("devices");
+    const canView = session.scopes.includes("pico");
+    const requested = new URL(location.href).searchParams.get("board");
+    if (!canEdit && !canView) throw new Error("Ask the owner for Device health or Shared Pico boards access.");
     storageKey = JSON.stringify(["pico", session.username, new URL(location.href).searchParams.get("node")]);
     signedIn = true;
     $("login-section").hidden = true;
     $("workspace").hidden = false;
     $("logout").hidden = false;
+    shared = null;
+    $("workspace").removeAttribute("data-shared");
+    if (requested !== null || (!canEdit && canView)) {
+      if (!owner && !canView) throw new Error("You do not have access to this shared board.");
+      const first = owner ? null : await sharedLinks(client, requested);
+      const id = requested ?? first;
+      if (!id) {
+        notice("No boards have been shared with this account.");
+        return;
+      }
+      const data = await sharedDrawing(client, id);
+      shared = { id, ...data.snapshot };
+      catalog = data.catalog;
+      $("workspace").setAttribute("data-shared", "");
+      $("refresh").hidden = true;
+      openExample();
+      return;
+    }
+    if (!owner && canView) await sharedLinks(client, null);
     showMode();
     $("refresh").hidden = false;
     await refresh();
@@ -1855,13 +1914,16 @@ let simulationTimer;
 function showMode() {
   const sim = virtual();
   $("simulator").hidden = !sim;
-  $("sim-example").hidden = $("sim-oled-example").hidden = !standalone();
+  $("simulator").toggleAttribute("data-read-only", !!shared);
+  for (const input of $("simulator").querySelectorAll(".sim-actions button,.sim-controls input,.sim-controls select"))
+    input.disabled = !!shared;
+  $("sim-example").hidden = $("sim-oled-example").hidden = !!shared || !standalone();
   $("refresh").disabled = simulating;
   $("apply-status").hidden = $("apply-error").hidden = simulating;
   $("open-simulator").hidden = standalone();
   $("open-simulator").setAttribute("aria-pressed", String(simulating));
   setText("open-simulator", simulating ? "Stop simulation" : selected ? "Simulate board" : "Open simulator");
-  setText("configuration-title", standalone() ? "Simulator" : "Wiring board");
+  setText("configuration-title", shared ? "Shared board" : standalone() ? "Simulator" : "Wiring board");
   setText("simulation-title", simulating ? "Simulating this board" : "Virtual Pico");
 }
 function stopSimulation() {
@@ -1944,8 +2006,8 @@ function toggleSimulation() {
 function openExample(reset = false, display = false) {
   if (busy || !catalog || (selected && !standalone())) return;
   if (reset && !confirm("Replace the saved simulator drawing? Physical wiring stays unchanged.")) return;
-  simulationDrawing = null;
-  if (!reset)
+  simulationDrawing = shared?.drawing ?? null;
+  if (!shared && !reset)
     try {
       simulationDrawing = JSON.parse(localStorage.getItem(JSON.stringify([storageKey, "diagram", "simulator"])));
     } catch {
@@ -1960,10 +2022,14 @@ function openExample(reset = false, display = false) {
   $("refresh").disabled = false;
   diagramKey = null;
   selected = { key: "simulator", id: "Host Python", name: "Simulated Pico", connection: "simulator", available: true };
-  remember(selected.key);
+  if (!shared) remember(selected.key);
   notice("");
   wiring = structuredClone(simulationDrawing.wiring);
-  installed = { features: ["mcp9808", "fan"], wiring, wifi: { transport: catalog.defaultWifiTransport } };
+  installed = {
+    features: ["mcp9808", "fan"],
+    wiring,
+    wifi: { transport: shared?.transport ?? catalog.defaultWifiTransport },
+  };
   choice = drag = null;
   inspecting = imageChanged = false;
   inspectionError = "";
@@ -1984,16 +2050,19 @@ function queueSimulation() {
   requests.cancel("simulate");
   const profile = catalog.simulation;
   const auto = $("sim-mode").value === "auto";
+  $("sim-temperature").hidden = !wiring.sensor.enabled;
   $("sim-manual").hidden = auto;
   setText("sim-degrees", $("sim-temp").value + " °C");
   setText("sim-percent", $("sim-duty").value + "%");
   setText(
     "sim-curve",
     auto
-      ? `Simulated hub · 0% at ${profile.idleCelsius} °C to 100% at ${profile.fullCelsius} °C. Missing sensor requests full speed.`
-      : "Simulated hub · manual duty. Fan speed is a linear model.",
+      ? wiring.sensor.enabled
+        ? `0% at ${profile.idleCelsius} °C · 100% at ${profile.fullCelsius} °C. Missing sensor feedback sets full speed.`
+        : "No sensor. Automatic mode runs at full speed."
+      : "",
   );
-  setText("sim-state", "Running firmware…");
+  setText("sim-state", shared ? "Updating copy…" : "Running firmware…");
   simulationTimer = setTimeout(runSimulation, profile.inputDelayMilliseconds);
 }
 function simOutput(part, text) {
@@ -2002,10 +2071,7 @@ function simOutput(part, text) {
   output.textContent = text;
   if (!output.isConnected) part.append(output);
 }
-async function runSimulation() {
-  if (!virtual()) return;
-  stopSimulation();
-  drawWires();
+function simulationInputs(snapshot = false) {
   const board = boardPower();
   const ready = structuredClone(wiring);
   if (!ready.sensor.enabled || ready.sensor.sda === null || ready.sensor.scl === null)
@@ -2019,21 +2085,18 @@ async function runSimulation() {
     const pwm = main ? wiring.fan.pwm : gpioFor(part.querySelector('[data-kind="pwm"]'));
     const tach = main ? wiring.fan.tach : gpioFor(part.querySelector('[data-kind="tach"]'));
     if (pwm === null) {
-      simOutput(part, "Connect PWM to run");
+      if (!snapshot) simOutput(part, "Connect PWM to run");
       continue;
     }
     const fault = fanPower(loadPath(part, powerTarget), board, powerTarget);
-    if (fault) {
+    if (!snapshot && fault) {
       simOutput(part, fault);
       continue;
     }
     driven.push(part);
     fans.push({ pwm, tach, powered: true, override: diagram.outputs.pwm[pwm] ?? null });
   }
-  if (fans.length > catalog.simulation.maxFans) {
-    setText("sim-state", `Connect up to ${catalog.simulation.maxFans} simulated fans.`);
-    return;
-  }
+
   const sensorPowered =
     ready.sensor.enabled &&
     Boolean(
@@ -2049,9 +2112,35 @@ async function runSimulation() {
     automatic: $("sim-mode").value === "auto",
     percent: Number($("sim-duty").value),
   };
+  return { body, active, driven };
+}
+
+setupSharing(client, () => {
+  if (!owner || shared || !diagram || busy || inspecting) throw new Error("Select a board first.");
+  if (!virtual()) simulationControls(diagram.controls);
+  const { body, driven } = simulationInputs(true);
+  return { drawing: { ...diagram, wiring }, simulation: body, fanIds: driven.map((part) => part.id) };
+});
+
+async function runSimulation() {
+  if (!virtual()) return;
+  stopSimulation();
+  drawWires();
+  const { body, active, driven } = simulationInputs();
+  if (body.fans.length > catalog.simulation.maxFans) {
+    setText("sim-state", `Connect up to ${catalog.simulation.maxFans} simulated fans.`);
+    return;
+  }
   const req = requests.begin("simulate");
   try {
-    const result = await client.request(devicesPath + "/picos/simulate", { method: "POST", body, signal: req.signal });
+    let result;
+    if (shared) {
+      const { snapshot } = await sharedDrawing(client, shared.id, req.signal);
+      result = {
+        ...snapshot.result,
+        fans: driven.map((part) => snapshot.result.fans[snapshot.fanIds.indexOf(part.id)]),
+      };
+    } else result = await client.request(devicesPath + "/picos/simulate", { method: "POST", body, signal: req.signal });
     if (!req.isCurrent() || !virtual()) return;
     const temperature =
       result.raw === null
@@ -2077,6 +2166,7 @@ async function runSimulation() {
       );
     });
     renderMonitor({
+      readOnly: !!shared,
       result,
       wiring,
       active,
@@ -2095,11 +2185,15 @@ async function runSimulation() {
         void runSimulation();
       },
     });
-    setText("sim-state", `Ran ${result.firmware} · virtual hardware · ideal motor model`);
+    setText("sim-state", shared ? "Shared simulation" : `Ran ${result.firmware}`);
+    positionParts();
     drawWires();
   } catch (err) {
     if (req.isCurrent()) {
-      if ([401, 403].includes(err.status)) fail(err);
+      if (shared && [401, 403, 404].includes(err.status)) {
+        endSession();
+        notice(err.message, true);
+      } else if ([401, 403].includes(err.status)) fail(err);
       else setText("sim-state", err.message);
     }
   } finally {

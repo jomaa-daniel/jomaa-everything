@@ -1,0 +1,90 @@
+#board-sharing {
+  width: min(95vw, 470px);
+  max-height: 90dvh;
+  padding: 20px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 20px 80px #0008;
+}
+#board-sharing::backdrop {
+  background: #090e18a6;
+}
+#board-sharing h2 {
+  margin: 0;
+  font-size: 18px;
+}
+#board-sharing p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+#board-sharing label {
+  display: grid;
+  gap: 5px;
+}
+#board-sharing :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+#board-sharing :is(button, input, select) {
+  font-size: 13px;
+}
+#share-help {
+  color: var(--muted);
+}
+#share-status {
+  color: var(--accent);
+}
+#board-link {
+  margin-top: 14px;
+}
+#copy-board,
+#close-sharing {
+  margin-top: 10px;
+}
+#board-access > div,
+#shared-drawings {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+#board-access > div {
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-quiet);
+}
+#board-access span {
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+#board-access {
+  max-height: 24vh;
+  overflow: auto;
+}
+#shared-drawings {
+  margin-block: 12px;
+}
+#workspace[data-shared] #diagram-cell {
+  grid-template-columns: minmax(0, 1fr);
+}
+#workspace[data-shared]
+  :is(.erase, #parts-drawer, #format-layout, #reset-layout, .imaging-devices, .save-actions, #cancel-wire) {
+  display: none;
+}
+#workspace[data-shared] #canvas :is(.terminal, .pin-bank button):disabled {
+  opacity: 1;
+  cursor: default;
+}
+#workspace[data-shared] #canvas :is(.part, #pico-board, .grip) {
+  cursor: default;
+}
+#workspace[data-shared] #canvas :is(.toggle, .grip[aria-haspopup]) {
+  cursor: pointer;
+}
+
+#workspace[data-shared] #canvas .grip:disabled {
+  opacity: 1;
+}

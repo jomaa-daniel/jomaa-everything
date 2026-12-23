@@ -5,7 +5,8 @@
     "lights": "account",
     "devices": "request",
     "manage": "request",
-    "cameras": "account"
+    "cameras": "account",
+    "pico": "request"
   },
   "transport": {
     "requestTimeoutSeconds": 360,
@@ -29,7 +30,8 @@
         "lights",
         "devices",
         "manage",
-        "cameras"
+        "cameras",
+        "pico"
       ],
       "publicRoutes": [
         [

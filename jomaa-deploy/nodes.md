@@ -12,6 +12,7 @@ entry template; add a configured entry to `nodes.json.nodes` to use it.
 | `routing.lights` | Determines how lighting requests select their installation. |
 | `routing.devices` | Determines how device-health requests select their installation. |
 | `routing.cameras` | Determines how camera viewing selects its installation. |
+| `routing.pico` | Selects the gateway holding the shared Pico drawings assigned to an account. |
 | `routing.manage` | Determines how organization requests select their installation. |
 | `transport` | Bounds applied to inter-node requests. |
 | `transport.requestTimeoutSeconds` | Total deadline for forwarding a request, including reading its response. |

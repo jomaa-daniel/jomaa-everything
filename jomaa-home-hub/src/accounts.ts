@@ -14,6 +14,11 @@ export const scopes = [
   },
   { id: "manage", name: "Device organization", description: "Edit types, groups, and assignments at /manage." },
   { id: "cameras", name: "Cameras", description: "View live video, activity, snapshots, and recordings at /cameras." },
+  {
+    id: "pico",
+    name: "Shared Pico boards",
+    description: "Open assigned copies in Pico Debug and try switches and voltages.",
+  },
 ] as const;
 
 export type Scope = (typeof scopes)[number]["id"];
@@ -132,6 +137,11 @@ export class Accounts {
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS owner_sessions (token_hash TEXT PRIMARY KEY, password_tag TEXT NOT NULL, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS pico_boards (
+        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
+        username TEXT REFERENCES accounts(username) ON DELETE CASCADE,
+        invite_id TEXT UNIQUE REFERENCES invites(id) ON DELETE CASCADE,
+        snapshot TEXT NOT NULL, CHECK (username IS NOT NULL OR invite_id IS NOT NULL));
       CREATE TABLE IF NOT EXISTS invite_outcomes (id TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE, username TEXT, joined_at INTEGER, revoked_at INTEGER);
       CREATE TABLE IF NOT EXISTS invite_access (id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE, day TEXT NOT NULL, count INTEGER NOT NULL, last_access_at INTEGER NOT NULL, PRIMARY KEY(id, day));`);
   }
@@ -148,6 +158,49 @@ export class Accounts {
       for (const scope of new Set(grant.scopes))
         this.#db.prepare("INSERT INTO invite_grants VALUES (?, ?, ?)").run(invite.id, grant.node, scope);
     return { invite: this.invite(invite.id), token };
+  }
+
+  /** A one-use invitation or an existing account owns each immutable copy. */
+  shareBoard(node: string, username: string | null, snapshot: string) {
+    if (username !== null && !this.account(username)) throw new AccountError(404, "Account not found");
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const invitation = username === null ? this.createInvite([{ node, scopes: ["pico"] }]) : null;
+      if (username !== null)
+        this.#db.prepare("INSERT OR IGNORE INTO account_grants VALUES (?, ?, 'pico')").run(username, node);
+      const id = randomBytes(16).toString("hex");
+      this.#db
+        .prepare("INSERT INTO pico_boards VALUES (?, ?, ?, ?, ?)")
+        .run(id, this.now(), username, invitation?.invite.id ?? null, snapshot);
+      this.#db.exec("COMMIT");
+      return { id, token: invitation?.token ?? null };
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  boards(username: string | null) {
+    return this.#db
+      .prepare(
+        "SELECT id, created_at AS createdAt, username, invite_id AS inviteId FROM pico_boards WHERE ? IS NULL OR username=? ORDER BY created_at DESC, rowid DESC",
+      )
+      .all(username, username);
+  }
+
+  board(id: string, username: string | null) {
+    const row = this.#db
+      .prepare("SELECT snapshot FROM pico_boards WHERE id=? AND (? IS NULL OR username=?)")
+      .get(id, username, username);
+    if (!row) throw new AccountError(404, "Board not found or no longer shared");
+    return String(row["snapshot"]);
+  }
+
+  revokeBoard(id: string) {
+    const row = this.#db.prepare("SELECT invite_id,username FROM pico_boards WHERE id=?").get(id);
+    if (!row) throw new AccountError(404, "Board not found");
+    if (row["username"] === null) this.revokeInvite(String(row["invite_id"]));
+    this.#db.prepare("DELETE FROM pico_boards WHERE id=?").run(id);
   }
 
   /** All invite links, including used, expired, and revoked links, newest first. */
@@ -230,6 +283,7 @@ export class Accounts {
     this.#db
       .prepare("INSERT INTO invite_outcomes (id, revoked_at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING")
       .run(id, this.now());
+    this.#db.prepare("DELETE FROM pico_boards WHERE invite_id=? AND username IS NULL").run(id);
   }
 
   /** Counts a known link opening, including openings after it becomes unusable. */
@@ -275,6 +329,7 @@ export class Accounts {
       this.#db
         .prepare("INSERT INTO invite_outcomes (id, username, joined_at) VALUES (?, ?, ?)")
         .run(invite.id, name, createdAt);
+      this.#db.prepare("UPDATE pico_boards SET username=? WHERE invite_id=?").run(name, invite.id);
       this.#db.exec("COMMIT");
       return { username: name, grants: invite.grants, createdAt };
     } catch (error) {

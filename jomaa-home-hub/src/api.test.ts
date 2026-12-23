@@ -887,7 +887,7 @@ test("only the owner reads the server's IPv4 addresses", async () => {
 
 test("the owner session reports every scope", async () => {
   const body = (await call(e, "GET", "/api/session")).body;
-  assert.deepEqual(body, { owner: true, username: null, scopes: ["lights", "devices", "manage", "cameras"] });
+  assert.deepEqual(body, { owner: true, username: null, scopes: ["lights", "devices", "manage", "cameras", "pico"] });
 });
 
 test("account pages are public", async () => {
@@ -927,11 +927,11 @@ test("the prefetch list names every page with the files it loads, most-clicked f
   assert.deepEqual(pages.map((page) => page.path).sort(), [
     "/accounts",
     "/cameras",
+    "/debug",
     "/home",
     "/join",
     "/lights",
     "/manage",
-    "/manage/imaging",
     "/secrets",
   ]);
   const assets = (path: string) =>

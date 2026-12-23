@@ -16,7 +16,7 @@ export function clearMonitor(pins) {
     pin.removeAttribute("aria-describedby");
   }
   for (const display of document.querySelectorAll(".oled-pixels")) display.hidden = true;
-  for (const id of ["pin-values", "pin-outputs"]) document.getElementById(id).replaceChildren();
+  for (const id of ["pin-values", "screen-controls"]) document.getElementById(id).replaceChildren();
   document.getElementById("pin-transfers").hidden = true;
 }
 
@@ -33,20 +33,21 @@ function fanCommand(container, fan, outputs, run) {
   const duty = outputs.pwm[gpio];
   const name = "GP" + gpio + " · PWM";
   form.setAttribute("aria-label", name);
-  const label = element("label", name);
+  const label = element("label", (duty === undefined ? "Override GP" : "Duty on GP") + gpio);
   const field = element("input");
   field.type = "number";
   field.min = "0";
   field.max = "100";
   field.required = true;
-  field.value = duty ?? fan.percent;
+  field.placeholder = "0–100";
+  field.value = duty ?? "";
   field.setAttribute("aria-label", "GP" + gpio + " duty percent");
   const send = element("button", "Send");
   const follow = action("Follow default", () => {
     delete outputs.pwm[gpio];
     run();
   });
-  follow.disabled = duty === undefined;
+  follow.hidden = duty === undefined;
   label.append(field, " %");
   form.append(label, send, follow);
   form.onsubmit = (event) => {
@@ -95,7 +96,7 @@ function paint(display, text) {
   return fits;
 }
 
-function screenCommand(container, part, model, route, fault, live, outputs, run) {
+function screenCommand(container, part, model, route, fault, live, outputs, run, readOnly) {
   const display = part.querySelector(".oled-pixels");
   display.hidden = false;
   const message = outputs.screens[part.id];
@@ -103,7 +104,9 @@ function screenCommand(container, part, model, route, fault, live, outputs, run)
   const fits = paint(display, fault ? "" : text);
   const panel = element("section");
   panel.className = "screen-command";
-  panel.append(element("strong", model.model + " · " + route));
+  const heading = element("div");
+  heading.className = "screen-info";
+  heading.append(element("strong", model.model + " · " + route));
   const status = element(
     "small",
     fault ||
@@ -116,12 +119,16 @@ function screenCommand(container, part, model, route, fault, live, outputs, run)
             : "Screen cleared"),
   );
   status.setAttribute("role", "status");
-  panel.append(status);
+  heading.append(status);
+  if (fault) status.className = "warning";
   const preview = element("canvas");
   preview.width = display.width;
   preview.height = display.height;
   preview.getContext("2d").drawImage(display, 0, 0);
   preview.setAttribute("aria-label", fault || text || "Blank screen");
+  panel.append(preview, heading);
+  container.append(panel);
+  if (readOnly) return;
   const field = element("textarea");
   field.setAttribute("aria-label", "Message for " + route);
   field.placeholder = "Type a message";
@@ -134,6 +141,7 @@ function screenCommand(container, part, model, route, fault, live, outputs, run)
     run();
   };
   const buttons = element("div");
+  buttons.className = "screen-actions";
   buttons.append(
     action("Send text", () => send(field.value)),
     action("Live readings", () => send(undefined)),
@@ -142,10 +150,8 @@ function screenCommand(container, part, model, route, fault, live, outputs, run)
   if (fault) {
     field.disabled = true;
     for (const button of buttons.children) button.disabled = true;
-    status.className = "warning";
   }
-  panel.append(preview, field, buttons);
-  container.append(panel);
+  panel.append(field, buttons);
 }
 
 export function renderMonitor({
@@ -161,10 +167,11 @@ export function renderMonitor({
   powerTarget,
   pinBus,
   rawText,
+  readOnly,
   run,
 }) {
   const values = document.getElementById("pin-values");
-  const controls = document.getElementById("pin-outputs");
+  const screens = document.getElementById("screen-controls");
   const lines = new Map();
   function signal(gpio, direction, role, value, badge) {
     if (gpio === null) return;
@@ -199,10 +206,10 @@ export function renderMonitor({
       sensor.sda === null ? "—" : clock,
     );
   }
-  const channels = new Set();
+  const channels = new Map();
   for (const fan of result.fans) {
     if (!channels.has(fan.pwm)) {
-      channels.add(fan.pwm);
+      channels.set(fan.pwm, fan);
       signal(
         fan.pwm,
         "OUT",
@@ -212,17 +219,16 @@ export function renderMonitor({
           fan.hz / 1000 +
           " kHz" +
           (fan.inverted ? " · inverted" : "") +
-          (outputs.pwm[fan.pwm] !== undefined ? " · manual" : ""),
+          (outputs.pwm[fan.pwm] !== undefined ? " · override" : ""),
         fan.percent + "%",
       );
-      fanCommand(controls, fan, outputs, run);
     }
     if (fan.tach) {
       const t = fan.tach;
       signal(
         t.gpio,
         "IN",
-        "Fan tach",
+        "Tach reading",
         fan.rpm + " RPM · " + t.pulses + " pulses / " + t.elapsedMilliseconds + " ms",
         fan.rpm + " rpm",
       );
@@ -279,7 +285,7 @@ export function renderMonitor({
     const fault = display.fault || (collision ? "Address conflict · change one display address" : "");
     const route =
       (sda === null || scl === null ? "I²C" : "I²C" + pinBus(sda) + " GP" + sda + "/GP" + scl) + " · " + address;
-    screenCommand(controls, part, model.oled, route, fault, live, outputs, run);
+    screenCommand(screens, part, model.oled, route, fault, live, outputs, run, readOnly);
     const text = outputs.screens[part.id];
     signal(
       sda,
@@ -290,7 +296,6 @@ export function renderMonitor({
     );
     signal(scl, "OUT", "SCL · OLED " + address, fault || clock, fault ? "—" : clock);
   }
-  if (!displays.length) controls.append(element("small", "Connect an I²C OLED to send text."));
   for (const [gpio, entries] of [...lines].sort(([a], [b]) => a - b)) {
     const group = element("div");
     group.id = "pin-value-" + gpio;
@@ -309,6 +314,7 @@ export function renderMonitor({
       );
       group.append(row);
     }
+    if (!readOnly && channels.has(gpio)) fanCommand(group, channels.get(gpio), outputs, run);
     values.append(group);
   }
   if (!lines.size) values.append(element("p", "Connect a component to a GPIO to see its signals."));
