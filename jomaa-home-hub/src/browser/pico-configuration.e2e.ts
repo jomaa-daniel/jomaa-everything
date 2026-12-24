@@ -238,7 +238,6 @@ test("USB imaging and failed inspection show the correct status and can be refre
     const directory = process.env["PICO_SCREENSHOT_DIR"];
     if (directory) await page.screenshot({ path: `${directory}/mobile-usb-imaging.png`, fullPage: true });
     site.network.use(configurationMock({ inspectionFailures: 1, officeOnline: () => false }));
-    await page.getByRole("button", { name: "Refresh devices" }).click();
     await page.locator("#selection-status", { hasText: "USB inspection timed out" }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Retry reading" }).isVisible());
     assert.ok(await page.locator("#save").isDisabled());
