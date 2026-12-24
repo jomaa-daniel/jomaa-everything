@@ -100,6 +100,8 @@ const canSimulateBoard = () => Boolean(savedWiring() && hasWiringFeature());
 let simulating = false;
 const standalone = () => selected?.key === simulatorKey;
 const virtual = () => simulating || standalone();
+const virtualStrip = () => simulating && !hasFeature(wiringFeatures.strip);
+const canWire = (group) => hasFeature(wiringFeatures[group]) || (group === "strip" && virtualStrip());
 const dirty = () => Boolean(!standalone() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
 const configurable = () =>
   Boolean(
@@ -321,7 +323,7 @@ function validation() {
   if (sensor.enabled && !hasFeature("mcp9808")) return "MCP9808 is not imaged on this Pico.";
   if (fan.enabled && !hasFeature("fan")) return "PWM control is not imaged on this Pico.";
   if (encoder.enabled && !hasFeature("encoder")) return "Rotary encoder is not imaged on this Pico.";
-  if (strip.enabled && !hasFeature("ws2815")) return "WS2815 is not imaged on this Pico.";
+  if (strip.enabled && !canWire("strip")) return "WS2815 is not imaged on this Pico.";
   if (strip.enabled && !pins.includes(strip.data)) return "Connect DIN to an available GPIO.";
   if (strip.enabled && (!Number.isInteger(strip.pixels) || strip.pixels < 1 || strip.pixels > catalog.strip.maxPixels))
     return `Enter between 1 and ${catalog.strip.maxPixels} strip pixels.`;
@@ -378,7 +380,7 @@ function onPin(gpio) {
   return signals.find((signal) => assigned(signal) === gpio);
 }
 function compatible(signal, gpio) {
-  if (!hasFeature(wiringFeatures[signalGroup(signal)]) || !availablePins().includes(gpio)) return false;
+  if (!canWire(signalGroup(signal)) || !availablePins().includes(gpio)) return false;
   const taken = onPin(gpio);
   if (taken && taken !== signal) return false;
   if (signalGroup(signal) !== "sensor") return true;
@@ -681,7 +683,12 @@ function loadDiagram() {
 function saveDiagram() {
   if (shared) return;
   try {
-    localStorage.setItem(diagramKey, JSON.stringify(standalone() ? { ...diagram, wiring } : diagram));
+    const drawing = standalone()
+      ? { ...diagram, wiring }
+      : virtualStrip()
+        ? { ...diagram, power: withoutStripPower(diagram.power) }
+        : diagram;
+    localStorage.setItem(diagramKey, JSON.stringify(drawing));
   } catch {
     notice("This browser cannot save the diagram.", true);
   }
@@ -850,7 +857,7 @@ function renderDiagram() {
     pin.title = reserved ? "Reserved by the image" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
   }
   for (const group of wiringGroups) {
-    const supported = hasFeature(wiringFeatures[group]);
+    const supported = canWire(group);
     const add = $("add-" + group);
     add.hidden = !supported || wiring[group].enabled;
     add.disabled = !enabled;
@@ -2056,6 +2063,12 @@ function simulationControls(controls) {
   $("sim-duty").value = controls?.duty ?? $("sim-duty").defaultValue;
 }
 
+function withoutStripPower(power) {
+  const connections = { ...power };
+  for (const terminal of $("strip-fields").querySelectorAll("[data-port]")) delete connections[terminal.dataset.port];
+  return connections;
+}
+
 function toggleSimulation() {
   if (busy || inspecting || standalone()) return;
   if (!canSimulateBoard()) return openExample();
@@ -2064,6 +2077,10 @@ function toggleSimulation() {
   choice = drag = null;
   if (simulating) {
     stopSimulation();
+    if (virtualStrip()) {
+      wiring.strip = structuredClone(desiredWiring().strip);
+      diagram.power = withoutStripPower(diagram.power);
+    }
     simulating = false;
     schedulePoll();
   } else {
