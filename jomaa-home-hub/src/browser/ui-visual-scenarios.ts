@@ -198,6 +198,15 @@ export const visualScenarios: readonly VisualScenario[] = [
     action: (page) => page.locator("#pico-select, #pico-list [aria-pressed=true]"),
   },
   {
+    name: "wiring-legacy",
+    path: "/debug",
+    enter: async (page) => {
+      await page.locator('[data-target="fedcba9876543210"]').click();
+    },
+    ready: (page) => page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }),
+    action: (page) => page.locator("#open-simulator"),
+  },
+  {
     name: "lights",
     path: "/lights",
     ready: (page) => page.locator("#brightness-setting"),

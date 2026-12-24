@@ -35,8 +35,8 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     assert.equal(await page.locator(".pin-bank button").count(), 40);
     assert.ok(await page.getByRole("button", { name: "Pin 1, GP0, RADIO", exact: true }).isDisabled());
     await page.locator('#left-pins button[data-gpio="4"]:enabled').focus();
-    await page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/office-pico/configuration"));
-    await page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/office-pico/configuration"));
+    await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices/picos");
+    await page.waitForRequest((request) => new URL(request.url()).pathname === "/api/devices/picos");
     assert.equal(await page.locator("#left-pins button:focus").getAttribute("data-gpio"), "4");
     await capture("desktop-unconfigured");
     assert.equal(await page.getByRole("list", { name: "Picos", exact: true }).getByRole("listitem").count(), 4);
@@ -125,19 +125,20 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await capture("mobile-sensor-only");
     await page.locator(`[data-target="2222222222222222"]`).click();
     await page.locator("#features-empty").waitFor();
-    assert.ok(await page.locator("#diagram-cell").isHidden());
+    assert.ok(await page.locator("#pico-board").isVisible());
+    assert.ok(await page.locator("#parts-drawer").isHidden());
     await capture("mobile-health-only");
     assert.ok(await page.locator("#save").isDisabled());
     await page.getByRole("button", { name: "Pico awaiting firmware USB · Wi-Fi", exact: true }).click();
     await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
-    assert.ok(await page.getByRole("group", { name: "Canvas zoom" }).isHidden());
+    assert.ok(await page.getByRole("group", { name: "Canvas zoom" }).isVisible());
     assert.equal(await page.locator(".feature-summary").count(), 0);
     const imaging = page.getByRole("link", { name: "Open Pico Imaging" });
     await imaging.waitFor();
     assert.equal(await imaging.getAttribute("href"), "/manage#imaging");
     await capture("mobile-unknown");
-    await page.getByRole("button", { name: "Open simulator" }).waitFor();
+    await page.getByRole("button", { name: "Simulate board" }).waitFor();
     officeOnline = false;
     await page.getByRole("button", { name: "Refresh devices" }).click();
     await page.getByRole("button", { name: "Office Pico USB", exact: true }).click();
@@ -183,6 +184,40 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
   }
 });
 
+test("A USB swap updates both boards without refreshing or discarding the selected board's draft", async (t) => {
+  let swapped = false;
+  const site = await MockBrowser.open({
+    path: "/debug",
+    viewport: { width: 1440, height: 1000 },
+    modules: [configurationMock({ officeOnline: () => false, officeUsb: () => !swapped, oldUsb: () => swapped })],
+  });
+  t.after(() => site.close());
+  const { page } = site;
+  const office = page.locator('[data-target="0123456789abcdef"]');
+  const replacement = page.locator('[data-target="fedcba9876543210"]');
+  await office.click();
+  const sda = page.locator('[data-signal="sda"]');
+  await sda.click();
+  await sda.click();
+  const pin = page.locator('[data-gpio="8"]');
+  await pin.click();
+  swapped = true;
+  await page.getByRole("button", { name: "Pico awaiting firmware USB · Wi-Fi", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Office Pico Disconnected", exact: true }).waitFor();
+  assert.equal(await office.getAttribute("aria-pressed"), "true");
+  assert.equal(await replacement.getAttribute("aria-pressed"), "false");
+  assert.equal(await pin.getAttribute("data-wire"), "sda");
+  assert.ok(await page.locator("#save").isDisabled());
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await replacement.click();
+  await page.locator('[data-target="fedcba9876543210"][aria-pressed="true"]').waitFor();
+  await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
+  for (let poll = 0; poll < 2; poll++)
+    await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/picos");
+  assert.equal(site.network.requests.filter((request) => request.url.pathname.endsWith("/state")).length, 2);
+  assert.equal(site.network.requests.filter((request) => request.method === "PUT").length, 0);
+});
+
 test("USB imaging and failed inspection show the correct status and can be refreshed", async () => {
   const browser = await chromium.launch({
     channel: process.env["PICO_TEST_BROWSER_CHANNEL"] ?? "chrome",
@@ -203,7 +238,6 @@ test("USB imaging and failed inspection show the correct status and can be refre
     const directory = process.env["PICO_SCREENSHOT_DIR"];
     if (directory) await page.screenshot({ path: `${directory}/mobile-usb-imaging.png`, fullPage: true });
     site.network.use(configurationMock({ inspectionFailures: 1, officeOnline: () => false }));
-    await page.getByRole("button", { name: "Refresh devices" }).click();
     await page.locator("#selection-status", { hasText: "USB inspection timed out" }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Retry reading" }).isVisible());
     assert.ok(await page.locator("#save").isDisabled());
@@ -216,10 +250,10 @@ test("USB imaging and failed inspection show the correct status and can be refre
     });
     await page.reload();
     await page.locator("#pico-list button").first().waitFor();
-    const unavailable = page.getByRole("button", { name: "Office Pico Unavailable", exact: true });
+    const unavailable = page.getByRole("button", { name: "Office Pico Disconnected", exact: true });
     await unavailable.waitFor();
     assert.equal(await unavailable.getAttribute("aria-pressed"), "true");
-    await page.locator("#selection-status", { hasText: "This Pico is unavailable" }).waitFor();
+    await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
   } finally {
     await site.close();
     await browser.close();
@@ -264,12 +298,18 @@ test("An image change keeps a draft visible and clears the warning on save or di
       name: "changed Pico image",
       routes: [
         {
-          path: "/api/devices/office-pico/configuration",
+          path: "/api/devices/picos",
           method: "GET",
           respond: () => {
             if (current.revision && reports++ > 0)
               current = { ...current, appliedRevision: current.revision, reportedWiring: current.wiring };
-            return { json: { configuration: current } };
+            return {
+              json: {
+                ...wiringCatalog(),
+                pollMilliseconds: 300,
+                devices: [{ id: "office-pico", name: "Office Pico", status: "online", configuration: current }],
+              },
+            };
           },
         },
         {
@@ -310,7 +350,8 @@ test("An image change keeps a draft visible and clears the warning on save or di
     if (directory) await page.screenshot({ path: `${directory}/image-changed-draft.png`, fullPage: true });
     await page.getByRole("button", { name: "Discard draft" }).click();
     assert.doesNotMatch((await page.locator("#selection-status").textContent()) ?? "", /image changed/);
-    assert.ok(await page.locator("#diagram-cell").isHidden());
+    assert.ok(await page.locator("#pico-board").isVisible());
+    assert.ok(await page.locator("#parts-drawer").isHidden());
     current = {
       ...current,
       installId: "d".repeat(32),
