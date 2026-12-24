@@ -8,6 +8,8 @@ Health check requires Wi-Fi; I²C raw logging and PWM fan control require both. 
 
 `Flash image` confirms the target and filesystem erasure, then starts a server-owned run. The panel shows progress and each selected function's observed evidence. Closing the panel does not cancel imaging. The version history lists dashboard runs for the selected Pico, including failed attempts, up to `historyLimit`. Run summaries are private, and interrupted runs fail on hub restart. Prepared files remain in the private run directory.
 
+**Pico Debug** refreshes USB and Wi-Fi status automatically. Open a Pico and choose **Simulate board** to run its wiring in the simulator. The board stays open when it disconnects. A Pico without readable wiring has its own simulator drawing.
+
 The host needs Python, internet access for verified USB tools and firmware, readable/writable serial devices, and permission to mount the selected BOOTSEL volume with `udisksctl`. Imaging is noninteractive and does not run sudo. Health images need the hub service's `HUB_PASSWORD` environment and a trusted root CA through `trustedCaFile` or OS-verified chain extraction. The administrator password is never installed on the Pico. Wi-Fi credentials arrive over stdin and exist only in private prepared/device configuration.
 
 Only the selected board is opened. A runtime board's returning unique ID is checked before formatting; a BOOTSEL board without a known runtime ID is identified by its USB bootloader identity before writing and checked after firmware returns. Multiple BOOTSEL targets are refused. Flashing validates the trusted UF2 digest, block layout, chip family and BOOTSEL volume, then formats LittleFS with the required flash alignment.

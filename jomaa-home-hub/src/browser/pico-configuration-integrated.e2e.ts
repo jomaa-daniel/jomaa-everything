@@ -92,6 +92,8 @@ class PicoFiles {
 
 /** Simulates USB operations at the production PicoImager boundary. */
 class UsbPico implements PicoImager {
+  connected = true;
+  legacy = false;
   configureCalls = 0;
   flashCalls = 0;
   restarts = 0;
@@ -99,14 +101,14 @@ class UsbPico implements PicoImager {
   private started: (() => void) | null = null;
   constructor(readonly files: PicoFiles) {}
   discover() {
-    return Promise.resolve([usbTarget]);
+    return Promise.resolve(this.connected ? [usbTarget] : []);
   }
   catalog(): ReturnType<PicoImager["catalog"]> {
     return Promise.reject(new Error("Unexpected imaging catalog request"));
   }
   state(id: string) {
     assert.equal(id, usbTarget.id);
-    return Promise.resolve(this.files.state());
+    return Promise.resolve(this.legacy ? { features: ["health", "wifi"], wifi: null } : this.files.state());
   }
   holdNextSave() {
     let release!: () => void;
@@ -798,6 +800,49 @@ test("Virtual GPIOs report actual sensor registers, per-pin PWM and tach feedbac
   assert.equal(requests.filter((r) => r.method === "PUT" || r.path.endsWith("/flash")).length, 0);
 });
 
+test("A Pico without wiring firmware remains simulatable after it is disconnected", async (t) => {
+  const { page, usb, requests } = await openFixture(t, { width: 1440, height: 1000 });
+  usb.legacy = true;
+  const board = page.locator(`[data-target="${usbTarget.uniqueId}"]`);
+  await board.click();
+  await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
+  assert.ok(await page.locator("#pico-board").isVisible());
+  const start = page.getByRole("button", { name: "Simulate board", exact: true });
+  const stop = page.getByRole("button", { name: "Stop simulation", exact: true });
+  await start.click();
+  await page.locator("#add-sensor").click();
+  for (const [signal, pin] of [
+    ["sda", 4],
+    ["scl", 5],
+  ]) {
+    await page.locator(`[data-signal="${signal}"]`).click();
+    await page.locator(`[data-gpio="${pin}"]`).click();
+  }
+  await page.locator('[data-port="vdd"]').click();
+  await page.locator('[data-source="36"]').click();
+  await page.locator('[data-port="sensor-ground"]').click();
+  await page.locator('[data-source="3"]').click();
+  await page.locator("#pin-value-4", { hasText: "40 °C" }).waitFor();
+  usb.connected = false;
+  await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
+  assert.equal(await board.getAttribute("aria-pressed"), "true");
+  assert.match(await board.innerText(), /Disconnected/);
+  await page.locator("#sim-temp").fill("52");
+  await page.locator("#pin-value-4", { hasText: "52 °C" }).waitFor();
+  const dir = process.env["PICO_SCREENSHOT_DIR"];
+  if (dir) await page.screenshot({ path: join(dir, "disconnected-pico.png"), fullPage: true });
+  await stop.click();
+  assert.ok(await page.locator("#sensor-fields").isHidden());
+  await page.reload();
+  await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
+  await start.click();
+  await page.locator("#pin-value-4", { hasText: "52 °C" }).waitFor();
+  assert.ok(await page.locator("#save").isHidden());
+  assert.equal(usb.configureCalls, 0);
+  assert.equal(usb.flashCalls, 0);
+  assert.equal(requests.filter((request) => request.method === "PUT").length, 0);
+});
+
 test("Simulate board runs the selected Pico's unsaved wiring in place and never applies edits", async (t) => {
   const fixture = await openFixture(t, { width: 1480, height: 1150 });
   const { page, usb, wifi, requests } = fixture;
@@ -855,7 +900,7 @@ test("Simulate board runs the selected Pico's unsaved wiring in place and never 
   assert.ok(await page.locator("#save").isHidden());
   assert.ok(await page.locator("#debug-toggle").isHidden());
   assert.ok(await page.locator("#sim-example").isHidden());
-  assert.ok(await page.locator("#refresh").isDisabled());
+  assert.ok(await page.locator("#refresh").isEnabled());
   await page.locator("#sim-temp").fill("60");
   await page.locator("#pin-value-22", { hasText: "100%" }).waitFor();
   await signal("tach").click();

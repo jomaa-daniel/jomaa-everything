@@ -62,6 +62,7 @@ let busy = false;
 let inspecting = false;
 let timer = null;
 let activeRunId = null;
+let discoveryError = "";
 let owner = false;
 let shared = null;
 let signedIn = false;
@@ -96,21 +97,21 @@ const hasFeature = (id) => Boolean(features()?.includes(id));
 const hasWiringFeature = () => Object.values(wiringFeatures).some(hasFeature);
 const savedWiring = () => wifiWiring()?.reportedWiring ?? installed?.wiring ?? null;
 const desiredWiring = () => wifiWiring()?.wiring ?? installed?.wiring ?? null;
-const canSimulateBoard = () => Boolean(savedWiring() && hasWiringFeature());
+const hasBoardWiring = () => Boolean(savedWiring() && hasWiringFeature());
 let simulating = false;
 const standalone = () => selected?.key === simulatorKey;
 const virtual = () => simulating || standalone();
+const virtualDrawing = () => simulating && !hasBoardWiring();
 const virtualStrip = () => simulating && !hasFeature(wiringFeatures.strip);
-const canWire = (group) => hasFeature(wiringFeatures[group]) || (group === "strip" && virtualStrip());
-const dirty = () => Boolean(!standalone() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
+const canWire = (group) =>
+  virtualDrawing() || hasFeature(wiringFeatures[group]) || (group === "strip" && virtualStrip());
+const dirty = () =>
+  Boolean(!standalone() && !virtualDrawing() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
 const configurable = () =>
   Boolean(
     !shared &&
     !inspecting &&
-    !inspectionError &&
-    (standalone() || wifiReady() || (usbReady() && installed?.wiring)) &&
-    savedWiring() &&
-    hasWiringFeature(),
+    (virtual() || (!inspectionError && hasBoardWiring() && (wifiReady() || (usbReady() && installed?.wiring)))),
   );
 function setText(id, message) {
   if ($(id).textContent !== message) $(id).textContent = message;
@@ -133,6 +134,7 @@ function endSession() {
   clearTimeout(timer);
   selected = wiring = installed = null;
   targets = [];
+  discoveryError = "";
   busy = inspecting = false;
   $("configuration").hidden = true;
   $("workspace").hidden = true;
@@ -170,10 +172,22 @@ function physicalBoards(usbTargets, wifiDevices) {
   }
   return [...boards.values()];
 }
-async function refresh() {
+function scheduleRefresh() {
+  clearTimeout(timer);
+  if (signedIn && catalog && !shared && !document.hidden)
+    timer = setTimeout(() => void refresh({ automatic: true }), catalog.pollMilliseconds);
+}
+const reachable = (board) => board?.wifi?.available || board?.usb?.available;
+const cardStates = (boards) => boards.map((board) => [board.key, board.name, targetStatus(board)]);
+async function refresh({ automatic = false } = {}) {
   if (shared || busy) return;
+  if (inspecting) {
+    scheduleRefresh();
+    return;
+  }
+  clearTimeout(timer);
   const request = requests.begin("inventory");
-  $("refresh").disabled = true;
+  if (!automatic) $("refresh").disabled = true;
   try {
     const [network, usb] = await Promise.allSettled([
       client.request(`${devicesPath}/picos`, { signal: request.signal }),
@@ -182,53 +196,74 @@ async function refresh() {
     if (!request.isCurrent()) return;
     if (network.status === "rejected") throw network.reason;
     if (usb.status === "rejected" && [401, 403].includes(usb.reason.status)) throw usb.reason;
+    const previousCards = cardStates(targets);
+    const wasUsbReady = usbReady();
+    const wasWifiReady = wifiReady();
     catalog = network.value;
     activeRunId = usb.status === "fulfilled" ? usb.value.activeRunId : null;
     targets = physicalBoards(usb.status === "fulfilled" ? usb.value.targets : [], network.value.devices);
     updateSimulationAction();
-    if (virtual()) {
-      render();
-    } else if (!selected) {
-      const key = remembered();
-      if (key === simulatorKey) {
-        openExample();
-        return;
-      }
-      const match = targets.find((target) => target.key === key);
-      if (match) await choose(match);
-    } else if (!busy) {
-      const target = targets.find((item) => item.key === selected.key);
+    if (!virtual() && !busy && !inspecting) {
+      const key = selected?.key ?? remembered();
+      if (key === simulatorKey) return openExample();
+      const target = targets.find((item) => item.key === key);
       const unsaved = dirty();
-      const previousWifi = selected.wifi;
-      selected = {
-        key: selected.key,
-        name: target?.name ?? selected.name,
-        usb: target?.usb ?? null,
-        wifi: target?.wifi ?? (previousWifi && { ...previousWifi, available: false }),
-      };
-      if (unsaved && wifiConfiguration()?.installId !== previousWifi?.configuration?.installId) imageChanged = true;
-      await readBoard({ preserveDraft: unsaved, fetchWifi: false });
+      if (!selected && key) {
+        const rememberedUsb = /^[0-9a-f]{16}$/.test(key) ? { key, name: `Pico ${key}`, usb: null, wifi: null } : null;
+        if (target || rememberedUsb) await choose(target ?? rememberedUsb, { fetchWifi: false });
+      } else if (selected) {
+        const previous = selected;
+        selected = target ?? {
+          ...previous,
+          usb: null,
+          wifi: previous.wifi && { ...previous.wifi, available: false },
+        };
+        if (unsaved && wifiConfiguration()?.installId !== previous.wifi?.configuration?.installId) imageChanged = true;
+        if (
+          !automatic ||
+          (!wifiReady() && usbReady() && (!wasUsbReady || wasWifiReady || previous.usb?.id !== selected.usb?.id))
+        ) {
+          await readBoard({ preserveDraft: unsaved, fetchWifi: false });
+        } else if (!equal(previous, selected) || wasUsbReady !== usbReady()) {
+          if (wifiReady()) inspectionError = "";
+          if (!unsaved) wiring = structuredClone(desiredWiring() ?? catalog.defaults);
+          updateApplyStatus();
+          render();
+        }
+      }
+    } else if (simulating) {
+      showConnectionStatus();
     }
-    renderTargets();
-    notice(usb.status === "rejected" ? `Wi-Fi devices loaded. USB discovery failed: ${usb.reason.message}` : "");
+    if (!request.isCurrent()) return;
+    if (!automatic || !equal(previousCards, cardStates(targets))) renderTargets();
+    const error = usb.status === "rejected" ? `Wi-Fi devices loaded. USB discovery failed: ${usb.reason.message}` : "";
+    if (!automatic || error !== discoveryError) notice(error, Boolean(error));
+    discoveryError = error;
   } catch (error) {
-    if (request.isCurrent()) fail(error);
+    if (request.isCurrent()) {
+      discoveryError = error.message;
+      fail(error);
+    }
   } finally {
-    if (request.isCurrent()) $("refresh").disabled = false;
+    if (request.isCurrent()) {
+      $("refresh").disabled = false;
+      scheduleRefresh();
+    }
     request.finish();
   }
 }
 function targetStatus({ usb, wifi }) {
   const usbStatus = usb?.available ? (usb.mode === "bootsel" ? "USB BOOTSEL" : "USB") : "";
   const wifiStatus = wifi?.available ? "Wi-Fi" : "";
-  if (!usbStatus && !wifiStatus) return "Unavailable";
+  if (!usbStatus && !wifiStatus) return "Disconnected";
   const needsImage = wifiStatus && !usbStatus && !wifi.configuration;
   return [usbStatus, wifiStatus, needsImage && "Needs imaging"].filter(Boolean).join(" · ");
 }
 function renderTargets() {
   const list = $("pico-list");
   const entries = [...targets];
-  if (!standalone() && selected && !targets.some((target) => target.key === selected.key)) entries.push(selected);
+  if (!standalone() && selected && !targets.some((target) => target.key === selected.key))
+    entries.push({ ...selected, usb: null, wifi: null });
   $("devices-empty").hidden = entries.length > 0;
   list.replaceChildren(
     ...entries.map((target) => {
@@ -243,7 +278,7 @@ function renderTargets() {
         if (busy || selected?.key === target.key || (dirty() && !confirm("Discard unsaved connection changes?")))
           return;
         remember(target.key);
-        void choose(target);
+        void choose(targets.find((item) => item.key === target.key) ?? target);
         list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
       };
       card.append(button);
@@ -251,7 +286,7 @@ function renderTargets() {
     }),
   );
 }
-async function choose(target) {
+async function choose(target, options) {
   if (busy) return;
   closeWireMenu();
   stopDebug();
@@ -267,11 +302,10 @@ async function choose(target) {
   setText("apply-error", "");
   showMode();
   renderTargets();
-  await readBoard();
+  await readBoard(options);
 }
 async function readBoard({ preserveDraft = false, fetchWifi = true } = {}) {
   const request = requests.begin("selection");
-  requests.cancel("poll");
   clearTimeout(timer);
   const readWifi = fetchWifi && selected.wifi?.available;
   inspecting = Boolean(readWifi || (!wifiReady() && usbReady()));
@@ -292,7 +326,6 @@ async function readBoard({ preserveDraft = false, fetchWifi = true } = {}) {
     }
     if (!preserveDraft) wiring = structuredClone(desiredWiring() ?? catalog.defaults);
     updateApplyStatus();
-    schedulePoll();
   } catch (error) {
     if (!request.isCurrent()) return;
     inspectionError = error.message;
@@ -301,6 +334,7 @@ async function readBoard({ preserveDraft = false, fetchWifi = true } = {}) {
     if (request.isCurrent()) {
       inspecting = false;
       render();
+      scheduleRefresh();
     }
     request.finish();
   }
@@ -643,7 +677,9 @@ function connectedPort(source) {
   return ports.find((port) => powerTarget(port) === source);
 }
 function loadDiagram() {
-  const key = JSON.stringify([storageKey, "diagram", selected.key]);
+  const path = [storageKey, "diagram", selected.key];
+  if (virtualDrawing()) path.push(simulatorKey);
+  const key = JSON.stringify(path);
   if (key === diagramKey) return;
   closeWireMenu();
   resetPlane();
@@ -655,6 +691,7 @@ function loadDiagram() {
   } catch {
     saved = null;
   }
+  if (virtualDrawing()) wiring = structuredClone(saved?.wiring ?? catalog.defaults);
   for (const old of $("extensions").children) layout.unobserve(old);
   $("extensions").replaceChildren();
   diagram = { power: {}, positions: {}, settings: {}, items: [], grid: saved?.grid };
@@ -683,11 +720,12 @@ function loadDiagram() {
 function saveDiagram() {
   if (shared) return;
   try {
-    const drawing = standalone()
-      ? { ...diagram, wiring }
-      : virtualStrip()
-        ? { ...diagram, power: withoutStripPower(diagram.power) }
-        : diagram;
+    const drawing =
+      standalone() || virtualDrawing()
+        ? { ...diagram, wiring }
+        : virtualStrip()
+          ? { ...diagram, power: withoutStripPower(diagram.power) }
+          : diagram;
     localStorage.setItem(diagramKey, JSON.stringify(drawing));
   } catch {
     notice("This browser cannot save the diagram.", true);
@@ -772,7 +810,8 @@ for (const group of wiringGroups) {
   };
   $("remove-" + group).onclick = () => {
     if (shared) return;
-    wiring[group] = { ...(standalone() ? catalog.defaults[group] : desiredWiring()[group]), enabled: false };
+    const baseline = standalone() ? catalog.defaults : (desiredWiring() ?? catalog.defaults);
+    wiring[group] = { ...baseline[group], enabled: false };
     choice = null;
     render();
   };
@@ -1571,47 +1610,59 @@ canvas.addEventListener("pointercancel", () => {
   drawWires();
 });
 
+function showConnectionStatus() {
+  const board = simulating ? targets.find((item) => item.key === selected.key) : selected;
+  if (simulating) {
+    setText("selection-status", reachable(board) ? "" : "Disconnected");
+    $("selection-status").classList.remove("error", "warning");
+    $("retry-inspection").hidden = true;
+    return;
+  }
+  const usbImaging = !wifiReady() && selected.usb?.available && activeRunId;
+  setText(
+    "selection-status",
+    standalone()
+      ? ""
+      : !reachable(board)
+        ? "Disconnected"
+        : inspecting
+          ? "Reading installed image and wiring…"
+          : usbImaging
+            ? "A USB imaging operation is active."
+            : inspectionError
+              ? `Could not read this Pico: ${inspectionError}`
+              : imageChanged
+                ? "The Pico image changed while you were editing. Your draft is kept; review its saved connections or discard the draft."
+                : !savedWiring()
+                  ? "Image this Pico with the current firmware over USB to read and configure its connections."
+                  : "",
+  );
+  $("retry-inspection").hidden = !reachable(board) || !inspectionError;
+  $("selection-status").classList.toggle("error", Boolean(reachable(board) && inspectionError));
+  $("selection-status").classList.toggle("warning", Boolean(reachable(board) && imageChanged));
+}
+
 function render() {
   if (!selected || !wiring) return;
   if (!dirty()) imageChanged = false;
   $("configuration").hidden = false;
-  const usbImaging = !wifiReady() && selected.usb?.available && activeRunId;
-  const available = standalone() || selected.wifi?.available || selected.usb?.available;
-  setText(
-    "selection-status",
-    inspecting
-      ? "Reading installed image and wiring…"
-      : usbImaging
-        ? "A USB imaging operation is active. Refresh when it finishes."
-        : inspectionError
-          ? `Could not read this Pico: ${inspectionError}`
-          : !available
-            ? "This Pico is unavailable. Refresh after it reconnects."
-            : imageChanged
-              ? "The Pico image changed while you were editing. Your draft is kept; review its saved connections or discard the draft."
-              : !savedWiring()
-                ? "Image this Pico with the current firmware over USB to read and configure its connections."
-                : "",
-  );
-  $("retry-inspection").hidden = !inspectionError;
-  $("selection-status").classList.toggle("error", Boolean(inspectionError));
-  $("selection-status").classList.toggle("warning", imageChanged);
+  showConnectionStatus();
   const liveDebug = !simulating && wifiReady() && savedWiring() && hasWiringFeature();
   $("debug-panel").hidden = $("debug-toggle").hidden = !liveDebug;
   $("debug-toggle").disabled = !liveDebug || !configurable() || pending(wifiConfiguration()) || busy;
   if ($("debug-toggle").disabled) stopDebug();
-  $("features-empty").hidden = features() === null || hasWiringFeature();
+  $("features-empty").hidden =
+    virtual() || !reachable(selected) || features() === null || !savedWiring() || hasWiringFeature();
   $("open-imaging").hidden =
     virtual() ||
     inspecting ||
     Boolean(inspectionError) ||
-    Boolean(usbImaging) ||
-    !available ||
-    (canSimulateBoard() && !selected.usb?.available);
-  $("diagram-cell").hidden = $("layout-tools").hidden = !canSimulateBoard();
+    Boolean(!wifiReady() && selected.usb?.available && activeRunId) ||
+    !selected.usb?.available;
+  $("parts-drawer").hidden = !configurable();
   $("wiring-fields").disabled = busy;
-  $("share-board").hidden = !owner || !!shared || $("diagram-cell").hidden;
-  $("share-board").disabled = busy || inspecting || !savedWiring();
+  $("share-board").hidden = !owner || !!shared || (!hasBoardWiring() && !virtual());
+  $("share-board").disabled = busy || inspecting;
   updateSimulationAction();
   $("save").hidden = simulating || (!dirty() && !busy);
   $("save").title = validation() || "Apply settings to this Pico";
@@ -1620,49 +1671,13 @@ function render() {
   $("discard").disabled = busy;
   $("save").disabled = simulating || !configurable() || busy || !dirty() || Boolean(validation());
   $("save").textContent = busy ? "Saving…" : "Save connections";
-  const configuration = simulating ? null : wifiWiring();
+  const configuration = !simulating && wifiReady() ? wifiConfiguration() : null;
   setText(
     "temperature-reading",
     configuration?.sensorError ||
       (configuration?.celsius != null ? `${configuration.celsius.toFixed(2)} °C / reported by MCP9808` : ""),
   );
   renderDiagram();
-}
-function schedulePoll() {
-  clearTimeout(timer);
-  if (wifiReady() && !virtual()) timer = setTimeout(() => void poll(), catalog.pollMilliseconds);
-}
-async function poll() {
-  if (!signedIn || virtual() || !wifiReady() || busy || inspecting) return;
-  const request = requests.begin("poll"),
-    targetKey = selected.key;
-  try {
-    const { configuration } = await client.request(configurationPath(selected.wifi.id), { signal: request.signal });
-    if (!request.isCurrent() || selected?.key !== targetKey) return;
-    const replaced = configuration?.installId !== wifiConfiguration()?.installId,
-      unsaved = dirty();
-    selected.wifi = { ...selected.wifi, configuration };
-    if (unsaved && replaced) imageChanged = true;
-    if (!wifiReady() && usbReady()) {
-      await readBoard({ preserveDraft: unsaved, fetchWifi: false });
-      return;
-    }
-    if (!unsaved) wiring = structuredClone(desiredWiring() ?? catalog.defaults);
-    setText("apply-error", "");
-    updateApplyStatus();
-    render();
-    schedulePoll();
-  } catch (error) {
-    if (request.isCurrent()) {
-      if ([401, 403].includes(error.status)) fail(error);
-      else {
-        setText("apply-error", `Could not read connection status: ${error.message}. Retrying…`);
-        schedulePoll();
-      }
-    }
-  } finally {
-    request.finish();
-  }
 }
 $("wiring-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1671,7 +1686,7 @@ $("wiring-form").addEventListener("submit", async (event) => {
   const path = useWifi ? configurationPath(selected.wifi.id) : usbConfigurationPath(selected.usb.id);
   const request = requests.begin("save"),
     targetKey = selected.key;
-  requests.cancel("poll");
+  requests.cancel("inventory");
   clearTimeout(timer);
   stopDebug();
   choice = null;
@@ -1702,7 +1717,7 @@ $("wiring-form").addEventListener("submit", async (event) => {
       busy = false;
       renderTargets();
       render();
-      schedulePoll();
+      scheduleRefresh();
     }
     request.finish();
   }
@@ -1981,14 +1996,19 @@ $("debug-toggle").onclick = () => {
   void readDebug();
 };
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopDebug();
+  if (document.hidden) {
+    stopDebug();
+    clearTimeout(timer);
+  } else if (signedIn && catalog && !shared) {
+    void refresh({ automatic: true });
+  }
 });
 
 let simulationDrawing;
 let simulationTimer;
 function updateSimulationAction() {
   $("open-simulator").disabled = !catalog || busy || inspecting;
-  setText("open-simulator", simulating ? "Stop simulation" : canSimulateBoard() ? "Simulate board" : "Open simulator");
+  setText("open-simulator", simulating ? "Stop simulation" : selected ? "Simulate board" : "Open simulator");
 }
 
 function showMode() {
@@ -1998,7 +2018,6 @@ function showMode() {
   for (const input of $("simulator").querySelectorAll(".sim-actions button,.sim-controls input,.sim-controls select"))
     input.disabled = !!shared;
   $("sim-example").hidden = $("sim-oled-example").hidden = !!shared || !standalone();
-  $("refresh").disabled = simulating;
   $("apply-status").hidden = $("apply-error").hidden = simulating;
   $("open-simulator").hidden = standalone();
   $("open-simulator").setAttribute("aria-pressed", String(simulating));
@@ -2071,25 +2090,25 @@ function withoutStripPower(power) {
 
 function toggleSimulation() {
   if (busy || inspecting || standalone()) return;
-  if (!canSimulateBoard()) return openExample();
+  if (!selected) return openExample();
   if (!diagram) return;
   closeWireMenu();
   choice = drag = null;
   if (simulating) {
     stopSimulation();
-    if (virtualStrip()) {
+    if (virtualDrawing()) {
+      wiring = structuredClone(desiredWiring() ?? catalog.defaults);
+    } else if (virtualStrip()) {
       wiring.strip = structuredClone(desiredWiring().strip);
       diagram.power = withoutStripPower(diagram.power);
     }
     simulating = false;
-    schedulePoll();
+    void refresh({ automatic: true });
   } else {
     stopDebug();
-    clearTimeout(timer);
-    requests.cancel("poll");
-    requests.cancel("inventory");
-    simulationControls(diagram.controls);
     simulating = true;
+    loadDiagram();
+    simulationControls(diagram.controls);
   }
   showMode();
   render();
@@ -2131,6 +2150,7 @@ function openExample(reset = false, display = false) {
   renderTargets();
   simulationControls(simulationDrawing.controls);
   render();
+  scheduleRefresh();
   if (display) $("format-layout").click();
   $("simulator").scrollIntoView({ block: "nearest" });
 }

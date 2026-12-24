@@ -1169,6 +1169,9 @@
   align-items: start;
   gap: 10px;
 }
+#diagram-cell:has(> #parts-drawer[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
 #parts-drawer {
   position: sticky;
   top: 8px;

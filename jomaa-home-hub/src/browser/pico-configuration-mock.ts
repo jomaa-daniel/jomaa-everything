@@ -7,11 +7,15 @@ export function configurationMock({
   activeRunId = null,
   inspectionFailures = 0,
   officeOnline = () => true,
+  officeUsb = () => true,
+  oldUsb = () => true,
 }: {
   pollMilliseconds?: number;
   activeRunId?: string | null;
   inspectionFailures?: number;
   officeOnline?: () => boolean;
+  officeUsb?: () => boolean;
+  oldUsb?: () => boolean;
 } = {}): MockModule {
   const settings = wiringCatalog();
   const officeUniqueId = "0123456789abcdef";
@@ -43,54 +47,62 @@ export function configurationMock({
       {
         path: "/api/devices/picos",
         method: "GET",
-        respond: () => ({
-          json: {
-            ...settings,
-            pollMilliseconds,
-            devices: [
-              {
-                id: "office-pico",
-                name: "Office Pico",
-                status: officeOnline() ? "online" : "offline",
-                ip: "192.0.2.10",
-                configuration,
-              },
-              {
-                id: "sensor-pico",
-                name: "Sensor Pico",
-                status: "online",
-                ip: "192.0.2.12",
-                configuration: {
-                  ...configuration,
-                  uniqueId: sensorUniqueId,
-                  features: ["wifi", "health", "mcp9808"],
-                  wiring,
-                  reportedWiring: wiring,
+        respond: () => {
+          if (configuration.revision !== configuration.appliedRevision && reads++ >= 2)
+            configuration = {
+              ...configuration,
+              appliedRevision: configuration.revision,
+              reportedWiring: configuration.wiring,
+            };
+          return {
+            json: {
+              ...settings,
+              pollMilliseconds,
+              devices: [
+                {
+                  id: "office-pico",
+                  name: "Office Pico",
+                  status: officeOnline() ? "online" : "offline",
+                  ip: "192.0.2.10",
+                  configuration,
                 },
-              },
-              {
-                id: "health-pico",
-                name: "Health Pico",
-                status: "online",
-                ip: "192.0.2.13",
-                configuration: {
-                  ...configuration,
-                  uniqueId: healthUniqueId,
-                  features: ["wifi", "health"],
-                  wiring: settings.defaults,
-                  reportedWiring: settings.defaults,
+                {
+                  id: "sensor-pico",
+                  name: "Sensor Pico",
+                  status: "online",
+                  ip: "192.0.2.12",
+                  configuration: {
+                    ...configuration,
+                    uniqueId: sensorUniqueId,
+                    features: ["wifi", "health", "mcp9808"],
+                    wiring,
+                    reportedWiring: wiring,
+                  },
                 },
-              },
-              {
-                id: oldId,
-                name: "Pico awaiting firmware",
-                status: "online",
-                ip: "192.0.2.11",
-                configuration: null,
-              },
-            ],
-          },
-        }),
+                {
+                  id: "health-pico",
+                  name: "Health Pico",
+                  status: "online",
+                  ip: "192.0.2.13",
+                  configuration: {
+                    ...configuration,
+                    uniqueId: healthUniqueId,
+                    features: ["wifi", "health"],
+                    wiring: settings.defaults,
+                    reportedWiring: settings.defaults,
+                  },
+                },
+                {
+                  id: oldId,
+                  name: "Pico awaiting firmware",
+                  status: "online",
+                  ip: "192.0.2.11",
+                  configuration: null,
+                },
+              ],
+            },
+          };
+        },
       },
       {
         path: "/api/picos",
@@ -115,7 +127,7 @@ export function configurationMock({
                 uniqueId: oldUniqueId,
                 history: [],
               },
-            ],
+            ].filter(({ uniqueId }) => (uniqueId === officeUniqueId ? officeUsb() : oldUsb())),
           },
         }),
       },
@@ -141,15 +153,7 @@ export function configurationMock({
       {
         path: "/api/devices/office-pico/configuration",
         method: "GET",
-        respond: () => {
-          if (reads++ >= 2)
-            configuration = {
-              ...configuration,
-              appliedRevision: configuration.revision,
-              reportedWiring: configuration.wiring,
-            };
-          return { json: { configuration } };
-        },
+        respond: () => ({ json: { configuration } }),
       },
       {
         path: "/api/devices/office-pico/configuration",
