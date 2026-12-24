@@ -86,7 +86,7 @@ async function tick(): Promise<void> {
 const passedTemperature: unknown[] = [
   {
     type: "check",
-    check: { feature: "temperature", status: "passed", message: "Observed", evidence: { celsius: 24 } },
+    check: { feature: "temperature", status: "passed", message: "Started", evidence: { bootId: "a".repeat(32) } },
   },
   { type: "result", status: "passed", message: "Verified" },
 ];
@@ -200,7 +200,7 @@ test("invalid options, missing boards and concurrent submissions never launch an
   imager.release();
   await tick();
   assert.equal(runs.get(run.id).status, "passed");
-  assert.deepEqual(runs.get(run.id).checks[0]?.evidence, { celsius: 24 });
+  assert.deepEqual(runs.get(run.id).checks[0]?.evidence, { bootId: "a".repeat(32) });
 });
 
 test("An image can select every feature with default or explicit wiring", async () => {
@@ -220,14 +220,19 @@ test("An image can select every feature with default or explicit wiring", async 
   assert.deepEqual(flashRequest({ ...request, wiring }, features), { ...request, wiring });
 });
 
-test("completion needs every selected observed result and rejects impossible evidence", async () => {
+test("completion needs startup confirmation for every selected function and rejects invalid boot identity", async () => {
   for (const events of [
     [{ type: "result", status: "passed", message: "Copied" }],
     [{ type: "stage", stage: "copied", message: "Copied" }, ...passedTemperature],
     [
       {
         type: "check",
-        check: { feature: "temperature", status: "passed", message: "Bad sample", evidence: { celsius: Infinity } },
+        check: {
+          feature: "temperature",
+          status: "passed",
+          message: "Bad boot identity",
+          evidence: { bootId: "wrong" },
+        },
       },
     ],
     [],
@@ -371,8 +376,8 @@ test("public radio metadata remains valid when its name matches the supplied pas
       check: {
         feature: "wifi",
         status: "passed",
-        message: "Connected",
-        evidence: { transport: "native", ip: "192.0.2.1" },
+        message: "Started",
+        evidence: { bootId: "a".repeat(32) },
       },
     },
     { type: "result", status: "passed", message: "Verified" },

@@ -14,15 +14,14 @@
 | `commandTimeoutSeconds` | Discovery, catalog and host command deadline. |
 | `inspectionTimeoutSeconds` | Deadline for reading the selected Pico's installed settings, including USB tool preparation and restart. |
 | `flashTimeoutSeconds` | Whole imaging subprocess deadline. |
-| `verificationSeconds` | Deadline for observations from the installed startup. |
+| `verificationSeconds` | Deadline for USB startup confirmation from the installed image. |
 | `usbTimeoutSeconds` | Deadline for a USB console operation. |
 | `returnTimeoutSeconds` | Deadline for a board changing USB mode. |
 | `pollMilliseconds` | Browser status polling, USB observation reads, and persisted report checks. |
 | `historyLimit` | Maximum number of recent imaging runs retained per Pico, with no age limit. |
 | `maxOutputBytes` | Maximum command output and incomplete USB observation buffer size. |
 | `maxRequestBytes` | Maximum encoded image request accepted by the hub and command. |
-| `healthReports` | Required new persisted heartbeats from the installed boot. |
-| `healthIntervalSeconds` | Reporter interval selected during imaging verification. |
+| `healthIntervalSeconds` | Heartbeat interval configured when installing the health reporter. |
 | `defaultWifiTransport` | Initially selected physical radio transport in the imaging panel. |
 | `setup` | One-time root-owned USB access policies applied only by the operator. |
 | `setup.group` | Existing group granted Pico serial access and BOOTSEL mount permission. |

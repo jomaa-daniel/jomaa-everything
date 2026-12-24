@@ -7,7 +7,6 @@ import contextlib
 import fcntl
 import hashlib
 import importlib
-import ipaddress
 import json
 import math
 import os
@@ -48,11 +47,11 @@ def load_config(path=CONFIG_FILE):
     config = json.loads(Path(path).read_text())
     for key in ("commandTimeoutSeconds", "inspectionTimeoutSeconds", "flashTimeoutSeconds", "verificationSeconds", "usbTimeoutSeconds",
                 "returnTimeoutSeconds", "pollMilliseconds", "historyLimit", "maxOutputBytes",
-                "maxRequestBytes", "healthReports", "healthIntervalSeconds"):
+                "maxRequestBytes", "healthIntervalSeconds"):
         if type(config.get(key)) is not int or config[key] <= 0:
             raise ImageError("Invalid imaging setting: " + key)
-    if config["healthReports"] < 3 or not 15 <= config["healthIntervalSeconds"] <= 3600:
-        raise ImageError("Invalid health verification settings")
+    if not 15 <= config["healthIntervalSeconds"] <= 3600:
+        raise ImageError("Invalid health reporting interval")
     if config["defaultWifiTransport"] not in ("native", "esp8285"):
         raise ImageError("Invalid defaultWifiTransport")
     for key in ("benchScripts", "hubDeploy", "runDirectory", "runStateFile", "lockFile"):
@@ -494,11 +493,10 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
             if file.name == pinout.PINOUT_FILE:
                 continue
             self.usb(port, "resume", "fs", "cp", str(file), ":" + file.name)
-        self.stage(emit, "testing", "Restarting the installed image and observing its functions")
-        baseline = self.baseline(device_config["id"]) if device_config else None
+        self.stage(emit, "testing", "Restarting the Pico and confirming the installed software over USB")
         self.usb(port, "resume", "reset")
         self.console_port = None
-        self.verify(port, uid, image, request, baseline, emit)
+        self.verify(port, uid, image, emit)
 
     def credential(self, uid, installed):
         origin = self.setup.provisioner().hub_origin(self.origin)
@@ -524,26 +522,14 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
         return {"id": device_id, "token": token, "hub_host": origin.hostname, "hub_port": origin.port or 443,
                 "interval_seconds": self.config["healthIntervalSeconds"], "ca_file": "health_ca.der"}
 
-    def baseline(self, device_id):
-        path = "/api/devices/" + device_id
-        logs = self.client.request(path + "/logs")["logs"]
-        captures = self.client.request(path + "/i2c")["logs"]
-        return {"id": device_id, "health": max((x["id"] for x in logs), default=0),
-                "captures": {(x["bootId"], x["bus"]): x["sequence"] for x in captures}}
-
-    def verify(self, port, uid, image, request, baseline, emit):
+    def verify(self, port, uid, image, emit):
         import serial
-        remaining = set(request["features"])
-        for feature in request["features"]:
-            emit({"type": "check", "check": {"feature": feature, "status": "running", "message": "Waiting for observations after reset", "evidence": None}})
+        features = image["features"]
+        for feature in features:
+            emit({"type": "check", "check": {"feature": feature, "status": "running",
+                  "message": "Waiting for the installed software to start", "evidence": None}})
         deadline = time.monotonic() + self.config["verificationSeconds"]
         buffer = b""
-        observed = None
-        last_hub_poll = 0
-        def passed(feature, message, evidence):
-            if feature in remaining:
-                remaining.remove(feature)
-                emit({"type": "check", "check": {"feature": feature, "status": "passed", "message": message, "evidence": evidence}})
         with contextlib.ExitStack() as connections:
             connection = None
             while time.monotonic() < deadline:
@@ -559,98 +545,28 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
                     time.sleep(self.config["pollMilliseconds"] / 1000)
                     continue
                 if len(buffer) > self.config["maxOutputBytes"]:
-                    raise ImageError("USB observation exceeded its configured output limit")
+                    raise ImageError("USB output exceeded its configured limit")
                 while b"\n" in buffer:
                     line, buffer = buffer.split(b"\n", 1)
-                    if not line.strip().startswith(MARKER):
+                    line = line.strip()
+                    if not line.startswith(MARKER):
                         continue
                     try:
-                        status = json.loads(line.strip()[len(MARKER):])
+                        status = json.loads(line[len(MARKER):])
                     except ValueError:
                         continue
-                    if status.get("installId") != image["installId"]:
+                    if not isinstance(status, dict) or status.get("installId") != image["installId"]:
                         continue
-                    if status.get("uniqueId") != uid or status.get("features") != image["features"]:
-                        raise ImageError("The running image identity or selected functionality did not match")
-                    if observed is not None and observed["bootId"] != status["bootId"]:
-                        raise ImageError("The installed image restarted during verification")
-                    observed = status
-                    if "wifi" in remaining:
-                        try:
-                            ip = ipaddress.ip_address(status.get("ip", ""))
-                            if not ip.is_unspecified and not ip.is_loopback:
-                                passed("wifi", "The selected radio connected after reset", {"transport": request["wifi"]["transport"], "ip": str(ip)})
-                        except ValueError:
-                            pass
-                    external = status.get("mcp9808")
-                    if "mcp9808" in remaining and type(external) in (int, float) and math.isfinite(external):
-                        passed("mcp9808", "An MCP9808 temperature sample arrived after reset", {"celsius": external})
-                    encoder = status.get("encoder")
-                    if ("encoder" in remaining and isinstance(encoder, dict)
-                            and type(encoder.get("position")) is int
-                            and all(type(encoder.get(key)) is int and encoder[key] in (0, 1) for key in ("clk", "dt"))):
-                        passed("encoder", "The rotary encoder decoder reported its GPIO levels and position", encoder)
-                    if "ws2815" in remaining:
-                        strip = request.get("wiring", {}).get("strip")
-                        if strip is None:
-                            strip = {**self.config["strip"], "data": self.config["strip"]["gpio"]}
-                        expected = {"gpio": strip["data"], "pixels": strip["pixels"], "color": strip["color"]}
-                        if status.get("strip") == expected:
-                            passed("ws2815", "The strip driver sent the configured color frame", expected)
-                    temperature = status.get("celsius")
-                    if "temperature" in remaining and type(temperature) in (int, float) and math.isfinite(temperature):
-                        passed("temperature", "A temperature sample arrived from the installed image", {"celsius": temperature})
-                now = time.monotonic()
-                if observed is not None and baseline and now - last_hub_poll >= self.config["pollMilliseconds"] / 1000:
-                    last_hub_poll = now
-                    path = "/api/devices/" + baseline["id"]
-                    if "health" in remaining:
-                        logs = self.client.request(path + "/logs")["logs"]
-                        reports = {x["heartbeat"]["sequence"] for x in logs if x["id"] > baseline["health"]
-                                   and x["heartbeat"]["bootId"] == observed["bootId"]
-                                   and x["heartbeat"].get("ip") not in (None, "", "0.0.0.0")
-                                   and x["heartbeat"].get("freeHeapBytes", 0) > 0}
-                        if len(reports) >= self.config["healthReports"]:
-                            device = self.client.request(path)["device"]
-                            if device["status"] == "revoked":
-                                raise ImageError("The device credential was revoked during verification")
-                            if device["status"] in ("online", "degraded") and (device.get("latest") or {}).get("bootId") == observed["bootId"]:
-                                passed("health", "New heartbeats from one boot persisted in the hub", {"deviceId": baseline["id"], "bootId": observed["bootId"], "reports": len(reports)})
-                    if "i2c" in remaining:
-                        captures = self.client.request(path + "/i2c")["logs"]
-                        capture = next((x for x in captures if x["bootId"] == observed["bootId"] and
-                                        x["sequence"] > baseline["captures"].get((x["bootId"], x["bus"]), -1)), None)
-                        if capture and capture["dropped"] == 0:
-                            passed("i2c", "Raw bytes persisted" if capture["data"] else "Capture persisted; no responding I²C devices", {"deviceId": baseline["id"], "bootId": capture["bootId"], "sequence": capture["sequence"], "bytes": len(capture["data"]) // 2, "dropped": capture["dropped"]})
-                    if "fan" in remaining:
-                        pwm = observed.get("fan") or {}
-                        if pwm.get("appliedRevision") is not None:
-                            fan = self.client.request(path + "/fan")["fan"]
-                            report = fan["report"]
-                            profile = {**self.config["fan"], **({"gpio": request["wiring"]["fan"]["pwm"], "tachGpio": request["wiring"]["fan"]["tach"]} if "wiring" in request else {})}
-                            tach = report.get("tach", {})
-                            if profile["tachGpio"] is not None and (
-                                    tach.get("gpio") != profile["tachGpio"]
-                                    or tach.get("pulsesPerRevolution") != profile["pulsesPerRevolution"]
-                                    or fan.get("rpm") is None):
-                                continue
-                            if (fan["available"] and not fan["pending"]
-                                    and report["bootId"] == observed["bootId"]
-                                    and report["installId"] == image["installId"]
-                                    and pwm["gpio"] == profile["gpio"]
-                                    and pwm["inverted"] == profile["inverted"]
-                                    and all(pwm[key] == report[key] for key in
-                                        ("gpio", "frequencyHz", "inverted", "percentCurrent", "appliedRevision"))):
-                                passed("fan", "PWM peripheral readback and hub command acknowledgment matched",
-                                       {"deviceId": baseline["id"], "bootId": report["bootId"],
-                                        "gpio": report["gpio"], "frequencyHz": report["frequencyHz"],
-                                        "percentCurrent": report["percentCurrent"], "appliedRevision": report["appliedRevision"]})
-                if observed is not None and not remaining:
+                    if status.get("uniqueId") != uid or status.get("features") != features:
+                        raise ImageError("The running image identity or selected software did not match")
+                    boot_id = status.get("bootId")
+                    if not isinstance(boot_id, str) or not re.fullmatch(r"[a-f0-9]{32}", boot_id):
+                        raise ImageError("The installed image reported an invalid boot ID")
+                    for feature in features:
+                        emit({"type": "check", "check": {"feature": feature, "status": "passed",
+                              "message": "Confirmed in the running image", "evidence": {"bootId": boot_id}}})
                     return
-        for feature in request["features"]:
-            if feature in remaining:
-                emit({"type": "check", "check": {"feature": feature, "status": "failed", "message": "No successful observation before the verification deadline", "evidence": None}})
-        raise ImageError("Image verification did not complete before its deadline")
+        raise ImageError("The installed software did not confirm startup over USB before the deadline")
 
 
 @contextlib.contextmanager
@@ -814,7 +730,7 @@ def main(argv=None):
                 if not args.target:
                     raise ImageError("Select a Pico target")
                 execute(args.target, request, config, emit)
-                emit({"type": "result", "status": "passed", "message": "Installed startup and every selected function verified"})
+                emit({"type": "result", "status": "passed", "message": "The Pico started with all selected software"})
         return 0
     except Exception as error:
         message = str(error) if isinstance(error, ImageError) else "Imaging failed; check USB access, trusted firmware, TLS, and host dependencies"

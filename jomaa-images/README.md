@@ -6,7 +6,7 @@ The Devices page's **Imaging** tab shows USB Picos attached to the Linux hub ser
 
 Health check requires Wi-Fi; I²C raw logging and PWM fan control require both. Temperature reading uses the Pico's internal sensor and emits Celsius over USB. I²C logging performs active reads on the configured buses. It can run alongside MCP9808 monitoring and follows the monitor's SDA and SCL assignment on their shared I²C controller.
 
-`Flash image` confirms the target and filesystem erasure, then starts a server-owned run. The panel shows progress and each selected function's observed evidence. Closing the panel does not cancel imaging. The version history lists dashboard runs for the selected Pico, including failed attempts, up to `historyLimit`. Run summaries are private, and interrupted runs fail on hub restart. Prepared files remain in the private run directory.
+`Flash image` confirms the target and filesystem erasure, then starts a server-owned run. The panel shows installation progress and which selected functions started on the Pico. Closing the panel does not cancel imaging. The version history lists dashboard runs for the selected Pico, including failed attempts, up to `historyLimit`. Run summaries are private, and interrupted runs fail on hub restart. Prepared files remain in the private run directory.
 
 **Pico Debug** refreshes USB and Wi-Fi status automatically. Open a Pico and choose **Simulate board** to run its wiring in the simulator. The board stays open when it disconnects. A Pico without readable wiring has its own simulator drawing.
 
@@ -127,7 +127,7 @@ In the simulator, connect the strip to a supply using the voltage shown on the p
 
 ## Verification
 
-The installed startup emits its unique install ID, runtime UID, boot ID and selected features. The host reads these without entering raw REPL. Health passes after the configured count of new persisted reports from this boot, Wi-Fi after an observed valid IP, temperature after a finite Celsius sample, and I²C after a new persisted capture without capture errors. Fan control requires PWM peripheral readback from this installation that matches a fresh hub report acknowledging the requested revision. With tach enabled, the hub must also receive a sample from the configured input with the expected pulse count per revolution. A sample with zero pulses passes this check and does not confirm rotation. The encoder check reads the initialized decoder over USB. Turn the physical knob to check that its position changes in both directions. Empty captures are described as having no responding devices. Overall success requires all selected checks and installed startup execution after reset.
+After reset, the installed software reports its install ID, USB identity, boot ID and selected functions over USB. Imaging succeeds when that report matches the Pico and image. Use Pico Debug to check live sensor readings and peripherals, and Device health to check network reports.
 
 ```
 python3 -m unittest discover -s jomaa-images/tests -v

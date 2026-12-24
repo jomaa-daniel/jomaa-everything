@@ -115,14 +115,14 @@ export function createPicoUsbMock({ attached: initiallyAttached = true } = {}) {
       run = {
         ...run,
         status: "passed",
-        stage: "verified",
-        message: "Verified using fixture observations",
+        stage: "complete",
+        message: "The Pico started with all selected software",
         checks: [
           {
             feature: "wifi",
             status: "passed",
-            message: "Network joined",
-            evidence: { ip: "192.0.2.5", transport: "native" },
+            message: "Started",
+            evidence: { bootId: "a".repeat(32) },
           },
         ],
       };

@@ -1,4 +1,4 @@
-"""USB inventory, installed functions, and observed verification with simulated hardware."""
+"""USB inventory, installed functions, and USB startup verification."""
 import contextlib
 import io
 import json
@@ -34,7 +34,7 @@ class ImagesTests(unittest.TestCase):
                 elif isinstance(item, list) and item and isinstance(item[0], dict):
                     check(item[0], name + "[].")
         check(self.config)
-        for key in ("usbTimeoutSeconds", "verificationSeconds", "healthReports"):
+        for key in ("usbTimeoutSeconds", "verificationSeconds", "healthIntervalSeconds"):
             invalid = {**self.config, key: 0}
             file = self.path / "config.json"
             file.write_text(json.dumps(invalid))
@@ -238,94 +238,43 @@ class ImagesTests(unittest.TestCase):
             status["tick"]()
         machine.ADC.assert_not_called()
 
-    def verify(self, features, statuses, client=None, baseline=None):
+    def verify(self, features, statuses):
         config = {**self.config, "verificationSeconds": 1, "pollMilliseconds": 1}
         host = images.Host(config)
-        host.client = client
         image = {"installId": "installed", "features": features}
         uid = "5303284720e42a9c"
         lines = [images.MARKER + json.dumps({"installId": "installed", "uniqueId": uid,
-                 "bootId": "abcdef0123456789", "features": features, **status}).encode() + b"\n" for status in statuses]
+                 "bootId": "a" * 32, "features": features, **status}).encode() + b"\n" for status in statuses]
         stream = SimpleNamespace(in_waiting=1, read=lambda n: lines.pop(0) if lines else b"")
         serial = MagicMock()
         serial.return_value.__enter__.return_value = stream
         now = [0]
         def ticks(): now[0] += .01; return now[0]
         events = []
-        request = {"features": features, "wifi": None}
-        if "wifi" in features:
-            request["wifi"] = {"ssid": "fixture", "password": "private", "transport": "esp8285"}
         with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=serial)}), patch.object(images.time, "monotonic", ticks):
-            host.verify("fixture-port", uid, image, request, baseline, events.append)
+            host.verify("fixture-port", uid, image, events.append)
         return events
 
-    def test_verification_observes_all_functions_from_installed_boot(self):
-        features = ["health", "wifi", "temperature", "i2c"]
-        boot = "abcdef0123456789"
-        reports = [{"id": i, "heartbeat": {"bootId": boot, "sequence": i, "ip": "192.0.2.1", "freeHeapBytes": 1234}} for i in range(1,4)]
-        capture = {"bootId": boot, "bus": 0, "sequence": 4, "data": "000102", "dropped": 0}
-        client = SimpleNamespace(request=lambda path: {"logs": [capture] if path.endswith("/i2c") else reports}
-                    if path.endswith(("/i2c", "/logs")) else {"device": {"status": "online", "latest": {"bootId": boot}}})
-        events = self.verify(features, [{"ip": "192.0.2.1", "celsius": 23.5}], client, {"id": "pico-test", "health": 0, "captures": {}})
-        passed = {e["check"]["feature"]: e["check"]["evidence"] for e in events if e["check"]["status"] == "passed"}
-        self.assertEqual(set(passed), set(features))
-        self.assertEqual(passed["health"]["reports"], 3)
-        self.assertEqual(passed["i2c"]["bytes"], 3)
-
-    def test_old_reports_and_duplicate_sequences_never_pass(self):
-        boot = "abcdef0123456789"
-        reports = [{"id": i, "heartbeat": {"bootId": boot, "sequence": 1, "ip": "192.0.2.1", "freeHeapBytes": 1234}} for i in range(1,5)]
-        client = SimpleNamespace(request=lambda path: {"logs": reports})
-        for baseline in (0, 100):
-            with self.subTest(baseline=baseline), self.assertRaises(images.ImageError):
-                self.verify(["health", "wifi"], [{"ip": "192.0.2.1"}], client, {"id": "pico-test", "health": baseline, "captures": {}})
+    def test_verification_only_requires_startup_with_all_selected_software(self):
+        features = [feature["id"] for feature in self.config["features"]]
+        events = self.verify(features, [
+            {"installId": "old", "mcp9808": 24.5, "ip": "192.0.2.1"},
+            {"sensorError": "MCP9808 did not respond. Check wiring and address."},
+        ])
+        checks = [event["check"] for event in events if event["check"]["status"] == "passed"]
+        self.assertEqual([check["feature"] for check in checks], features)
+        self.assertTrue(all(check["evidence"] == {"bootId": "a" * 32} for check in checks))
 
     def test_missing_or_mismatched_startup_is_a_failure(self):
-        for statuses in ([], [{"installId": "old", "celsius": 20}], [{"uniqueId": "wrong", "celsius": 20}], [{"celsius": float("nan")}]):
-            with self.subTest(statuses=statuses), self.assertRaises(images.ImageError):
+        for statuses, reason in (
+            ([], "before the deadline"),
+            ([{"installId": "old"}], "before the deadline"),
+            ([{"uniqueId": "wrong"}], "identity or selected software did not match"),
+            ([{"features": []}], "identity or selected software did not match"),
+            ([{"bootId": None}], "invalid boot ID"),
+        ):
+            with self.subTest(statuses=statuses), self.assertRaisesRegex(images.ImageError, reason):
                 self.verify(["temperature"], statuses)
-
-    def test_empty_capture_reports_no_sensor_data(self):
-        capture = {"bootId": "abcdef0123456789", "bus": 0, "sequence": 1, "data": "", "dropped": 0}
-        client = SimpleNamespace(request=lambda path: {"logs": [capture]})
-        events = self.verify(["i2c"], [{}], client, {"id": "pico-test", "health": 0, "captures": {}})
-        result = next(e["check"] for e in events if e["check"]["status"] == "passed")
-        self.assertEqual(result["evidence"]["bytes"], 0)
-        self.assertIn("no responding", result["message"])
-
-    def test_capture_errors_do_not_pass_logging_verification(self):
-        capture = {"bootId": "abcdef0123456789", "bus": 0, "sequence": 1, "data": "0001", "dropped": 1}
-        client = SimpleNamespace(request=lambda path: {"logs": [capture]})
-        with self.assertRaises(images.ImageError):
-            self.verify(["i2c"], [{}], client, {"id": "pico-test", "health": 0, "captures": {}})
-
-    def test_fan_verification_requires_fresh_acknowledgment_and_matching_readback(self):
-        boot = "abcdef0123456789"
-        pwm = {"bootId": boot, "installId": "installed", "gpio": self.config["fan"]["gpio"],
-               "inverted": self.config["fan"]["inverted"], "frequencyHz": 25000,
-               "percentCurrent": 50, "appliedRevision": 3}
-        tach = {"gpio": self.config["fan"]["tachGpio"], "pulsesPerRevolution": self.config["fan"]["pulsesPerRevolution"],
-                "pulses": 0, "elapsedMilliseconds": 1000}
-        report = {**pwm, "tach": tach}
-        fan = {"available": True, "pending": False, "report": report, "rpm": 0}
-        baseline = {"id": "pico-test", "health": 0, "captures": {}}
-        for result in ({**fan, "pending": True}, {**fan, "available": False},
-                       {**fan, "report": {**report, "installId": "old"}},
-                       {**fan, "report": {**report, "percentCurrent": 100}},
-                       {**fan, "rpm": None}, {**fan, "report": pwm},
-                       {**fan, "report": {**report, "tach": {**tach, "gpio": 13}}},
-                       {**fan, "report": {**report, "tach": {**tach, "pulsesPerRevolution": 4}}}):
-            client = SimpleNamespace(request=lambda path: {"fan": result})
-            with self.subTest(result=result), self.assertRaises(images.ImageError):
-                self.verify(["fan"], [{"fan": pwm}], client, baseline)
-        client = SimpleNamespace(request=lambda path: {"fan": fan})
-        events = self.verify(["fan"], [{"fan": pwm}], client, baseline)
-        passed = next(e["check"] for e in events if e["check"]["status"] == "passed")
-        self.assertEqual(passed["evidence"]["percentCurrent"], 50)
-        self.assertEqual(passed["evidence"]["appliedRevision"], 3)
-        self.config["fan"].update(tachGpio=None, pulsesPerRevolution=None)
-        client = SimpleNamespace(request=lambda path: {"fan": {**fan, "report": pwm, "rpm": None}})
-        self.verify(["fan"], [{"fan": pwm}], client, baseline)
 
     def test_wrong_returning_uid_preserves_the_returning_filesystem(self):
         host = images.Host(self.config)
@@ -351,21 +300,6 @@ class ImagesTests(unittest.TestCase):
         with patch.object(images, "ROOT", self.path), patch.object(images, "discover", return_value=[]), self.assertRaises(images.ImageError):
             images.execute("gone", {"features": ["temperature"], "wifi": None}, self.config, lambda value: None, host)
         host.reimage.assert_not_called()
-
-    def test_offline_device_does_not_pass_from_earlier_reports(self):
-        boot = "abcdef0123456789"
-        reports = [{"id": i, "heartbeat": {"bootId": boot, "sequence": i, "ip": "192.0.2.1", "freeHeapBytes": 1234}} for i in range(1,4)]
-        client = SimpleNamespace(request=lambda path: {"logs": reports} if path.endswith("/logs") else
-                                 {"device": {"status": "offline", "latest": {"bootId": boot}}})
-        with self.assertRaises(images.ImageError):
-            self.verify(["health", "wifi"], [{"ip": "192.0.2.1"}], client, {"id": "pico-test", "health": 0, "captures": {}})
-
-    def test_encoder_verification_requires_valid_input_levels(self):
-        with self.assertRaises(images.ImageError):
-            self.verify(["encoder"], [{"encoder": {"position": 0, "clk": 2, "dt": 1}}])
-        reading = {"position": -2, "clk": 0, "dt": 1}
-        events = self.verify(["encoder"], [{"encoder": reading}])
-        self.assertEqual(events[-1]["check"]["evidence"], reading)
 
     def test_wifi_image_applies_settings_and_reconnects(self):
         connected = [True]

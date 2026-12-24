@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { Accounts } from "../accounts.js";
@@ -34,6 +35,7 @@ const matter: MatterAdmin = {
 
 await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and resumes runs on desktop and mobile", async () => {
   const settings = { ...imageSettings(), pollMilliseconds: 30 };
+  const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"] ?? "/tmp";
   const catalog = await new ImageCommand(settings).catalog();
   const target = {
     id: "runtime-fixture",
@@ -158,6 +160,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(await page.locator("#pico-flash").isDisabled());
     await page.getByRole("checkbox", { name: /I²C raw logging/ }).check();
     await page.getByRole("checkbox", { name: /PWM fan control/ }).check();
+    await page.getByRole("checkbox", { name: /MCP9808 temperature monitor/ }).check();
     assert.ok(await page.getByRole("checkbox", { name: /Health check/ }).isChecked());
     assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
     assert.equal(await page.locator("#pico-radio").inputValue(), catalog.defaultWifiTransport);
@@ -203,16 +206,16 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     events = [
       {
         type: "check",
-        check: { feature: "temperature", status: "passed", message: "Observed Celsius", evidence: { celsius: 24.5 } },
+        check: { feature: "temperature", status: "passed", message: "Started", evidence: { bootId: "a".repeat(32) } },
       },
-      { type: "result", status: "passed", message: "Startup and selected functionality verified" },
+      { type: "result", status: "passed", message: "The Pico started with all selected software" },
     ];
     finish();
     await page.locator("#pico-run-status.success").waitFor();
-    assert.match((await page.locator("#pico-checks").textContent()) ?? "", /24.5/);
+    assert.match((await page.locator("#pico-checks").textContent()) ?? "", /Temperature reading · installed/);
     assert.ok(await versionRows.first().getByRole("cell", { name: "Temperature reading", exact: true }).isVisible());
-    assert.ok(await versionRows.first().getByRole("cell", { name: "Verified", exact: true }).isVisible());
-    await page.screenshot({ path: "/tmp/jomaa-picos-desktop.png", fullPage: false });
+    assert.ok(await versionRows.first().getByRole("cell", { name: "Installed", exact: true }).isVisible());
+    await page.screenshot({ path: join(screenshotDirectory, "imaging-temperature-desktop.png"), fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".page-status #notice").waitFor();
     const mobileBox = await panel.boundingBox();
@@ -220,7 +223,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(mobileBox && mobileListBox && mobileBox.x >= 0 && mobileBox.x + mobileBox.width <= 390);
     assert.ok(mobileBox.y >= mobileListBox.y + mobileListBox.height);
     assert.ok(await page.locator("#pico-close").isVisible());
-    await page.screenshot({ path: "/tmp/jomaa-picos-mobile.png", fullPage: false });
+    await page.screenshot({ path: join(screenshotDirectory, "imaging-temperature-mobile.png"), fullPage: false });
     await page.keyboard.press("Escape");
     assert.ok(await panel.isHidden());
     assert.equal(await page.locator(".pico-target:focus").getAttribute("data-target-id"), target.id);
@@ -229,6 +232,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.locator("#pico-run-status.success").waitFor();
     await page.getByRole("checkbox", { name: /Temperature reading/ }).uncheck();
     await page.getByRole("checkbox", { name: /PWM fan control/ }).check();
+    await page.getByRole("checkbox", { name: /MCP9808 temperature monitor/ }).check();
     assert.ok(await page.getByRole("checkbox", { name: /Health check/ }).isChecked());
     assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
     await page.locator("#pico-ssid").fill("test-network");
@@ -238,50 +242,23 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     });
     await page.locator("#pico-flash").click();
     await page.locator("#pico-run-status", { hasText: "Imaging in progress" }).waitFor();
-    assert.deepEqual(selected, ["health", "wifi", "fan"]);
+    assert.deepEqual(selected, ["health", "wifi", "fan", "mcp9808"]);
     events = [
-      {
+      ...selected.map((feature) => ({
         type: "check",
-        check: {
-          feature: "health",
-          status: "passed",
-          message: "Persisted",
-          evidence: { deviceId: "pico-fan", bootId: "a".repeat(16), reports: 3 },
-        },
-      },
-      {
-        type: "check",
-        check: {
-          feature: "wifi",
-          status: "passed",
-          message: "Connected",
-          evidence: { transport: catalog.defaultWifiTransport, ip: "192.0.2.1" },
-        },
-      },
-      {
-        type: "check",
-        check: {
-          feature: "fan",
-          status: "passed",
-          message: "PWM acknowledged",
-          evidence: {
-            deviceId: "pico-fan",
-            bootId: "a".repeat(16),
-            gpio: 15,
-            frequencyHz: 25000,
-            percentCurrent: 50,
-            appliedRevision: 3,
-          },
-        },
-      },
-      { type: "result", status: "passed", message: "Fan image verified" },
+        check: { feature, status: "passed", message: "Started", evidence: { bootId: "b".repeat(32) } },
+      })),
+      { type: "result", status: "passed", message: "The Pico started with all selected software" },
     ];
     finish();
     await page.locator("#pico-run-status.success").waitFor();
-    assert.match((await page.locator("#pico-checks").textContent()) ?? "", /GP15 · 25000 Hz · 50% PWM · revision 3/);
-    await page.screenshot({ path: "/tmp/jomaa-fan-mobile.png", fullPage: false });
+    const result = page.getByRole("region", { name: "Installation results" });
+    assert.match((await result.textContent()) ?? "", /MCP9808 temperature monitor · installed/);
+    await result.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(screenshotDirectory, "imaging-mcp9808-mobile.png"), fullPage: false });
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.screenshot({ path: "/tmp/jomaa-fan-desktop.png", fullPage: false });
+    await result.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(screenshotDirectory, "imaging-mcp9808-desktop.png"), fullPage: false });
     await page.locator("#pico-close").click();
     installed.features = ["wifi", "temperature"];
     await deviceButton.click();
@@ -298,9 +275,9 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.locator("#pico-ssid").fill("different-network");
     await page.locator("#pico-password").fill("replacement-fixture");
     await page.locator("#pico-use-saved").check();
-    await page.screenshot({ path: "/tmp/jomaa-pico-saved-wifi-desktop.png", fullPage: false });
+    await page.screenshot({ path: join(screenshotDirectory, "imaging-saved-wifi-desktop.png"), fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: "/tmp/jomaa-pico-saved-wifi-mobile.png", fullPage: false });
+    await page.screenshot({ path: join(screenshotDirectory, "imaging-saved-wifi-mobile.png"), fullPage: false });
     page.once("dialog", (dialog) => {
       void dialog.accept();
     });
