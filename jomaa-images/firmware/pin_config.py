@@ -109,9 +109,10 @@ class PinConfiguration:
             update = {"revision": revision, "wiring": wiring}
             previous = self.saved["wiring"]
             strip = wiring["strip"]
-            color_only = status.strip is not None and previous == {
-                **wiring, "strip": {**strip, "color": previous["strip"]["color"]}
-            }
+            same_color = wiring.copy()
+            same_color["strip"] = strip.copy()
+            same_color["strip"]["color"] = previous["strip"]["color"]
+            color_only = status.strip is not None and previous == same_color
             with open(WIRING_FILE + ".new", "w") as output:
                 json.dump(update, output)
                 output.flush()
