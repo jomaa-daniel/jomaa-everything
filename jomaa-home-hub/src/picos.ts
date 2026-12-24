@@ -1,21 +1,14 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  encoderReading,
-  picoDeviceWiring,
-  picoWiring,
-  stripReading,
-  wiringFeatures,
-  type PicoWiring,
-} from "./pico-wiring.js";
+import { picoDeviceWiring, picoWiring, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
 export const imageConfigFile = new URL("jomaa-images/config.json", releaseRoot);
+const bootIdFormat = /^[a-f0-9]{32}$/;
 const terminal = (status: string) => status === "passed" || status === "failed";
 export const wifiTransports = ["native", "esp8285"] as const;
 const runStatuses = ["queued", "running", "passed", "failed"] as const;
@@ -597,6 +590,7 @@ export class PicoRuns {
   }
   private async execute(run: ImageRun, request: FlashRequest): Promise<void> {
     const outcome: { final: "passed" | "failed" | null } = { final: null };
+    let confirmedBoot: string | null = null;
     const password = request.wifi?.password ?? "";
     const safe = (text: string) => (password ? text.replaceAll(password, "[redacted]") : text);
     try {
@@ -612,7 +606,16 @@ export class PicoRuns {
         } else if (event.type === "check") {
           const check = run.checks.find((x) => x.feature === event.feature);
           if (!check) throw new Error("Invalid image check");
-          check.evidence = event.status === "passed" ? evidence(check.feature, event.evidence, request) : null;
+          if (event.status === "passed") {
+            const proof = new Fields(event.evidence, "installed startup").only("bootId").required("bootId");
+            const bootId = proof.string("bootId");
+            if (!bootId || !bootIdFormat.test(bootId) || (confirmedBoot !== null && confirmedBoot !== bootId))
+              throw new Error("Invalid boot ID from installed startup");
+            confirmedBoot = bootId;
+            check.evidence = { bootId };
+          } else {
+            check.evidence = null;
+          }
           check.status = event.status;
           check.message = safe(event.message);
         } else {
@@ -633,8 +636,8 @@ export class PicoRuns {
         run.message = "Imaging stopped before every function was verified; check USB access and the host imaging setup";
       for (const check of run.checks)
         if (check.status !== "passed") {
+          if (check.status !== "failed") check.message = run.message;
           check.status = "failed";
-          check.message ||= run.message;
         }
     } finally {
       run.updatedAt = Date.now();
@@ -642,56 +645,4 @@ export class PicoRuns {
       this.save();
     }
   }
-}
-
-function evidence(feature: string, value: unknown, request: FlashRequest): Record<string, unknown> {
-  const f = new Fields(value, "check evidence");
-  const string = (key: string) => {
-    const result = f.string(key);
-    if (!result) throw new Error("Invalid check evidence");
-    return result;
-  };
-  const integer = (key: string, min = 0) => {
-    const result = f.int(key);
-    if (result === null || result < min) throw new Error("Invalid check evidence");
-    return result;
-  };
-  if (feature === "wifi") {
-    const ip = string("ip");
-    const transport = string("transport");
-    if (!isIP(ip) || ip === "0.0.0.0" || ip === "::" || transport !== request.wifi?.transport)
-      throw new Error("Invalid Wi-Fi result");
-    return { ip, transport };
-  }
-  if (feature === "temperature" || feature === "mcp9808") {
-    const celsius = f.number("celsius");
-    if (celsius === null || !Number.isFinite(celsius)) throw new Error("Invalid temperature result");
-    return { celsius };
-  }
-  if (feature === "encoder") return encoderReading(value);
-  if (feature === "ws2815") return stripReading(value);
-  if (feature === "health")
-    return { deviceId: string("deviceId"), bootId: string("bootId"), reports: integer("reports", 3) };
-  if (feature === "fan") {
-    const percentCurrent = integer("percentCurrent");
-    const gpio = integer("gpio");
-    if (percentCurrent > 100 || gpio > 28) throw new Error("Invalid fan PWM result");
-    return {
-      deviceId: string("deviceId"),
-      bootId: string("bootId"),
-      gpio,
-      frequencyHz: integer("frequencyHz", 1),
-      percentCurrent,
-      appliedRevision: integer("appliedRevision"),
-    };
-  }
-  if (feature === "i2c")
-    return {
-      deviceId: string("deviceId"),
-      bootId: string("bootId"),
-      sequence: integer("sequence"),
-      bytes: integer("bytes"),
-      dropped: integer("dropped"),
-    };
-  throw new Error("Unsupported check result");
 }

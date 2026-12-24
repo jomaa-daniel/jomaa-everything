@@ -333,8 +333,8 @@ test("USB refresh discovers newly attached boards, and explicit Wi-Fi choices re
     },
   ]);
   usb.complete();
-  await page.getByText("Verified using fixture observations", { exact: false }).waitFor();
-  assert.ok(await page.getByRole("cell", { name: "Verified", exact: true }).isVisible());
+  await page.getByText("The Pico started with all selected software", { exact: false }).waitFor();
+  assert.ok(await page.getByRole("cell", { name: "Installed", exact: true }).isVisible());
   await page.getByRole("tab", { name: /^Devices/ }).click();
   assert.ok(await page.locator("#devices-panel").isVisible());
   assert.ok(await page.locator("#imaging-panel").isHidden());

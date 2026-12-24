@@ -12,7 +12,7 @@ const node = (tag, text, className) => {
 
 const picoPath = "/api/picos";
 const targetPath = (id) => `${picoPath}/${encodeURIComponent(id)}`;
-const historyResults = { queued: "Queued", running: "Imaging", passed: "Verified", failed: "Failed" };
+const historyResults = { queued: "Queued", running: "Imaging", passed: "Installed", failed: "Failed" };
 const historyDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const featureLabel = (features, id) => features.find((feature) => feature.id === id)?.label || id;
 
@@ -62,33 +62,18 @@ function renderHistory(history, features) {
   );
 }
 
-const evidenceDetails = {
-  ws2815: ({ gpio, pixels, color }) => `GP${gpio} · ${pixels} pixels · ${color}`,
-  encoder: (evidence) => `Position ${evidence.position} · CLK ${evidence.clk} / DT ${evidence.dt}`,
-  mcp9808: (evidence) => `${evidence.celsius.toFixed(1)} °C · MCP9808`,
-  temperature: (evidence) => `${evidence.celsius.toFixed(1)} °C`,
-  wifi: (evidence) => `${evidence.transport === "esp8285" ? "ESP8285" : "Native Pico W"} · ${evidence.ip}`,
-  health: (evidence) => `${evidence.reports} new heartbeats · ${evidence.deviceId}`,
-  fan: (evidence) =>
-    `GP${evidence.gpio} · ${evidence.frequencyHz} Hz · ${evidence.percentCurrent}% PWM · revision ${evidence.appliedRevision}`,
-  i2c: (evidence) => `${evidence.bytes} bytes received · ${evidence.dropped} capture errors`,
-};
-
 function renderRun(run, features) {
   $("pico-results").hidden = !run;
   if (!run) return;
   $("pico-run-status").textContent =
-    `${run.status === "passed" ? "Image verified" : run.status === "failed" ? "Imaging failed" : "Imaging in progress"} · ${run.message}`;
+    `${run.status === "passed" ? "Image installed" : run.status === "failed" ? "Imaging failed" : "Imaging in progress"} · ${run.message}`;
   $("pico-run-status").className = run.status === "passed" ? "success" : run.status === "failed" ? "pico-error" : "";
   $("pico-checks").replaceChildren(
     ...run.checks.map((check) => {
       const row = node("li", undefined, `pico-check ${check.status}`);
-      row.append(
-        node("strong", `${featureLabel(features, check.feature)} · ${check.status}`),
-        node("span", check.message),
-      );
-      if (check.evidence && Object.hasOwn(evidenceDetails, check.feature))
-        row.append(node("span", evidenceDetails[check.feature](check.evidence), "device-id"));
+      const status = check.status === "passed" ? "installed" : check.status;
+      row.append(node("strong", `${featureLabel(features, check.feature)} · ${status}`));
+      if (check.status === "failed" && check.message !== run.message) row.append(node("span", check.message));
       return row;
     }),
   );

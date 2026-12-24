@@ -115,6 +115,8 @@
 #pico-history th {
   width: auto;
 }
-#pico-history time {
+#pico-history code,
+#pico-history time,
+#pico-history td:last-child {
   white-space: nowrap;
 }
