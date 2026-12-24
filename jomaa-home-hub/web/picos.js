@@ -212,8 +212,11 @@ export class PicoPanel {
       }
       return;
     }
-    $("pico-identity").textContent = panel.target.uniqueId || panel.target.name;
-    $("pico-description").textContent = panel.target.description;
+    const { name, uniqueId, description } = panel.target;
+    $("pico-panel-title").textContent = `Image ${name}`;
+    $("pico-identity").hidden = !uniqueId || name.includes(uniqueId);
+    $("pico-identity").textContent = uniqueId ?? "";
+    $("pico-description").textContent = description;
     $("pico-panel-status").textContent = panel.pollError
       ? `${panel.pollError}. Retrying status…`
       : panel.phase === "loading"

@@ -61,6 +61,7 @@ export function configurationMock({
               devices: [
                 {
                   id: "office-pico",
+                  uniqueId: officeUniqueId,
                   name: "Office Pico",
                   status: officeOnline() ? "online" : "offline",
                   ip: "192.0.2.10",
@@ -68,6 +69,7 @@ export function configurationMock({
                 },
                 {
                   id: "sensor-pico",
+                  uniqueId: sensorUniqueId,
                   name: "Sensor Pico",
                   status: "online",
                   ip: "192.0.2.12",
@@ -81,6 +83,7 @@ export function configurationMock({
                 },
                 {
                   id: "health-pico",
+                  uniqueId: healthUniqueId,
                   name: "Health Pico",
                   status: "online",
                   ip: "192.0.2.13",
@@ -94,6 +97,7 @@ export function configurationMock({
                 },
                 {
                   id: oldId,
+                  uniqueId: oldUniqueId,
                   name: "Pico awaiting firmware",
                   status: "online",
                   ip: "192.0.2.11",

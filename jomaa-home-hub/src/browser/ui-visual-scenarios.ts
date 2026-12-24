@@ -83,7 +83,7 @@ export function visualModules(): MockModule[] {
           targets: [
             {
               id: "fixture-board",
-              name: "USB fixture board",
+              name: "Bedroom fan controller",
               uniqueId: "0123456789abcdef",
               mode: "runtime",
               description: "MicroPython over USB",

@@ -37,6 +37,11 @@
 .pico-target[aria-pressed="true"] {
   border-color: var(--accent);
 }
+#pico-panel-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .pico-panel h2:focus {
   outline: none;
 }
