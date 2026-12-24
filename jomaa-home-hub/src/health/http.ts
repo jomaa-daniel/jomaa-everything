@@ -127,16 +127,7 @@ export class HealthHttp {
     if (url.pathname === "/api/devices/picos" && req.method === "GET") {
       json(res, 200, {
         ...wiringCatalog(),
-        devices: this.store
-          .list()
-          .filter((device) => device.latest?.firmware.startsWith("jomaa-pico-health/"))
-          .map((device) => ({
-            id: device.id,
-            name: device.name,
-            status: device.status,
-            ip: device.latest?.ip ?? null,
-            configuration: this.store.configurations.get(device.id),
-          })),
+        devices: this.store.picos(),
       });
       return true;
     }

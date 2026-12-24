@@ -307,7 +307,15 @@ test("An image change keeps a draft visible and clears the warning on save or di
               json: {
                 ...wiringCatalog(),
                 pollMilliseconds: 300,
-                devices: [{ id: "office-pico", name: "Office Pico", status: "online", configuration: current }],
+                devices: [
+                  {
+                    id: "office-pico",
+                    name: "Office Pico",
+                    uniqueId: current.uniqueId,
+                    status: "online",
+                    configuration: current,
+                  },
+                ],
               },
             };
           },
@@ -370,7 +378,14 @@ test("An image change keeps a draft visible and clears the warning on save or di
               ...wiringCatalog(),
               pollMilliseconds: 300,
               devices: [
-                { id: "office-pico", name: "Office Pico", status: "online", ip: "192.0.2.10", configuration: current },
+                {
+                  id: "office-pico",
+                  name: "Office Pico",
+                  uniqueId: current.uniqueId,
+                  status: "online",
+                  ip: "192.0.2.10",
+                  configuration: current,
+                },
               ],
             },
           }),

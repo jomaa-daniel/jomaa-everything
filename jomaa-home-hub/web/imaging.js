@@ -163,11 +163,9 @@ function physicalBoards(usbTargets, wifiDevices) {
     boards.set(key, { key, name: usb.name, usb, wifi: null });
   }
   for (const device of wifiDevices) {
-    const uid = device.configuration?.uniqueId ?? /^pico-([0-9a-f]{16})$/.exec(device.id)?.[1];
-    const key = uid ?? `wifi:${device.id}`;
+    const key = device.uniqueId ?? `wifi:${device.id}`;
     const board = boards.get(key);
     const available = ["online", "degraded"].includes(device.status);
-    if (board?.wifi?.available && (!available || board.wifi.configuration)) continue;
     boards.set(key, { key, name: device.name, usb: board?.usb ?? null, wifi: { ...device, available } });
   }
   return [...boards.values()];

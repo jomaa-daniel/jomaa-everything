@@ -469,7 +469,13 @@ export class Api {
   async #picoInventory({ res }: RequestContext): Promise<void> {
     res.setHeader("Cache-Control", "no-store");
     try {
-      writeJSON(res, 200, await this.#images().inventory());
+      const inventory = await this.#images().inventory();
+      const names = new Map(this.health?.picos().map(({ uniqueId, name }) => [uniqueId, name]));
+      const targets = inventory.targets.map((target) => ({
+        ...target,
+        name: (target.uniqueId && names.get(target.uniqueId)) ?? target.name,
+      }));
+      writeJSON(res, 200, { ...inventory, targets });
     } catch (error) {
       if (error instanceof PicoError) throw error;
       throw new PicoError(503, "USB discovery failed; check the imaging setup and retry");

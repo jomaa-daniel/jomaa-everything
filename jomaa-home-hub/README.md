@@ -205,7 +205,8 @@ control timing and buffer sizes. Install the debug-capable image over USB.
 
 ## USB Pico imaging
 
-The Devices page's Imaging tab includes a USB Picos card.
+The Devices page's Imaging tab lists connected Picos by their registered device
+name when the hub can match their hardware ID.
 Selecting a Pico opens its imaging panel in a cell beside the card, on the same
 page, or below it on narrow screens. The panel loads the functionality catalog
 from `jomaa-images` and starts a confirmed clean flash of one Pico physically

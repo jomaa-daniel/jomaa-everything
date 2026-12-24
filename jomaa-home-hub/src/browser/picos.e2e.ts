@@ -37,7 +37,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
   const catalog = await new ImageCommand(settings).catalog();
   const target = {
     id: "runtime-fixture",
-    name: "Jerry USB Pico",
+    name: "Pico 5303284720e42a9c",
     uniqueId: "5303284720e42a9c",
     mode: "runtime" as const,
     description: "MicroPython over USB",
@@ -88,6 +88,17 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
   const organization = new Organization(":memory:");
   const password = "pico browser owner password";
   store.enroll({ id: "existing-health", name: "Existing device" });
+  const deviceId = `pico-${target.uniqueId}`;
+  const deviceName = "Bedroom fan controller";
+  store.enroll({ id: deviceId, name: deviceName });
+  store.record(deviceId, {
+    bootId: "b".repeat(16),
+    sequence: 1,
+    firmware: "jomaa-pico-health/1.0.0",
+    uptimeSeconds: 10,
+    freeHeapBytes: 12000,
+    status: "healthy",
+  });
   const runs = new PicoRuns(imager, settings, null);
   const origin = await serve(
     new Api(new Hub(), matter, password, accounts, clicks, silentLog, {
@@ -100,6 +111,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
   );
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const deviceButton = page.getByRole("button", { name: `${deviceName} USB · MicroPython`, exact: true });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -115,12 +127,14 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(await page.locator("#devices-panel").isHidden());
     assert.ok(await page.locator("#imaging-panel #usb-picos").isVisible());
     assert.equal(new URL(page.url()).hash, "#imaging");
-    await page.getByRole("button", { name: /Jerry USB Pico/ }).waitFor();
-    await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
+    await deviceButton.waitFor();
+    await deviceButton.click();
     const panel = page.locator("#pico-panel");
     const versionHistory = panel.getByRole("table", { name: "Image version history" });
     const versionRows = versionHistory.locator("tbody tr");
     await panel.getByText("Reading installed settings…").waitFor();
+    assert.equal(await panel.locator("#pico-panel-title").textContent(), `Image ${deviceName}`);
+    assert.equal(await panel.locator("#pico-identity").textContent(), target.uniqueId);
     assert.ok(await panel.locator("#pico-panel-loading").isVisible());
     assert.ok(await panel.locator("#pico-history").isHidden());
     assert.ok(await versionHistory.isHidden());
@@ -140,7 +154,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(Math.abs(box.y - listBox.y) < 2 && box.x >= listBox.x + listBox.width);
     assert.ok(box.x + box.width <= 1280);
     assert.equal(await page.locator("dialog[open]").count(), 0);
-    assert.equal(await page.getByRole("button", { name: /Jerry USB Pico/ }).getAttribute("aria-pressed"), "true");
+    assert.equal(await deviceButton.getAttribute("aria-pressed"), "true");
     assert.ok(await page.locator("#pico-flash").isDisabled());
     await page.getByRole("checkbox", { name: /I²C raw logging/ }).check();
     await page.getByRole("checkbox", { name: /PWM fan control/ }).check();
@@ -168,6 +182,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.locator("#pico-flash").click();
     assert.equal(flashes, 0);
     page.once("dialog", (dialog) => {
+      assert.match(dialog.message(), /Flash Bedroom fan controller \(5303284720e42a9c\)/);
       assert.match(dialog.message(), /erases every file/);
       void dialog.accept();
     });
@@ -177,7 +192,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.equal(flashes, 1);
     assert.ok(await page.getByRole("checkbox", { name: /Temperature reading/ }).isDisabled());
     await page.locator("#pico-close").click();
-    await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
+    await deviceButton.click();
     await page.locator("#pico-run-status", { hasText: "Imaging in progress" }).waitFor();
     assert.equal(flashes, 1);
     events = [
@@ -204,8 +219,8 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.keyboard.press("Escape");
     assert.ok(await panel.isHidden());
     assert.equal(await page.locator(".pico-target:focus").getAttribute("data-target-id"), target.id);
-    assert.equal(await page.getByRole("button", { name: /Jerry USB Pico/ }).getAttribute("aria-pressed"), "false");
-    await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
+    assert.equal(await deviceButton.getAttribute("aria-pressed"), "false");
+    await deviceButton.click();
     await page.locator("#pico-run-status.success").waitFor();
     await page.getByRole("checkbox", { name: /Temperature reading/ }).uncheck();
     await page.getByRole("checkbox", { name: /PWM fan control/ }).check();
@@ -264,7 +279,7 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.screenshot({ path: "/tmp/jomaa-fan-desktop.png", fullPage: false });
     await page.locator("#pico-close").click();
     installed.features = ["wifi", "temperature"];
-    await page.getByRole("button", { name: /Jerry USB Pico/ }).click();
+    await deviceButton.click();
     await page.getByRole("checkbox", { name: /Use saved Wi-Fi settings/ }).waitFor();
     assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
     assert.ok(await page.getByRole("checkbox", { name: /Temperature reading/ }).isChecked());
@@ -307,8 +322,17 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await page.getByRole("tab", { name: "Imaging" }).click();
     assert.ok(await page.locator("#usb-picos").isVisible());
     await page.reload();
-    await page.getByRole("button", { name: /Jerry USB Pico/ }).waitFor();
+    await deviceButton.waitFor();
     assert.equal(await page.getByRole("tab", { name: "Imaging" }).getAttribute("aria-selected"), "true");
+    await deviceButton.click();
+    const renamed = "Upstairs fan controller";
+    store.update(deviceId, { name: renamed });
+    await page.getByRole("button", { name: "Refresh USB" }).click();
+    const renamedButton = page.getByRole("button", { name: `${renamed} USB · MicroPython`, exact: true });
+    await renamedButton.waitFor();
+    assert.equal(await renamedButton.getAttribute("aria-pressed"), "true");
+    assert.equal(await panel.locator("#pico-panel-title").textContent(), `Image ${renamed}`);
+    assert.equal(await panel.locator("#pico-identity").textContent(), target.uniqueId);
     await page.locator("#logout").click();
     await page.locator("#usb-picos").waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);

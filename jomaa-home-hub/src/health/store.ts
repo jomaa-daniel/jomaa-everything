@@ -190,15 +190,37 @@ export class HealthStore {
     return { registered: device.registeredAt === null, duplicate: false, nextIntervalSeconds: device.intervalSeconds };
   }
 
-  list() {
+  #devices() {
     const rows = this.#db.prepare(deviceSelect + " ORDER BY c.enrolled_at DESC, c.id").all() as unknown as DeviceRow[];
-    return rows.map((row) => {
-      const device = this.#device(row);
+    return rows.map((row) => this.#device(row));
+  }
+
+  list() {
+    return this.#devices().map((device) => {
       const fan = this.fan.forDevice(device);
       const capabilities = ["Health reporting"];
       if (fan) capabilities.push("PWM fan control");
       return { ...device, fan, capabilities };
     });
+  }
+
+  picos() {
+    const devices = this.#devices()
+      .filter((device) => device.latest?.firmware.startsWith("jomaa-pico-health/"))
+      .map(({ id, name, status, latest }) => {
+        const configuration = this.configurations.get(id);
+        const uniqueId = configuration?.uniqueId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
+        return { id, name, status, uniqueId, ip: latest?.ip ?? null, configuration };
+      });
+    const boards = new Map<string, (typeof devices)[number]>();
+    const connected = (status: ManagedDevice["status"]) => status === "online" || status === "degraded";
+    for (const device of devices) {
+      const key = device.uniqueId ?? `wifi:${device.id}`;
+      const current = boards.get(key);
+      if (current && connected(current.status) && (!connected(device.status) || current.configuration)) continue;
+      boards.set(key, device);
+    }
+    return [...boards.values()];
   }
 
   get(id: string): ManagedDevice {
