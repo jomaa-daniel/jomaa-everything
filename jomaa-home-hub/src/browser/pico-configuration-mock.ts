@@ -8,6 +8,11 @@ export function configurationMock({
   inspectionFailures = 0,
 }: { pollMilliseconds?: number; activeRunId?: string | null; inspectionFailures?: number } = {}): MockModule {
   const settings = wiringCatalog();
+  const officeUniqueId = "0123456789abcdef";
+  const sensorUniqueId = "1111111111111111";
+  const healthUniqueId = "2222222222222222";
+  const oldUniqueId = "fedcba9876543210";
+  const oldId = `pico-${oldUniqueId}`;
   const wiring: PicoWiring = {
     ...settings.defaults,
     sensor: { ...settings.defaults.sensor, enabled: true },
@@ -16,7 +21,7 @@ export function configurationMock({
   let configuration = {
     installId: "a".repeat(32),
     features: ["wifi", "health", "mcp9808", "fan"],
-    uniqueId: "0123456789abcdef",
+    uniqueId: officeUniqueId,
     transport: "esp8285",
     revision: 0,
     appliedRevision: 0,
@@ -45,6 +50,7 @@ export function configurationMock({
                 ip: "192.0.2.12",
                 configuration: {
                   ...configuration,
+                  uniqueId: sensorUniqueId,
                   features: ["wifi", "health", "mcp9808"],
                   wiring,
                   reportedWiring: wiring,
@@ -57,13 +63,14 @@ export function configurationMock({
                 ip: "192.0.2.13",
                 configuration: {
                   ...configuration,
+                  uniqueId: healthUniqueId,
                   features: ["wifi", "health"],
                   wiring: settings.defaults,
                   reportedWiring: settings.defaults,
                 },
               },
               {
-                id: "old-pico",
+                id: oldId,
                 name: "Pico awaiting firmware",
                 status: "online",
                 ip: "192.0.2.11",
@@ -85,12 +92,25 @@ export function configurationMock({
                 name: "USB Pico",
                 mode: "runtime",
                 available: true,
-                uniqueId: "fedcba9876543210",
+                uniqueId: officeUniqueId,
+                history: [],
+              },
+              {
+                id: "runtime-old",
+                name: "Old USB Pico",
+                mode: "runtime",
+                available: true,
+                uniqueId: oldUniqueId,
                 history: [],
               },
             ],
           },
         }),
+      },
+      {
+        path: "/api/picos/runtime-old/state",
+        method: "GET",
+        respond: () => ({ json: { features: [], wifi: null } }),
       },
       {
         path: "/api/picos/runtime-usb/state",
@@ -101,7 +121,7 @@ export function configurationMock({
             : {
                 json: {
                   features: ["wifi", "health", "mcp9808", "fan"],
-                  wifi: { ssid: "Fixture network", transport: "native" },
+                  wifi: { ssid: "Fixture network", transport: configuration.transport },
                   wiring,
                 },
               },
@@ -135,6 +155,7 @@ export function configurationMock({
           json: {
             configuration: {
               ...configuration,
+              uniqueId: sensorUniqueId,
               features: ["wifi", "health", "mcp9808"],
               wiring,
               reportedWiring: wiring,
@@ -149,6 +170,7 @@ export function configurationMock({
           json: {
             configuration: {
               ...configuration,
+              uniqueId: healthUniqueId,
               features: ["wifi", "health"],
               wiring: settings.defaults,
               reportedWiring: settings.defaults,
@@ -157,7 +179,7 @@ export function configurationMock({
         }),
       },
       {
-        path: "/api/devices/old-pico/configuration",
+        path: `/api/devices/${oldId}/configuration`,
         method: "GET",
         respond: () => ({ json: { configuration: null } }),
       },
