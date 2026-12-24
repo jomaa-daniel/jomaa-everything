@@ -458,7 +458,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   const { page, wifi, origin } = fixture;
   await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
-  assert.ok(await page.locator("#add-fan").isVisible());
+  await page.locator("#add-fan:enabled").waitFor();
   await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-signal="sda"]').click();
   await page.locator('[data-gpio="8"]').click();
