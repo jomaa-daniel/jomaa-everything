@@ -6,7 +6,13 @@ export function configurationMock({
   pollMilliseconds = 100,
   activeRunId = null,
   inspectionFailures = 0,
-}: { pollMilliseconds?: number; activeRunId?: string | null; inspectionFailures?: number } = {}): MockModule {
+  officeOnline = () => true,
+}: {
+  pollMilliseconds?: number;
+  activeRunId?: string | null;
+  inspectionFailures?: number;
+  officeOnline?: () => boolean;
+} = {}): MockModule {
   const settings = wiringCatalog();
   const officeUniqueId = "0123456789abcdef";
   const sensorUniqueId = "1111111111111111";
@@ -42,7 +48,13 @@ export function configurationMock({
             ...settings,
             pollMilliseconds,
             devices: [
-              { id: "office-pico", name: "Office Pico", status: "online", ip: "192.0.2.10", configuration },
+              {
+                id: "office-pico",
+                name: "Office Pico",
+                status: officeOnline() ? "online" : "offline",
+                ip: "192.0.2.10",
+                configuration,
+              },
               {
                 id: "sensor-pico",
                 name: "Sensor Pico",
@@ -192,7 +204,7 @@ export function configurationMock({
           return {
             json: {
               features: ["wifi", "health", "mcp9808", "fan"],
-              wifi: { ssid: "Fixture network", transport: "native" },
+              wifi: { ssid: "Fixture network", transport: configuration.transport },
               wiring: desired,
             },
           };

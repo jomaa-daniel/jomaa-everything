@@ -16,9 +16,10 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     channel: process.env["PICO_TEST_BROWSER_CHANNEL"] ?? "chrome",
     headless: true,
   });
+  let officeOnline = true;
   const site = await MockBrowser.open({
     browser,
-    modules: [configurationMock({ pollMilliseconds: 500 })],
+    modules: [configurationMock({ pollMilliseconds: 500, officeOnline: () => officeOnline })],
     path: "/debug",
     viewport: { width: 1440, height: 1000 },
   });
@@ -29,7 +30,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     if (screenshotDirectory) await page.screenshot({ path: `${screenshotDirectory}/${name}.png`, fullPage: true });
   };
   try {
-    await page.locator(`[data-target="wifi:office-pico"]`).click();
+    await page.locator(`[data-target="0123456789abcdef"]`).click();
     await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
     assert.equal(await page.locator(".pin-bank button").count(), 40);
     assert.ok(await page.getByRole("button", { name: "Pin 1, GP0, RADIO", exact: true }).isDisabled());
@@ -39,10 +40,12 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     assert.equal(await page.locator("#left-pins button:focus").getAttribute("data-gpio"), "4");
     await capture("desktop-unconfigured");
     assert.equal(await page.getByRole("list", { name: "Picos", exact: true }).getByRole("listitem").count(), 4);
-    const office = page.getByRole("group", { name: "Office Pico", exact: true });
-    assert.equal(await office.getByRole("button").count(), 2);
-    await office.getByRole("button", { name: "USB Connected", exact: true }).waitFor();
-    await office.getByRole("button", { name: "Wi-Fi 192.0.2.10", exact: true }).waitFor();
+    const office = page.getByRole("button", { name: "Office Pico USB · Wi-Fi", exact: true });
+    assert.equal(await office.count(), 1);
+    assert.equal(await office.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#pico-list button").count(), 4);
+    await page.getByRole("button", { name: "Start debug", exact: true }).waitFor();
+    assert.equal(site.network.requests.filter((r) => r.url.pathname === "/api/picos/runtime-usb/state").length, 0);
     assert.equal(await page.locator("#pico-list [aria-pressed=true]").count(), 1);
     assert.equal(await page.locator(".feature-summary").count(), 0);
     await page.locator("#remove-sensor").click();
@@ -108,26 +111,24 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator('[data-signal="tach"]').click();
     assert.equal(await page.locator("#wire-traces .fan-wire").count(), 1);
     page.once("dialog", (dialog) => void dialog.dismiss());
-    await page.locator('[data-target="wifi:sensor-pico"]').click();
-    assert.equal(await page.locator("#pico-list [aria-pressed=true]").getAttribute("data-target"), "wifi:office-pico");
+    await page.locator('[data-target="1111111111111111"]').click();
+    assert.equal(await page.locator("#pico-list [aria-pressed=true]").getAttribute("data-target"), "0123456789abcdef");
     await page.locator("#discard").click();
     await page.reload();
-    await page.locator('[data-target="wifi:office-pico"][aria-pressed=true]').waitFor();
+    await page.locator('[data-target="0123456789abcdef"][aria-pressed=true]').waitFor();
     await page.locator('[data-gpio="14"][data-wire="tach"]').waitFor();
-    await page.locator(`[data-target="wifi:sensor-pico"]`).click();
+    await page.locator(`[data-target="1111111111111111"]`).click();
     await page.locator("#sensor-fields").waitFor();
     assert.ok(await page.locator("#fan-fields").isHidden());
     assert.equal(await page.locator("[data-signal]:visible").count(), 2);
     assert.ok(await page.locator("#add-fan").isHidden());
     await capture("mobile-sensor-only");
-    await page.locator(`[data-target="wifi:health-pico"]`).click();
+    await page.locator(`[data-target="2222222222222222"]`).click();
     await page.locator("#features-empty").waitFor();
     assert.ok(await page.locator("#diagram-cell").isHidden());
     await capture("mobile-health-only");
     assert.ok(await page.locator("#save").isDisabled());
-    const old = page.getByRole("group", { name: "Pico awaiting firmware", exact: true });
-    await old.getByRole("button", { name: "USB Connected", exact: true }).waitFor();
-    await old.getByRole("button", { name: "Wi-Fi Needs imaging", exact: true }).click();
+    await page.getByRole("button", { name: "Pico awaiting firmware USB · Wi-Fi", exact: true }).click();
     await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
     assert.ok(await page.getByRole("group", { name: "Canvas zoom" }).isHidden());
@@ -136,10 +137,10 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await imaging.waitFor();
     assert.equal(await imaging.getAttribute("href"), "/manage#imaging");
     await capture("mobile-unknown");
-    await page.getByRole("button", { name: "Open simulator" }).click();
-    await page.locator("#simulator").waitFor();
-    await page.locator("#sensor-fields").waitFor();
-    await page.locator(`[data-target="usb:runtime-usb"]`).click();
+    await page.getByRole("button", { name: "Open simulator" }).waitFor();
+    officeOnline = false;
+    await page.getByRole("button", { name: "Refresh devices" }).click();
+    await page.getByRole("button", { name: "Office Pico USB", exact: true }).click();
     await page.locator("#sensor-fields").waitFor();
     await page.locator("#add-fan").click();
     await page.locator('[data-signal="pwm"]').click();
@@ -148,6 +149,12 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
     assert.ok(await page.locator("#add-fan").isHidden());
     assert.equal(site.network.requests.filter((request) => request.url.pathname.endsWith("/flash")).length, 0);
+    assert.equal(
+      site.network.requests.filter(
+        (r) => r.method === "PUT" && r.url.pathname === "/api/picos/runtime-usb/configuration",
+      ).length,
+      1,
+    );
     await page.locator('[data-signal="pwm"]').click();
     await page.locator('[data-signal="pwm"]').click();
     await page.locator('[data-gpio="20"]').click();
@@ -183,19 +190,19 @@ test("USB imaging and failed inspection show the correct status and can be refre
   });
   const site = await MockBrowser.open({
     browser,
-    modules: [configurationMock({ activeRunId: "active-run" })],
+    modules: [configurationMock({ activeRunId: "active-run", officeOnline: () => false })],
     path: "/debug",
     viewport: { width: 390, height: 844 },
   });
   const { page } = site;
   page.setDefaultTimeout(8000);
   try {
-    await page.locator(`[data-target="usb:runtime-usb"]`).click();
+    await page.locator(`[data-target="0123456789abcdef"]`).click();
     await page.locator("#selection-status", { hasText: "A USB imaging operation is active" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
     const directory = process.env["PICO_SCREENSHOT_DIR"];
     if (directory) await page.screenshot({ path: `${directory}/mobile-usb-imaging.png`, fullPage: true });
-    site.network.use(configurationMock({ inspectionFailures: 1 }));
+    site.network.use(configurationMock({ inspectionFailures: 1, officeOnline: () => false }));
     await page.getByRole("button", { name: "Refresh devices" }).click();
     await page.locator("#selection-status", { hasText: "USB inspection timed out" }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Retry reading" }).isVisible());
@@ -209,8 +216,10 @@ test("USB imaging and failed inspection show the correct status and can be refre
     });
     await page.reload();
     await page.locator("#pico-list button").first().waitFor();
-    assert.ok(await page.locator("#configuration").isHidden());
-    assert.equal(await page.locator("#pico-list [aria-pressed=true]").count(), 0);
+    const unavailable = page.getByRole("button", { name: "Office Pico Unavailable", exact: true });
+    await unavailable.waitFor();
+    assert.equal(await unavailable.getAttribute("aria-pressed"), "true");
+    await page.locator("#selection-status", { hasText: "This Pico is unavailable" }).waitFor();
   } finally {
     await site.close();
     await browser.close();
@@ -246,7 +255,7 @@ test("An image change keeps a draft visible and clears the warning on save or di
   };
   let reports = 0;
   try {
-    await page.locator(`[data-target="wifi:office-pico"]`).click();
+    await page.locator(`[data-target="0123456789abcdef"]`).click();
     await page.locator("#sensor-fields").waitFor();
     await page.locator('[data-signal="sda"]').click();
     await page.locator('[data-signal="sda"]').click();
@@ -344,8 +353,9 @@ test("An image change keeps a draft visible and clears the warning on save or di
 });
 
 test("Power wires and movable parts stay on the drawing for one Pico", async (t) => {
+  let officeOnline = true;
   const site = await MockBrowser.open({
-    modules: [configurationMock()],
+    modules: [configurationMock({ officeOnline: () => officeOnline })],
     path: "/debug",
     viewport: { width: 1380, height: 1160 },
   });
@@ -358,7 +368,7 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   const signal = (name: string) => page.locator(`[data-signal="${name}"]`);
   const drawn = page.locator("#wire-traces .power-wire");
   const sensor = page.locator("#sensor-fields");
-  const office = page.locator('[data-target="wifi:office-pico"]');
+  const office = page.locator('[data-target="0123456789abcdef"]');
   await office.click();
   await sensor.waitFor();
   await gpio(4).click();
@@ -402,14 +412,20 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   assert.ok(after && Math.abs(after.x - before.x - 40) < 2 && Math.abs(after.y - before.y - 100) < 2);
   assert.ok(await page.locator("#save").isDisabled());
   const position = await sensor.getAttribute("style");
-  await page.locator('[data-target="usb:runtime-usb"]').click();
+  officeOnline = false;
+  await page.getByRole("button", { name: "Refresh devices" }).click();
+  const usbOnly = page.getByRole("button", { name: "Office Pico USB", exact: true });
+  await usbOnly.waitFor();
+  assert.equal(await usbOnly.getAttribute("aria-pressed"), "true");
   await sensor.waitFor();
   assert.ok(await sensor.getAttribute("style"));
   assert.equal(await drawn.count(), 2);
-  await page.locator('[data-target="wifi:sensor-pico"]').click();
+  await page.locator('[data-target="1111111111111111"]').click();
   await sensor.waitFor();
   assert.equal(await drawn.count(), 0);
-  await office.click();
+  officeOnline = true;
+  await page.getByRole("button", { name: "Refresh devices" }).click();
+  await page.getByRole("button", { name: "Office Pico USB · Wi-Fi", exact: true }).click();
   await sensor.waitFor();
   assert.equal(await drawn.count(), 2);
   await page.reload();
@@ -467,7 +483,7 @@ test("Terminals face the Pico and wires turn on grid dots when parts cross the b
   });
   t.after(() => site.close());
   const { page } = site;
-  await page.locator('[data-target="wifi:office-pico"]').click();
+  await page.locator('[data-target="0123456789abcdef"]').click();
   await page.locator("#add-fan").click();
   for (const [signal, pin] of [
     ["pwm", 15],
@@ -532,7 +548,7 @@ test("Zoom, board ratings and compatible diagram terminals persist without chang
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(7000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator("#sensor-fields").waitFor();
   const width = (await p.locator("#pico-board").boundingBox())?.width;
   await p.locator("#zoom-out").click();
@@ -615,7 +631,7 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(7000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
 
   for (const type of ["supply", "fan", "fan", "oled"]) await p.locator(`[data-add="${type}"]`).click();
   const fans = p.locator('.extra[data-kind="fan"]');
@@ -678,7 +694,7 @@ test("Parts stay within reach while editing an incomplete circuit", async (t) =>
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(6000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator("#add-fan").click();
   assert.ok(await p.locator("#save").isDisabled());
   assert.equal(await p.locator("#supply, #connections, #power-guide, #fan-guide, #save-description").count(), 0);
@@ -731,7 +747,7 @@ test("Clicking the wire itself opens a small menu there and inserts a joint", as
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(6000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator('[data-splice="sda"]').waitFor();
   for (const width of [1280, 390]) {
     await p.setViewportSize({ width, height: 860 });
@@ -780,7 +796,7 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(6000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator("#remove-sensor").click();
   await p.locator("#add-fan").click();
   for (const [signal, pin] of [
@@ -877,7 +893,7 @@ test("Power pulses follow a switched buck and boost circuit and only the fan bla
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(7000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   for (const kind of ["supply", "buck", "boost", "fan"]) await p.locator(`[data-add="${kind}"]`).click();
   const part = (kind: string) => p.locator(`.extra[data-kind="${kind}"]`);
   const socket = (kind: string, role: string, rail: string) =>
@@ -946,7 +962,7 @@ test("Dragging the grid pans the entire drawing and dragging a component moves o
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(6000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator("#sensor-fields").waitFor();
   await p.locator('[data-add="buck"]').click();
   await p.locator("#format-layout").click();
@@ -1003,7 +1019,7 @@ test("A wired sensor can cross every layout edge, and the slide switch moves wit
   t.after(() => site.close());
   const p = site.page;
   p.setDefaultTimeout(7000);
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator("#sensor-fields").waitFor();
   await p.locator('[data-add="switch"]').click();
   await p.locator("#format-layout").click();
@@ -1077,7 +1093,7 @@ test("Zoom scales the full drawing around the viewport center without rearrangin
   });
   t.after(() => site.close());
   const p = site.page;
-  await p.locator('[data-target="wifi:office-pico"]').click();
+  await p.locator('[data-target="0123456789abcdef"]').click();
   await p.locator("#sensor-fields").waitFor();
   await p.locator("#add-fan").click();
   for (const kind of ["supply", "buck", "switch", "boost"]) await p.locator(`[data-add="${kind}"]`).click();

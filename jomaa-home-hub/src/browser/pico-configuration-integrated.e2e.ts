@@ -41,6 +41,7 @@ const usbTarget: PicoTarget = {
   unavailableReason: null,
 };
 const wifiId = "wifi-integration";
+const wifiUniqueId = "0123456789abcdef";
 const password = "pico integration owner password";
 const initialWiring = (): PicoWiring => {
   const defaults = wiringCatalog().defaults;
@@ -209,7 +210,7 @@ class WifiPico {
       {
         features: this.files.image.features,
         installId: this.files.image.installId,
-        uniqueId: "0123456789abcdef",
+        uniqueId: wifiUniqueId,
         transport: "native",
         appliedRevision: claimedRevision,
         debug: samples ? { session: this.debugSession, bootId: "a".repeat(16), samples } : undefined,
@@ -383,7 +384,7 @@ async function openFixture(t: TestContext, viewport: { width: number; height: nu
 test("Browser saves USB wiring through the real backend and preserves installed features and files", async (t) => {
   const fixture = await openFixture(t, { width: 1440, height: 1000 }, true);
   const { page, usb, origin } = fixture;
-  await page.locator(`[data-target="usb:${usbTarget.id}"]`).click();
+  await page.locator(`[data-target="${usbTarget.uniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.ok(await page.locator("#fan-fields").isHidden());
   assert.ok(await page.locator("#add-fan").isHidden());
@@ -438,7 +439,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
   await page.goto("about:blank");
   fixture.restartBackend();
   await page.goto(origin + "/debug");
-  await page.locator(`[data-target="usb:${usbTarget.id}"][aria-pressed=true]`).waitFor();
+  await page.locator(`[data-target="${usbTarget.uniqueId}"][aria-pressed=true]`).waitFor();
   await page.locator("#sensor-fields").waitFor();
   assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
   assert.deepEqual(usb.files.savedFiles(), originalFiles);
@@ -453,7 +454,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
 test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico applies and reports it", async (t) => {
   const fixture = await openFixture(t, { width: 390, height: 844 });
   const { page, wifi, origin } = fixture;
-  await page.locator(`[data-target="wifi:${wifiId}"]`).click();
+  await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.ok(await page.locator("#add-fan").isVisible());
   await page.locator('[data-signal="sda"]').click();
@@ -536,7 +537,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(persisted.appliedRevision, 1);
   assert.deepEqual(persisted.wiring, command.wiring);
   await page.goto(origin + "/debug");
-  await page.locator(`[data-target="wifi:${wifiId}"][aria-pressed=true]`).waitFor();
+  await page.locator(`[data-target="${wifiUniqueId}"][aria-pressed=true]`).waitFor();
   await page.locator("#sensor-fields").waitFor();
   assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
   assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
@@ -574,7 +575,7 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
   wifi.apply({ revision: queued.revision, wiring });
   await wifi.report();
   assert.equal(wifi.debugSession, null);
-  await page.locator(`[data-target="wifi:${wifiId}"]`).click();
+  await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#debug-toggle:enabled").waitFor();
   const first = page.waitForResponse((r) => r.url().endsWith("/debug"));
   await page.locator("#debug-toggle").click();
@@ -603,7 +604,7 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
   await page.locator("#debug-toggle").click();
   assert.ok(await page.locator("#debug-view").isHidden());
   await page.locator("#debug-toggle").click();
-  await page.locator(`[data-target="usb:${usbTarget.id}"]`).click();
+  await page.locator(`[data-target="${usbTarget.uniqueId}"]`).click();
   await page.locator("#debug-panel").waitFor({ state: "hidden" });
   assert.equal(await page.locator("#debug-toggle").getAttribute("aria-pressed"), "false");
   assert.equal(requests.filter((r) => r.method === "PUT").length, 0);
@@ -690,7 +691,7 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   await page.locator("#remove-fan").click();
   await page.locator("#sim-run").click();
   await page.locator("#sim-state", { hasText: "Ran jomaa-pico-health" }).waitFor();
-  await page.locator(`[data-target="wifi:${wifiId}"]`).click();
+  await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.ok(await page.locator("#simulator").isHidden());
   assert.equal(await page.locator(".extra").count(), 0);
@@ -788,7 +789,7 @@ test("Virtual GPIOs report actual sensor registers, per-pin PWM and tach feedbac
   await page.locator("#pin-value-26", { hasText: "3.30 V" }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate("document.documentElement.scrollWidth<=innerWidth"));
-  await page.locator(`[data-target="wifi:${wifiId}"]`).click();
+  await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   assert.ok(await panel.isHidden());
   assert.equal(await page.locator(".pin-bank [data-sample]").count(), 0);
@@ -801,7 +802,7 @@ test("Simulate board runs the selected Pico's unsaved wiring in place and never 
   const fixture = await openFixture(t, { width: 1480, height: 1150 });
   const { page, usb, wifi, requests } = fixture;
   const before = wifi.files.savedFiles();
-  const target = page.locator(`[data-target="wifi:${wifiId}"]`);
+  const target = page.locator(`[data-target="${wifiUniqueId}"]`);
   await target.click();
   await page.locator("#sensor-fields").waitFor();
   const pin = (gpio: number) => page.locator(`[data-gpio="${gpio}"]`);
@@ -874,7 +875,7 @@ test("Simulate board runs the selected Pico's unsaved wiring in place and never 
   if (dir) await page.screenshot({ path: join(dir, "inline.png"), fullPage: true });
   await stop.click();
   await page.locator("#discard").click();
-  await page.locator(`[data-target="usb:${usbTarget.id}"]`).click();
+  await page.locator(`[data-target="${usbTarget.uniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   await start.click();
   await page.locator("#sim-reading", { hasText: "No response" }).waitFor();
