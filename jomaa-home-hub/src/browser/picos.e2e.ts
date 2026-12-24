@@ -334,9 +334,11 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.equal(await renamedButton.getAttribute("aria-pressed"), "true");
     assert.equal(await panel.locator("#pico-panel-title").textContent(), `Image ${renamed}`);
     assert.equal(await panel.locator("#pico-identity").textContent(), target.uniqueId);
-    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
     assert.equal(
-      await panel.locator("#pico-panel-title").evaluate((title) => title.scrollWidth <= title.clientWidth),
+      await page.evaluate(`(() => {
+        const title = document.getElementById("pico-panel-title");
+        return title.scrollWidth <= title.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+      })()`),
       true,
     );
     await page.locator("#logout").click();
