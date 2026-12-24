@@ -201,7 +201,7 @@ export const visualScenarios: readonly VisualScenario[] = [
     name: "wiring-legacy",
     path: "/debug",
     enter: async (page) => {
-      await page.getByRole("button", { name: "Pico awaiting firmware USB · Wi-Fi" }).click();
+      await page.locator('[data-target="fedcba9876543210"]').click();
     },
     ready: (page) => page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }),
     action: (page) => page.locator("#open-simulator"),
