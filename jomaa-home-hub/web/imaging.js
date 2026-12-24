@@ -210,7 +210,7 @@ async function refresh({ automatic = false } = {}) {
       const unsaved = dirty();
       if (!selected && key) {
         const rememberedUsb = /^[0-9a-f]{16}$/.test(key) ? { key, name: `Pico ${key}`, usb: null, wifi: null } : null;
-        if (target || rememberedUsb) await choose(target ?? rememberedUsb, { fetchWifi: false });
+        if (target || rememberedUsb) await choose(target ?? rememberedUsb);
       } else if (selected) {
         const previous = selected;
         selected = target ?? {
@@ -223,7 +223,7 @@ async function refresh({ automatic = false } = {}) {
           !automatic ||
           (!wifiReady() && usbReady() && (!wasUsbReady || wasWifiReady || previous.usb?.id !== selected.usb?.id))
         ) {
-          await readBoard({ preserveDraft: unsaved, fetchWifi: false });
+          await readBoard({ preserveDraft: unsaved });
         } else if (!equal(previous, selected) || wasUsbReady !== usbReady()) {
           if (wifiReady()) inspectionError = "";
           if (!unsaved) wiring = structuredClone(desiredWiring() ?? catalog.defaults);
@@ -286,7 +286,7 @@ function renderTargets() {
     }),
   );
 }
-async function choose(target, options) {
+async function choose(target) {
   if (busy) return;
   closeWireMenu();
   stopDebug();
@@ -302,22 +302,16 @@ async function choose(target, options) {
   setText("apply-error", "");
   showMode();
   renderTargets();
-  await readBoard(options);
+  await readBoard();
 }
-async function readBoard({ preserveDraft = false, fetchWifi = true } = {}) {
+async function readBoard({ preserveDraft = false } = {}) {
   const request = requests.begin("selection");
   clearTimeout(timer);
-  const readWifi = fetchWifi && selected.wifi?.available;
-  inspecting = Boolean(readWifi || (!wifiReady() && usbReady()));
+  inspecting = !wifiReady() && usbReady();
   inspectionError = "";
   render();
   try {
-    if (readWifi) {
-      const { configuration } = await client.request(configurationPath(selected.wifi.id), { signal: request.signal });
-      if (!request.isCurrent()) return;
-      selected.wifi = { ...selected.wifi, configuration };
-    }
-    if (!wifiReady() && usbReady()) {
+    if (inspecting) {
       const state = await client.request(`${picosPath}/${encodeURIComponent(selected.usb.id)}/state`, {
         signal: request.signal,
       });
