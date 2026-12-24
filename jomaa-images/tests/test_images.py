@@ -34,7 +34,7 @@ class ImagesTests(unittest.TestCase):
                 elif isinstance(item, list) and item and isinstance(item[0], dict):
                     check(item[0], name + "[].")
         check(self.config)
-        for key in ("usbTimeoutSeconds", "verificationSeconds", "healthIntervalSeconds"):
+        for key in ("usbTimeoutSeconds", "verificationSeconds", "healthIntervalSeconds", "inspectionAttempts"):
             invalid = {**self.config, key: 0}
             file = self.path / "config.json"
             file.write_text(json.dumps(invalid))
@@ -137,7 +137,7 @@ class ImagesTests(unittest.TestCase):
             state = images.inspect_state(target["id"], self.config, host)
             self.assertEqual(state["features"], ["wifi"])
             host.usb.assert_called_once_with("selected-port", "resume", "reset")
-            host.inspect.assert_called_once_with("selected-port")
+            host.inspect.assert_called_once_with("selected-port", target["uniqueId"])
             host.usb.reset_mock()
             host.inspect.side_effect = images.ImageError("Unresponsive console")
             with self.assertRaises(images.ImageError):
@@ -151,6 +151,46 @@ class ImagesTests(unittest.TestCase):
             self.assertEqual(images.inspect_state(target["id"], self.config, host), {"features": [], "wifi": None})
             host.bootstrap.assert_not_called()
             host.inspect.assert_not_called()
+
+    def test_usb_inspection_retries_an_incomplete_reply_on_the_selected_port(self):
+        installed = self.installed(features=["wifi"])
+        uid = installed["uniqueId"]
+        host = images.Host(self.config)
+        response = images.INSPECTION_MARKER + json.dumps(installed).encode() + b"\r\n"
+        host.usb = Mock(side_effect=[b"", images.INSPECTION_MARKER + b"{", response])
+        with patch.object(host.wifi, "ports", return_value={uid: "selected-port"}), patch.object(images.time, "sleep"):
+            self.assertEqual(host.inspect("selected-port", uid), installed)
+        self.assertEqual([call.args[:3] for call in host.usb.call_args_list],
+                         [("selected-port", "resume", "exec")] * 3)
+
+    def test_usb_inspection_never_retries_on_a_reused_port(self):
+        host = images.Host(self.config)
+        uid = "5303284720e42a9c"
+        host.usb = Mock(return_value=b"")
+        with patch.object(host.wifi, "ports", return_value={uid: "new-port", "530328472857581c": "selected-port"}), \
+                patch.object(images.time, "sleep"):
+            with self.assertRaisesRegex(images.ImageError, "changed USB ports"):
+                host.inspect("selected-port", uid)
+        host.usb.assert_called_once()
+
+    def test_failed_preflash_inspection_restarts_only_the_selected_pico(self):
+        host = images.Host(self.config)
+        uid = "5303284720e42a9c"
+        target = {"id": "selected", "mode": "runtime", "uniqueId": uid, "port": "selected-port", "available": True}
+        host.bootstrap = Mock()
+        host.usb = Mock(return_value=b"")
+        with patch.object(host.wifi, "ports", return_value={uid: "selected-port", "530328472857581c": "other-port"}), \
+                patch.object(host.wifi, "stable_port", return_value="selected-port") as stable, \
+                patch.object(host.wifi, "download") as download, patch.object(images.time, "sleep"), \
+                patch.object(images, "ROOT", self.path), patch.object(images, "discover", return_value=[target]):
+            with self.assertRaisesRegex(images.ImageError, "did not return its USB identity after retrying"):
+                images.execute(target["id"], {"features": ["temperature"], "wifi": None}, self.config,
+                               lambda event: None, host)
+        download.assert_not_called()
+        stable.assert_called_once_with(uid, "selected-port")
+        self.assertEqual([call.args[:3] for call in host.usb.call_args_list],
+                         [("selected-port", "resume", "exec")] * self.config["inspectionAttempts"] +
+                         [("selected-port", "resume", "reset")])
 
     def test_mount_failure_reports_bootsel_access_without_exposing_command_output(self):
         host = images.Host(self.config)
@@ -293,7 +333,7 @@ class ImagesTests(unittest.TestCase):
             host.reimage(target,
                          {"features": ["temperature"], "wifi": None}, self.path, lambda value: None)
         host.usb.assert_not_called()
-        host.inspect.assert_called_once_with("fixture-port")
+        host.inspect.assert_called_once_with("fixture-port", uid)
 
     def test_disconnected_target_has_no_usb_operations(self):
         host = Mock()
