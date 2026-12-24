@@ -84,7 +84,7 @@ export function visualModules(): MockModule[] {
             {
               id: "fixture-board",
               name: "USB fixture board",
-              uniqueId: "0011223344556677",
+              uniqueId: "0123456789abcdef",
               mode: "runtime",
               description: "MicroPython over USB",
               available: true,
@@ -189,7 +189,8 @@ export const visualScenarios: readonly VisualScenario[] = [
     path: "/debug",
     enter: async (page) => {
       await page.locator("#pico-list, #pico-select").waitFor();
-      if (await page.locator("#pico-list").count()) await page.locator('[data-target="wifi:office-pico"]').click();
+      if (await page.locator("#pico-list").count())
+        await page.locator('[data-target="0123456789abcdef"], [data-target="wifi:office-pico"]').click();
       else await page.getByLabel("Pico", { exact: true }).selectOption("wifi:office-pico");
       await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
     },

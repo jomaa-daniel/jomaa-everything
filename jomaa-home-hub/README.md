@@ -55,11 +55,13 @@ Set `MATTER_LOG_LEVEL` (`debug`, `info`, `notice`, `warn`, `error`; default
 ## Pico Debug
 
 Open **Home → Pico Debug** or choose **Pico Debug** in the main navigation at
-`/debug`. Each Pico card shows its available USB and Wi-Fi connections. Choose
-a connection to open the board. **Needs imaging** means the Pico has sent a
-health report and the hub has no wiring report. This browser remembers the
-last connection for your account and reopens it when available. Signing out
-of the page clears the selection.
+`/debug`. Select a Pico to open its wiring board. The page uses Wi-Fi for live
+debugging and prefers it for reading and saving wiring. When Wi-Fi cannot
+provide the wiring, a connected USB runtime board supplies it. **Needs imaging**
+means the Pico has sent a health report and the hub has no wiring report.
+Use **Open Pico Imaging** for USB flashing. This browser remembers the selected
+Pico for your account and reopens it when available. Signing out clears the
+selection.
 
 Add an MCP9808 or four-pin fan. Tap any connected pin to remove its wire.
 Tap two free pins in either order or drag between them to connect. The first
