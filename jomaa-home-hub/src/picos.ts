@@ -175,8 +175,6 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
     wiring.strip.enabled !== ordered.includes("ws2815")
   )
     throw new PicoError(400, "Wiring must match the selected functions");
-  if (ordered.includes("i2c") && wiring.sensor.enabled)
-    throw new PicoError(400, "Choose MCP9808 monitoring or raw I²C logging");
   return { features: ordered, wifi, wiring };
 }
 

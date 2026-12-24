@@ -340,13 +340,19 @@ async function readBoard({ preserveDraft = false, fetchWifi = true } = {}) {
 function boardTransport() {
   return wifiWiring()?.transport ?? installed?.wifi?.transport ?? catalog.defaultWifiTransport;
 }
-function availablePins() {
+function availablePins(group) {
   const transport = boardTransport();
+  const loggingPins =
+    hasFeature("i2c") && group !== "sensor"
+      ? catalog.loggingBuses
+          .filter(({ id }) => !wiring.sensor.enabled || id !== wiring.sensor.bus)
+          .flatMap(({ sda, scl }) => [sda, scl])
+      : [];
   return catalog.header.filter(
     (gpio) =>
       typeof gpio === "number" &&
       (transport !== "esp8285" || !catalog.reserved.includes(gpio)) &&
-      (!hasFeature("i2c") || !catalog.loggingPins.includes(gpio)),
+      !loggingPins.includes(gpio),
   );
 }
 function validation() {
@@ -366,7 +372,7 @@ function validation() {
     return "Connect both CLK and DT to finish the rotary encoder.";
   if (
     sensor.enabled &&
-    (![sensor.sda, sensor.scl].every((p) => pins.includes(p)) ||
+    (![sensor.sda, sensor.scl].every((p) => availablePins("sensor").includes(p)) ||
       sensor.sda % 2 ||
       sensor.scl % 2 !== 1 ||
       [sensor.sda, sensor.scl].some((p) => Math.floor(p / 2) % 2 !== sensor.bus))
@@ -412,10 +418,11 @@ function onPin(gpio) {
   return signals.find((signal) => assigned(signal) === gpio);
 }
 function compatible(signal, gpio) {
-  if (!canWire(signalGroup(signal)) || !availablePins().includes(gpio)) return false;
+  const group = signalGroup(signal);
+  if (!canWire(group) || !availablePins(group).includes(gpio)) return false;
   const taken = onPin(gpio);
   if (taken && taken !== signal) return false;
-  if (signalGroup(signal) !== "sensor") return true;
+  if (group !== "sensor") return true;
   const partner = assigned(signal === "sda" ? "scl" : "sda");
   return gpio % 2 === (signal === "sda" ? 0 : 1) && (partner === null || pinBus(gpio) === pinBus(partner));
 }
@@ -888,8 +895,7 @@ function renderDiagram() {
     pin.setAttribute("aria-label", `Pin ${catalog.header.indexOf(gpio) + 1}, GP${gpio}${role ? ", " + role : ""}`);
     showConnector(
       pin,
-      !reserved &&
-        (assignedSignal || signals.some((id) => compatible(id, gpio)) || ports.some((port) => matchesPort(port, pin))),
+      assignedSignal || signals.some((id) => compatible(id, gpio)) || ports.some((port) => matchesPort(port, pin)),
     );
     pin.title = reserved ? "Reserved by the image" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
   }

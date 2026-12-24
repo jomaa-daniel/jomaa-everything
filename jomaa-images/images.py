@@ -169,8 +169,6 @@ def validate_request(value, config):
             raise ImageError("Invalid Wi-Fi settings")
     _, setup = helpers(config)
     runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
-    if "mcp9808" in features and "i2c" in features:
-        raise ImageError("Choose MCP9808 monitoring or raw I²C logging")
     image_wiring(value, config, runtime)
     return {**value, "features": [x["id"] for x in config["features"] if x["id"] in features]}
 
@@ -346,8 +344,10 @@ def prepare(output, request, config, device_config=None, certificate=None):
                       "encoder": {key: connections["encoder"][key] for key in config["encoder"]},
                       "strip": {**config["strip"], "gpio": connections["strip"]["data"]}}
     diagram_runtime = runtime
-    if "mcp9808" in image["features"]:
-        sensor = connections["sensor"]
+    sensor = connections["sensor"]
+    if "i2c" in image["features"]:
+        diagram_runtime = {**runtime, "buses": wiring.logging_buses(runtime, sensor)}
+    elif sensor["enabled"]:
         diagram_runtime = {**runtime, "buses": [{"id": sensor["bus"], "sda": sensor["sda"], "scl": sensor["scl"]}]}
     (output / pinout.PINOUT_FILE).write_text(
         pinout.render(diagram_config, diagram_runtime, image["features"], transport), encoding="utf-8")

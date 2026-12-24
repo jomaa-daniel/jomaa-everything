@@ -44,6 +44,29 @@ test("Pico wiring rejects unavailable pins, wrong buses and collisions", () => {
   );
 });
 
+test("Raw capture shares the sensor's controller and reserves the other controller's GPIOs", () => {
+  const defaults = wiringCatalog().defaults;
+  const features = ["i2c", "mcp9808", "fan"];
+  const sensor = { ...defaults.sensor, enabled: true };
+  const wiring = { ...defaults, sensor };
+  assert.deepEqual(picoWiring(wiring, "esp8285", features), wiring);
+
+  const moved = {
+    ...wiring,
+    sensor: { ...sensor, sda: 8, scl: 9 },
+    fan: { ...defaults.fan, enabled: true, pwm: 4 },
+  };
+  assert.deepEqual(picoWiring(moved, "esp8285", features), moved);
+  assert.throws(
+    () => picoWiring({ ...moved, fan: { ...moved.fan, pwm: 6 } }, "esp8285", features),
+    /raw I²C logging pins/,
+  );
+  assert.throws(
+    () => picoWiring({ ...moved, sensor: { ...moved.sensor, enabled: false } }, "esp8285", features),
+    /raw I²C logging pins/,
+  );
+});
+
 test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins", () => {
   const store = new HealthStore(":memory:");
   try {

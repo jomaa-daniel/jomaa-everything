@@ -159,7 +159,7 @@ export function wiringCatalog() {
     vsys: config.vsys,
     header: picoHeader,
     reserved: [runtime.espUart.tx, runtime.espUart.rx],
-    loggingPins: runtime.buses.flatMap(({ sda, scl }) => [sda, scl]),
+    loggingBuses: runtime.buses.map(({ id, sda, scl }) => ({ id, sda, scl })),
     strip: { maxPixels: config.strip.maxPixels, supplyVolts: config.strip.supplyVolts },
     pollMilliseconds: config.pollMilliseconds,
     defaults: {
@@ -224,7 +224,13 @@ export function picoWiring(value: unknown, transport: string | null, features: r
   if (new Set(used).size !== used.length) throw new Error("Each connection needs a separate GPIO");
   if ((transport ?? catalog.defaultWifiTransport) === "esp8285" && used.some((gpio) => catalog.reserved.includes(gpio)))
     throw new Error("Leave the ESP8285 radio pins clear");
-  if (features.includes("i2c") && used.some((gpio) => catalog.loggingPins.includes(gpio)))
+  if (
+    features.includes("i2c") &&
+    catalog.loggingBuses.some(
+      ({ id, sda, scl }) =>
+        (!result.sensor.enabled || id !== result.sensor.bus) && (used.includes(sda) || used.includes(scl)),
+    )
+  )
     throw new Error("Leave the raw I²C logging pins clear");
   return result;
 }

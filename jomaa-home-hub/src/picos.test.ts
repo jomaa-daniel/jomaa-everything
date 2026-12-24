@@ -12,6 +12,7 @@ import { Hub } from "./hub.js";
 import { silentLog } from "./log.js";
 import type { MatterAdmin } from "./matter/nodes.js";
 import {
+  flashRequest,
   ImageCommand,
   imageSettings,
   PicoError,
@@ -200,6 +201,23 @@ test("invalid options, missing boards and concurrent submissions never launch an
   await tick();
   assert.equal(runs.get(run.id).status, "passed");
   assert.deepEqual(runs.get(run.id).checks[0]?.evidence, { celsius: 24 });
+});
+
+test("An image can select every feature with default or explicit wiring", async () => {
+  const { features, defaultWifiTransport } = await new ImageCommand(imageSettings()).catalog();
+  const catalog = wiringCatalog();
+  const request = {
+    features: features.map(({ id }) => id),
+    wifi: { ssid: "fixture", password: null, transport: defaultWifiTransport },
+  };
+  const wiring = {
+    sensor: { ...catalog.defaults.sensor, enabled: true },
+    fan: { ...catalog.defaults.fan, enabled: true },
+    encoder: { ...catalog.defaults.encoder, enabled: true },
+    strip: { ...catalog.defaults.strip, enabled: true },
+  };
+  assert.deepEqual(flashRequest(request, features), request);
+  assert.deepEqual(flashRequest({ ...request, wiring }, features), { ...request, wiring });
 });
 
 test("completion needs every selected observed result and rejects impossible evidence", async () => {

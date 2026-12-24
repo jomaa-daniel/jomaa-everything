@@ -6,7 +6,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -28,16 +28,23 @@ class WiringTests(unittest.TestCase):
         self.wiring["strip"].update(enabled=True, data=20, pixels=37, color="#d72946")
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "image"
-            images.prepare(output, {"features": ["mcp9808", "fan", "encoder", "ws2815", "wifi", "health"],
-                                   "wifi": {"ssid": "fixture", "password": "", "transport": "esp8285"},
-                                   "wiring": self.wiring}, self.config)
+            features = [feature["id"] for feature in self.config["features"]]
+            request = {"features": features, "wifi": {"ssid": "fixture", "password": "", "transport": "esp8285"}}
+            default_image = images.prepare(Path(temp) / "defaults", request, self.config)
+            self.assertEqual(default_image["features"], features)
+            image = images.prepare(output, {**request, "wiring": self.wiring}, self.config)
+            self.assertEqual(image["features"], features)
             self.assertEqual(json.loads((output / "wiring.json").read_text())["wiring"], self.wiring)
             self.assertIn("MCP9808", (output / "pinout.html").read_text())
             self.assertTrue((output / "fan.py").is_file())
             self.assertTrue((output / "mcp9808.py").is_file())
+            self.assertTrue((output / "stream.py").is_file())
             self.assertTrue((output / "rotary_encoder.py").is_file())
             self.assertTrue((output / "ws2815.py").is_file())
             sheet = (output / "pinout.html").read_text()
+            self.assertIn("I²C0 · sensor data", sheet)
+            self.assertIn("I²C1 · sensor data", sheet)
+            self.assertNotIn("Conflict", sheet)
             self.assertIn("Rotary encoder · CLK", sheet)
             self.assertIn("Rotary encoder · DT", sheet)
             self.assertIn("WS2815 · DIN", sheet)
@@ -50,6 +57,43 @@ class WiringTests(unittest.TestCase):
         invalid = {**self.wiring, "fan": {"enabled": True, "pwm": 14, "tach": 14}}
         with self.assertRaises(ValueError):
             wiring.validate(invalid, "native", self.runtime, self.config["strip"]["maxPixels"])
+
+    def test_capture_and_temperature_share_the_rewired_hardware_controller(self):
+        self.wiring["sensor"].update(enabled=True, sda=8, scl=9)
+        sensor_pins = self.wiring["sensor"]
+        other_pins = self.runtime["buses"][1]
+        primary, secondary = Mock(), Mock()
+        primary.scan.return_value = [sensor_pins["address"], 0x48]
+        primary.readfrom.return_value = b"\x01" * self.runtime["readBytes"]
+        secondary.scan.return_value = []
+        factory = Mock(side_effect=lambda bus, **pins: (primary, secondary)[bus])
+        machine = SimpleNamespace(Pin=lambda gpio: gpio, I2C=factory)
+        self.runtime["maxDataBytes"] = 100
+        with patch.dict(sys.modules, {"machine": machine}):
+            sensor = runpy.run_path(str(HERE / "firmware/mcp9808.py"))["MCP9808"](sensor_pins, self.runtime)
+            stream = HERE.parent / "jomaa-home-hub/devices/pico-health/stream.py"
+            capture = runpy.run_path(str(stream))["I2CCapture"](self.runtime, sensor=sensor)
+
+        def register_read(address, register, length):
+            self.assertTrue(sensor.lock.locked())
+            self.assertEqual(address, sensor_pins["address"])
+            self.assertEqual(length, 2)
+            return {5: b"\x01\x98", 6: b"\x00\x54", 7: b"\x04\x00"}[register]
+
+        primary.readfrom_mem.side_effect = register_read
+        self.assertEqual(sensor.read(), 25.5)
+        capture.sample(1000)
+        self.assertEqual(sensor.read(), 25.5)
+        self.assertEqual(factory.call_count, 2)
+        self.assertEqual([(call.args[0], call.kwargs["sda"], call.kwargs["scl"]) for call in factory.call_args_list],
+                         [(0, 8, 9), (1, other_pins["sda"], other_pins["scl"])])
+        boot_id = "a" * 16
+        frame = capture.buffer.take(sensor_pins["bus"], boot_id)
+        self.assertEqual(frame["dropped"], 0)
+        self.assertEqual(bytes.fromhex(frame["data"]), b"\x18\x00\x02\x01\x98" +
+                         bytes((0x48, 0, self.runtime["readBytes"])) + b"\x01" * self.runtime["readBytes"])
+        self.assertEqual(capture.buffer.take(other_pins["id"], boot_id)["data"], "")
+        primary.readfrom.assert_called_once_with(0x48, self.runtime["readBytes"])
 
     def test_mcp9808_decodes_signed_temperature_and_checks_device_identity(self):
         responses = {6: b"\x00\x54", 7: b"\x04\x00", 5: b"\x01\x98"}
@@ -70,7 +114,6 @@ class WiringTests(unittest.TestCase):
 
     def test_wiring_command_is_persisted_before_restart(self):
         import io
-        from unittest.mock import Mock
         saved = {"revision": 0, "wiring": self.wiring}
         desired = {"revision": 1, "wiring": {**self.wiring, "fan": {"enabled": True, "pwm": 22, "tach": None}}}
         output = io.StringIO()
@@ -94,8 +137,6 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 0)
 
     def test_strip_color_is_persisted_and_applied_without_restart(self):
-        from unittest.mock import Mock
-
         self.wiring["strip"]["enabled"] = True
         color = "#23aef1"
         desired = {**self.wiring, "strip": {**self.wiring["strip"], "color": color}}
@@ -127,7 +168,6 @@ class WiringTests(unittest.TestCase):
 
     def test_debug_buffer_retries_expires_and_keeps_raw_samples(self):
         import io
-        from unittest.mock import Mock
         now = 0
         clock = SimpleNamespace(ticks_ms=lambda: now, ticks_diff=lambda a, b: a-b, ticks_add=lambda a, b: a+b)
         timer = Mock()
