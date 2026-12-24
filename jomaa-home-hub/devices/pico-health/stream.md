@@ -1,6 +1,8 @@
 # Raw I²C capture settings
 
 `stream.json` configures active reads of attached I²C devices. Sampling runs on the Pico's second core while the first core sends captures and health reports over verified HTTPS. Each bus has a bounded pending buffer. A full buffer counts discarded samples in `dropped`; empty intervals need no data buffer. Uploads reuse their sequence until acknowledged.
+When an image also monitors an MCP9808, capture uses the same hardware controller and follows the monitor's GPIO assignment. Both features serialize transactions on that controller. Capture reads the MCP9808's two ambient register bytes and uses the configured read settings for other addresses.
+
 Health and capture uploads share one verified TLS connection. Each response is fully consumed before the next request; errors close the connection and trigger a retry.
 
 | Setting                   | Meaning                                                                                                                                              |

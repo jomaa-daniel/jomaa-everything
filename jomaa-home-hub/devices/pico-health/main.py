@@ -7,7 +7,7 @@ import socket
 import ssl
 import time
 
-FIRMWARE = "jomaa-pico-health/1.10.0"
+FIRMWARE = "jomaa-pico-health/1.11.0"
 STREAM_SETTINGS_FILE = "stream.json"
 MIN_HEALTH_INTERVAL_SECONDS = 15
 MAX_HEALTH_INTERVAL_SECONDS = 3600
@@ -164,7 +164,7 @@ def run(capture_enabled=True, telemetry=None, apply_wifi=False):
     tls = tls_context(config)
     if capture_enabled:
         from stream import I2CCapture
-        capture = I2CCapture(config["runtime"])
+        capture = I2CCapture(config["runtime"], sensor=telemetry.sensor if telemetry is not None else None)
     else:
         capture = None
     try:

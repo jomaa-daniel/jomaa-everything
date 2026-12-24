@@ -161,6 +161,11 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(await page.getByRole("checkbox", { name: /Health check/ }).isChecked());
     assert.ok(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked());
     assert.equal(await page.locator("#pico-radio").inputValue(), catalog.defaultWifiTransport);
+    for (const feature of catalog.features) await page.getByRole("checkbox", { name: feature.label }).check();
+    assert.equal(await page.locator("#pico-features input:checked").count(), catalog.features.length);
+    assert.ok(await page.locator("#pico-flash").isEnabled());
+    for (const name of ["Temperature reading", "MCP9808 temperature monitor", "Rotary encoder", "WS2815 RGB strip"])
+      await page.getByRole("checkbox", { name, exact: true }).uncheck();
     await page.getByRole("checkbox", { name: /^Wi-Fi/ }).uncheck();
     assert.ok(!(await page.getByRole("checkbox", { name: /Health check/ }).isChecked()));
     assert.ok(!(await page.getByRole("checkbox", { name: /I²C raw logging/ }).isChecked()));

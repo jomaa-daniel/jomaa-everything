@@ -17,6 +17,11 @@ def defaults(config, runtime):
                       "color": config["strip"]["color"]}}
 
 
+def logging_buses(runtime, sensor):
+    return [{**bus, "sda": sensor["sda"], "scl": sensor["scl"]}
+            if sensor["enabled"] and bus["id"] == sensor["bus"] else bus for bus in runtime["buses"]]
+
+
 def validate(value, transport, runtime, max_pixels, features=()):
     fields = {"sensor": {"sda", "scl", "bus", "address"}, "fan": {"pwm", "tach"}, "encoder": {"clk", "dt"},
               "strip": {"data", "pixels", "color"}}
@@ -51,6 +56,8 @@ def validate(value, transport, runtime, max_pixels, features=()):
         raise ValueError("Each connection needs a separate GPIO")
     if transport == "esp8285" and set(used) & {runtime["espUart"]["tx"], runtime["espUart"]["rx"]}:
         raise ValueError("Leave the ESP8285 radio pins clear")
-    if "i2c" in features and any(gpio in used for bus in runtime["buses"] for gpio in (bus["sda"], bus["scl"])):
+    if "i2c" in features and any(
+            gpio in used for bus in runtime["buses"] if not sensor["enabled"] or bus["id"] != sensor["bus"]
+            for gpio in (bus["sda"], bus["scl"])):
         raise ValueError("Leave the raw I²C logging pins clear")
     return deepcopy(value)

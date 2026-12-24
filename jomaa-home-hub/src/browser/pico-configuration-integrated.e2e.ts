@@ -456,6 +456,9 @@ test("Browser saves USB wiring through the real backend and preserves installed 
 test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico applies and reports it", async (t) => {
   const fixture = await openFixture(t, { width: 390, height: 844 });
   const { page, wifi, origin } = fixture;
+  const image = wifi.files.image;
+  wifi.files.write("image.json", { ...image, installId: "d".repeat(32), features: [...image.features, "i2c"] });
+  await wifi.report();
   await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
   await page.locator("#add-fan:enabled").waitFor();
@@ -464,6 +467,8 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator('[data-gpio="8"]').click();
   await page.locator("#add-fan").click();
   await page.locator('[data-signal="pwm"]').click();
+  assert.ok(await page.locator('[data-gpio="4"]').isEnabled());
+  assert.ok(await page.locator('[data-gpio="6"]').isDisabled());
   await page.locator('[data-gpio="22"]').click();
   await page.locator("#open-simulator").click();
   await page.locator("#add-encoder").click();
