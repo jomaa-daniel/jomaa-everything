@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIRMWARE = Path(__file__).with_name("firmware")
 CONFIG_FILE = Path(__file__).with_name("config.json")
 MARKER = b"JOMAA_IMAGE:"
+INSPECTION_MARKER = b"JOMAA_INSPECT:"
 FEATURE_DEPENDENCIES = {
     "health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"],
     "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [],
@@ -47,7 +48,7 @@ def load_config(path=CONFIG_FILE):
     config = json.loads(Path(path).read_text())
     for key in ("commandTimeoutSeconds", "inspectionTimeoutSeconds", "flashTimeoutSeconds", "verificationSeconds", "usbTimeoutSeconds",
                 "returnTimeoutSeconds", "pollMilliseconds", "historyLimit", "maxOutputBytes",
-                "maxRequestBytes", "healthIntervalSeconds"):
+                "maxRequestBytes", "healthIntervalSeconds", "inspectionAttempts"):
         if type(config.get(key)) is not int or config[key] <= 0:
             raise ImageError("Invalid imaging setting: " + key)
     if not 15 <= config["healthIntervalSeconds"] <= 3600:
@@ -363,7 +364,6 @@ class Host:
         self.env = None
         self.client = None
         self.root = None
-        self.console_port = None
         self.console_uid = None
 
     def stage(self, emit, stage, message):
@@ -379,20 +379,32 @@ class Host:
             raise ImageError("USB operation failed; check board access and console responsiveness")
         return result.stdout
 
-    def inspect(self, port):
-        output = self.usb(port, "resume", "exec", f"""import machine,binascii,json,os
+    def inspect(self, port, uid):
+        command = f"""import machine,binascii,json,os
 files=os.listdir()
 config_file={DEVICE_CONFIG_FILE!r} if {DEVICE_CONFIG_FILE!r} in files else {WIFI_CONFIG_FILE!r} if {WIFI_CONFIG_FILE!r} in files else None
 c=json.load(open(config_file)) if config_file else {{}}
 features=json.load(open({IMAGE_FILE!r}))['features'] if {IMAGE_FILE!r} in files else None
-print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id()).decode(),'config':c,'configFile':config_file,'features':features,'files':files,'wiring':json.load(open('wiring.json')) if 'wiring.json' in files else None}}))
-""")
-        for line in output.splitlines():
-            if line.startswith(MARKER):
-                value = json.loads(line[len(MARKER):])
-                if "config" in value:
+print()
+print({INSPECTION_MARKER.decode()!r}+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id()).decode(),'config':c,'configFile':config_file,'features':features,'files':files,'wiring':json.load(open('wiring.json')) if 'wiring.json' in files else None}}))
+"""
+        for attempt in range(self.config["inspectionAttempts"]):
+            if attempt:
+                time.sleep(self.config["pollMilliseconds"] / 1000)
+                connected = self.wifi.ports().get(uid)
+                if connected is None or Path(port).resolve() != Path(connected).resolve():
+                    raise ImageError("The selected Pico disconnected or changed USB ports during inspection")
+            output = self.usb(port, "resume", "exec", command)
+            for line in output.splitlines():
+                if not line.startswith(INSPECTION_MARKER):
+                    continue
+                try:
+                    value = json.loads(line[len(INSPECTION_MARKER):])
+                except ValueError:
+                    continue
+                if isinstance(value, dict) and isinstance(value.get("config"), dict) and isinstance(value.get("uniqueId"), str):
                     return value
-        raise ImageError("The selected board did not return its USB identity")
+        raise ImageError("The selected board did not return its USB identity after retrying")
 
     def authenticate(self):
         declaration = json.loads((ROOT / self.config["hubDeploy"]).read_text())
@@ -429,11 +441,11 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
         uid = target["uniqueId"]
         existing = self.wifi.ports()
         if uid:
-            inspected = self.inspect(target["port"])
-            if inspected["uniqueId"] != uid:
-                raise ImageError("Selected USB identity changed; its filesystem was preserved")
-            self.console_port = target["port"]
             self.console_uid = uid
+            inspected = self.inspect(target["port"], uid)
+            if inspected["uniqueId"] != uid:
+                self.console_uid = None
+                raise ImageError("Selected USB identity changed; its filesystem was preserved")
             old_config = inspected["config"]
             if request["wifi"] is not None and request["wifi"]["password"] is None:
                 saved = installed_wifi(inspected)
@@ -460,7 +472,7 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
             if bootsel:
                 raise ImageError("Disconnect other BOOTSEL boards before flashing this runtime Pico")
             self.wifi.enter_bootsel(target["port"], timeout=self.config["returnTimeoutSeconds"])
-            self.console_port = None
+            self.console_uid = None
             bootsel = [x for x in discover(self.config, private=True) if x["mode"] == "bootsel"]
         if len(bootsel) != 1 or (target["mode"] == "bootsel" and bootsel[0]["id"] != target["id"]):
             raise ImageError("Connect exactly the selected BOOTSEL board; multiple targets cannot be flashed safely")
@@ -474,12 +486,12 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
             returned = next((x for x in discover(self.config, private=True) if x["uniqueId"] == returned_uid), None)
             if returned is None or returned["usbLocation"] != target["usbLocation"]:
                 raise ImageError("The runtime Pico returned on a different USB connection; its filesystem was preserved")
-        actual = self.inspect(port)
+        self.console_uid = returned_uid
+        actual = self.inspect(port, returned_uid)
         if actual["uniqueId"] != returned_uid:
+            self.console_uid = None
             raise ImageError("Returning Pico identity did not match; its filesystem was preserved")
         uid = returned_uid
-        self.console_port = port
-        self.console_uid = uid
         emit({"type": "stage", "stage": "returned", "message": "Selected Pico returned with its runtime identity",
               "runtimeTargetId": "runtime-" + hashlib.sha256(uid.encode()).hexdigest()})
         installed = old_config if target["mode"] == "runtime" else actual["config"]
@@ -495,7 +507,7 @@ print('JOMAA_IMAGE:'+json.dumps({{'uniqueId':binascii.hexlify(machine.unique_id(
             self.usb(port, "resume", "fs", "cp", str(file), ":" + file.name)
         self.stage(emit, "testing", "Restarting the Pico and confirming the installed software over USB")
         self.usb(port, "resume", "reset")
-        self.console_port = None
+        self.console_uid = None
         self.verify(port, uid, image, emit)
 
     def credential(self, uid, installed):
@@ -594,7 +606,7 @@ def inspect_state(target_id, config, host=None):
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             host.bootstrap(Path(temporary))
             try:
-                installed = host.inspect(target["port"])
+                installed = host.inspect(target["port"], target["uniqueId"])
                 if installed["uniqueId"] != target["uniqueId"]:
                     raise ImageError("Selected USB identity changed; refresh the USB inventory")
                 return installed_state(installed, config)
@@ -616,7 +628,7 @@ def configure(target_id, value, config, host=None):
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             host.bootstrap(Path(temporary))
             try:
-                installed = host.inspect(target["port"])
+                installed = host.inspect(target["port"], target["uniqueId"])
                 if installed["uniqueId"] != target["uniqueId"]:
                     raise ImageError("Selected USB identity changed; refresh the inventory")
                 state = installed_state(installed, config)
@@ -646,7 +658,7 @@ os.rename('wiring.json.new','wiring.json')
 os.rename('image.json.new','image.json')
 os.sync()
 """)
-                checked = host.inspect(target["port"])
+                checked = host.inspect(target["port"], target["uniqueId"])
                 if checked["uniqueId"] != installed["uniqueId"] or checked["features"] != features or checked["wiring"] != saved:
                     raise ImageError("The Pico did not confirm its saved wiring")
                 return installed_state(checked, config)
@@ -677,7 +689,7 @@ def _execute_locked(target_id, request, config, emit, host):
     try:
         host.reimage(target, request, directory, emit)
     except Exception:
-        if host.console_port:
+        if host.console_uid:
             try:
                 connected = host.wifi.ports().get(host.console_uid)
                 if connected:

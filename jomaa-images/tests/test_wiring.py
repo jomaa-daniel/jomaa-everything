@@ -244,7 +244,7 @@ class UsbConfigurationTests(unittest.TestCase):
             host = Mock()
             host.wifi.ports.return_value = {uid: "selected-port"}
             host.wifi.stable_port.return_value = "selected-port"
-            def inspect(port):
+            def inspect(port, uid):
                 return {"uniqueId": uid, "features": files["image.json"]["features"], "wiring": files["wiring.json"],
                         "config": files["device_config.json"], "configFile": images.DEVICE_CONFIG_FILE, "files": list(files)}
             def usb(port, *args):

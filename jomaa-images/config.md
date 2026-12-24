@@ -12,12 +12,13 @@
 | `lockFile` | Private host lock shared by command-line and browser imaging runs. |
 | `trustedCaFile` | Trusted root CA file, PEM or DER; null selects the OS-verified hub chain and requires Python with `get_verified_chain`. |
 | `commandTimeoutSeconds` | Discovery, catalog and host command deadline. |
+| `inspectionAttempts` | Maximum USB inspection attempts when the console gives no complete settings reply. |
 | `inspectionTimeoutSeconds` | Deadline for reading the selected Pico's installed settings, including USB tool preparation and restart. |
 | `flashTimeoutSeconds` | Whole imaging subprocess deadline. |
 | `verificationSeconds` | Deadline for USB startup confirmation from the installed image. |
 | `usbTimeoutSeconds` | Deadline for a USB console operation. |
 | `returnTimeoutSeconds` | Deadline for a board changing USB mode. |
-| `pollMilliseconds` | Browser status polling, USB observation reads, and persisted report checks. |
+| `pollMilliseconds` | Browser status polling, USB observation reads, and the delay between USB inspection attempts. |
 | `historyLimit` | Maximum number of recent imaging runs retained per Pico, with no age limit. |
 | `maxOutputBytes` | Maximum command output and incomplete USB observation buffer size. |
 | `maxRequestBytes` | Maximum encoded image request accepted by the hub and command. |
