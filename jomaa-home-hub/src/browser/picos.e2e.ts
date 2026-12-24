@@ -325,7 +325,8 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await deviceButton.waitFor();
     assert.equal(await page.getByRole("tab", { name: "Imaging" }).getAttribute("aria-selected"), "true");
     await deviceButton.click();
-    const renamed = "Upstairs fan controller";
+    await page.setViewportSize({ width: 320, height: 844 });
+    const renamed = "upstairs".repeat(10);
     store.update(deviceId, { name: renamed });
     await page.getByRole("button", { name: "Refresh USB" }).click();
     const renamedButton = page.getByRole("button", { name: `${renamed} USB · MicroPython`, exact: true });
@@ -333,6 +334,11 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.equal(await renamedButton.getAttribute("aria-pressed"), "true");
     assert.equal(await panel.locator("#pico-panel-title").textContent(), `Image ${renamed}`);
     assert.equal(await panel.locator("#pico-identity").textContent(), target.uniqueId);
+    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    assert.equal(
+      await panel.locator("#pico-panel-title").evaluate((title) => title.scrollWidth <= title.clientWidth),
+      true,
+    );
     await page.locator("#logout").click();
     await page.locator("#usb-picos").waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);
