@@ -34,7 +34,7 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.locator("#temperature-reading", { hasText: "23.25" }).waitFor();
     assert.equal(await page.locator(".pin-bank button").count(), 40);
     assert.ok(await page.getByRole("button", { name: "Pin 1, GP0, RADIO", exact: true }).isDisabled());
-    await page.locator('#left-pins button[data-gpio="4"]').focus();
+    await page.locator('#left-pins button[data-gpio="4"]:enabled').focus();
     await page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/office-pico/configuration"));
     await page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/office-pico/configuration"));
     assert.equal(await page.locator("#left-pins button:focus").getAttribute("data-gpio"), "4");
