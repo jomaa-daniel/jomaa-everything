@@ -38,7 +38,11 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     await page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/office-pico/configuration"));
     assert.equal(await page.locator("#left-pins button:focus").getAttribute("data-gpio"), "4");
     await capture("desktop-unconfigured");
-    assert.equal(await page.locator("#pico-list button").count(), 5);
+    assert.equal(await page.getByRole("list", { name: "Picos", exact: true }).getByRole("listitem").count(), 4);
+    const office = page.getByRole("group", { name: "Office Pico", exact: true });
+    assert.equal(await office.getByRole("button").count(), 2);
+    await office.getByRole("button", { name: "USB Connected", exact: true }).waitFor();
+    await office.getByRole("button", { name: "Wi-Fi 192.0.2.10", exact: true }).waitFor();
     assert.equal(await page.locator("#pico-list [aria-pressed=true]").count(), 1);
     assert.equal(await page.locator(".feature-summary").count(), 0);
     await page.locator("#remove-sensor").click();
@@ -121,7 +125,9 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
     assert.ok(await page.locator("#diagram-cell").isHidden());
     await capture("mobile-health-only");
     assert.ok(await page.locator("#save").isDisabled());
-    await page.locator(`[data-target="wifi:old-pico"]`).click();
+    const old = page.getByRole("group", { name: "Pico awaiting firmware", exact: true });
+    await old.getByRole("button", { name: "USB Connected", exact: true }).waitFor();
+    await old.getByRole("button", { name: "Wi-Fi Needs imaging", exact: true }).click();
     await page.locator("#selection-status", { hasText: "Image this Pico with the current firmware" }).waitFor();
     assert.ok(await page.locator("#save").isDisabled());
     assert.ok(await page.getByRole("group", { name: "Canvas zoom" }).isHidden());
@@ -397,6 +403,10 @@ test("Power wires and movable parts stay on the drawing for one Pico", async (t)
   assert.ok(await page.locator("#save").isDisabled());
   const position = await sensor.getAttribute("style");
   await page.locator('[data-target="usb:runtime-usb"]').click();
+  await sensor.waitFor();
+  assert.ok(await sensor.getAttribute("style"));
+  assert.equal(await drawn.count(), 2);
+  await page.locator('[data-target="wifi:sensor-pico"]').click();
   await sensor.waitFor();
   assert.equal(await drawn.count(), 0);
   await office.click();

@@ -210,32 +210,51 @@ async function refresh() {
     request.finish();
   }
 }
+function hardwareId(target) {
+  return target.connection === "wifi"
+    ? (target.configuration?.uniqueId ?? /^pico-([0-9a-f]{16})$/.exec(target.id)?.[1])
+    : target.uniqueId;
+}
+function connectionButton(target) {
+  const button = element("button", "");
+  button.type = "button";
+  button.dataset.target = target.key;
+  button.setAttribute("aria-pressed", String(target.key === selected?.key));
+  button.disabled = busy;
+  const wifi = target.connection === "wifi";
+  const kind = wifi ? "Wi-Fi" : "USB";
+  const status = !target.available
+    ? "Unavailable"
+    : wifi
+      ? (target.configuration ? target.ip : "Needs imaging") || "Connected"
+      : target.mode === "bootsel"
+        ? "BOOTSEL"
+        : "Connected";
+  button.append(element("strong", kind), element("small", status));
+  button.onclick = () => {
+    if (busy || selected?.key === target.key || (dirty() && !confirm("Discard unsaved connection changes?"))) return;
+    remember(target.key);
+    void choose(target);
+    $("pico-list").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  };
+  return button;
+}
 function renderTargets() {
   $("devices-empty").hidden = targets.length > 0;
-  const list = $("pico-list");
   const entries = [...targets];
   if (!standalone() && selected && !targets.some((t) => t.key === selected.key)) entries.push(selected);
-  list.replaceChildren(
-    ...entries.map((target) => {
-      const row = element("li", "");
-      const button = element("button", "");
-      button.type = "button";
-      button.dataset.target = target.key;
-      button.setAttribute("aria-pressed", String(target.key === selected?.key));
-      button.disabled = busy;
-      const kind = target.connection === "wifi" ? "Wi-Fi" : "USB";
-      const status = target.available ? target.ip || target.uniqueId || target.mode || "Connected" : "Unavailable";
-      button.append(element("strong", target.name), element("small", kind + " · " + status));
-      if (target.key === selected?.key) button.append(element("span", "Open"));
-      button.onclick = () => {
-        if (busy || selected?.key === target.key || (dirty() && !confirm("Discard unsaved connection changes?")))
-          return;
-        remember(target.key);
-        void choose(target);
-        list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-      };
-      row.append(button);
-      return row;
+  const boards = Map.groupBy(entries, (target) => hardwareId(target) ?? target.key);
+  $("pico-list").replaceChildren(
+    ...Array.from(boards.values(), (connections) => {
+      const name = (connections.find(({ connection }) => connection === "wifi") ?? connections[0]).name;
+      const card = element("li", "");
+      const options = element("div", "");
+      options.className = "pico-connections";
+      options.setAttribute("role", "group");
+      options.setAttribute("aria-label", name);
+      options.append(...connections.map(connectionButton));
+      card.append(element("strong", name), options);
+      return card;
     }),
   );
 }
@@ -636,7 +655,7 @@ function connectedPort(source) {
   return ports.find((port) => powerTarget(port) === source);
 }
 function loadDiagram() {
-  const id = selected.configuration?.uniqueId || selected.uniqueId || selected.key;
+  const id = hardwareId(selected) ?? selected.key;
   const key = JSON.stringify([storageKey, "diagram", id]);
   if (key === diagramKey) return;
   closeWireMenu();

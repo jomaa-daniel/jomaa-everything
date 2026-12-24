@@ -52,26 +52,29 @@
 }
 #pico-list li {
   min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  background: var(--field);
+  overflow-wrap: anywhere;
+}
+.pico-connections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  gap: 6px;
 }
 #pico-list button {
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
+  align-content: start;
   text-align: left;
-  gap: 3px;
-  width: 100%;
-  padding: 8px;
+  gap: 2px;
+  min-width: 0;
   overflow-wrap: anywhere;
-  height: 100%;
 }
 #pico-list small {
-  grid-column: 1/-1;
   color: var(--muted);
-}
-#pico-list span {
-  grid-area: 1/2;
-  color: var(--accent);
-  font-size: 12px;
 }
 #pico-list [aria-pressed="true"] {
   background: var(--selected);
@@ -1247,9 +1250,6 @@
   }
   #configuration-title {
     font-size: 13px;
-  }
-  #pico-list button {
-    grid-template-columns: minmax(0, 1fr) auto;
   }
   #pico-list small {
     font-size: 11px;
