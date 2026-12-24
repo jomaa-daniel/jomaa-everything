@@ -121,7 +121,7 @@ Select **WS2815 RGB strip** in Pico Imaging. Connect the GPIO shown on the pinou
 
 In **Pico Debug**, select the Pico, wire the strip's DIN to an available GPIO, set the pixel count and choose a color. **Save connections** applies and persists these settings. With **Wi-Fi** and **Health check**, a color-only update takes effect without restarting. Use the USB connection to save on a USB-only image.
 
-In the simulator, connect the strip to a supply using the voltage shown on the pinout, share ground with the Pico, and choose a color. The preview shows the color sent by the firmware, and the pin monitor lists the DIN output and pixel count.
+In the simulator, connect the strip to a supply using the voltage shown on the pinout, share ground with the Pico, and choose a color. The preview shows the color sent by the firmware, and the pin monitor lists the DIN output and pixel count. **Simulate board** offers WS2815 on images without the driver. Stopping that simulation clears the virtual strip's connections from the wiring board.
 
 ## Verification
 
