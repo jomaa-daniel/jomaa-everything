@@ -907,6 +907,9 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   assert.equal(await buck.locator('[data-port][data-kind="external"]').getAttribute("data-side"), "left");
   assert.equal(await p.locator('[data-port="fan-power"]').getAttribute("data-side"), "left");
   assert.equal(await p.locator('[data-signal="pwm"]').getAttribute("data-side"), "right");
+  const fanPower = await p.locator('[data-port="fan-power"]').boundingBox();
+  const fanReturn = await p.locator('[data-port="fan-ground"]').boundingBox();
+  assert.ok(fanPower && fanReturn && fanPower.y < fanReturn.y);
   await format.click();
   assert.deepEqual(await boxes(), positions);
   const vsys = p.getByRole("button", { name: "Pin 39, VSYS", exact: true });
@@ -938,6 +941,60 @@ test("Format arranges a split supply, fan and buck and preserves Pico power and 
   assert.equal(await p.locator('[data-source="38"]').getAttribute("data-wire"), "pin-38-ground");
   await vsys.click();
   assert.equal(await vsys.getAttribute("data-wire"), "");
+});
+
+test("Power flows from a supply through a buck converter to the Pico", async (t) => {
+  const site = await MockBrowser.open({
+    modules: [configurationMock()],
+    path: "/debug",
+    viewport: { width: 1440, height: 1000 },
+  });
+  t.after(() => site.close());
+  const p = site.page;
+  p.setDefaultTimeout(7000);
+  await p.locator('[data-target="0123456789abcdef"]').click();
+  await p.locator("#remove-sensor").click();
+  await p.locator('[data-add="supply"]').click();
+  await p.locator('[data-add="buck"]').click();
+  const supply = p.locator(".extra[data-kind=supply]");
+  const buck = p.locator(".extra[data-kind=buck]");
+  await editPart(supply, { volts: "12", amps: "3" });
+  await editPart(buck, { volts: "5", amps: "2" });
+  for (const kind of ["external", "return"]) {
+    await supply.locator(`[data-source][data-kind="${kind}"]`).click();
+    await buck.locator(`[data-port][data-kind="${kind}"]`).click();
+  }
+  await buck.locator('[data-source][data-kind="external"]').click();
+  await p.getByRole("button", { name: "Pin 39, VSYS", exact: true }).click();
+  await p.locator('[data-source="38"]').click();
+  await buck.locator('[data-source][data-kind="return"]').click();
+  const canvas = p.locator("#canvas");
+  const pulses = canvas.locator(".flow");
+  assert.equal(await pulses.count(), 4);
+  await p.getByRole("button", { name: "Format", exact: true }).click();
+  assert.equal(await pulses.count(), 4);
+  const dir = process.env["PICO_SCREENSHOT_DIR"];
+  const picoBox = await p.locator("#pico-board").boundingBox();
+  const buckBox = await buck.boundingBox();
+  const supplyBox = await supply.boundingBox();
+  assert.ok(picoBox && buckBox && supplyBox);
+  assert.ok(picoBox.x + picoBox.width < buckBox.x);
+  assert.ok(buckBox.x + buckBox.width < supplyBox.x);
+  await editPart(buck, { amps: "8" });
+  assert.match(await buck.locator(".reading").innerText(), /Input power limits available output/);
+  assert.equal(await pulses.count(), 4);
+  const vsysFlow = 'path[data-wire="vsys"] + .flow';
+  assert.equal(await canvas.locator(vsysFlow).count(), 1);
+  assert.equal(
+    await p.evaluate(
+      `document.querySelector(${JSON.stringify(vsysFlow)}).getAnimations().some(animation => animation.playState === "running")`,
+    ),
+    true,
+  );
+  if (dir) await canvas.screenshot({ path: dir + "/buck-pico.png" });
+  await p.locator('[data-source="38"]').click();
+  assert.equal(await canvas.locator(vsysFlow).count(), 0);
+  assert.equal(await pulses.count(), 2);
 });
 
 test("Power pulses follow a switched buck and boost circuit and only the fan blades spin", async (t) => {
