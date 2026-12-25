@@ -2,8 +2,11 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 
 /** Captures desktop and phone views of a test page when screenshot output is requested. */
-export async function captureReviewScreenshots(page: Page, name: string): Promise<void> {
-  const directory = process.env["JOMAA_UI_SCREENSHOTS"];
+export async function captureReviewScreenshots(
+  page: Page,
+  name: string,
+  directory = process.env["JOMAA_UI_SCREENSHOTS"],
+): Promise<void> {
   if (!directory) return;
   const original = page.viewportSize();
   try {

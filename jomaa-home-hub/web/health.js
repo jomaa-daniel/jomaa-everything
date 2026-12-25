@@ -16,7 +16,6 @@ let matterGroupDirty = false;
 let savingGroup = false;
 let groups = [];
 let dirty = false;
-let fanEditor = null;
 let detailsGeneration = 0;
 let cursor = null;
 let credential = null;
@@ -51,7 +50,6 @@ function node(tag, value, className) {
 function signedIn(value) {
   $("add").hidden = !value;
   if (!value) {
-    renderFan(null);
     stopCaptures();
     stopScan();
     clearInterval(pollTimer);
@@ -185,154 +183,8 @@ function selectMatter(nodeId) {
   render();
 }
 
-function fanPath(id) {
-  return `/api/devices/${encodeURIComponent(id)}/fan`;
-}
-
-function renderDutyHistory(fan) {
-  const samples = fan.recentDuty;
-  const average = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-  const width = $("fan-history").viewBox.baseVal.width / samples.length;
-  const trace = samples.map((value, index) => `${index ? "V" : "M0 "}${100 - value}H${(index + 1) * width}`);
-  $("fan-trace").setAttribute("d", trace.join(""));
-  $("fan-stats").replaceChildren(
-    node("span", `${samples.length} ${samples.length === 1 ? "report" : "reports"}`),
-    node("span", `Min ${Math.min(...samples)}%`),
-    node("span", `Avg ${Math.round(average)}%`),
-    node("span", `Max ${Math.max(...samples)}%`),
-  );
-  const { gpio, frequencyHz, inverted, sequence, tach } = fan.report;
-  if (fan.rpm === null) {
-    $("fan-tach").textContent = fan.available ? "Tach — no reading" : "Tach — unavailable";
-  } else {
-    $("fan-tach").replaceChildren(
-      node("strong", tach.pulses === 0 ? "Tach · No pulses" : `Tach · ${fan.rpm.toLocaleString()} RPM`),
-      node(
-        "span",
-        `GP${tach.gpio} · ${tach.pulses} pulses / ${tach.elapsedMilliseconds} ms · ${tach.pulsesPerRevolution} pulses/rev`,
-      ),
-    );
-  }
-  $("fan-pin").replaceChildren(
-    node("span", `GP${gpio} · ${frequencyHz.toLocaleString()} Hz · ${inverted ? "Inverted" : "Normal"}`),
-    node("span", `#${sequence}`),
-  );
-  $("fan-age").textContent = `${duration(Math.floor(fan.ageMilliseconds / 1000))} ago`;
-}
-
-function renderFan(device) {
-  clearTimeout(fanEditor?.timer);
-  const fan = device?.fan;
-  $("fan-form").hidden = !fan;
-  if (!fan) {
-    fanEditor = null;
-    return;
-  }
-  if (fanEditor?.device.id !== device.id || fanEditor.device.latest.bootId !== device.latest.bootId) {
-    fanEditor = { device, dirty: false, saving: false };
-    $("fan-error").hidden = true;
-  }
-  const editor = fanEditor;
-  editor.device = device;
-  if (!editor.dirty || $("fan-percent").valueAsNumber === fan.percentSetting) {
-    editor.dirty = false;
-    $("fan-duty").value = $("fan-percent").value = fan.percentSetting;
-    $("fan-set").hidden = true;
-  }
-  renderDutyHistory(fan);
-  $("fan-controls").disabled = editor.saving || !fan.available;
-  if (editor.saving) {
-    $("fan-status").textContent = "Sending PWM setting…";
-    return;
-  }
-  $("fan-status").classList.toggle("pending", fan.pending);
-  const status = !fan.available
-    ? `Unavailable · Set ${fan.percentSetting}%`
-    : `Reported ${fan.percentCurrent}% · ${fan.pending ? "Pending" : "Set"} ${fan.percentSetting}%`;
-  if ($("fan-status").textContent !== status) $("fan-status").textContent = status;
-  if (fan.available) editor.timer = setTimeout(() => checkFan(editor, device, fan), fan.pollMilliseconds);
-}
-
-async function checkFan(editor, device, fan) {
-  const isCurrent = () =>
-    editor === fanEditor &&
-    !editor.saving &&
-    editor.device === device &&
-    device.fan === fan &&
-    !document.hidden &&
-    $("fan-form").getClientRects().length > 0;
-  if (!isCurrent()) return;
-  try {
-    const result = await api(fanPath(device.id), "GET", undefined, { isCurrent });
-    if (!isCurrent()) return;
-    if (result.fan.report.bootId !== device.latest.bootId) return void refresh().catch(error);
-    device.fan = result.fan;
-    renderFan(device);
-  } catch (reason) {
-    if (!isCurrent()) return;
-    if (reason.status === 404) {
-      device.fan = null;
-      renderFan(null);
-    } else {
-      $("fan-tach").textContent = "Tach — unavailable";
-      $("fan-status").textContent = "Could not confirm PWM. Refresh to check again.";
-    }
-  }
-}
-
-$("fan-controls").addEventListener("input", ({ target }) => {
-  if (!fanEditor) return;
-  if (target === $("fan-duty")) $("fan-percent").value = target.value;
-  else if (target.validity.valid) $("fan-duty").value = target.value;
-  fanEditor.dirty = $("fan-percent").valueAsNumber !== fanEditor.device.fan.percentSetting;
-  $("fan-set").hidden = target === $("fan-duty") || !fanEditor.dirty;
-  $("fan-set").disabled = !target.validity.valid;
-  $("fan-error").hidden = true;
-});
-$("fan-duty").addEventListener("change", () => $("fan-form").requestSubmit());
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && fanEditor) renderFan(fanEditor.device);
-});
-$("fan-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const editor = fanEditor;
-  if (!editor?.dirty || editor.saving || !editor.device.fan.available) return;
-  const percentSetting = $("fan-percent").valueAsNumber;
-  const focused = document.activeElement;
-  const session = sessionGeneration;
-  const { id, latest } = editor.device;
-  editor.saving = true;
-  $("fan-error").hidden = true;
-  renderFan(editor.device);
-  try {
-    const { fan } = await api(fanPath(id), "PUT", { percentSetting });
-    if (session !== sessionGeneration) return;
-    const device = devices.find((candidate) => candidate.id === id);
-    if (!device?.fan || device.latest.bootId !== latest.bootId || fan.report.bootId !== latest.bootId) {
-      await refresh();
-      return;
-    }
-    if (fan.revision >= device.fan.revision && fan.report.sequence >= device.fan.report.sequence) {
-      inventoryGeneration++;
-      device.fan = fan;
-    }
-    editor.dirty = false;
-  } catch (reason) {
-    if (editor !== fanEditor) return;
-    $("fan-set").hidden = false;
-    $("fan-error").textContent = reason.message || "Could not apply PWM.";
-    $("fan-error").hidden = false;
-  } finally {
-    editor.saving = false;
-    if (session === sessionGeneration && fanEditor?.device.id === id) renderFan(fanEditor.device);
-    if (editor === fanEditor && document.activeElement === document.body && focused === $("fan-duty"))
-      focused.focus({ preventScroll: true });
-  }
-});
-
 function renderDetail() {
   const device = devices.find((d) => d.id === selected);
-  renderFan(device);
   $("detail").hidden = !device;
   if (!device) return;
   $("device-facts").replaceChildren();
@@ -886,7 +738,6 @@ export function resetHealth() {
   signedIn(false);
 }
 export function closeHealth() {
-  clearTimeout(fanEditor?.timer);
   stopCaptures();
 }
 export function selectHealth(key) {
@@ -899,7 +750,6 @@ export function selectHealth(key) {
           ? `target:${selectedGovee}`
           : null;
   if (key === current) {
-    if (fanEditor) renderFan(fanEditor.device);
     if (!captureSource) startCaptures();
     return;
   }

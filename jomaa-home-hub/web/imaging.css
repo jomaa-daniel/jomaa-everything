@@ -641,6 +641,68 @@
     font-size: 10px;
   }
 }
+#fan-form {
+  max-width: 36rem;
+  margin: 0 0 12px;
+  padding: 8px 0;
+  border-block: 1px solid var(--border-quiet);
+}
+.fan-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+#fan-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+}
+#fan-duty {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+#fan-percent {
+  width: 5ch;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  appearance: textfield;
+  text-align: right;
+}
+#fan-percent::-webkit-inner-spin-button {
+  appearance: none;
+}
+#fan-history {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 5px 0;
+  color: var(--accent);
+  background:
+    linear-gradient(var(--border-quiet), var(--border-quiet)) center / 100% 1px no-repeat,
+    var(--field);
+}
+#fan-stats {
+  color: var(--ink);
+}
+#fan-status {
+  color: var(--success);
+}
+#fan-status.pending {
+  color: var(--warning);
+}
 #debug-panel {
   border-bottom: 1px solid var(--border-quiet);
   padding-bottom: 12px;

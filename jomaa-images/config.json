@@ -59,6 +59,7 @@
     "idleCelsius": 20,
     "fullCelsius": 60,
     "maxRpm": 2400,
+    "exampleFanVolts": 12,
     "inputDelayMilliseconds": 160
   },
   "debug": {

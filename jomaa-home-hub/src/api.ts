@@ -234,6 +234,7 @@ export class Api {
       route("POST", "/api/pico-boards", "owner", this.#shareBoard),
       route("GET", "/api/pico-boards", "pico", this.#boardList),
       route("GET", "/api/pico-boards/{id}", "pico", this.#sharedBoard),
+      route("POST", "/api/pico-boards/{id}/simulate", "pico", this.#simulateSharedBoard),
       route("DELETE", "/api/pico-boards/{id}", "owner", this.#revokeBoard),
       route("GET", "/api/invites", "owner", this.#inviteList),
       route("POST", "/api/invites", "owner", this.#inviteCreate),
@@ -642,26 +643,19 @@ export class Api {
   async #shareBoard({ req, res }: RequestContext) {
     requireSameOrigin(req);
     const body = (await readBody(req))
-      .only("username", "drawing", "simulation", "fanIds")
-      .required("username", "drawing", "simulation", "fanIds");
+      .only("username", "drawing", "simulation")
+      .required("username", "drawing", "simulation");
     const drawing = body.value("drawing");
     new Fields(drawing, "drawing")
       .only("items", "settings", "positions", "power", "grid", "wiring", "zoom", "outputs", "controls")
       .required("wiring", "items", "power", "settings");
     const simulation = body.value("simulation");
     const inputs = new Fields(simulation, "simulation");
-    const fanIds = body.list("fanIds");
-    if (
-      fanIds.some((id) => typeof id !== "string") ||
-      fanIds.length !== inputs.list("fans").length ||
-      new Set(fanIds).size !== fanIds.length
-    )
-      throw new HttpError(400, "Invalid board fan mapping");
     const username = body.string("username");
     const node = this.federation.local.id;
     this.federation.validateGrants([{ node, scopes: ["pico"] }]);
-    const result = await simulate(simulation);
-    const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport"), fanIds, result });
+    await simulate(simulation);
+    const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport") });
     res.setHeader("Cache-Control", "no-store");
     writeJSON(res, 201, this.accounts.shareBoard(node, username, snapshot));
   }
@@ -682,6 +676,14 @@ export class Api {
     const snapshot = parseJson(this.accounts.board(params[0] ?? "", this.#boardUser(principal)));
     writeJSON(res, 200, { snapshot, catalog: wiringCatalog() });
     return Promise.resolve();
+  }
+
+  async #simulateSharedBoard({ req, res, principal, params }: RequestContext) {
+    requireSameOrigin(req);
+    this.accounts.board(params[0] ?? "", this.#boardUser(principal));
+    const body = (await readBody(req)).only("simulation").required("simulation");
+    res.setHeader("Cache-Control", "no-store");
+    writeJSON(res, 200, await simulate(body.value("simulation")));
   }
 
   async #revokeBoard({ req, res, params }: RequestContext) {

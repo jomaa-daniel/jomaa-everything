@@ -155,6 +155,11 @@ export function configurationMock({
               },
       },
       {
+        path: "/api/devices/office-pico/fan",
+        method: "GET",
+        respond: () => ({ status: 404, json: { error: "fan control has not reported from the current boot" } }),
+      },
+      {
         path: "/api/devices/office-pico/configuration",
         method: "GET",
         respond: () => ({ json: { configuration } }),

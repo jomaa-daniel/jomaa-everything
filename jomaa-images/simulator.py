@@ -126,13 +126,19 @@ class FanBank:
     def state(self):
         return [driver.state() for driver in self.drivers]
 
+    def motor_rpm(self, driver, item):
+        from fan import MAX_DUTY
+        pwm_fraction = driver.pwm.duty_u16() / MAX_DUTY
+        voltage_fraction = item["supplyVolts"] / item["ratedVolts"]
+        return model["maxRpm"] * pwm_fraction * voltage_fraction
+
     def exchange(self, client):
         for driver in self.drivers:
             driver.exchange(client)
 
     def advance(self, milliseconds):
         for driver, item in zip(self.drivers, inputs["fans"]):
-            rpm = driver.state()["percentCurrent"] * model["maxRpm"] / 100 if item["powered"] else 0
+            rpm = self.motor_rpm(driver, item)
             if driver.tach:
                 pulses = round(rpm * driver.tach.pulses_per_revolution * milliseconds / 60000)
                 for _ in range(pulses):
@@ -155,6 +161,7 @@ def run():
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
             or type(inputs["automatic"]) is not bool or type(inputs["sensorPowered"]) is not bool
+            or type(inputs["pwmInverted"]) is not bool
             or type(inputs["encoderPowered"]) is not bool or type(inputs["encoderSteps"]) is not int
             or abs(inputs["encoderSteps"]) > model["maxEncoderSteps"]
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
@@ -162,7 +169,9 @@ def run():
     for fan in inputs["fans"]:
         if fan["override"] is not None and (type(fan["override"]) is not int or not 0 <= fan["override"] <= 100):
             raise ValueError("Invalid PWM duty")
-        if type(fan["powered"]) is not bool:
+        if (type(fan["supplyVolts"]) not in (int, float) or type(fan["ratedVolts"]) not in (int, float)
+                or not math.isfinite(fan["ratedVolts"])
+                or not 0 <= fan["supplyVolts"] <= fan["ratedVolts"] or fan["ratedVolts"] == 0):
             raise ValueError("Invalid fan supply")
         wiring.validate({**wire,"fan":{"enabled":True,"pwm":fan["pwm"],"tach":fan["tach"]}},
                         inputs["transport"],runtime,max_pixels)
@@ -221,7 +230,7 @@ def run():
         save("wiring.json", {"revision":0,"wiring":wire})
         save("image_settings.json", {**config["telemetry"], "strip": config["strip"]})
         save("sensor_runtime.json", runtime)
-        save("fan_settings.json", config["fan"])
+        save("fan_settings.json", {**config["fan"], "inverted": inputs["pwmInverted"]})
         save(health.STREAM_SETTINGS_FILE, runtime)
         import main
         status = main.status
@@ -247,13 +256,16 @@ def run():
         except Finished:
             pass
         readings = []
-        for state, item in zip(fans.state(), inputs["fans"]):
+        from fan import duty_percent
+        for driver, item in zip(fans.drivers, inputs["fans"]):
+            state = driver.state()
             tach = state.get("tach")
             rpm = (round(tach["pulses"] * 60000 / tach["pulsesPerRevolution"] / tach["elapsedMilliseconds"])
                    if tach else None)
             readings.append({"percent":state["percentCurrent"],"hz":state["frequencyHz"],"pwm":state["gpio"],
-                             "powered":item["powered"],"rpm":rpm, "tach":tach,"inverted":state["inverted"],
-                             "motorRpm":round(state["percentCurrent"]*model["maxRpm"]/100) if item["powered"] else 0})
+                             "powered":item["supplyVolts"] > 0,"rpm":rpm, "tach":tach,"inverted":state["inverted"],
+                             "signalPercent":duty_percent(driver.pwm.duty_u16()),
+                             "motorRpm":round(fans.motor_rpm(driver, item))})
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
                           "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip}))

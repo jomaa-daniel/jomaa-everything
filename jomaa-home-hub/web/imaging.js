@@ -1,5 +1,6 @@
-import { setupSharing, sharedLinks, sharedDrawing } from "/debug/sharing.js";
+import { setupSharing, sharedLinks, sharedDrawing, simulateSharedDrawing } from "/debug/sharing.js";
 import { renderMonitor, clearMonitor } from "/manage/pin-monitor.js";
+import { setupFanControl } from "/manage/fan-control.js";
 import {
   components,
   makePart,
@@ -12,6 +13,7 @@ import {
   supplyVoltage,
   updateReadings,
   fanPower,
+  fanVoltages,
   hasCommonGround,
   powerPath,
   loadPath,
@@ -25,6 +27,11 @@ const client = createJsonClient();
 const requests = new RequestScope();
 const devicesPath = "/api/devices";
 const picosPath = "/api/picos";
+const selectFanControl = setupFanControl(client, devicesPath, (error) => {
+  if (![401, 403].includes(error.status)) return false;
+  fail(error);
+  return true;
+});
 const simulatorKey = "simulator";
 const configurationPath = (id) => `${devicesPath}/${encodeURIComponent(id)}/configuration`;
 const usbConfigurationPath = (id) => `${picosPath}/${encodeURIComponent(id)}/configuration`;
@@ -123,6 +130,7 @@ function notice(message, error = false) {
 function endSession() {
   stopSimulation();
   stopDebug();
+  selectFanControl(null);
   simulating = false;
   signedIn = owner = false;
   $("board-sharing").close();
@@ -1668,6 +1676,9 @@ function showConnectionStatus() {
 
 function render() {
   if (!selected || !wiring) return;
+  const fan =
+    !virtual() && (hasFeature("fan") || typeof selected.wifi?.fanInverted === "boolean") ? selected.wifi : null;
+  selectFanControl(fan?.id ?? null, catalog.pollMilliseconds);
   if (!dirty()) imageChanged = false;
   $("configuration").hidden = false;
   showConnectionStatus();
@@ -2067,9 +2078,11 @@ function example(display) {
   const headers = (label) => catalog.header.flatMap((name, i) => (name === label ? [String(i + 1)] : []));
   const [sensorGround, common, oledGround] = headers(ground);
   const id = "part-" + crypto.randomUUID();
+  const volts = String(catalog.simulation.exampleFanVolts);
   const drawing = {
     wiring: initial,
     items: [{ kind: "supply", id }],
+    settings: { [id]: { volts }, "fan-fields": { volts } },
     power: {
       vdd: headers(sensorSupply)[0],
       "sensor-ground": sensorGround,
@@ -2104,6 +2117,8 @@ function simulationControls(controls) {
   $("sim-temp").value = controls?.temperature ?? (profile.idleCelsius + profile.fullCelsius) / 2;
   $("sim-mode").value = controls?.mode === "manual" ? "manual" : "auto";
   $("sim-duty").value = controls?.duty ?? $("sim-duty").defaultValue;
+  const inverted = standalone() ? controls?.pwmInverted : (selected?.wifi?.fanInverted ?? profile.pwmInverted);
+  $("sim-polarity").value = inverted ? "inverted" : "normal";
 }
 
 function withoutStripPower(power) {
@@ -2185,6 +2200,7 @@ function queueSimulation() {
     temperature: $("sim-temp").value,
     mode: $("sim-mode").value,
     duty: $("sim-duty").value,
+    pwmInverted: $("sim-polarity").value === "inverted",
   };
   saveDiagram();
   clearTimeout(simulationTimer);
@@ -2199,8 +2215,8 @@ function queueSimulation() {
     "sim-curve",
     auto
       ? wiring.sensor.enabled
-        ? `0% at ${profile.idleCelsius} °C · 100% at ${profile.fullCelsius} °C. Missing sensor feedback sets full speed.`
-        : "No sensor. Automatic mode runs at full speed."
+        ? `0% at ${profile.idleCelsius} °C · 100% at ${profile.fullCelsius} °C. Missing sensor feedback requests 100%.`
+        : "No sensor. Automatic mode requests 100%."
       : "",
   );
   setText("sim-state", shared ? "Updating copy…" : "Running firmware…");
@@ -2249,13 +2265,16 @@ function simulationInputs(snapshot = false) {
       if (!snapshot) simOutput(part, "Connect PWM to run");
       continue;
     }
-    const fault = fanPower(loadPath(part, powerTarget), board, powerTarget);
-    if (!snapshot && fault) {
-      simOutput(part, fault);
+    const { supplyVolts, ratedVolts } = fanVoltages(part, powerTarget);
+    const fault =
+      fanPower(loadPath(part, powerTarget), board, powerTarget) ||
+      ((!ratedVolts || !supplyVolts) && "Set the fan and supply voltages");
+    if (fault) {
+      if (!snapshot) simOutput(part, fault);
       continue;
     }
     driven.push(part);
-    fans.push({ pwm, tach, powered: true, override: diagram.outputs.pwm[pwm] ?? null });
+    fans.push({ pwm, tach, supplyVolts, ratedVolts, override: diagram.outputs.pwm[pwm] ?? null });
   }
 
   const sensorPowered =
@@ -2283,6 +2302,7 @@ function simulationInputs(snapshot = false) {
     encoderSteps,
     temperature: Number($("sim-temp").value),
     automatic: $("sim-mode").value === "auto",
+    pwmInverted: $("sim-polarity").value === "inverted",
     percent: Number($("sim-duty").value),
   };
   return { body, active, driven, stripFault };
@@ -2291,8 +2311,9 @@ function simulationInputs(snapshot = false) {
 setupSharing(client, () => {
   if (!owner || shared || !diagram || busy || inspecting) throw new Error("Select a board first.");
   if (!virtual()) simulationControls(diagram.controls);
-  const { body, driven } = simulationInputs(true);
-  return { drawing: { ...diagram, wiring }, simulation: body, fanIds: driven.map((part) => part.id) };
+  const { body } = simulationInputs(true);
+  const controls = { ...diagram.controls, pwmInverted: body.pwmInverted };
+  return { drawing: { ...diagram, wiring, controls }, simulation: body };
 });
 
 async function runSimulation() {
@@ -2307,14 +2328,9 @@ async function runSimulation() {
   }
   const req = requests.begin("simulate");
   try {
-    let result;
-    if (shared) {
-      const { snapshot } = await sharedDrawing(client, shared.id, req.signal);
-      result = {
-        ...snapshot.result,
-        fans: driven.map((part) => snapshot.result.fans[snapshot.fanIds.indexOf(part.id)]),
-      };
-    } else result = await client.request(devicesPath + "/picos/simulate", { method: "POST", body, signal: req.signal });
+    const result = shared
+      ? await simulateSharedDrawing(client, shared.id, body, req.signal)
+      : await client.request(devicesPath + "/picos/simulate", { method: "POST", body, signal: req.signal });
     if (!req.isCurrent() || !virtual()) return;
     const temperature =
       result.raw === null
@@ -2337,7 +2353,7 @@ async function runSimulation() {
       simOutput(
         part,
         fan.powered
-          ? `${fan.percent}% · ${fan.hz} Hz · ${fan.motorRpm} RPM · tach ${fan.rpm ?? "unwired"}`
+          ? `${fan.signalPercent}% at fan · ${fan.hz} Hz · ${fan.motorRpm} RPM · tach ${fan.rpm ?? "unwired"}`
           : "Stopped · check power, return and ratings",
       );
     });

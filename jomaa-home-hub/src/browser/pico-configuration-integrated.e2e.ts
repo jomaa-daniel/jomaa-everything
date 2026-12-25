@@ -652,6 +652,23 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   await page.locator("#sim-reading", { hasText: "No response" }).waitFor();
   assert.equal(await page.locator("#sim-command").innerText(), "100% PWM");
   await page.locator("#sim-mode").selectOption("manual");
+  await page.locator("#sim-duty").fill("100");
+  await page.locator("#sim-polarity").selectOption("inverted");
+  await page.locator("#fan-fields .sim-output", { hasText: /^0% at fan.*· 0 RPM/ }).waitFor();
+  assert.equal(await page.locator("#fan-fields .rotor.spinning").count(), 0);
+  assert.equal(await page.locator("#sim-command").innerText(), "100% PWM");
+  await page.locator("#sim-polarity").selectOption("normal");
+  await page.locator("#fan-fields .sim-output", { hasText: /^100% at fan.*· 2400 RPM/ }).waitFor();
+  const supply = page.locator(".extra[data-kind=supply]");
+  await supply.locator(".grip").click();
+  await supply.locator("[data-setting=volts]").fill("6");
+  await supply.getByRole("button", { name: "Done", exact: true }).click();
+  await page.locator("#fan-fields .sim-output", { hasText: /^100% at fan.*· 1200 RPM · tach 1200/ }).waitFor();
+  await page.locator("#sim-duty").fill("50");
+  await page.locator("#fan-fields .sim-output", { hasText: /^50% at fan.*· 600 RPM · tach 600/ }).waitFor();
+  await supply.locator(".grip").click();
+  await supply.locator("[data-setting=volts]").fill("12");
+  await supply.getByRole("button", { name: "Done", exact: true }).click();
   await page.locator("#sim-duty").fill("25");
   await page.locator("#fan-fields .sim-output", { hasText: "600 RPM" }).waitFor();
   assert.equal(await page.locator("#fan-fields .rotor.spinning").count(), 1);
@@ -870,6 +887,12 @@ test("Simulate board runs the selected Pico's unsaved wiring in place and never 
   await pin(22).click();
   await page.locator('[data-add="supply"]').click();
   const supply = page.locator(".extra[data-kind=supply]");
+  const volts = String(wiringCatalog().simulation.exampleFanVolts);
+  for (const part of [supply, page.locator("#fan-fields")]) {
+    await part.locator(".grip").click();
+    await part.locator("[data-setting=volts]").fill(volts);
+    await part.getByRole("button", { name: "Done", exact: true }).click();
+  }
   const lead = async (kind: string, terminal: string) => {
     await supply.locator(`[data-kind="${kind}"]`).click();
     await port(terminal).click();
@@ -907,6 +930,8 @@ test("Simulate board runs the selected Pico's unsaved wiring in place and never 
   assert.ok(await page.locator("#sim-example").isHidden());
   assert.ok(await page.locator("#refresh").isEnabled());
   await page.locator("#sim-temp").fill("60");
+  await page.locator("#pin-value-22", { hasText: /(?:^|\D)0%/ }).waitFor();
+  await page.locator("#sim-polarity").selectOption("normal");
   await page.locator("#pin-value-22", { hasText: "100%" }).waitFor();
   await signal("tach").click();
   await pin(14).click();
@@ -920,6 +945,7 @@ test("Simulate board runs the selected Pico's unsaved wiring in place and never 
   assert.equal(await pin(22).getAttribute("data-wire"), "pwm");
   assert.equal(await page.locator(".extra[data-kind=pot]").count(), 1);
   await start.click();
+  await page.locator("#sim-polarity").selectOption("normal");
   await page.locator("#pin-value-14", { hasText: "2400 RPM" }).waitFor();
   const dir = process.env["PICO_SCREENSHOT_DIR"];
   if (dir) await page.screenshot({ path: join(dir, "inline.png"), fullPage: true });
@@ -1013,6 +1039,7 @@ test("Home opens Pico Debug and a shared board only allows switches and voltage 
   await supply.locator("[data-setting=volts]").fill("9");
   await supply.getByRole("button", { name: "Done" }).click();
   await supply.locator(".reading", { hasText: "9 V" }).waitFor();
+  await viewer.locator("#sim-fans", { hasText: "900 RPM" }).waitFor();
   const dir = process.env["PICO_SCREENSHOT_DIR"];
   await viewer.locator("#sim-state", { hasText: "Shared simulation" }).waitFor();
   if (dir) await viewer.screenshot({ path: join(dir, "shared-debug.png") });

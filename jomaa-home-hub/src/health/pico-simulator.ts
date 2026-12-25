@@ -30,6 +30,7 @@ export async function simulate(value: unknown) {
     "temperature",
     "sensorPowered",
     "automatic",
+    "pwmInverted",
     "percent",
     "fans",
     "encoderPowered",
@@ -38,6 +39,7 @@ export async function simulate(value: unknown) {
   const temperature = input.number("temperature"),
     percent = input.int("percent"),
     automatic = input.bool("automatic"),
+    pwmInverted = input.bool("pwmInverted"),
     sensorPowered = input.bool("sensorPowered"),
     encoderPowered = input.bool("encoderPowered"),
     encoderSteps = input.int("encoderSteps");
@@ -50,6 +52,7 @@ export async function simulate(value: unknown) {
     percent < 0 ||
     percent > 100 ||
     automatic === null ||
+    pwmInverted === null ||
     sensorPowered === null ||
     encoderPowered === null ||
     encoderSteps === null ||
@@ -68,10 +71,12 @@ export async function simulate(value: unknown) {
     const channels = new Map<number, number | null>();
     fans = input.list("fans").map((item) => {
       const f = new Fields(item, "virtual fan")
-        .only("powered", "tach", "pwm", "override")
-        .required("powered", "tach", "pwm", "override");
-      const powered = f.bool("powered");
-      if (powered === null) throw new Error("Missing fan power");
+        .only("supplyVolts", "ratedVolts", "tach", "pwm", "override")
+        .required("supplyVolts", "ratedVolts", "tach", "pwm", "override");
+      const supplyVolts = f.number("supplyVolts");
+      const ratedVolts = f.number("ratedVolts");
+      if (supplyVolts === null || ratedVolts === null || ratedVolts <= 0 || supplyVolts < 0 || supplyVolts > ratedVolts)
+        throw new Error("Invalid fan supply");
       const { fan } = picoWiring(
         { ...wiring, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
         transport,
@@ -80,7 +85,7 @@ export async function simulate(value: unknown) {
       if (override !== null && (override < 0 || override > 100)) throw new Error("PWM duty must be 0–100%");
       if (channels.has(fan.pwm) && channels.get(fan.pwm) !== override) throw new Error("Shared PWM pins need one duty");
       channels.set(fan.pwm, override);
-      return { pwm: fan.pwm, tach: fan.tach, powered, override };
+      return { pwm: fan.pwm, tach: fan.tach, supplyVolts, ratedVolts, override };
     });
   } catch (error) {
     throw new HealthError(400, error instanceof Error ? error.message : "Invalid pins");
@@ -107,6 +112,7 @@ export async function simulate(value: unknown) {
           temperature,
           percent,
           automatic,
+          pwmInverted,
           sensorPowered,
           fans,
           encoderPowered,

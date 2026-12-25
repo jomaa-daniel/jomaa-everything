@@ -755,11 +755,13 @@ or report intervals.
 
 ### Manual Pico fan control
 
-In **Devices**, search for **PWM** and select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral.
+In **Pico Debug**, select a Pico. In the **PWM** row, release the slider to send the new duty, or type a whole percentage and press Enter or **Set**. The panel shows the reported duty alongside the target, report age, GPIO, frequency, polarity and report sequence. The chart shows one step per accepted report, oldest first. Its minimum, average and maximum cover the displayed readings. Confirmation means the Pico read back that duty from its PWM peripheral.
 
 **PWM fan control** includes tachometer feedback for standard four-wire PC fans. Connect the tach lead as shown in the [wiring guide](../jomaa-images/README.md#sensor-and-fan-pins). No calibration is needed. **Tach** shows the average RPM, pulse count, input GPIO, measurement interval and pulses per revolution. **No pulses** can mean a stopped fan or a disconnected signal. **No reading** means the report has no tach measurement.
 
-The control appears after an image with **PWM fan control** reports from the current boot. If reports expire, the panel shows the saved setting and disables changes until reporting resumes. The hub keeps the setting across reboots. The chart starts over on each Pico boot. The hub keeps up to `health.historyLimit` readings in memory and retains the last report across hub restarts. Some fans continue spinning at zero duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
+The control becomes editable after an image with **PWM fan control** reports from the current boot. If reports expire, the panel shows the saved setting and disables changes until reporting resumes. The hub keeps the setting across reboots. The chart starts over on each Pico boot. The hub keeps up to `health.historyLimit` readings in memory and retains the last report across hub restarts. Some fans continue spinning at zero duty. See [Fan control](../jomaa-images/README.md#fan-control) for the hardware settings and API.
+
+The simulator runs the firmware’s PWM output and tachometer code. It models a direct wire from the Pico GPIO to the fan’s PWM input. The speed estimate scales with the duty measured at that wire and the supplied fraction of the fan’s rated voltage. Tach pulses follow that speed. **Pico PWM polarity** sets how the simulated firmware produces the signal. A simulation of a physical Pico starts from the polarity in that device’s fan report when available.
 
 ## Cameras
 

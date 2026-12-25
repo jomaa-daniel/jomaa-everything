@@ -195,10 +195,11 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       temperature: 40,
       percent: 30,
       automatic: true,
+      pwmInverted: false,
       sensorPowered: true,
       encoderPowered: false,
       encoderSteps: 0,
-      fans: [{ pwm: 15, tach: 14, powered: true, override: null }],
+      fans: [{ pwm: 15, tach: 14, supplyVolts: 12, ratedVolts: 12, override: null }],
     };
     assert.equal((await call(simulatePath, "POST", sim, token)).status, 401);
     assert.equal(
@@ -223,7 +224,8 @@ await test("HTTPS API separates admin and device auth and persists authenticated
         powered: true,
         rpm: 1200,
         motorRpm: 1200,
-        inverted: true,
+        signalPercent: 50,
+        inverted: false,
         tach: { gpio: 14, pulses: 40, pulsesPerRevolution: 2, elapsedMilliseconds: 1000 },
       },
     ]);
@@ -234,8 +236,8 @@ await test("HTTPS API separates admin and device auth and persists authenticated
     ];
     assert.deepEqual(result.body["transfers"], [...reads, ...reads]);
     const channels = [
-      { pwm: 15, tach: 14, powered: true, override: 0 },
-      { pwm: 12, tach: null, powered: true, override: 75 },
+      { pwm: 15, tach: 14, supplyVolts: 12, ratedVolts: 12, override: 0 },
+      { pwm: 12, tach: null, supplyVolts: 12, ratedVolts: 12, override: 75 },
     ];
     const custom = await call(simulatePath, "POST", { ...sim, fans: channels }, guest);
     assert.equal(custom.status, 200);

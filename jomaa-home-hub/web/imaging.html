@@ -71,6 +71,48 @@
           <button id="retry-inspection" type="button" hidden>Retry reading</button>
           <p id="features-empty" hidden>Select a wiring feature in Pico Imaging to configure its pins here.</p>
           <p id="open-imaging" hidden><a href="/manage#imaging">Open Pico Imaging</a></p>
+          <form id="fan-form" aria-label="PWM fan control" hidden>
+            <fieldset id="fan-controls" disabled>
+              <label for="fan-duty">PWM</label>
+              <input id="fan-duty" type="range" min="0" max="100" aria-label="Fan PWM duty" />
+              <input
+                id="fan-percent"
+                aria-label="PWM duty percent"
+                type="number"
+                inputmode="numeric"
+                enterkeyhint="done"
+                title="Press Enter to set the duty"
+                min="0"
+                max="100"
+                required
+              />
+              <span aria-hidden="true">%</span>
+              <button id="fan-set" class="primary" hidden>Set</button>
+            </fieldset>
+            <div class="fan-line">
+              <span id="fan-status" role="status"></span>
+              <span id="fan-age"></span>
+            </div>
+            <svg
+              id="fan-history"
+              viewBox="0 -5 400 110"
+              preserveAspectRatio="none"
+              role="img"
+              aria-label="Reported PWM history"
+            >
+              <path
+                id="fan-trace"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                vector-effect="non-scaling-stroke"
+              />
+            </svg>
+            <div id="fan-stats" class="fan-line"></div>
+            <div id="fan-tach" class="fan-line"></div>
+            <div id="fan-pin" class="fan-line"></div>
+            <p id="fan-error" class="error" role="alert" hidden></p>
+          </form>
           <section id="simulator" hidden aria-label="Pico simulator">
             <div class="sim-header">
               <h3 id="simulation-title">Virtual Pico</h3>
@@ -89,6 +131,11 @@
                   <select id="sim-mode">
                     <option value="auto">Temperature curve</option>
                     <option value="manual">Manual PWM</option>
+                  </select>
+                  <label for="sim-polarity">Pico PWM polarity</label>
+                  <select id="sim-polarity">
+                    <option value="normal">Normal</option>
+                    <option value="inverted">Inverted</option>
                   </select>
                   <label class="sim-range" id="sim-manual" hidden>
                     Default duty
