@@ -529,6 +529,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   wifi.apply(command);
   await wifi.report();
   await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
+  await page.locator('path[data-wire="data"] + .signal-flow[data-direction="out"]').waitFor({ state: "attached" });
   assert.equal(fixture.store().configurations.get(wifiId)?.appliedRevision, 1);
   assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
   assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
@@ -587,6 +588,7 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
   const first = page.waitForResponse((r) => r.url().endsWith("/debug"));
   await page.locator("#debug-toggle").click();
   assert.equal((await first).status(), 200);
+  assert.equal(await page.locator(".signal-flow").count(), 0);
   await wifi.report();
   assert.ok(wifi.debugSession);
   await wifi.report(queued.revision, [
@@ -594,6 +596,12 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
     [1, 100, 409, 25.5625, null, 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
   ]);
   await page.locator("#debug-temperature", { hasText: "25.56" }).waitFor();
+  const tachPulse = page.locator('path[data-wire="tach"] + .signal-flow[data-direction="in"]');
+  const clockPulse = page.locator('path[data-wire="scl"] + .signal-flow[data-direction="out"]');
+  await tachPulse.waitFor({ state: "attached" });
+  await clockPulse.waitFor({ state: "attached" });
+  assert.equal(await page.locator('path[data-wire="sda"] + .signal-flow + .signal-flow').count(), 1);
+  assert.equal(await page.locator('path[data-wire="dt"] + .signal-flow').count(), 0);
   assert.match(await page.locator("#debug-register").innerText(), /0x0199/);
   assert.match(await page.locator("#debug-rpm").innerText(), /1200 RPM/);
   assert.match(await page.locator("#debug-duty").innerText(), /100% duty/);
@@ -608,6 +616,13 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
     [2, 150, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
   ]);
   await page.locator("#debug-temperature", { hasText: "No response" }).waitFor();
+  await clockPulse.waitFor({ state: "detached" });
+  await tachPulse.waitFor({ state: "detached" });
+  await wifi.report(queued.revision, [
+    [3, 200, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
+  ]);
+  await page.locator("#debug-stats", { hasText: "4 samples" }).waitFor();
+  assert.equal(await page.locator(".signal-flow").count(), 0);
   await page.locator("#debug-toggle").click();
   assert.ok(await page.locator("#debug-view").isHidden());
   await page.locator("#debug-toggle").click();
@@ -621,12 +636,21 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
 test("Simulator runs the real Pico drivers on virtual signals without writing to USB or Wi-Fi", async (t) => {
   const { page, requests, wifi, usb } = await openFixture(t, { width: 1380, height: 1200 });
   const before = wifi.files.savedFiles();
+  const simulation = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/picos/simulate"));
   await page.locator("#open-simulator").click();
+  const reply = await simulation;
+  assert.equal(reply.status(), 200, await reply.text());
   await page.locator("#sim-reading", { hasText: "40 °C" }).waitFor();
   assert.ok(await page.locator("#save").isHidden());
   assert.ok(await page.locator("#debug-panel").isHidden());
   await page.locator("#fan-fields .sim-output", { hasText: "1200 RPM" }).waitFor();
   assert.equal(await page.locator("#fan-fields .rotor.spinning").count(), 1);
+  await page.locator('path[data-wire="pwm"] + .signal-flow[data-direction="out"]').waitFor({ state: "attached" });
+  await page.locator('path[data-wire="tach"] + .signal-flow[data-direction="in"]').waitFor({ state: "attached" });
+  const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"];
+  if (screenshotDirectory) {
+    await page.locator("#board-scroll").screenshot({ path: join(screenshotDirectory, "data-flow.png") });
+  }
   await page.locator('.extra[data-kind="supply"] [data-port][data-kind="GND"]').click();
   await page.locator("#fan-fields .sim-output", { hasText: "Missing common ground" }).waitFor();
   assert.doesNotMatch(await page.locator("#sim-fans").innerText(), /RPM/);

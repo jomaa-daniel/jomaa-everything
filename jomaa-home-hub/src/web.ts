@@ -49,6 +49,7 @@ const assetFiles: Record<string, [string, string]> = {
   "/debug/sharing.css": ["sharing.css", css],
   "/manage/pin-monitor.js": ["pin-monitor.js", js],
   "/manage/fan-control.js": ["fan-control.js", js],
+  "/manage/wire-activity.js": ["wire-activity.js", js],
   "/manage/circuit.js": ["circuit.js", js],
   "/manage/imaging.js": ["imaging.js", js],
   "/manage/imaging.css": ["imaging.css", css],

@@ -108,6 +108,7 @@ export function encoderReading(value: unknown) {
 
 export function wiringCatalog() {
   const config = JSON.parse(readFileSync(new URL("jomaa-images/config.json", releaseRoot), "utf8")) as {
+    signalActivityMilliseconds: number;
     vsys: { minVolts: number; maxVolts: number };
     telemetry: { referenceVolts: number };
     simulation: {
@@ -142,6 +143,7 @@ export function wiringCatalog() {
   const bus = runtime.buses.find((item) => item.id === config.sensor.bus);
   if (!bus) throw new Error("MCP9808 default bus is not configured");
   return {
+    signalActivityMilliseconds: config.signalActivityMilliseconds,
     simulation: {
       oled: config.simulation.oled,
       pwmInverted: config.fan.inverted,

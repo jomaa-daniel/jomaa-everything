@@ -1025,9 +1025,11 @@
 #canvas [data-wire$="-branch"] {
   --wire: #bfdbff;
 }
-#simulator {
+#workspace {
   --pin-in: #98dbc6;
   --pin-out: #cab4fd;
+}
+#simulator {
   background: var(--field);
   border: 1px solid var(--border-quiet);
   margin-block: 8px;
@@ -1188,9 +1190,17 @@
   stroke-dasharray: 6 30;
   filter: drop-shadow(0 0 2px #fff9);
 }
+#wire-traces .signal-flow[data-direction="out"] {
+  stroke: var(--pin-out);
+}
+#wire-traces .signal-flow[data-direction="in"] {
+  stroke: var(--pin-in);
+  --flow-offset: 18;
+  stroke-dashoffset: var(--flow-offset);
+}
 @keyframes current {
   to {
-    stroke-dashoffset: 36;
+    stroke-dashoffset: calc(var(--flow-offset, 0) + 36);
   }
 }
 .rotor.spinning .blades {
@@ -1204,7 +1214,7 @@
   #wire-traces .flow {
     animation: current 0.8s linear infinite;
   }
-  #wire-traces .flow[data-direction="return"] {
+  #wire-traces .flow:is([data-direction="return"], [data-direction="in"]) {
     animation-direction: reverse;
   }
 }

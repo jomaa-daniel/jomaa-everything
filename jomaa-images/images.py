@@ -48,7 +48,7 @@ def load_config(path=CONFIG_FILE):
     config = json.loads(Path(path).read_text())
     for key in ("commandTimeoutSeconds", "inspectionTimeoutSeconds", "flashTimeoutSeconds", "verificationSeconds", "usbTimeoutSeconds",
                 "returnTimeoutSeconds", "pollMilliseconds", "historyLimit", "maxOutputBytes",
-                "maxRequestBytes", "healthIntervalSeconds", "inspectionAttempts"):
+                "maxRequestBytes", "healthIntervalSeconds", "inspectionAttempts", "signalActivityMilliseconds"):
         if type(config.get(key)) is not int or config[key] <= 0:
             raise ImageError("Invalid imaging setting: " + key)
     if not 15 <= config["healthIntervalSeconds"] <= 3600:
