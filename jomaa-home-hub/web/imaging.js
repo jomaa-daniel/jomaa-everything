@@ -1165,12 +1165,18 @@ function faceConnections(links) {
       }
       banks[facing].push(terminal);
     }
-    for (const [facing, bank] of Object.entries(banks))
+    for (const [facing, bank] of Object.entries(banks)) {
+      if (diagram.grid && part.dataset.kind === "fan") {
+        const supply = bank.findIndex((terminal) => (terminal.dataset.kind ?? powerType(terminal)) === "external");
+        const back = bank.findIndex((terminal) => (terminal.dataset.kind ?? powerType(terminal)) === "return");
+        if (back >= 0 && supply > back) [bank[back], bank[supply]] = [bank[supply], bank[back]];
+      }
       bank.forEach((terminal, i) => {
         if (terminal.dataset.side !== facing) terminal.dataset.side = facing;
         const row = String(i - (bank.length - 1) / 2);
         if (terminal.style.getPropertyValue("--row") !== row) terminal.style.setProperty("--row", row);
       });
+    }
   }
 }
 
@@ -1535,24 +1541,38 @@ $("format-layout").onclick = () => {
     depths.set(part, level);
     return level;
   }
-  const columns = new Map();
+  const right = new Set();
+  function collectPowerInputs(part) {
+    if (!inputs.has(part) || right.has(part)) return;
+    right.add(part);
+    for (const pin of inputs.get(part)) collectPowerInputs(pin.closest(".part"));
+  }
+  const powerInput = pico.querySelector('[data-port="vsys"]');
+  collectPowerInputs(powerTarget(powerInput)?.closest(".part"));
+  const leftColumns = new Map();
+  const rightColumns = new Map();
   for (const part of visible) {
+    const columns = right.has(part) ? rightColumns : leftColumns;
     const level = depth(part);
     if (!columns.has(level)) columns.set(level, []);
     columns.get(level).push(part);
   }
+  const left = [...leftColumns.keys()].sort((a, b) => a - b).map((level) => leftColumns.get(level));
+  const supply = [...rightColumns.keys()].sort((a, b) => b - a).map((level) => rightColumns.get(level));
   const grid = {};
-  let rows = 1;
   const order = (part) => {
     const source = inputs.get(part)[0];
     return source ? [...source.parentElement.children].indexOf(source) : 0;
   };
-  for (const [level, column] of columns) {
-    column.sort((a, b) => order(a) - order(b));
-    rows = Math.max(rows, column.length);
-    column.forEach((part, i) => (grid[part.id] = i + 1 + " / " + (level + 1)));
-  }
-  grid[pico.id] = "1 / " + (columns.size + 1) + " / span " + rows;
+  const columns = [...left, [pico], ...supply];
+  const rows = Math.max(...columns.map((column) => column.length));
+  columns.forEach((column, index) => {
+    if (column[0] === pico) grid[pico.id] = "1 / " + (index + 1) + " / span " + rows;
+    else {
+      column.sort((a, b) => order(a) - order(b));
+      column.forEach((part, i) => (grid[part.id] = i + 1 + " / " + (index + 1)));
+    }
+  });
   resetPlane();
   diagram.grid = grid;
   diagram.positions = {};

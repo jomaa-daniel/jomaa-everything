@@ -298,7 +298,8 @@ export function updateReadings(parts, target, gpioFor, referenceVolts) {
       (field) => field.validity.badInput || (field.value !== "" && field.valueAsNumber <= 0),
     );
     const issues = [];
-    let info = "";
+    let info = "",
+      inputLimit = "";
     if (invalid) issues.push("Enter positive ratings.");
     if (kind === "switch") {
       const closed = settings.closed;
@@ -341,7 +342,7 @@ export function updateReadings(parts, target, gpioFor, referenceVolts) {
           if (volts && out && (kind === "buck" ? out >= volts : out <= volts))
             issues.push(kind === "buck" ? "Buck output must be lower." : "Boost output must be higher.");
           if (volts && amps && out && draw && out * draw > volts * amps)
-            issues.push("Output rating exceeds input power.");
+            inputLimit = "Input power limits available output.";
         }
       }
     }
@@ -350,7 +351,7 @@ export function updateReadings(parts, target, gpioFor, referenceVolts) {
       const rating = settings.volts + " V" + (settings.amps ? " · " + settings.amps + " A" : "");
       info = kind === "buck" || kind === "boost" ? (info ? info + " → " : "") + rating : rating;
     }
-    const text = [info, ...issues].filter(Boolean).join(" · ");
+    const text = [info, inputLimit, ...issues].filter(Boolean).join(" · ");
     if (note.textContent !== text) note.textContent = text;
     note.classList.toggle("warning", issues.length > 0);
   }
