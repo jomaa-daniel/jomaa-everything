@@ -19,6 +19,7 @@
 | `usbTimeoutSeconds` | Deadline for a USB console operation. |
 | `returnTimeoutSeconds` | Deadline for a board changing USB mode. |
 | `pollMilliseconds` | Browser status polling, USB observation reads, and the delay between USB inspection attempts. |
+| `signalActivityMilliseconds` | How long the debug wiring diagram shows a pulse after confirmed pin activity. |
 | `historyLimit` | Maximum number of recent imaging runs retained per Pico, with no age limit. |
 | `maxOutputBytes` | Maximum command output and incomplete USB observation buffer size. |
 | `maxRequestBytes` | Maximum encoded image request accepted by the hub and command. |

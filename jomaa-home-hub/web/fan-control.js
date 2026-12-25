@@ -32,7 +32,7 @@ function showHistory(fan) {
   $("fan-age").textContent = `${Math.floor(fan.ageMilliseconds / 1000)} s ago`;
 }
 
-export function setupFanControl(client, devicesPath, failsSession) {
+export function setupFanControl(client, devicesPath, failsSession, onReading) {
   const form = $("fan-form");
   const controls = $("fan-controls");
   const slider = $("fan-duty");
@@ -86,6 +86,7 @@ export function setupFanControl(client, devicesPath, failsSession) {
       if (readback.signal.aborted) return;
       current.fan = fan;
       render();
+      onReading(fan);
     } catch (reason) {
       if (readback.signal.aborted) return;
       if (failsSession(reason)) return;

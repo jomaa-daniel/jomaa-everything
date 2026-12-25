@@ -1,6 +1,7 @@
 import { setupSharing, sharedLinks, sharedDrawing, simulateSharedDrawing } from "/debug/sharing.js";
 import { renderMonitor, clearMonitor } from "/manage/pin-monitor.js";
 import { setupFanControl } from "/manage/fan-control.js";
+import { activityKey, wireActivity } from "/manage/wire-activity.js";
 import {
   components,
   makePart,
@@ -27,11 +28,17 @@ const client = createJsonClient();
 const requests = new RequestScope();
 const devicesPath = "/api/devices";
 const picosPath = "/api/picos";
-const selectFanControl = setupFanControl(client, devicesPath, (error) => {
-  if (![401, 403].includes(error.status)) return false;
-  fail(error);
-  return true;
-});
+const selectFanControl = setupFanControl(
+  client,
+  devicesPath,
+  (error) => {
+    if (![401, 403].includes(error.status)) return false;
+    fail(error);
+    return true;
+  },
+  observeFan,
+);
+const activity = wireActivity($("wire-traces"));
 const simulatorKey = "simulator";
 const configurationPath = (id) => `${devicesPath}/${encodeURIComponent(id)}/configuration`;
 const usbConfigurationPath = (id) => `${picosPath}/${encodeURIComponent(id)}/configuration`;
@@ -131,6 +138,7 @@ function endSession() {
   stopSimulation();
   stopDebug();
   selectFanControl(null);
+  resetActivity();
   simulating = false;
   signedIn = owner = false;
   $("board-sharing").close();
@@ -224,6 +232,17 @@ async function refresh({ automatic = false } = {}) {
           usb: null,
           wifi: previous.wifi && { ...previous.wifi, available: false },
         };
+        const before = previous.wifi?.configuration;
+        const reported = wifiConfiguration();
+        if (
+          wifiReady() &&
+          pending(before) &&
+          reported.appliedRevision === before.revision &&
+          !pending(reported) &&
+          reported.reportedWiring.strip.enabled
+        ) {
+          confirmActivity([["data", reported.reportedWiring.strip.data, "out"]]);
+        }
         if (unsaved && wifiConfiguration()?.installId !== previous.wifi?.configuration?.installId) imageChanged = true;
         if (
           !automatic ||
@@ -297,6 +316,7 @@ async function choose(target, options) {
   closeWireMenu();
   stopDebug();
   stopSimulation();
+  resetActivity();
   choice = drag = null;
   if (virtual()) notice("");
   simulating = false;
@@ -1315,6 +1335,61 @@ function boardPower() {
 }
 
 const motorSpeeds = new WeakMap();
+let fanObservation = null;
+let captureObservation = null;
+
+function resetActivity() {
+  fanObservation = captureObservation = null;
+  activity.clear();
+}
+
+function confirmActivity(observations, age = 0) {
+  activity.confirm(observations, catalog.signalActivityMilliseconds - age);
+}
+
+function observeFan(fan) {
+  if (virtual() || !fan.available) return;
+  const report = fan.report;
+  const previous = fanObservation;
+  const sameBoot = previous?.bootId === report.bootId;
+  if (sameBoot && previous.sequence >= report.sequence) return;
+  fanObservation = report;
+  const observed = [];
+  const applied = report.appliedRevision;
+  if (
+    applied !== null &&
+    ((report.percentCurrent > 0 && report.percentCurrent < 100) || (sameBoot && applied !== previous.appliedRevision))
+  )
+    observed.push(["pwm", report.gpio, "out"]);
+  if (report.tach?.pulses > 0) observed.push(["tach", report.tach.gpio, "in"]);
+  confirmActivity(observed, fan.ageMilliseconds);
+}
+
+function observeCapture(data, wiring) {
+  const rows = data.samples;
+  const last = rows.at(-1);
+  if (!last || data.ageMilliseconds >= data.leaseMilliseconds) return;
+  const previous = captureObservation?.bootId === data.bootId ? captureObservation.last : null;
+  if (previous?.sequence >= last.sequence) return;
+  captureObservation = { bootId: data.bootId, last };
+  const fresh = rows.filter((row) => !previous || row.sequence > previous.sequence);
+  const observedRows = previous ? [previous, ...fresh] : fresh;
+  const observed = [];
+  const { sensor, fan, encoder } = wiring;
+  if (sensor.enabled && fresh.some((row) => row.raw != null && row.error == null))
+    observed.push(["sda", sensor.sda, "in"], ["sda", sensor.sda, "out"], ["scl", sensor.scl, "out"]);
+  if (fan.enabled && last.hz > 0 && last.percent > 0 && last.percent < 100) observed.push(["pwm", fan.pwm, "out"]);
+  if (fan.enabled && last.edges != null && observedRows.some((row) => row.edges != null && row.edges < last.edges))
+    observed.push(["tach", fan.tach, "in"]);
+  if (encoder.enabled && last.encoder) {
+    const levels = observedRows.flatMap(({ encoder }) => (encoder ? [encoder] : []));
+    for (const signal of ["clk", "dt"])
+      if (levels.some((level) => level[signal] !== last.encoder[signal]))
+        observed.push([signal, encoder[signal], "in"]);
+  }
+  confirmActivity(observed, data.ageMilliseconds);
+}
+
 function powerFlow() {
   const board = boardPower();
   const flowing = new Set(board?.ports);
@@ -1392,6 +1467,12 @@ function drawWires() {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", route(endpoint(start, origin), end));
     path.dataset.wire = signal ?? "";
+    const known = signals.includes(signal);
+    const kind = known ? signal : start.dataset.kind;
+    if (signal && kind && signals.includes(kind)) {
+      const key = activityKey(kind, known ? assigned(signal) : gpioFor(start));
+      if (key) path.dataset.activity = key;
+    }
     if (start.dataset.port && powerType(start) === "return") path.dataset.return = "";
     path.setAttribute(
       "class",
@@ -1426,6 +1507,7 @@ function drawWires() {
   }
   for (const [start, end, signal, spliceable] of links) wire(start, endpoint(end, origin), signal, spliceable);
   if (drag?.point) wire(drag.start, drag.point);
+  activity.paint();
   // Redrawn paths share the document timeline across polling, zoom and drag.
   for (const animation of svg.getAnimations({ subtree: true })) animation.startTime = 0;
 }
@@ -1839,6 +1921,7 @@ window.addEventListener("pageshow", (event) => {
 window.addEventListener("pagehide", () => {
   stopSimulation();
   stopDebug();
+  resetActivity();
   requests.reset();
   clearTimeout(timer);
 });
@@ -1870,6 +1953,7 @@ window.addEventListener("beforeunload", (event) => {
 let debugging = false;
 let debugTimer;
 function stopDebug() {
+  captureObservation = null;
   debugging = false;
   clearTimeout(debugTimer);
   requests.cancel("debug");
@@ -1909,7 +1993,9 @@ function plot(id, rows, key, low, high, style) {
 function showSamples(data) {
   const { samples, skipped, ageMilliseconds, leaseMilliseconds, sampleMilliseconds } = data;
   const last = samples.at(-1);
-  const { sensor, fan, encoder } = savedWiring();
+  const confirmedWiring = savedWiring();
+  const { sensor, fan, encoder } = confirmedWiring;
+  observeCapture(data, confirmedWiring);
   $("sensor-stream").hidden = !hasFeature("mcp9808");
   $("fan-stream").hidden = !hasFeature("fan");
   $("encoder-stream").hidden = !hasFeature("encoder");
@@ -2033,6 +2119,7 @@ $("debug-toggle").onclick = () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     stopDebug();
+    resetActivity();
     clearTimeout(timer);
   } else if (signedIn && catalog && !shared) {
     void refresh({ automatic: true });
@@ -2065,6 +2152,7 @@ function stopSimulation() {
   for (const id of ["sim-command", "sim-reading", "sim-fans"]) setText(id, "—");
   clearTimeout(simulationTimer);
   requests.cancel("simulate");
+  if (virtual()) resetActivity();
   for (const node of canvas.querySelectorAll(".sim-output")) node.remove();
   showStrip(null);
   for (const part of parts) {
@@ -2332,6 +2420,21 @@ async function runSimulation() {
       ? await simulateSharedDrawing(client, shared.id, body, req.signal)
       : await client.request(devicesPath + "/picos/simulate", { method: "POST", body, signal: req.signal });
     if (!req.isCurrent() || !virtual()) return;
+    const observed = [];
+    if (body.sensorPowered && result.raw != null)
+      observed.push(
+        ["sda", body.wiring.sensor.sda, "in"],
+        ["sda", body.wiring.sensor.sda, "out"],
+        ["scl", body.wiring.sensor.scl, "out"],
+      );
+    for (const fan of result.fans) {
+      if (fan.signalPercent > 0 && fan.signalPercent < 100) observed.push(["pwm", fan.pwm, "out"]);
+      if (fan.tach?.pulses > 0) observed.push(["tach", fan.tach.gpio, "in"]);
+    }
+    if (result.encoder && body.encoderSteps)
+      observed.push(["clk", body.wiring.encoder.clk, "in"], ["dt", body.wiring.encoder.dt, "in"]);
+    if (result.strip) observed.push(["data", result.strip.gpio, "out"]);
+    confirmActivity(observed);
     const temperature =
       result.raw === null
         ? result.error
