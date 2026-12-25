@@ -11,6 +11,10 @@ export async function sharedDrawing(client, id, signal) {
   return client.request(boardPath(id), { signal });
 }
 
+export async function simulateSharedDrawing(client, id, simulation, signal) {
+  return client.request(boardPath(id) + "/simulate", { method: "POST", body: { simulation }, signal });
+}
+
 export async function sharedLinks(client, active) {
   const { boards: copies } = await client.request(boards);
   const links = $("shared-drawings");

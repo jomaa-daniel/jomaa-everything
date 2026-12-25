@@ -335,7 +335,8 @@ export function updateReadings(parts, target, gpioFor, referenceVolts) {
         if (off) info = "Switch open";
         if (!off && back === supply && draw && kind === "fan") loads.set(supply, (loads.get(supply) ?? 0) + draw);
         if (kind === "fan") {
-          if (volts && out && volts !== out) issues.push("Fan voltage mismatch.");
+          if (volts && out && volts > out) issues.push("Fan voltage mismatch.");
+          if (volts && out && volts < out) inputLimit = "Below fan voltage rating.";
           if (amps && draw && draw > amps) issues.push("Fan exceeds current rating.");
         }
         if (kind === "buck" || kind === "boost") {
@@ -417,6 +418,11 @@ export function fanPower(path, board, target) {
   if (!path) return "Stopped · check power, return and ratings";
   if (hasCommonGround(path, board, target)) return "";
   return "Missing common ground · PWM and tach unavailable";
+}
+
+export function fanVoltages(part, target) {
+  const output = target(powerInput(part));
+  return { supplyVolts: output ? supplyVoltage(output, target) : null, ratedVolts: positive(part, "volts") };
 }
 
 export function hasCommonGround(path, board, target) {

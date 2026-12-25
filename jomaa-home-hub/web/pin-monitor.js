@@ -230,13 +230,13 @@ export function renderMonitor({
         fan.pwm,
         "OUT",
         "Fan PWM",
-        fan.percent +
+        fan.signalPercent +
           "% · " +
           fan.hz / 1000 +
           " kHz" +
           (fan.inverted ? " · inverted" : "") +
           (outputs.pwm[fan.pwm] !== undefined ? " · override" : ""),
-        fan.percent + "%",
+        fan.signalPercent + "%",
       );
     }
     if (fan.tach) {

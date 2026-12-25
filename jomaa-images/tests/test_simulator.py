@@ -14,8 +14,8 @@ class SimulatorTests(unittest.TestCase):
                               "fan": {"enabled": True, "pwm": 15, "tach": 14},
                               "encoder": {"enabled": encoder, "clk": 20, "dt": 21},
                               "strip": {"enabled": strip, "data": 18, "pixels": 37, "color": "#d72946"}},
-                   "fans": [{"powered": True, "override": None, "pwm": 15, "tach": 14}, {"powered": False, "override": None, "pwm": 22, "tach": None}],
-                   "automatic": True, "sensorPowered": True, "temperature": 40, "percent": 30,
+                   "fans": [{"supplyVolts": 12, "ratedVolts": 12, "override": None, "pwm": 15, "tach": 14}, {"supplyVolts": 0, "ratedVolts": 12, "override": None, "pwm": 22, "tach": None}],
+                   "automatic": True, "pwmInverted": False, "sensorPowered": True, "temperature": 40, "percent": 30,
                    "encoderPowered": False, "encoderSteps": 0, **changes}
         return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
                                                   input=json.dumps(payload), text=True))
@@ -41,9 +41,9 @@ class SimulatorTests(unittest.TestCase):
 
     def test_shared_pwm_and_independent_channels(self):
         result = self.simulate(fans=[
-            {"powered": True, "pwm": 15, "tach": 14, "override": 25},
-            {"powered": True, "pwm": 15, "tach": None, "override": 25},
-            {"powered": True, "pwm": 22, "tach": None, "override": None},
+            {"supplyVolts": 12, "ratedVolts": 12, "pwm": 15, "tach": 14, "override": 25},
+            {"supplyVolts": 12, "ratedVolts": 12, "pwm": 15, "tach": None, "override": 25},
+            {"supplyVolts": 12, "ratedVolts": 12, "pwm": 22, "tach": None, "override": None},
         ])
         self.assertEqual([fan["percent"] for fan in result["fans"]], [25, 25, 50])
         self.assertEqual(result["fans"][0]["tach"]["pulses"], 20)
@@ -57,3 +57,20 @@ class SimulatorTests(unittest.TestCase):
         self.assertIsNone(missing["temperature"])
         self.assertIsNotNone(missing["error"])
         self.assertEqual(missing["fans"][0]["percent"], 100)
+
+    def test_direct_pwm_uses_the_gpio_signal_for_motor_and_tach(self):
+        for inverted, requested, signal in [(True, 100, 0), (True, 25, 75), (False, 100, 100)]:
+            with self.subTest(inverted=inverted, requested=requested):
+                fan = self.simulate(automatic=False, pwmInverted=inverted, percent=requested)["fans"][0]
+                rpm = CONFIG["simulation"]["maxRpm"] * signal // 100
+                self.assertEqual((fan["percent"], fan["signalPercent"]), (requested, signal))
+                self.assertEqual((fan["motorRpm"], fan["rpm"]), (rpm, rpm))
+
+    def test_voltage_and_pwm_reduce_motor_speed_and_tach_together(self):
+        result = self.simulate(automatic=False, percent=25, fans=[
+            {"supplyVolts": 9, "ratedVolts": 12, "pwm": 15, "tach": 14, "override": None},
+        ])
+        fan = result["fans"][0]
+        self.assertEqual(fan["signalPercent"], 25)
+        self.assertEqual(fan["motorRpm"], 450)
+        self.assertEqual(fan["rpm"], 450)

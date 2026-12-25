@@ -57,7 +57,8 @@
 | `simulation.maxCelsius` | Upper MCP9808 input bound. |
 | `simulation.idleCelsius` | Temperature at which the simulated hub requests zero duty. |
 | `simulation.fullCelsius` | Temperature at which the simulated hub requests full duty. |
-| `simulation.maxRpm` | Ideal fan speed at full duty. |
+| `simulation.maxRpm` | Ideal fan speed at full duty and rated voltage. |
+| `simulation.exampleFanVolts` | Fan rating and supply output in the simulator’s example boards. |
 | `simulation.inputDelayMilliseconds` | Delay for collecting slider edits before running firmware. |
 | `debug` | Live GPIO diagnostics, active while the dashboard requests samples. |
 | `debug.sampleMilliseconds` | Target interval between Pico samples. |

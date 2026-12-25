@@ -117,12 +117,13 @@ export function wiringCatalog() {
       idleCelsius: number;
       fullCelsius: number;
       maxRpm: number;
+      exampleFanVolts: number;
       maxFans: number;
       maxEncoderSteps: number;
       inputDelayMilliseconds: number;
     };
     sensor: { bus: number; address: number };
-    fan: { gpio: number; tachGpio: number | null };
+    fan: { gpio: number; tachGpio: number | null; inverted: boolean };
     encoder: { clk: number; dt: number };
     strip: { gpio: number; pixels: number; color: string; maxPixels: number; supplyVolts: number };
     pollMilliseconds: number;
@@ -143,6 +144,7 @@ export function wiringCatalog() {
   return {
     simulation: {
       oled: config.simulation.oled,
+      pwmInverted: config.fan.inverted,
       referenceVolts: config.telemetry.referenceVolts,
       i2cHz: runtime.frequencyHz,
       minCelsius,
@@ -150,6 +152,7 @@ export function wiringCatalog() {
       idleCelsius,
       fullCelsius,
       maxRpm,
+      exampleFanVolts: config.simulation.exampleFanVolts,
       maxFans,
       maxEncoderSteps: config.simulation.maxEncoderSteps,
       inputDelayMilliseconds,

@@ -32,7 +32,7 @@ const minuteMs = 60000;
 function unsigned(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
 }
-function sample(value: unknown) {
+function sample(value: unknown, inverted: boolean | null) {
   if (!Array.isArray(value) || value.length < 9 || value.length > 10)
     throw new HealthError(400, "Invalid sample format");
   const [sequence, elapsed, raw, celsius, error, duty, hz, edges, level, rotation = null] = value as unknown[];
@@ -52,7 +52,7 @@ function sample(value: unknown) {
     (edges === null) !== (level === null)
   )
     throw new HealthError(400, "Invalid Pico observation");
-  const percent = duty === null ? null : Math.round((100 * (capture.inverted ? maxDuty - duty : duty)) / maxDuty);
+  const percent = duty === null ? null : Math.round((100 * (inverted ? maxDuty - duty : duty)) / maxDuty);
   try {
     return {
       sequence,
@@ -146,11 +146,12 @@ export class PicoDebug {
 
   report(id: string, value: unknown, installId: string, revision: number) {
     const state = this.#active.get(id);
+    const device = state ? this.store.get(id) : null;
     if (
       !state ||
       state.installId !== installId ||
       state.revision !== revision ||
-      state.bootId !== this.store.get(id).latest?.bootId
+      state.bootId !== device?.latest?.bootId
     )
       return null;
     if (value !== undefined) {
@@ -161,7 +162,8 @@ export class PicoDebug {
         const batch = f.list("samples");
         if (!batch.length || batch.length > capture.bufferSamples)
           throw new HealthError(400, "Invalid debug batch size");
-        const rows = batch.map(sample);
+        const inverted = this.store.fan.forDevice(device)?.report.inverted ?? capture.inverted;
+        const rows = batch.map((value) => sample(value, inverted));
         let previous = state.samples.at(-1);
         const fresh: Sample[] = [];
         let skipped = 0;

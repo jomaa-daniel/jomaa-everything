@@ -207,10 +207,12 @@ export class HealthStore {
   picos() {
     const devices = this.#devices()
       .filter((device) => device.latest?.firmware.startsWith("jomaa-pico-health/"))
-      .map(({ id, name, status, latest }) => {
+      .map((device) => {
+        const { id, name, status, latest } = device;
         const configuration = this.configurations.get(id);
         const uniqueId = configuration?.uniqueId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
-        return { id, name, status, uniqueId, ip: latest?.ip ?? null, configuration };
+        const fanInverted = this.fan.forDevice(device)?.report.inverted ?? null;
+        return { id, name, status, uniqueId, ip: latest?.ip ?? null, configuration, fanInverted };
       });
     const boards = new Map<string, (typeof devices)[number]>();
     const connected = (status: ManagedDevice["status"]) => status === "online" || status === "degraded";

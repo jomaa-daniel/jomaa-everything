@@ -10,6 +10,10 @@ REPORT_ACTION = "fan/report"
 MAX_IRQ_COUNT = (1 << 30) - 1  # Largest immediate integer on 32-bit MicroPython.
 
 
+def duty_percent(duty):
+    return (duty * MAX_PERCENT + MAX_DUTY // 2) // MAX_DUTY
+
+
 class Tachometer:
     def __init__(self, gpio, pulses_per_revolution):
         self.gpio = gpio
@@ -71,7 +75,7 @@ class Fan:
         logical = MAX_DUTY - duty if self.settings["inverted"] else duty
         report = {"bootId": self.boot_id, "installId": self.install_id,
                   "sequence": self.sequence, "appliedRevision": self.revision,
-                  "percentCurrent": (logical * MAX_PERCENT + MAX_DUTY // 2) // MAX_DUTY,
+                  "percentCurrent": duty_percent(logical),
                   "gpio": self.settings["gpio"], "frequencyHz": self.pwm.freq(),
                   "inverted": self.settings["inverted"]}
         if self.measurement is not None:

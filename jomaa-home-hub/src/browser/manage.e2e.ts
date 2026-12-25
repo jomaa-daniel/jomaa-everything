@@ -622,8 +622,18 @@ test("health history pages persist when reopened and Details refresh retrieves t
   }
 });
 
-test("Pico PWM separates an editable target from confirmed duty and stops controls when reports expire", async () => {
-  const id = reporterCredential.device.id;
+test("Pico Debug PWM separates an editable target from confirmed duty and stops controls when reports expire", async () => {
+  const id = "pico-pwm-debug";
+  const name = "PWM Debug Pico";
+  health.enroll({ id, name });
+  health.record(id, {
+    bootId: fanReport.bootId,
+    sequence: 0,
+    firmware: "jomaa-pico-health/browser",
+    uptimeSeconds: 1,
+    freeHeapBytes: 128000,
+    status: "healthy",
+  });
   const previousNow = health.now;
   const lastSeen = health.get(id).lastSeen;
   assert.ok(lastSeen);
@@ -633,7 +643,7 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
   try {
     const select = page.getByRole("button", { name: "Edit " + health.get(id).name, exact: true });
     await select.click();
-    assert.ok(await page.locator("#fan-form").isHidden());
+    assert.equal(await page.locator("#fan-form").count(), 0);
     const { command } = health.fan.record(id, fanReport);
     health.fan.record(id, {
       ...fanReport,
@@ -641,15 +651,17 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
       appliedRevision: command.revision,
       percentCurrent: command.percentSetting,
     });
-    await page.locator("#detail-refresh").click();
+    await page.goto(origin + "/debug");
+    const board = page.getByRole("button", { name: /PWM Debug Pico/ });
+    await board.click();
     const slider = page.getByRole("slider", { name: "Fan PWM duty" });
     const percent = page.getByRole("spinbutton", { name: "PWM duty percent" });
     const set = page.locator("#fan-set");
     const status = page.locator("#fan-status");
-    await slider.waitFor();
+    await status.filter({ hasText: "Reported 100% · Set 100%" }).waitFor();
     assert.equal(await slider.inputValue(), String(command.percentSetting));
     const tach = page.locator("#fan-tach");
-    assert.match(await tach.innerText(), /no reading/);
+    assert.match(await tach.innerText(), /No reading/);
     assert.ok(await set.isHidden());
     for (const invalid of ["", "-1", "101", "12.5"]) {
       await percent.fill(invalid);
@@ -658,10 +670,9 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     await percent.fill("42");
     assert.equal(await slider.inputValue(), "42");
     await Promise.all([
-      page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices"),
-      page.locator("#detail-refresh").click(),
+      page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices/picos"),
+      page.locator("#refresh").click(),
     ]);
-    await page.locator("#notice", { hasText: "Refreshed." }).waitFor();
     assert.equal(await percent.inputValue(), "42");
     assert.equal(health.fan.get(id).revision, command.revision);
     await percent.press("Enter");
@@ -679,16 +690,11 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     assert.match(await stats.innerText(), /Avg 81%/);
     assert.ok(await set.isHidden());
     assert.match(await page.locator("#fan-pin").innerText(), /Inverted/);
-    await captureReviewScreenshots(page, "pico-pwm");
+    await captureReviewScreenshots(page, "pico-pwm", process.env["PICO_SCREENSHOT_DIR"]);
     const fits = (el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth <= el.clientWidth;
     for (const width of [1440, 1100, 768]) {
       await page.setViewportSize({ width, height: 900 });
-      const list = await page.locator(".device-list").boundingBox();
-      const details = await page.locator("#device-editor").boundingBox();
-      assert.ok(list && details && details.width > list.width && details.x >= list.x + list.width);
-      for (const selector of ["#assignment-table-wrap", "#device-editor"]) {
-        assert.ok(await page.locator(selector).evaluate(fits), `${selector} overflows at ${width}px`);
-      }
+      assert.ok(await page.locator("#fan-form").evaluate(fits));
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.locator("#fan-form").evaluate(fits));
@@ -704,12 +710,11 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     assert.match(await tach.innerText(), /45 pulses/);
     assert.ok(await page.locator("#fan-form").evaluate(fits));
     await percent.fill("30");
-    await page.locator("#editor-back").click();
-    assert.ok(summary.label);
-    await page.getByRole("button", { name: "Edit " + summary.label, exact: true }).click();
-    assert.ok(await page.locator("#fan-form").isHidden());
-    await page.locator("#editor-back").click();
-    await select.click();
+    await page.locator("#open-simulator").click();
+    await page.locator("#fan-form").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#sim-polarity").inputValue(), "inverted");
+    await page.locator("#open-simulator").click();
+    await status.filter({ hasText: "Reported 42% · Set 42%" }).waitFor();
     assert.equal(await percent.inputValue(), "42");
     await slider.press("Home");
     await status.filter({ hasText: "Pending 0%" }).waitFor();
@@ -728,7 +733,7 @@ test("Pico PWM separates an editable target from confirmed duty and stops contro
     assert.equal(health.fan.get(id).percentSetting, 100);
     now += 3600000;
     await status.filter({ hasText: "Unavailable" }).waitFor();
-    assert.match(await tach.innerText(), /unavailable/);
+    assert.match(await tach.innerText(), /Unavailable/);
     assert.ok(await slider.isDisabled());
     assert.ok(await percent.isDisabled());
   } finally {
