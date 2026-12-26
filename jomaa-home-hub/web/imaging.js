@@ -91,6 +91,13 @@ const signalLabels = {
   data: "WS2815 / DIN",
   gpio: "Momentary button / GPIO",
 };
+const buttonTargetText = {
+  fan: { label: "Fan PWM", active: "Fan PWM enabled", paused: "Fan paused" },
+  strip: { label: "WS2815 RGB strip", active: "Strip enabled", paused: "Strip off" },
+};
+function buttonTargets(board) {
+  return catalog.buttonTargets.filter((group) => board[group].enabled);
+}
 let catalog;
 let targets = [];
 let selected = null;
@@ -418,7 +425,7 @@ function validation() {
   if (encoder.enabled && !hasFeature("encoder")) return "Rotary encoder is not imaged on this Pico.";
   if (strip.enabled && !canWire("strip")) return "WS2815 is not imaged on this Pico.";
   if (button && !canWire("button")) return "Momentary button is not imaged on this Pico.";
-  if (button && !fan.enabled) return "Add a PWM fan to use as the button target.";
+  if (button && !buttonTargets(wiring).includes(button.target)) return "Choose an enabled button target.";
   if (button && !pins.includes(button.gpio)) return "Connect the button to an available GPIO.";
   if (strip.enabled && !pins.includes(strip.data)) return "Connect DIN to an available GPIO.";
   if (strip.enabled && (!Number.isInteger(strip.pixels) || strip.pixels < 1 || strip.pixels > catalog.strip.maxPixels))
@@ -858,8 +865,11 @@ document.addEventListener("keydown", (event) => {
 for (const group of wiringGroups) {
   $("add-" + group).onclick = () => {
     if (shared) return;
-    if (group === "button") wiring.button = { ...catalog.button };
-    else wiring[group].enabled = true;
+    if (group === "button") {
+      const available = buttonTargets(wiring);
+      const { gpio, target } = catalog.button;
+      wiring.button = { gpio, target: available.includes(target) ? target : (available[0] ?? target) };
+    } else wiring[group].enabled = true;
     const part = wiring[group];
     for (const signal of signals) if (signalGroup(signal) === group) part[signal] = null;
     render();
@@ -878,6 +888,7 @@ for (const group of wiringGroups) {
 }
 $("button-target").onchange = () => {
   wiring.button.target = $("button-target").value;
+  delete diagram.controls?.buttonClicks;
   render();
 };
 $("sensor-address").replaceChildren(
@@ -968,8 +979,18 @@ function renderDiagram() {
   }
   $("encoder-controls").hidden = !virtual() || !!shared;
   $("press-button").hidden = !virtual() || !!shared;
-  $("button-target").disabled = !enabled;
-  if (wiring.button) $("button-target").value = wiring.button.target;
+  if (wiring.button) {
+    const select = $("button-target");
+    const targets = buttonTargets(wiring);
+    const target = targets.includes(wiring.button.target) ? wiring.button.target : "";
+    const choices = target ? targets : ["", ...targets];
+    if (choices.length !== select.options.length || choices.some((value, i) => select.options[i].value !== value))
+      select.replaceChildren(
+        ...choices.map((value) => new Option(buttonTargetText[value]?.label ?? "Choose a target", value)),
+      );
+    select.value = target;
+    select.disabled = !enabled || !targets.length;
+  }
   const pixels = Number.isFinite(wiring.strip.pixels) ? String(wiring.strip.pixels) : "";
   if ($("strip-pixels").value !== pixels) $("strip-pixels").value = pixels;
   $("strip-pixels").max = catalog.strip.maxPixels;
@@ -1392,7 +1413,7 @@ function observeFan(fan) {
   const applied = report.appliedRevision;
   const button = savedWiring()?.button;
   const toggled = sameBoot && report.pausedByButton !== previous.pausedByButton;
-  if (button && toggled) observed.push(["gpio", button.gpio, "in"]);
+  if (button?.target === "fan" && toggled) observed.push(["gpio", button.gpio, "in"]);
   if (
     toggled ||
     (applied !== null &&
@@ -2380,11 +2401,12 @@ function simulationInputs(snapshot = false) {
   if (!ready.sensor.enabled || ready.sensor.sda === null || ready.sensor.scl === null)
     ready.sensor = catalog.defaults.sensor;
   if (!ready.fan.enabled || ready.fan.pwm === null) ready.fan = catalog.defaults.fan;
-  if (ready.button && (!Number.isInteger(ready.button.gpio) || !ready.fan.enabled)) delete ready.button;
   if (!ready.encoder.enabled || ready.encoder.clk === null || ready.encoder.dt === null)
     ready.encoder = catalog.defaults.encoder;
   if (!ready.strip.enabled || !Number.isInteger(ready.strip.data) || !$("strip-pixels").validity.valid)
     ready.strip = catalog.defaults.strip;
+  const targetReady = ready.button && buttonTargets(ready).includes(ready.button.target);
+  if (ready.button && (!Number.isInteger(ready.button.gpio) || !targetReady)) delete ready.button;
   const stripFault = !wiring.strip.enabled
     ? ""
     : !ready.strip.enabled
@@ -2427,7 +2449,14 @@ function simulationInputs(snapshot = false) {
   const buttonConnected = ready.button && reachesHeader($("button-fields").querySelector("[data-port]"), powerTarget);
   if (!snapshot) {
     $("press-button").disabled = !buttonConnected;
-    if (wiring.button && !buttonConnected) simOutput($("button-fields"), "Connect GPIO and ground");
+    if (wiring.button && !buttonConnected) {
+      const message = !buttonTargets(wiring).includes(wiring.button.target)
+        ? "Choose a target"
+        : targetReady
+          ? "Connect GPIO and ground"
+          : "Wire the selected target";
+      simOutput($("button-fields"), message);
+    }
   }
   if (!snapshot && wiring.encoder.enabled) {
     for (const id of ["encoder-left", "encoder-right", "encoder-reset"]) $(id).disabled = !encoderPowered;
@@ -2501,8 +2530,10 @@ async function runSimulation() {
     setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
     if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
     if (result.encoder) simOutput($("encoder-fields"), `Position ${result.encoder.position}`);
-    if (body.wiring.button)
-      simOutput($("button-fields"), result.fans.some((fan) => fan.pausedByButton) ? "Fan paused" : "Fan PWM enabled");
+    if (body.wiring.button && !$("press-button").disabled) {
+      const text = buttonTargetText[body.wiring.button.target];
+      simOutput($("button-fields"), result.buttonPaused ? text.paused : text.active);
+    }
     showStrip(result.strip, stripFault);
     if (result.fans.length === 1 && active.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
     result.fans.forEach((fan, index) => {

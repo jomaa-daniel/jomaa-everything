@@ -9,16 +9,16 @@ CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
 
 
 class SimulatorTests(unittest.TestCase):
-    def simulate(self, encoder=False, strip=False, button=False, **changes):
+    def simulate(self, encoder=False, strip=False, button=None, fan=True, **changes):
         payload = {"transport": CONFIG["defaultWifiTransport"], "wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
-                              "fan": {"enabled": True, "pwm": 15, "tach": 14},
+                              "fan": {"enabled": fan, "pwm": 15, "tach": 14},
                               "encoder": {"enabled": encoder, "clk": 20, "dt": 21},
                               "strip": {"enabled": strip, "data": 18, "pixels": 37, "color": "#d72946"}},
                    "fans": [{"supplyVolts": 12, "ratedVolts": 12, "override": None, "pwm": 15, "tach": 14}, {"supplyVolts": 0, "ratedVolts": 12, "override": None, "pwm": 22, "tach": None}],
                    "automatic": True, "pwmInverted": False, "sensorPowered": True, "temperature": 40, "percent": 30,
                    "encoderPowered": False, "encoderSteps": 0, **changes}
         if button:
-            payload["wiring"]["button"] = {"gpio": CONFIG["button"]["gpio"], "target": CONFIG["button"]["target"]}
+            payload["wiring"]["button"] = {"gpio": CONFIG["button"]["gpio"], "target": button}
         return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
                                                   input=json.dumps(payload), text=True))
 
@@ -54,14 +54,25 @@ class SimulatorTests(unittest.TestCase):
     def test_button_stops_shared_pwm_and_restores_saved_duty(self):
         fans = [{"supplyVolts": 12, "ratedVolts": 12, "pwm": gpio, "tach": None, "override": None}
                 for gpio in (15, 15, 21)]
-        paused = self.simulate(button=True, buttonClicks=1, automatic=False, percent=46, fans=fans)["fans"]
+        paused = self.simulate(button="fan", buttonClicks=1, automatic=False, percent=46, fans=fans)["fans"]
         self.assertEqual([fan["percent"] for fan in paused], [0, 0, 46])
         self.assertEqual([fan["motorRpm"] for fan in paused[:2]], [0, 0])
         self.assertTrue(paused[0]["pausedByButton"])
-        resumed = self.simulate(button=True, buttonClicks=2, automatic=False, percent=46, fans=fans)["fans"]
+        resumed = self.simulate(button="fan", buttonClicks=2, automatic=False, percent=46, fans=fans)["fans"]
         self.assertEqual([fan["percent"] for fan in resumed], [46, 46, 46])
         self.assertGreater(resumed[0]["motorRpm"], 0)
         self.assertNotIn("pausedByButton", resumed[0])
+
+    def test_button_toggles_strip_frames_without_changing_fan_pwm(self):
+        fans = [{"supplyVolts": 12, "ratedVolts": 12, "pwm": 15, "tach": 14, "override": None}]
+        for clicks, color in ((1, "#000000"), (2, "#d72946")):
+            result = self.simulate(strip=True, button="strip", buttonClicks=clicks,
+                                   automatic=False, percent=46, fans=fans)
+            self.assertEqual(result["strip"]["color"], color)
+            self.assertEqual(result["buttonPaused"], clicks == 1)
+            self.assertEqual(result["fans"][0]["percent"], 46)
+        standalone = self.simulate(strip=True, button="strip", fan=False, fans=[], buttonClicks=1)
+        self.assertEqual(standalone["strip"]["color"], "#000000")
 
     def test_manual_and_sensor_failure(self):
         result = self.simulate(automatic=False)

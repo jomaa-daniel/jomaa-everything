@@ -25,6 +25,7 @@ export interface Feature {
   label: string;
   description: string;
   requires: string[];
+  requiresAny?: string[];
   default: boolean;
 }
 export interface PicoTarget {
@@ -146,8 +147,11 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
   )
     throw new PicoError(400, "Select supported features without duplicates");
   for (const feature of catalog) {
-    if (features.includes(feature.id) && !feature.requires.every((id) => features.includes(id)))
+    if (!features.includes(feature.id)) continue;
+    if (!feature.requires.every((id) => features.includes(id)))
       throw new PicoError(400, `Select required features for ${feature.label}`);
+    if (feature.requiresAny?.length && !feature.requiresAny.some((id) => features.includes(id)))
+      throw new PicoError(400, `Select an output for ${feature.label}`);
   }
   const ordered = catalog.filter((x) => features.includes(x.id)).map((x) => x.id);
   const supplied = f.value("wifi");
@@ -400,20 +404,26 @@ export class ImageCommand implements PicoImager {
     const features = result.list("features").map((value) => {
       const f = new Fields(value, "image feature");
       const id = f.string("id");
-      const requires = f.list("requires").filter((x): x is string => typeof x === "string");
-      if (!id || requires.length !== f.list("requires").length) throw new PicoError(503, "Invalid image catalog");
+      const dependencies = (key: string) => {
+        const values = f.list(key);
+        const ids = values.filter((x): x is string => typeof x === "string");
+        if (ids.length !== values.length) throw new PicoError(503, "Invalid image catalog");
+        return ids;
+      };
+      if (!id) throw new PicoError(503, "Invalid image catalog");
       return {
         id,
         label: f.string("label") ?? id,
         description: f.string("description") ?? "",
-        requires,
+        requires: dependencies("requires"),
+        ...(f.has("requiresAny") ? { requiresAny: dependencies("requiresAny") } : {}),
         default: f.bool("default") === true,
       };
     });
     if (
       !features.length ||
       new Set(features.map((x) => x.id)).size !== features.length ||
-      features.some((x) => x.requires.some((id) => !features.some((y) => y.id === id)))
+      features.some((x) => [...x.requires, ...(x.requiresAny ?? [])].some((id) => !features.some((y) => y.id === id)))
     )
       throw new PicoError(503, "Invalid image catalog");
     const defaultWifiTransport = result.string("defaultWifiTransport");

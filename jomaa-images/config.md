@@ -84,9 +84,10 @@
 | `encoder.dt` | Separate header GPIO for the DT input with an internal pull-up. |
 | `button` | Momentary-button GPIO, action and debounce settings. |
 | `button.gpio` | Initial GPIO input with an internal 3.3 V pull-up. |
-| `button.target` | Device state toggled by a complete click. The supported target is fan PWM. |
+| `button.target` | Preferred output for a new button. Fan PWM and WS2815 strips can be selected in Pico Debug when enabled. |
 | `button.sampleMilliseconds` | Time between GPIO samples, including while Wi-Fi is unavailable. |
 | `button.debounceMilliseconds` | Time each new level must remain stable before it counts. |
+| `features[].requiresAny` | Optional set of alternative features that can satisfy a feature dependency. |
 | `strip` | WS2815 image defaults, simulator supply voltage and firmware timing. |
 | `strip.gpio` | Default Pico output for the strip's DIN connection. |
 | `strip.pixels` | Initial number of RGB pixels. |

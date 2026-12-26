@@ -143,6 +143,9 @@ def render(config=None, runtime=None, selected=None, transport=None):
             for choice in combinations(ids, size):
                 if any(not set(f["requires"]).issubset(choice) for f in features if f["id"] in choice):
                     continue
+                if any(set(f["requiresAny"]).isdisjoint(choice)
+                       for f in features if f["id"] in choice and f.get("requiresAny")):
+                    continue
                 radios = (default, other) if "wifi" in choice else (default,)
                 for radio in radios:
                     view = diagram(choice, radio, runtime, config)

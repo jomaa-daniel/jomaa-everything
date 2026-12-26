@@ -219,6 +219,8 @@ def run():
     sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, Timer=Timer, unique_id=lambda:bytes(8),
                                              bitstream=bitstream,
                                              disable_irq=lambda:0, enable_irq=lambda _:None)
+    scheduled = []
+    sys.modules["micropython"] = SimpleNamespace(schedule=lambda callback, argument: scheduled.append((callback, argument)))
     sys.path.insert(0, str(images.FIRMWARE.resolve()))
     now = 0
     time.ticks_ms = lambda:now
@@ -261,7 +263,7 @@ def run():
         fans = FanBank(status)
         status.fan = fans
         button = status.button
-        if button is not None:
+        if button is not None and wire["button"]["target"] == "fan":
             button.clicked = fans.toggle_pause
 
         def advance(_):
@@ -274,6 +276,9 @@ def run():
                     button.timer.callback(button.timer)
                     now += config["button"]["debounceMilliseconds"]
                     button.timer.callback(button.timer)
+                    while scheduled:
+                        callback, argument = scheduled.pop(0)
+                        callback(argument)
             duration = config["fan"]["pollMilliseconds"]
             now = max(now, duration)
             fans.advance(duration)
@@ -297,9 +302,14 @@ def run():
                              "signalPercent":duty_percent(driver.pwm.duty_u16()),
                              "motorRpm":round(fans.motor_rpm(driver, item)),
                              **({"pausedByButton": True} if state.get("pausedByButton") else {})})
+        button_paused = False
+        if button is not None:
+            button_paused = (status.strip.paused if wire["button"]["target"] == "strip"
+                             else any(fan.get("pausedByButton", False) for fan in readings))
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
-                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip}))
+                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip,
+                          "buttonPaused":button_paused}))
 
 
 if __name__ == "__main__":

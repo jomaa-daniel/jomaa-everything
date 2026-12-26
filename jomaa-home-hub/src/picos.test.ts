@@ -225,6 +225,16 @@ test("An image can select every feature with default or explicit wiring", async 
     () => flashRequest({ ...request, wiring: { ...wiring, button: { ...button, gpio: wiring.fan.pwm } } }, features),
     /separate GPIO/,
   );
+  const stripOnly = { features: ["ws2815", "button"], wifi: null };
+  const stripWiring = { ...catalog.defaults, strip: wiring.strip, button: { ...button, target: "strip" } };
+  assert.deepEqual(flashRequest({ ...stripOnly, wiring: stripWiring }, features), {
+    ...stripOnly,
+    wiring: stripWiring,
+  });
+  assert.throws(
+    () => flashRequest({ ...stripOnly, features: ["button"] }, features),
+    /Select an output for Momentary button/,
+  );
 });
 
 test("completion needs startup confirmation for every selected function and rejects invalid boot identity", async () => {

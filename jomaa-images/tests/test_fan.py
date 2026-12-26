@@ -56,7 +56,9 @@ class FanTests(unittest.TestCase):
         clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a-b,
                                 ticks_add=lambda a, b: a+b)
         self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, Timer=Timer, disable_irq=lambda: True, enable_irq=self.assertTrue)
-        with patch.dict(sys.modules, {"machine": self.machine, "time": clock}):
+        self.scheduled = []
+        scheduler = SimpleNamespace(schedule=lambda callback, arg: self.scheduled.append((callback, arg)))
+        with patch.dict(sys.modules, {"machine": self.machine, "time": clock, "micropython": scheduler}):
             self.firmware = runpy.run_path(str(HERE / "firmware/fan.py"))
             self.button = runpy.run_path(str(HERE / "firmware/momentary_button.py"))["MomentaryButton"]
 
@@ -167,6 +169,9 @@ class FanTests(unittest.TestCase):
             button.sample(button.timer)
             self.now += duration
             button.sample(button.timer)
+            for handler, arg in self.scheduled:
+                handler(arg)
+            self.scheduled.clear()
 
         drive(0, debounce - 1)
         drive(1, debounce)

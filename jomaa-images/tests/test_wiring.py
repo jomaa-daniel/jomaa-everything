@@ -58,11 +58,23 @@ class WiringTests(unittest.TestCase):
                    "wifi": {"ssid": "fixture", "password": "", "transport": "esp8285"}}
         result = images.image_wiring(request, self.config, self.runtime, self.wiring)
         self.assertEqual(result["fan"], self.wiring["fan"])
-        self.assertEqual(result["button"], wiring.button_defaults(self.config))
+        self.assertEqual(result["button"], {key: self.config["button"][key] for key in ("gpio", "target")})
         for gpio in (10, 0):
             with self.subTest(gpio=gpio), self.assertRaises(ValueError):
                 wiring.validate({**result, "button": {"gpio": gpio, "target": "fan"}}, "esp8285",
                                 self.runtime, self.config["strip"]["maxPixels"])
+
+    def test_button_can_target_a_strip_without_a_fan(self):
+        request = {"features": ["button", "ws2815"], "wifi": None}
+        self.wiring["button"] = {"gpio": 21, "target": "fan"}
+        images.validate_request(request, self.config)
+        result = images.image_wiring(request, self.config, self.runtime, self.wiring)
+        self.assertEqual(result["button"], {**self.wiring["button"], "target": "strip"})
+        self.assertFalse(result["fan"]["enabled"])
+        with self.assertRaisesRegex(images.ImageError, "Select an output for Momentary button"):
+            images.validate_request({"features": ["button"], "wifi": None}, self.config)
+        with self.assertRaisesRegex(images.ImageError, "Choose an enabled button target"):
+            images.validate_request({**request, "wiring": {**result, "button": self.wiring["button"]}}, self.config)
 
     def test_invalid_wiring_is_rejected_before_preparing_files(self):
         for changes in ({"sda": 0, "scl": 1}, {"sda": 4, "scl": 7}, {"sda": 23}, {"address": 32}):

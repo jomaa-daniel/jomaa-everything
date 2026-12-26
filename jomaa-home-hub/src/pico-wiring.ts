@@ -3,7 +3,8 @@ import { Fields } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
 const rgbColor = /^#[0-9a-f]{6}$/;
-const fanButtonTarget = "fan";
+const buttonTargets = ["fan", "strip"] as const;
+type ButtonTarget = (typeof buttonTargets)[number];
 
 export const picoHeader = [
   0,
@@ -62,7 +63,7 @@ export interface PicoWiring {
   fan: { enabled: boolean; pwm: number; tach: number | null };
   encoder: { enabled: boolean; clk: number; dt: number };
   strip: { enabled: boolean; data: number; pixels: number; color: string };
-  button?: { gpio: number; target: typeof fanButtonTarget };
+  button?: { gpio: number; target: ButtonTarget };
 }
 
 export function picoDeviceWiring(value: unknown, transport: string | null, features: readonly string[]): PicoWiring {
@@ -172,6 +173,7 @@ export function wiringCatalog() {
     loggingBuses: runtime.buses.map(({ id, sda, scl }) => ({ id, sda, scl })),
     strip: { maxPixels: config.strip.maxPixels, supplyVolts: config.strip.supplyVolts },
     button: { gpio: config.button.gpio, target: config.button.target },
+    buttonTargets,
     pollMilliseconds: config.pollMilliseconds,
     defaults: {
       sensor: { enabled: false, bus: bus.id, sda: bus.sda, scl: bus.scl, address: config.sensor.address },
@@ -223,9 +225,9 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     const button = new Fields(root.value("button"), "momentary button")
       .only("gpio", "target")
       .required("gpio", "target");
-    if (button.string("target") !== fanButtonTarget || !result.fan.enabled)
-      throw new Error("Choose an enabled button target");
-    result.button = { gpio: pin(button, "gpio"), target: fanButtonTarget };
+    const target = buttonTargets.find((group) => button.string("target") === group);
+    if (!target || !result[target].enabled) throw new Error("Choose an enabled button target");
+    result.button = { gpio: pin(button, "gpio"), target };
   }
   if (
     result.sensor.sda % 2 !== 0 ||

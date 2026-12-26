@@ -173,6 +173,12 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     assert.ok(!(await page.getByRole("checkbox", { name: /Health check/ }).isChecked()));
     assert.ok(!(await page.getByRole("checkbox", { name: /I²C raw logging/ }).isChecked()));
     assert.ok(!(await page.getByRole("checkbox", { name: /PWM fan control/ }).isChecked()));
+    const button = page.getByRole("checkbox", { name: "Momentary button" });
+    assert.ok(!(await button.isChecked()));
+    await button.check();
+    assert.ok(await page.locator("#pico-flash").isDisabled());
+    await page.locator("#pico-panel-status", { hasText: "Select an output for Momentary button" }).waitFor();
+    await button.uncheck();
     const encoder = page.getByRole("checkbox", { name: "Rotary encoder" });
     await encoder.check();
     assert.ok(!(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked()));
@@ -180,9 +186,11 @@ await test("Imaging tab selects installed Pico functions, reuses saved Wi-Fi and
     await encoder.uncheck();
     const strip = page.getByRole("checkbox", { name: "WS2815 RGB strip" });
     await strip.check();
+    await button.check();
     assert.ok(!(await page.getByRole("checkbox", { name: /^Wi-Fi/ }).isChecked()));
     assert.ok(await page.locator("#pico-flash").isEnabled());
     await strip.uncheck();
+    assert.ok(!(await button.isChecked()));
     await page.getByRole("checkbox", { name: /Temperature reading/ }).check();
     page.once("dialog", (dialog) => {
       void dialog.dismiss();

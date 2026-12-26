@@ -29,7 +29,7 @@ MARKER = b"JOMAA_IMAGE:"
 INSPECTION_MARKER = b"JOMAA_INSPECT:"
 FEATURE_DEPENDENCIES = {
     "health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"],
-    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [], "button": ["fan"],
+    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [], "button": [],
 }
 MAX_PERCENT = 100
 MAX_GPIO = 28
@@ -146,7 +146,12 @@ def load_config(path=CONFIG_FILE):
     if set(ids) != FEATURE_DEPENDENCIES.keys():
         raise ImageError("Unsupported image feature catalog")
     for feature in features:
-        if (set(feature) != {"id", "label", "description", "requires", "default"}
+        fields = {"id", "label", "description", "requires", "default"}
+        targets = wiring.BUTTON_TARGET_FEATURES if feature["id"] == "button" else ()
+        alternatives = feature.get("requiresAny", [])
+        if (set(feature) != (fields | {"requiresAny"} if targets else fields)
+                or not isinstance(alternatives, list) or any(not isinstance(id, str) for id in alternatives)
+                or sorted(alternatives) != sorted(targets)
                 or not all(isinstance(feature[k], str) and feature[k] for k in ("label", "description"))
                 or type(feature["default"]) is not bool or feature["requires"] != FEATURE_DEPENDENCIES[feature["id"]]):
             raise ImageError("Invalid image feature definition")
@@ -161,8 +166,12 @@ def validate_request(value, config):
             or len(set(features)) != len(features) or set(features) - FEATURE_DEPENDENCIES.keys()):
         raise ImageError("Select at least one supported feature without duplicates")
     for feature in config["features"]:
-        if feature["id"] in features and not set(feature["requires"]).issubset(features):
+        if feature["id"] not in features:
+            continue
+        if not set(feature["requires"]).issubset(features):
             raise ImageError("Select the required features for " + feature["label"])
+        if feature.get("requiresAny") and set(feature["requiresAny"]).isdisjoint(features):
+            raise ImageError("Select an output for " + feature["label"])
     if ("wifi" in features) != (value["wifi"] is not None):
         raise ImageError("Wi-Fi settings are required only for Wi-Fi images")
     if "wifi" in features:
@@ -196,7 +205,7 @@ def image_wiring(request, config, runtime, installed=None):
                     connections[group] = previous.copy()
                 connections[group]["enabled"] = enabled
             if "button" in features:
-                connections["button"] = (installed or {}).get("button", wiring.button_defaults(config))
+                connections["button"] = wiring.button_defaults(config, connections, (installed or {}).get("button"))
             connections = wiring.validate(connections, transport, runtime, max_pixels, features)
     except ValueError as error:
         raise ImageError(str(error)) from None
