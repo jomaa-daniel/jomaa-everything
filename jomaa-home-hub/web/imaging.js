@@ -25,7 +25,7 @@ import {
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 import { openPrototype } from "/debug/prototype.js";
-import { bindWireDrag } from "/debug/wire-drag.js";
+import { bindPointerDrag } from "/debug/pointer-drag.js";
 
 const $ = (id) => document.getElementById(id);
 const locationUrl = new URL(location.href);
@@ -1709,7 +1709,7 @@ for (const part of [canvas, ...parts]) layout.observe(part);
 const connector = (node) =>
   node?.closest("button[data-signal],button[data-gpio],button[data-source],button[data-port]");
 canvas.addEventListener("click", (event) => activate(connector(event.target)));
-bindWireDrag(canvas, {
+bindPointerDrag(canvas, {
   connector,
   canStart: (start) => !start.disabled && !attached(start) && !choice,
   begin(start) {

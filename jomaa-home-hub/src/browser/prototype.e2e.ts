@@ -16,6 +16,7 @@ test("prototype board edits solder pads and moves parts without a hardware conne
   const wires = (signal: string) => page.locator(`#prototype-traces path[data-signal="${signal}"]`);
   const part = (name: RegExp) => page.locator("#prototype-parts").getByRole("button", { name });
   const screenshots = process.env["PICO_SCREENSHOT_DIR"];
+  const wireEditor = page.getByRole("form", { name: "Edit jumper" });
   async function capture(name: string) {
     if (!screenshots) return;
     await mkdir(screenshots, { recursive: true });
@@ -30,7 +31,39 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     assert.match(await page.locator("#prototype-dimensions").innerText(), /14 × 20 through-holes/);
     assert.equal(await wires("pwm").count(), 4);
     for (const tach of ["tach1", "tach2", "tach3"]) assert.equal(await wires(tach).count(), 2);
+    assert.equal(await pad("N8").getAttribute("data-terminal"), "VDD");
+    assert.equal(await pad("N6").getAttribute("data-terminal"), "SCL");
+    assert.equal(await pad("N5").getAttribute("data-terminal"), "SDA");
+    assert.equal(await pad("N1").getAttribute("data-terminal"), "A2");
+    const libraryButtons = await page.locator("#prototype-library button").all();
+    const icons = await Promise.all(libraryButtons.map((button) => button.locator("svg").boundingBox()));
+    const firstIcon = icons[0];
+    assert.ok(firstIcon);
+    assert.ok(icons.every((icon) => icon?.x === firstIcon.x && icon.width === firstIcon.width));
     await capture("prototype-board");
+
+    await page.getByRole("button", { name: "Edit jumper N19 → Bottom 12", exact: true }).click();
+    await wireEditor.getByLabel("Label").fill("Fan 3 PWM");
+    await wireEditor.getByLabel("Color").fill("#44aa88");
+    assert.equal(await wireEditor.getByLabel("Voltage (V)").isVisible(), false);
+    await wireEditor.getByRole("button", { name: "Save wire", exact: true }).click();
+    assert.equal(await wires("pwm").filter({ visible: true }).count(), 4);
+    assert.ok((await wires("pwm").last().getAttribute("style"))?.includes("#44aa88"));
+    await page.locator("#prototype-signal").click();
+    await page.getByRole("button", { name: "3V3", exact: true }).click();
+    await page.getByRole("button", { name: "Edit jumper 3V3 → VDD", exact: true }).click();
+    await wireEditor.getByLabel("Label").fill("VDD");
+    await wireEditor.getByLabel("Voltage (V)").fill("3.3");
+    await capture("prototype-board-wire-editor");
+    await wireEditor.getByRole("button", { name: "Save wire", exact: true }).click();
+    await page.reload();
+    await editor.waitFor();
+    assert.match(await page.getByRole("button", { name: "Edit jumper N19 → Bottom 12" }).innerText(), /Fan 3 PWM/);
+    const propertiesDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Wire lengths", exact: true }).click();
+    const propertiesCsv = await readFile(await (await propertiesDownload).path(), "utf8");
+    assert.match(propertiesCsv, /"Fan 3 PWM","#44aa88",""/);
+    assert.match(propertiesCsv, /"VDD","#fdcf88","3.3"/);
 
     await pad("A1").focus();
     await page.keyboard.press("Enter");
@@ -48,9 +81,9 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await part(/MCP9808/).click();
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    await pad("L7").click();
-    assert.match(await part(/MCP9808/).innerText(), /L7/);
-    assert.equal(await pad("L7").getAttribute("data-terminal"), "3V3");
+    await pad("J2").click();
+    assert.match(await part(/MCP9808/).innerText(), /J2/);
+    assert.equal(await pad("N9").getAttribute("data-terminal"), "VDD");
 
     await page.locator("#prototype-signal").click();
     await capture("prototype-board-jumpers");
@@ -100,13 +133,19 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     await fanPwm.waitFor();
     assert.equal(await page.locator("#prototype-pads [data-x]").count(), 280);
     assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
+    await addParts.getByRole("button", { name: "USB-C PD · Off board", exact: true }).click();
+    assert.equal(await page.locator('.prototype-part[data-type="pd"][data-external]').count(), 1);
+    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
     await page.getByRole("button", { name: /Bottom 4 · Fan 1 PWM/ }).click();
     await fanPwm.click();
     assert.equal(await wires("pwm").count(), 5);
 
-    await part(/MCP9808/).click();
-    await page.getByRole("button", { name: "Move off board", exact: true }).click();
-    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 8);
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    const sensorHandle = page.locator("#prototype-handles [data-move-part='sensor']");
+    const installed = await sensorHandle.boundingBox();
+    assert.ok(installed);
+    await sensorHandle.dragTo(page.locator("#prototype-off-board"), { force: true });
+    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 12);
     assert.equal(await wires("sda").count(), 1);
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Wire lengths", exact: true }).click();
@@ -117,13 +156,23 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     assert.match(contents, /"4-pin fan 1 · 4 PWM · Off board","","","Measure installed off-board lead"/);
     await capture("prototype-board-external");
 
+    const external = await sensorHandle.boundingBox();
+    assert.ok(external);
+    await page.mouse.move(external.x + external.width / 2, external.y + external.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(installed.x + installed.width / 2, installed.y + installed.height / 2, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await pad("N8").getAttribute("data-terminal"), "VDD");
+    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
+
     await page.reload();
     await editor.waitFor();
     await fanPwm.waitFor();
     await part(/MCP9808/).click();
+    await page.getByRole("button", { name: "Move off board", exact: true }).click();
     await page.getByRole("button", { name: "Place on board", exact: true }).click();
-    await pad("L5").click();
-    assert.equal(await pad("L5").getAttribute("data-terminal"), "3V3");
+    await pad("J1").click();
+    assert.equal(await pad("N8").getAttribute("data-terminal"), "VDD");
     assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
     assert.ok(site.network.requests.every(({ method, url }) => method === "GET" || url.pathname === "/api/clicks"));
   } finally {

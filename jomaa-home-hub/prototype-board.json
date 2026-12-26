@@ -47,35 +47,62 @@
       ]
     },
     "sensor": {
-      "width": 3,
-      "height": 4,
+      "label": "MCP9808 · Adafruit #1782",
+      "mark": "MCP9808",
+      "width": 8,
+      "height": 5,
+      "bodyMillimeters": [20.32, 12.7],
+      "bodyCenterOffsetMillimeters": [0, 1.016],
       "pins": [
         {
           "id": "power",
-          "label": "3V3",
+          "label": "VDD",
           "x": 0,
-          "y": 0
+          "y": 4
         },
         {
           "id": "ground",
           "label": "GND",
-          "x": 0,
-          "y": 1
-        },
-        {
-          "id": "sda",
-          "label": "SDA",
-          "x": 0,
-          "y": 2
+          "x": 1,
+          "y": 4
         },
         {
           "id": "scl",
           "label": "SCL",
-          "x": 0,
-          "y": 3
+          "x": 2,
+          "y": 4
+        },
+        {
+          "id": "sda",
+          "label": "SDA",
+          "x": 3,
+          "y": 4
+        },
+        {
+          "id": "alert",
+          "label": "Alert",
+          "x": 4,
+          "y": 4
+        },
+        {
+          "id": "a0",
+          "label": "A0",
+          "x": 5,
+          "y": 4
+        },
+        {
+          "id": "a1",
+          "label": "A1",
+          "x": 6,
+          "y": 4
+        },
+        {
+          "id": "a2",
+          "label": "A2",
+          "x": 7,
+          "y": 4
         }
-      ],
-      "mark": "MCP9808"
+      ]
     },
     "pullUp": {
       "label": "10 kΩ pull-up",
@@ -93,50 +120,6 @@
           "id": "signal",
           "label": "TACH",
           "x": 0,
-          "y": 0
-        }
-      ]
-    },
-    "supply": {
-      "externalOnly": true,
-      "width": 3,
-      "height": 1,
-      "pins": [
-        {
-          "id": "output",
-          "label": "OUT+",
-          "x": 0,
-          "y": 0
-        },
-        {
-          "id": "outputGround",
-          "label": "OUT−",
-          "x": 1,
-          "y": 0
-        },
-        {
-          "id": "ground",
-          "label": "GND",
-          "x": 2,
-          "y": 0
-        }
-      ]
-    },
-    "pd": {
-      "externalOnly": true,
-      "width": 2,
-      "height": 1,
-      "pins": [
-        {
-          "id": "output",
-          "label": "OUT+",
-          "x": 0,
-          "y": 0
-        },
-        {
-          "id": "outputGround",
-          "label": "OUT−",
-          "x": 1,
           "y": 0
         }
       ]
@@ -283,9 +266,39 @@
           "y": 0
         }
       ]
+    }
+  },
+  "externalDevices": {
+    "supply": {
+      "width": 3,
+      "height": 1,
+      "pins": [
+        {
+          "id": "output",
+          "label": "OUT+",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "outputGround",
+          "label": "OUT−",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 2,
+          "y": 0
+        }
+      ]
+    },
+    "pd": {
+      "width": 3,
+      "height": 1,
+      "pins": []
     },
     "strip": {
-      "externalOnly": true,
       "width": 4,
       "height": 1,
       "pins": [
@@ -316,7 +329,6 @@
       ]
     },
     "fan": {
-      "externalOnly": true,
       "width": 4,
       "height": 1,
       "pins": [
@@ -348,13 +360,13 @@
     }
   },
   "starter": {
-    "pico": [3, 0],
-    "buck": [0, 2],
-    "sensor": [11, 4],
+    "pico": [1, 0],
+    "buck": [10, 9],
+    "sensor": [9, 0, 3],
     "pullUps": [
-      [11, 11],
-      [11, 13],
-      [11, 15]
+      [11, 15],
+      [11, 16],
+      [11, 17]
     ],
     "pwmJunction": [13, 18],
     "pwmGpio": 10,
