@@ -6,7 +6,7 @@ and 3V3 pull-up per fan. The fan power input goes directly to the fan connectors
 Pico via VSYS. The starter GPIO assignments describe the layout. A Pico image with fan control
 currently reads one tach input.
 
-The parts palette uses Pico Debug’s component names. Drag a module by its label onto the hole grid
+The parts palette uses Pico Debug’s component names. Drag a module onto the hole grid
 or outside the board outline. Connections follow the part. An external device has schematic
 terminal positions. The external USB-C PD supply shows its USB-C receptacle. Generic module
 footprints are pin layouts.

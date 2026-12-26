@@ -144,7 +144,8 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     const sensorHandle = page.locator("#prototype-handles [data-move-part='sensor']");
     const installed = await sensorHandle.boundingBox();
     assert.ok(installed);
-    await sensorHandle.dragTo(page.locator("#prototype-off-board"), { force: true });
+    assert.ok((await pad("K3").getAttribute("data-under-part")) !== null);
+    await pad("K3").dragTo(page.locator("#prototype-off-board"), { force: true });
     assert.equal(await page.locator("#prototype-pads [data-external]").count(), 12);
     assert.equal(await wires("sda").count(), 1);
     const download = page.waitForEvent("download");
@@ -156,7 +157,7 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     assert.match(contents, /"4-pin fan 1 · 4 PWM · Off board","","","Measure installed off-board lead"/);
     await capture("prototype-board-external");
 
-    const external = await sensorHandle.boundingBox();
+    const external = await page.locator('#prototype-graphics [data-move-part="sensor"]').boundingBox();
     assert.ok(external);
     await page.mouse.move(external.x + external.width / 2, external.y + external.height / 2);
     await page.mouse.down();
@@ -164,6 +165,12 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     await page.mouse.up();
     assert.equal(await pad("N8").getAttribute("data-terminal"), "VDD");
     assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
+
+    await pad("K3").dragTo(pad("K4"));
+    assert.equal(await pad("N9").getAttribute("data-terminal"), "VDD");
+    assert.equal(await wires("sda").count(), 1);
+    await pad("K4").dragTo(pad("K3"));
+    assert.equal(await pad("N8").getAttribute("data-terminal"), "VDD");
 
     await page.reload();
     await editor.waitFor();

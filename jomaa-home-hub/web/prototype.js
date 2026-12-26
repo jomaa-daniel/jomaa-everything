@@ -75,7 +75,7 @@ export function openPrototype(storage) {
   const wired = new Map();
   let start = null;
   let dragPoint = null;
-  let draggedPart = null;
+  let partDrag = null;
   let moving = false;
   let focusedPad = null;
   let hoveredWire = null;
@@ -269,6 +269,7 @@ export function openPrototype(storage) {
     title.toggleAttribute("data-external", !onBoard(part));
     if (onBoard(part)) title.style.maxWidth = `${(Math.max(geometry.width - 1.2, 0.9) * 100) / boardSize.width}%`;
     if (library[part.type].mountable) {
+      body.dataset.movePart = part.id;
       title.dataset.movePart = part.id;
       title.title = "Drag to move " + partName(part);
       title.setAttribute("aria-label", "Select " + partName(part));
@@ -449,14 +450,13 @@ export function openPrototype(storage) {
       for (let x = 0; x < columns; x++) {
         const position = hole(x, y);
         const installed = terminalAt(position, drawing, library);
-        const underPart = partShapes.some((_, index) => {
-          const part = drawing.parts[index];
+        const underPart = drawing.parts.find((part) => {
           const { width, height } = footprintSize(part, library);
           return onBoard(part) && x >= part.x && y >= part.y && x < part.x + width && y < part.y + height;
         });
         const point = installed ? pin(installed.part.id, installed.terminal.id) : position;
         const node = pad(point, position, gridPosition(position));
-        node.toggleAttribute("data-under-part", underPart && !installed);
+        if (underPart && !installed) node.dataset.underPart = underPart.id;
       }
     }
     const edgeLabels = [];
@@ -510,7 +510,7 @@ export function openPrototype(storage) {
       ? "Pick the upper-left hole for this part."
       : start
         ? `${name(start, true)} → choose a highlighted pad.`
-        : "Connect pads to add jumpers. Drag part labels to move them.";
+        : "Connect pads to add jumpers. Drag parts to move them.";
     board.classList.toggle("placing", moving);
   }
 
@@ -547,6 +547,7 @@ export function openPrototype(storage) {
     }),
   );
   const padButton = (node) => node?.closest(".prototype-pad");
+  const partHandle = (node) => node?.closest("[data-move-part], [data-under-part]:not([data-signal])");
   const choosePad = (node) => {
     const point = JSON.parse(node.dataset.pad);
     pointChosen(point, node.dataset.x === undefined ? null : hole(Number(node.dataset.x), Number(node.dataset.y)));
@@ -562,7 +563,7 @@ export function openPrototype(storage) {
     board,
     {
       connector: padButton,
-      canStart: () => !start && !moving,
+      canStart: (pad) => !start && !moving && !partHandle(pad),
       begin: choosePad,
       move(event) {
         dragPoint = pointerPosition(event);
@@ -582,8 +583,17 @@ export function openPrototype(storage) {
     const { left, top, right, bottom } = target.getBoundingClientRect();
     return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
   }
-  function dropPlacement(part, event) {
+  function dropPlacement(drag, event) {
+    const { part, origin } = drag;
     const target = pointerPosition(event);
+    if (onBoard(part)) {
+      const candidate = {
+        ...part,
+        x: part.x + Math.round(target.x - origin.x),
+        y: part.y + Math.round(target.y - origin.y),
+      };
+      return fits(candidate, drawing.parts, layout, library) ? candidate : null;
+    }
     return placementTurns(part)
       .map((turns) => {
         const { x, y, width, height } = footprintBody({ ...part, x: 0, y: 0, turns }, library, pitchMillimeters);
@@ -597,27 +607,33 @@ export function openPrototype(storage) {
       .find((candidate) => fits(candidate, drawing.parts, layout, library));
   }
   function cancelPartDrag() {
-    draggedPart = null;
+    partDrag = null;
     placementPreview.hidden = true;
     board.classList.remove("dropping-off");
   }
   bindPointerDrag(
     viewport,
     {
-      connector: (node) => node?.closest("[data-move-part]"),
-      canStart: () => !start && !moving,
-      begin(handle) {
-        draggedPart = partById(handle.dataset.movePart);
+      connector: partHandle,
+      canStart: () => !moving,
+      moveInside: true,
+      begin(handle, event) {
+        partDrag = {
+          part: partById(handle.dataset.movePart ?? handle.dataset.underPart),
+          origin: pointerPosition(event),
+        };
+        if (start) cancel();
       },
       move(event) {
         const onPlate = hit(plate, event);
-        const candidate = onPlate && dropPlacement(draggedPart, event);
+        const candidate = onPlate && dropPlacement(partDrag, event);
         placementPreview.hidden = !candidate;
         if (candidate) placeBody(placementPreview, footprintBody(candidate, library, pitchMillimeters));
         board.classList.toggle("dropping-off", !onPlate && hit(viewport, event));
       },
       finish(_, event) {
-        const part = draggedPart;
+        const drag = partDrag;
+        const { part } = drag;
         cancelPartDrag();
         if (!hit(viewport, event)) return;
         selected = part.id;
@@ -625,7 +641,7 @@ export function openPrototype(storage) {
           if (onBoard(part)) offBoard(part);
           return;
         }
-        const candidate = dropPlacement(part, event);
+        const candidate = dropPlacement(drag, event);
         if (!candidate) return say("Parts overlap or extend beyond the holes.", true);
         if (positionPart(candidate, candidate.x, candidate.y)) renderParts();
       },

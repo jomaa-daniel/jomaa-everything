@@ -1,4 +1,8 @@
-export function bindPointerDrag(surface, { connector, canStart, begin, move, finish, cancel }, options) {
+export function bindPointerDrag(
+  surface,
+  { connector, canStart, begin, move, finish, cancel, moveInside = false },
+  options,
+) {
   const atPointer = (event) => connector(document.elementFromPoint(event.clientX, event.clientY));
   let drag = null;
 
@@ -7,7 +11,7 @@ export function bindPointerDrag(surface, { connector, canStart, begin, move, fin
     (event) => {
       if (!event.isPrimary || event.button !== 0) return;
       const start = connector(event.target);
-      if (start && canStart(start)) drag = { start, id: event.pointerId, active: false };
+      if (start && canStart(start)) drag = { start, down: event, id: event.pointerId, active: false };
     },
     options,
   );
@@ -16,10 +20,10 @@ export function bindPointerDrag(surface, { connector, canStart, begin, move, fin
     (event) => {
       if (drag?.id !== event.pointerId) return;
       if (!drag.active) {
-        if (atPointer(event) === drag.start) return;
+        if (!moveInside && atPointer(event) === drag.start) return;
         drag.active = true;
         surface.setPointerCapture(event.pointerId);
-        begin(drag.start);
+        begin(drag.start, drag.down);
       }
       move(event);
     },
