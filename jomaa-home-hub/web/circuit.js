@@ -142,6 +142,21 @@ function splice(part, item) {
   }
   if (item.kind === "parallel") socket(part, "Branch", "branch", item.rail, true);
 }
+export const picoParts = {
+  sensor: { name: "MCP9808", feature: "mcp9808" },
+  fan: { name: "4-pin fan", feature: "fan", paletteName: "PWM fan" },
+  encoder: { name: "Rotary encoder", feature: "encoder" },
+  strip: { name: "WS2815 RGB strip", feature: "ws2815" },
+};
+
+export function addPartButton(kind, label, add) {
+  const button = node("button", label);
+  button.type = "button";
+  button.prepend(partIcon(kind));
+  button.onclick = add;
+  return button;
+}
+
 export const components = {
   series: { name: "Series splice", build: splice, inline: true },
   parallel: { name: "Parallel splice", build: splice, inline: true },
@@ -159,7 +174,7 @@ export const components = {
   switch: { name: "Slide switch", build: toggle },
   oled: { name: "I²C OLED", build: oled },
   pot: { name: "Potentiometer", build: potentiometer },
-  fan: { name: "4-pin fan", build: fan },
+  fan: { name: picoParts.fan.name, build: fan },
 };
 
 // The drawing owns the drag handle and the terminals around its edges.

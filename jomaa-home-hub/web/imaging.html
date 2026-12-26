@@ -43,6 +43,7 @@
           <button id="prototype-reset" type="button">Reset layout</button>
           <button id="prototype-starter" type="button">Load starter layout</button>
           <button id="prototype-import" type="button">Import</button>
+          <button id="prototype-wire-lengths" type="button">Wire lengths</button>
           <button id="prototype-export" type="button">Export</button>
           <input id="prototype-file" type="file" accept="application/json,.json" hidden />
         </div>
@@ -65,6 +66,7 @@
               tabindex="0"
             >
               <div id="prototype-board" class="prototype-board">
+                <div id="prototype-plate" class="prototype-plate" aria-hidden="true"></div>
                 <svg id="prototype-traces" class="prototype-traces" aria-hidden="true"></svg>
                 <div id="prototype-graphics" class="prototype-graphics" aria-hidden="true"></div>
                 <div id="prototype-pads" class="prototype-pads" role="group" aria-label="Solder pads"></div>
@@ -90,12 +92,12 @@
               <button id="prototype-move" type="button">Move</button>
               <button id="prototype-rotate" type="button">Rotate</button>
               <button id="prototype-remove" type="button">Remove</button>
+              <button id="prototype-mount" type="button" hidden></button>
             </div>
             <h3 class="prototype-add">Add parts</h3>
+            <label class="prototype-check"><input type="checkbox" id="prototype-external" /> Add parts off board</label>
             <div id="prototype-library" class="part-buttons" aria-label="Add parts" role="group"></div>
-            <p class="prototype-note">
-              Buck and sensor footprints are generic. Check their pin spacing against your modules.
-            </p>
+            <p class="prototype-note">Module footprints are generic. Check their pin spacing against your parts.</p>
           </aside>
         </div>
       </section>
@@ -328,10 +330,10 @@
                 <aside id="parts-drawer" aria-label="Add parts">
                   <h3>Add parts</h3>
                   <div id="pin-parts" class="part-buttons">
-                    <button type="button" id="add-sensor">MCP9808</button>
-                    <button type="button" id="add-fan">PWM fan</button>
-                    <button type="button" id="add-encoder">Rotary encoder</button>
-                    <button type="button" id="add-strip">WS2815 RGB strip</button>
+                    <button type="button" id="add-sensor"></button>
+                    <button type="button" id="add-fan"></button>
+                    <button type="button" id="add-encoder"></button>
+                    <button type="button" id="add-strip"></button>
                   </div>
                   <div id="palette"></div>
                 </aside>

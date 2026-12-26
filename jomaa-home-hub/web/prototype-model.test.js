@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { components, picoParts } from "./circuit.js";
 import { picoHeader } from "../dist/pico-wiring.js";
 import { footprints, signals, starterDrawing, validateDrawing, contact, bottom, pin, net } from "./prototype-model.js";
 
 const config = JSON.parse(readFileSync(new URL("../prototype-board.json", import.meta.url)));
-const library = footprints(config, picoHeader);
+const library = footprints(config, picoHeader, { ...components, ...picoParts });
 const nets = signals(config);
 
 test("prototype starter uses one PWM junction and independent tach returns", () => {
@@ -22,6 +23,24 @@ test("prototype starter uses one PWM junction and independent tach returns", () 
   }
   drawing.wires.push({ id: "short", signal: "tach2", from: { number: 3, edge: bottom }, to: contact(bottom, 7) });
   assert.throws(() => validateDrawing(drawing, config, library, nets), /Different signals share a solder pad/);
+});
+
+test("every Pico Debug palette part can be added as a physical footprint or an external device", () => {
+  const sharedKinds = Object.keys(picoParts).concat(
+    Object.entries(components)
+      .filter(([, part]) => !part.inline)
+      .map(([kind]) => kind),
+  );
+  for (const type of new Set(sharedKinds)) {
+    assert.ok(library[type], type);
+    const part = { id: type, type };
+    assert.doesNotThrow(() => validateDrawing({ parts: [part], wires: [] }, config, library, nets));
+  }
+  const fan = { id: "fan", type: "fan", x: 0, y: 0, turns: 0 };
+  assert.throws(
+    () => validateDrawing({ parts: [fan], wires: [] }, config, library, nets),
+    /invalid footprint or position/,
+  );
 });
 
 test("prototype board configuration documents every setting", () => {

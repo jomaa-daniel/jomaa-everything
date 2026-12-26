@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { MockBrowser } from "./mock-browser.js";
 import { configurationMock } from "./pico-configuration-mock.js";
@@ -94,6 +94,37 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     await page.getByRole("button", { name: "Load starter layout", exact: true }).click();
     assert.equal(await page.locator("#prototype-parts button").count(), 6);
     assert.equal(await wires("pwm").count(), 4);
+    assert.match(await page.locator("#prototype-dimensions").innerText(), /40 × 60 mm/);
+    await addParts.getByRole("button", { name: /4-pin fan/ }).click();
+    const fanPwm = page.getByRole("button", { name: "4-pin fan 1 · 4 PWM · Off board", exact: true });
+    await fanPwm.waitFor();
+    assert.equal(await page.locator("#prototype-pads [data-x]").count(), 280);
+    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
+    await page.getByRole("button", { name: /Bottom 4 · Fan 1 PWM/ }).click();
+    await fanPwm.click();
+    assert.equal(await wires("pwm").count(), 5);
+
+    await part(/MCP9808/).click();
+    await page.getByRole("button", { name: "Move off board", exact: true }).click();
+    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 8);
+    assert.equal(await wires("sda").count(), 1);
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Wire lengths", exact: true }).click();
+    const csv = await download;
+    assert.equal(csv.suggestedFilename(), "prototype-wire-lengths.csv");
+    const contents = await readFile(await csv.path(), "utf8");
+    assert.match(contents, /"Shared PWM","N19","Bottom 12 · Fan 3 PWM","9.0","20"/);
+    assert.match(contents, /"4-pin fan 1 · 4 PWM · Off board","","","Measure installed off-board lead"/);
+    await capture("prototype-board-external");
+
+    await page.reload();
+    await editor.waitFor();
+    await fanPwm.waitFor();
+    await part(/MCP9808/).click();
+    await page.getByRole("button", { name: "Place on board", exact: true }).click();
+    await pad("L5").click();
+    assert.equal(await pad("L5").getAttribute("data-terminal"), "3V3");
+    assert.equal(await page.locator("#prototype-pads [data-external]").count(), 4);
     assert.ok(site.network.requests.every(({ method, url }) => method === "GET" || url.pathname === "/api/clicks"));
   } finally {
     await site.close();

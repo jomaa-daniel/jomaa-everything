@@ -1,5 +1,6 @@
 import { layout, header } from "/debug/prototype-config.js";
 import { bindWireDrag } from "/debug/wire-drag.js";
+import { addPartButton, components, picoParts } from "/manage/circuit.js";
 import {
   footprints,
   signals,
@@ -7,6 +8,7 @@ import {
   starterDrawing,
   footprintSize,
   fits,
+  onBoard,
   terminalAt,
   terminalPosition,
   validateDrawing,
@@ -21,11 +23,12 @@ import {
 
 const $ = (id) => document.getElementById("prototype-" + id);
 const svgNamespace = "http://www.w3.org/2000/svg";
-const library = footprints(layout, header);
+const catalog = { ...components, ...picoParts };
+const library = footprints(layout, header, catalog);
 const nets = signals(layout);
 const labels = contactLabels(layout);
-const { columns, rows, contactsPerEdge, pitchMillimeters } = layout.grid;
-const plane = { width: columns + 2, height: rows + 4.5 };
+const { columns, rows, contactsPerEdge, pitchMillimeters, widthMillimeters, heightMillimeters } = layout.grid;
+const boardSize = { width: columns + 2, height: rows + 4.5 };
 const inset = (columns - contactsPerEdge) / 2;
 const x0 = 1.5;
 const y0 = 2.65;
@@ -42,11 +45,6 @@ const contactPosition = ({ edge, number }) => ({
   y: edge === top ? 1.1 : y0 + rows + 0.55,
 });
 const gridPosition = ({ x, y }) => ({ x: x0 + x, y: y0 + y });
-function place(node, point) {
-  node.style.left = `${(point.x * 100) / plane.width}%`;
-  node.style.top = `${(point.y * 100) / plane.height}%`;
-  return node;
-}
 
 export function openPrototype(storage) {
   const controller = new AbortController();
@@ -68,6 +66,32 @@ export function openPrototype(storage) {
   let moving = false;
   let focusedPad = null;
   let hoveredWire = null;
+  let planeHeight = boardSize.height;
+  const externalPositions = new Map();
+
+  function place(node, point) {
+    node.style.left = `${(point.x * 100) / boardSize.width}%`;
+    node.style.top = `${(point.y * 100) / planeHeight}%`;
+    return node;
+  }
+
+  function arrangeParts() {
+    externalPositions.clear();
+    const counts = new Map();
+    let row = boardSize.height + 3 - y0;
+    for (const part of drawing.parts.filter((part) => !onBoard(part))) {
+      const { width, height } = footprintSize(part, library);
+      const number = (counts.get(part.type) ?? 0) + 1;
+      counts.set(part.type, number);
+      externalPositions.set(part.id, { x: Math.floor((columns - width) / 2), y: row, number });
+      row += height + 2.5;
+    }
+    planeHeight = externalPositions.size ? row + y0 - 1 : boardSize.height;
+    board.style.setProperty("--board-height", planeHeight);
+    $("plate").style.height = `${(heightMillimeters * 100) / (pitchMillimeters * planeHeight)}%`;
+    $("plate").style.top = `${((boardSize.height - heightMillimeters / pitchMillimeters) * 50) / planeHeight}%`;
+    traces.setAttribute("viewBox", `0 0 ${boardSize.width} ${planeHeight}`);
+  }
 
   function say(message = "", error = false) {
     status.textContent = message;
@@ -104,11 +128,14 @@ export function openPrototype(storage) {
     const part = partById(point.part);
     return { part, terminal: library[part.type].pins.find((item) => item.id === point.terminal) };
   }
+  const displayPart = (part) => (onBoard(part) ? part : { ...part, ...externalPositions.get(part.id) });
+  const partName = (part) =>
+    onBoard(part) ? library[part.type].label : `${library[part.type].label} ${externalPositions.get(part.id).number}`;
   function coordinates(point) {
     if ("edge" in point) return contactPosition(point);
     if ("part" in point) {
       const { part, terminal } = terminalInfo(point);
-      return gridPosition(terminalPosition(part, terminal, library));
+      return gridPosition(terminalPosition(displayPart(part), terminal, library));
     }
     return gridPosition(point);
   }
@@ -122,14 +149,15 @@ export function openPrototype(storage) {
     }
     if ("part" in point) {
       const { part, terminal } = terminalInfo(point);
+      if (!onBoard(part)) return `${partName(part)} · ${terminal.label} · Off board`;
       return short
         ? terminal.label
-        : `${library[part.type].label} · ${terminal.label} · ${holeName(terminalPosition(part, terminal, library))}`;
+        : `${partName(part)} · ${terminal.label} · ${holeName(terminalPosition(part, terminal, library))}`;
     }
     return holeName(point);
   }
 
-  function positionPart(part, x, y, turns = part.turns) {
+  function positionPart(part, x, y, turns = part.turns ?? 0) {
     const replacement = { ...part, x, y, turns };
     moving = false;
     return apply({ ...drawing, parts: drawing.parts.map((item) => (item.id === part.id ? replacement : item)) });
@@ -188,30 +216,48 @@ export function openPrototype(storage) {
 
   function shape(part) {
     const { width, height } = footprintSize(part, library);
-    const body = place(element("div"), gridPosition({ x: part.x - 0.47, y: part.y - 0.47 }));
+    const { x, y } = displayPart(part);
+    const [bodyWidth, bodyHeight] = library[part.type].bodyMillimeters?.map((mm) => mm / pitchMillimeters) ?? [
+      width - 0.06,
+      height - 0.06,
+    ];
+    const body = place(
+      element("div"),
+      gridPosition({
+        x: x + (width - 1 - bodyWidth) / 2,
+        y: y + (height - 1 - bodyHeight) / 2,
+      }),
+    );
     body.className = "prototype-part";
     body.dataset.type = part.type;
-    body.dataset.turns = part.turns;
+    body.dataset.turns = part.turns ?? 0;
+    body.toggleAttribute("data-external", !onBoard(part));
     body.toggleAttribute("data-selected", selected === part.id);
-    body.style.width = `${((width - 0.06) * 100) / plane.width}%`;
-    body.style.height = `${((height - 0.06) * 100) / plane.height}%`;
-    const title = element("span", library[part.type].mark ?? library[part.type].label);
+    body.style.width = `${(bodyWidth * 100) / boardSize.width}%`;
+    body.style.height = `${(bodyHeight * 100) / planeHeight}%`;
+    const title = element("span", onBoard(part) ? (library[part.type].mark ?? partName(part)) : partName(part));
     title.className = "prototype-part-title";
     body.append(title);
     return body;
   }
 
-  function pathFor(wire, index) {
+  function wireRoute(wire, index) {
     const a = coordinates(wire.from);
     const b = coordinates(wire.to);
-    if (a.x === b.x || a.y === b.y) return `M${a.x} ${a.y} L${b.x} ${b.y}`;
+    if (a.x === b.x || a.y === b.y) return [a, b];
     if (wire.from.edge === top && wire.to.edge === bottom) {
-      const edgeLane = wire.signal === net.ground ? 0.65 : plane.width - 0.65;
-      return `M${a.x} ${a.y} V${a.y + 0.47} H${edgeLane} V${b.y - 0.52} H${b.x} V${b.y}`;
+      const x = wire.signal === net.ground ? 0.65 : boardSize.width - 0.65;
+      const firstY = a.y + 0.47,
+        lastY = b.y - 0.52;
+      return [a, { x: a.x, y: firstY }, { x, y: firstY }, { x, y: lastY }, { x: b.x, y: lastY }, b];
     }
     const shift = ((index % 5) - 2) * 0.17;
     const y = (a.y + b.y) / 2 + shift;
-    return `M${a.x} ${a.y} V${y} H${b.x} V${b.y}`;
+    return [a, { x: a.x, y }, { x: b.x, y }, b];
+  }
+
+  function requiresMeasurement(point) {
+    return "part" in point && !onBoard(partById(point.part));
   }
 
   function drawWires() {
@@ -220,10 +266,16 @@ export function openPrototype(storage) {
       ...drawing.wires.flatMap((wire, index) => {
         if (apart && wire.signal !== selectedSignal) return [];
         const path = document.createElementNS(svgNamespace, "path");
-        path.setAttribute("d", pathFor(wire, index));
+        path.setAttribute(
+          "d",
+          wireRoute(wire, index)
+            .map(({ x, y }, step) => `${step ? "L" : "M"}${x} ${y}`)
+            .join(" "),
+        );
         path.style.setProperty("--signal", nets[wire.signal].color);
         path.classList.toggle("selected", wire.signal === selectedSignal);
         path.classList.toggle("highlight", wire.id === hoveredWire);
+        path.classList.toggle("prototype-lead", [wire.from, wire.to].some(requiresMeasurement));
         path.dataset.signal = wire.signal;
         return [path];
       }),
@@ -268,6 +320,7 @@ export function openPrototype(storage) {
 
   function render() {
     const hadFocus = pads.contains(document.activeElement);
+    arrangeParts();
     wired.clear();
     for (const wire of drawing.wires) for (const pad of [wire.from, wire.to]) wired.set(pointKey(pad), wire.signal);
     const next = [];
@@ -277,11 +330,13 @@ export function openPrototype(storage) {
       node.className = "prototype-pad";
       node.tabIndex = -1;
       node.dataset.pad = identity;
-      node.dataset.coordinate = position ? holeName(position) : contactName(point);
+      if (position) node.dataset.coordinate = holeName(position);
+      else if ("edge" in point) node.dataset.coordinate = contactName(point);
+      else node.dataset.external = "";
       node.title = name(point);
       node.setAttribute("aria-label", node.title);
       if (position) for (const axis of axes) node.dataset[axis] = position[axis];
-      else node.dataset.edge = point.edge;
+      else if ("edge" in point) node.dataset.edge = point.edge;
       if ("part" in point) node.dataset.terminal = name(point, true);
       const signal = wired.get(identity);
       if (signal) {
@@ -311,7 +366,7 @@ export function openPrototype(storage) {
         const underPart = partShapes.some((_, index) => {
           const part = drawing.parts[index];
           const { width, height } = footprintSize(part, library);
-          return x >= part.x && y >= part.y && x < part.x + width && y < part.y + height;
+          return onBoard(part) && x >= part.x && y >= part.y && x < part.x + width && y < part.y + height;
         });
         const point = installed ? pin(installed.part.id, installed.terminal.id) : position;
         const node = pad(point, position, gridPosition(position));
@@ -327,6 +382,17 @@ export function openPrototype(storage) {
         if (control.dataset.signal) edgeLabels.push(element("p", control.title));
       }
     }
+    for (const part of drawing.parts.filter((part) => !onBoard(part))) {
+      for (const [index, terminal] of library[part.type].pins.entries()) {
+        const point = pin(part.id, terminal.id);
+        const control = pad(point, null, coordinates(point));
+        if (library[part.type].pins.length <= columns) {
+          const caption = element("small", String(index + 1));
+          caption.setAttribute("aria-hidden", "true");
+          control.append(caption);
+        }
+      }
+    }
     $("contact-map").replaceChildren(...(edgeLabels.length ? edgeLabels : [element("p", "No edge contacts wired.")]));
     pads.replaceChildren(...next);
     const focus = next.find((node) => node.dataset.pad === focusedPad) ?? next[0];
@@ -336,12 +402,21 @@ export function openPrototype(storage) {
     const scales = [];
     for (let x = 0; x < columns; x++) scales.push(place(element("span", columnName(x)), { x: x0 + x, y: 2 }));
     for (let y = 0; y < rows; y++) scales.push(place(element("span", String(y + 1)), { x: 0.53, y: y0 + y }));
+    if (externalPositions.size) {
+      const title = place(element("span", "Off-board devices"), { x: boardSize.width / 2, y: boardSize.height + 1 });
+      title.className = "prototype-offboard-heading";
+      scales.push(title);
+    }
     graphics.replaceChildren(...partShapes, ...scales);
     drawWires();
     renderWires();
     for (const control of palette.querySelectorAll("button"))
       control.setAttribute("aria-pressed", String(control.dataset.part === selected));
-    for (const id of ["rotate", "move", "remove"]) $(id).disabled = !selected;
+    const activePart = partById(selected);
+    for (const id of ["rotate", "move"]) $(id).disabled = !activePart || !onBoard(activePart);
+    $("remove").disabled = !activePart;
+    $("mount").hidden = !activePart || library[activePart.type].externalOnly === true;
+    $("mount").textContent = activePart && !onBoard(activePart) ? "Place on board" : "Move off board";
     $("cancel").hidden = !start && !moving;
     $("signal").textContent = `Jumper type · ${nets[selectedSignal].label}`;
     for (const control of $("signals").children)
@@ -355,11 +430,12 @@ export function openPrototype(storage) {
   }
 
   function renderParts() {
+    arrangeParts();
     palette.replaceChildren(
       ...drawing.parts.map((part) => {
-        const item = button(library[part.type].label);
+        const item = button(partName(part));
         item.dataset.part = part.id;
-        const position = element("small", holeName(part));
+        const position = element("small", onBoard(part) ? holeName(part) : "Off board");
         item.append(position);
         item.onclick = () => {
           selected = part.id;
@@ -388,7 +464,7 @@ export function openPrototype(storage) {
   const padButton = (node) => node?.closest(".prototype-pad");
   const choosePad = (node) => {
     const point = JSON.parse(node.dataset.pad);
-    pointChosen(point, "edge" in point ? null : hole(Number(node.dataset.x), Number(node.dataset.y)));
+    pointChosen(point, node.dataset.x === undefined ? null : hole(Number(node.dataset.x), Number(node.dataset.y)));
   };
   bindWireDrag(
     board,
@@ -399,8 +475,8 @@ export function openPrototype(storage) {
       move(event) {
         const box = board.getBoundingClientRect();
         dragPoint = {
-          x: ((event.clientX - box.left) * plane.width) / box.width,
-          y: ((event.clientY - box.top) * plane.height) / box.height,
+          x: ((event.clientX - box.left) * boardSize.width) / box.width,
+          y: ((event.clientY - box.top) * planeHeight) / box.height,
         };
         drawWires();
       },
@@ -416,12 +492,21 @@ export function openPrototype(storage) {
   );
   on($("isolate"), "change", drawWires);
   on($("cancel"), "click", cancel);
-  on($("move"), "click", () => {
+  function choosePosition() {
     start = null;
     moving = true;
     say();
     render();
-    pads.querySelector('[tabindex="0"]').focus();
+    pads.querySelector("[data-x][data-y]").focus();
+  }
+  on($("move"), "click", choosePosition);
+  on($("mount"), "click", () => {
+    const part = partById(selected);
+    if (!onBoard(part)) return choosePosition();
+    start = null;
+    moving = false;
+    const parts = drawing.parts.map((item) => (item === part ? { id: part.id, type: part.type } : item));
+    if (apply({ ...drawing, parts })) renderParts();
   });
   on($("rotate"), "click", () => {
     const part = partById(selected);
@@ -440,6 +525,13 @@ export function openPrototype(storage) {
   });
   function addPart(type) {
     const id = crypto.randomUUID();
+    if (library[type].externalOnly || $("external").checked) {
+      selected = id;
+      start = null;
+      moving = false;
+      if (apply({ ...drawing, parts: [...drawing.parts, { id, type }] })) renderParts();
+      return;
+    }
     for (let y = 0; y < rows; y++)
       for (let x = 0; x < columns; x++) {
         const part = { id, type, x, y, turns: 0 };
@@ -459,8 +551,10 @@ export function openPrototype(storage) {
     say("There is no open area for this footprint.", true);
   }
   $("library").replaceChildren(
-    ...Object.entries(library).map(([type, { label }]) => {
-      const control = button(label);
+    ...Object.entries(library).map(([type, { label, externalOnly }]) => {
+      const text = externalOnly ? `${label} · Off board` : label;
+      if (Object.hasOwn(catalog, type)) return addPartButton(type, text, () => addPart(type));
+      const control = button(text);
       on(control, "click", () => addPart(type));
       return control;
     }),
@@ -498,13 +592,48 @@ export function openPrototype(storage) {
       if (!controller.signal.aborted) say(error.message, true);
     }
   });
-  on($("export"), "click", () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(drawing, null, 2)], { type: "application/json" }));
+  function download(filename, type, data) {
+    const url = URL.createObjectURL(new Blob([data], { type }));
     const link = element("a");
-    link.download = "prototype-board.json";
+    link.download = filename;
     link.href = url;
     link.click();
     URL.revokeObjectURL(url);
+  }
+  on($("export"), "click", () =>
+    download("prototype-board.json", "application/json", JSON.stringify(drawing, null, 2)),
+  );
+  on($("wire-lengths"), "click", () => {
+    const { allowanceMillimeters, cutIncrementMillimeters } = layout.wireLengths;
+    const rows = [["Signal", "From", "To", "Route (mm)", "Cut (mm)", "Basis"]];
+    for (const [index, wire] of drawing.wires.entries()) {
+      const from = name(wire.from);
+      const to = name(wire.to);
+      if ([wire.from, wire.to].some(requiresMeasurement)) {
+        rows.push([nets[wire.signal].label, from, to, "", "", "Measure installed off-board lead"]);
+        continue;
+      }
+      const points = wireRoute(wire, index);
+      const route = points.slice(1).reduce((length, point, step) => {
+        const prior = points[step];
+        return length + Math.hypot(point.x - prior.x, point.y - prior.y) * pitchMillimeters;
+      }, 0);
+      const cut = Math.ceil((route + allowanceMillimeters) / cutIncrementMillimeters) * cutIncrementMillimeters;
+      rows.push([
+        nets[wire.signal].label,
+        from,
+        to,
+        route.toFixed(1),
+        cut,
+        `Estimated at ${pitchMillimeters} mm pitch · ${allowanceMillimeters} mm added per wire`,
+      ]);
+    }
+    const quote = (value) => '"' + String(value).replaceAll('"', '""') + '"';
+    download(
+      "prototype-wire-lengths.csv",
+      "text/csv;charset=utf-8",
+      rows.map((row) => row.map(quote).join(",")).join("\r\n"),
+    );
   });
 
   on(pads, "keydown", (event) => {
@@ -521,6 +650,16 @@ export function openPrototype(storage) {
     event.stopPropagation();
     const [dx, dy] = moves[event.key];
     const current = JSON.parse(active.dataset.pad);
+    if (active.hasAttribute("data-external")) {
+      const external = [...pads.querySelectorAll("[data-external]")];
+      const next = external[external.indexOf(active) + dx + dy];
+      (next ?? pads.querySelector('[data-edge="bottom"]'))?.focus();
+      return;
+    }
+    if ("edge" in current && current.edge === bottom && dy > 0) {
+      pads.querySelector("[data-external]")?.focus();
+      return;
+    }
     if ("edge" in current && dx) {
       const next = [...pads.children].find(
         (button) => button.dataset.pad === pointKey(contact(current.edge, current.number + dx)),
@@ -548,11 +687,10 @@ export function openPrototype(storage) {
     }
   });
 
-  board.style.setProperty("--board-width", plane.width);
-  board.style.setProperty("--board-height", plane.height);
-  traces.setAttribute("viewBox", `0 0 ${plane.width} ${plane.height}`);
+  board.style.setProperty("--board-width", boardSize.width);
+  $("plate").style.width = `${(widthMillimeters * 100) / (pitchMillimeters * boardSize.width)}%`;
   $("dimensions").textContent =
-    `${columns} × ${rows} through-holes · ${contactsPerEdge} contacts per edge · ${pitchMillimeters} mm pitch`;
+    `${widthMillimeters} × ${heightMillimeters} mm · ${columns} × ${rows} through-holes · ${contactsPerEdge} contacts per edge · ${pitchMillimeters} mm pitch`;
   $("isolate").checked = false;
   signalPicker.open = false;
   renderParts();
