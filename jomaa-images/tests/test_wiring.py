@@ -26,6 +26,7 @@ class WiringTests(unittest.TestCase):
         self.wiring["fan"].update(enabled=True, pwm=22, tach=14)
         self.wiring["encoder"].update(enabled=True, clk=18, dt=19)
         self.wiring["strip"].update(enabled=True, data=20, pixels=37, color="#d72946")
+        self.wiring["button"] = {"gpio": 21, "target": "fan"}
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "image"
             features = [feature["id"] for feature in self.config["features"]]
@@ -48,6 +49,20 @@ class WiringTests(unittest.TestCase):
             self.assertIn("Rotary encoder · CLK", sheet)
             self.assertIn("Rotary encoder · DT", sheet)
             self.assertIn("WS2815 · DIN", sheet)
+            self.assertIn("Momentary button", sheet)
+            self.assertTrue((output / "momentary_button.py").is_file())
+
+    def test_adding_button_retains_installed_fan_gpio_assignments(self):
+        self.wiring["fan"].update(enabled=True, pwm=10, tach=9)
+        request = {"features": ["health", "wifi", "fan", "button"],
+                   "wifi": {"ssid": "fixture", "password": "", "transport": "esp8285"}}
+        result = images.image_wiring(request, self.config, self.runtime, self.wiring)
+        self.assertEqual(result["fan"], self.wiring["fan"])
+        self.assertEqual(result["button"], wiring.button_defaults(self.config))
+        for gpio in (10, 0):
+            with self.subTest(gpio=gpio), self.assertRaises(ValueError):
+                wiring.validate({**result, "button": {"gpio": gpio, "target": "fan"}}, "esp8285",
+                                self.runtime, self.config["strip"]["maxPixels"])
 
     def test_invalid_wiring_is_rejected_before_preparing_files(self):
         for changes in ({"sda": 0, "scl": 1}, {"sda": 4, "scl": 7}, {"sda": 23}, {"address": 32}):

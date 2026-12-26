@@ -124,6 +124,25 @@
         }
       ]
     },
+    "button": {
+      "mark": "SW",
+      "width": 3,
+      "height": 1,
+      "pins": [
+        {
+          "id": "gpio",
+          "label": "NO",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "COM",
+          "x": 2,
+          "y": 0
+        }
+      ]
+    },
     "boost": {
       "mark": "BOOST",
       "width": 3,

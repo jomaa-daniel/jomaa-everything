@@ -253,6 +253,9 @@
 #canvas [data-wire="data"] {
   --wire: #bdb4ff;
 }
+#canvas [data-wire="gpio"] {
+  --wire: #93cae6;
+}
 #canvas button[data-wire]:not([data-wire=""]) {
   color: var(--wire);
   background: #102229b3;

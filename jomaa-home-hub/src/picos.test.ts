@@ -215,9 +215,16 @@ test("An image can select every feature with default or explicit wiring", async 
     fan: { ...catalog.defaults.fan, enabled: true },
     encoder: { ...catalog.defaults.encoder, enabled: true },
     strip: { ...catalog.defaults.strip, enabled: true },
+    button: catalog.button,
   };
   assert.deepEqual(flashRequest(request, features), request);
   assert.deepEqual(flashRequest({ ...request, wiring }, features), { ...request, wiring });
+  const { button, ...withoutButton } = wiring;
+  assert.throws(() => flashRequest({ ...request, wiring: withoutButton }, features), /Wiring must match/);
+  assert.throws(
+    () => flashRequest({ ...request, wiring: { ...wiring, button: { ...button, gpio: wiring.fan.pwm } } }, features),
+    /separate GPIO/,
+  );
 });
 
 test("completion needs startup confirmation for every selected function and rejects invalid boot identity", async () => {

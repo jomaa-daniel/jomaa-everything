@@ -3,6 +3,7 @@ import { Fields } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
 const rgbColor = /^#[0-9a-f]{6}$/;
+const fanButtonTarget = "fan";
 
 export const picoHeader = [
   0,
@@ -53,6 +54,7 @@ export function wiringFeatures(features: readonly string[], wiring: PicoWiring):
   if (wiring.encoder.enabled && !features.includes("encoder"))
     throw new Error("Rotary encoder is not imaged on this Pico");
   if (wiring.strip.enabled && !features.includes("ws2815")) throw new Error("WS2815 is not imaged on this Pico");
+  if (wiring.button && !features.includes("button")) throw new Error("Momentary button is not imaged on this Pico");
 }
 
 export interface PicoWiring {
@@ -60,11 +62,12 @@ export interface PicoWiring {
   fan: { enabled: boolean; pwm: number; tach: number | null };
   encoder: { enabled: boolean; clk: number; dt: number };
   strip: { enabled: boolean; data: number; pixels: number; color: string };
+  button?: { gpio: number; target: typeof fanButtonTarget };
 }
 
 export function picoDeviceWiring(value: unknown, transport: string | null, features: readonly string[]): PicoWiring {
   const reported = new Fields(value, "Pico device wiring")
-    .only("sensor", "fan", "encoder", "strip")
+    .only("sensor", "fan", "encoder", "strip", "button")
     .required("sensor", "fan");
   const { defaults } = wiringCatalog();
   const wiring = picoWiring(
@@ -73,6 +76,7 @@ export function picoDeviceWiring(value: unknown, transport: string | null, featu
       fan: reported.value("fan"),
       encoder: reported.has("encoder") || features.includes("encoder") ? reported.value("encoder") : defaults.encoder,
       strip: reported.has("strip") || features.includes("ws2815") ? reported.value("strip") : defaults.strip,
+      ...(reported.has("button") ? { button: reported.value("button") } : {}),
     },
     transport,
     features,
@@ -126,6 +130,7 @@ export function wiringCatalog() {
     sensor: { bus: number; address: number };
     fan: { gpio: number; tachGpio: number | null; inverted: boolean };
     encoder: { clk: number; dt: number };
+    button: NonNullable<PicoWiring["button"]>;
     strip: { gpio: number; pixels: number; color: string; maxPixels: number; supplyVolts: number };
     pollMilliseconds: number;
     defaultWifiTransport: string;
@@ -166,6 +171,7 @@ export function wiringCatalog() {
     reserved: [runtime.espUart.tx, runtime.espUart.rx],
     loggingBuses: runtime.buses.map(({ id, sda, scl }) => ({ id, sda, scl })),
     strip: { maxPixels: config.strip.maxPixels, supplyVolts: config.strip.supplyVolts },
+    button: { gpio: config.button.gpio, target: config.button.target },
     pollMilliseconds: config.pollMilliseconds,
     defaults: {
       sensor: { enabled: false, bus: bus.id, sda: bus.sda, scl: bus.scl, address: config.sensor.address },
@@ -179,7 +185,7 @@ export function wiringCatalog() {
 export function picoWiring(value: unknown, transport: string | null, features: readonly string[] = []): PicoWiring {
   const catalog = wiringCatalog();
   const groups = ["sensor", "fan", "encoder", "strip"];
-  const root = new Fields(value, "Pico wiring").only(...groups).required(...groups);
+  const root = new Fields(value, "Pico wiring").only(...groups, "button").required(...groups);
   const sensor = new Fields(root.value("sensor"), "MCP9808")
     .only("enabled", "bus", "sda", "scl", "address")
     .required("enabled", "bus", "sda", "scl", "address");
@@ -213,6 +219,14 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     encoder: { enabled: enabled(encoder), clk: pin(encoder, "clk"), dt: pin(encoder, "dt") },
     strip: { enabled: enabled(strip), data: pin(strip, "data"), ...stripSettings(strip, catalog.strip.maxPixels) },
   };
+  if (root.has("button")) {
+    const button = new Fields(root.value("button"), "momentary button")
+      .only("gpio", "target")
+      .required("gpio", "target");
+    if (button.string("target") !== fanButtonTarget || !result.fan.enabled)
+      throw new Error("Choose an enabled button target");
+    result.button = { gpio: pin(button, "gpio"), target: fanButtonTarget };
+  }
   if (
     result.sensor.sda % 2 !== 0 ||
     result.sensor.scl % 2 !== 1 ||
@@ -225,6 +239,7 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     ...(result.fan.enabled ? [result.fan.pwm, ...(result.fan.tach === null ? [] : [result.fan.tach])] : []),
     ...(result.encoder.enabled ? [result.encoder.clk, result.encoder.dt] : []),
     ...(result.strip.enabled ? [result.strip.data] : []),
+    ...(result.button ? [result.button.gpio] : []),
   ];
   if (new Set(used).size !== used.length) throw new Error("Each connection needs a separate GPIO");
   if ((transport ?? catalog.defaultWifiTransport) === "esp8285" && used.some((gpio) => catalog.reserved.includes(gpio)))

@@ -9,7 +9,7 @@ CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
 
 
 class SimulatorTests(unittest.TestCase):
-    def simulate(self, encoder=False, strip=False, **changes):
+    def simulate(self, encoder=False, strip=False, button=False, **changes):
         payload = {"transport": CONFIG["defaultWifiTransport"], "wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
                               "fan": {"enabled": True, "pwm": 15, "tach": 14},
                               "encoder": {"enabled": encoder, "clk": 20, "dt": 21},
@@ -17,6 +17,8 @@ class SimulatorTests(unittest.TestCase):
                    "fans": [{"supplyVolts": 12, "ratedVolts": 12, "override": None, "pwm": 15, "tach": 14}, {"supplyVolts": 0, "ratedVolts": 12, "override": None, "pwm": 22, "tach": None}],
                    "automatic": True, "pwmInverted": False, "sensorPowered": True, "temperature": 40, "percent": 30,
                    "encoderPowered": False, "encoderSteps": 0, **changes}
+        if button:
+            payload["wiring"]["button"] = {"gpio": CONFIG["button"]["gpio"], "target": CONFIG["button"]["target"]}
         return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
                                                   input=json.dumps(payload), text=True))
 
@@ -48,6 +50,18 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual([fan["percent"] for fan in result["fans"]], [25, 25, 50])
         self.assertEqual(result["fans"][0]["tach"]["pulses"], 20)
         self.assertEqual(result["transfers"][-1]["bytes"], [2, 128])
+
+    def test_button_stops_shared_pwm_and_restores_saved_duty(self):
+        fans = [{"supplyVolts": 12, "ratedVolts": 12, "pwm": gpio, "tach": None, "override": None}
+                for gpio in (15, 15, 21)]
+        paused = self.simulate(button=True, buttonClicks=1, automatic=False, percent=46, fans=fans)["fans"]
+        self.assertEqual([fan["percent"] for fan in paused], [0, 0, 46])
+        self.assertEqual([fan["motorRpm"] for fan in paused[:2]], [0, 0])
+        self.assertTrue(paused[0]["pausedByButton"])
+        resumed = self.simulate(button=True, buttonClicks=2, automatic=False, percent=46, fans=fans)["fans"]
+        self.assertEqual([fan["percent"] for fan in resumed], [46, 46, 46])
+        self.assertGreater(resumed[0]["motorRpm"], 0)
+        self.assertNotIn("pausedByButton", resumed[0])
 
     def test_manual_and_sensor_failure(self):
         result = self.simulate(automatic=False)

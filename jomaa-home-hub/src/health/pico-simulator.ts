@@ -35,6 +35,7 @@ export async function simulate(value: unknown) {
     "fans",
     "encoderPowered",
     "encoderSteps",
+    "buttonClicks",
   );
   const temperature = input.number("temperature"),
     percent = input.int("percent"),
@@ -42,7 +43,8 @@ export async function simulate(value: unknown) {
     pwmInverted = input.bool("pwmInverted"),
     sensorPowered = input.bool("sensorPowered"),
     encoderPowered = input.bool("encoderPowered"),
-    encoderSteps = input.int("encoderSteps");
+    encoderSteps = input.int("encoderSteps"),
+    buttonClicks = input.has("buttonClicks") ? input.int("buttonClicks") : 0;
   if (
     minCelsius === null ||
     temperature === null ||
@@ -57,6 +59,9 @@ export async function simulate(value: unknown) {
     encoderPowered === null ||
     encoderSteps === null ||
     Math.abs(encoderSteps) > maxEncoderSteps ||
+    buttonClicks === null ||
+    buttonClicks < 0 ||
+    buttonClicks > 2 ||
     !Array.isArray(input.value("fans")) ||
     input.list("fans").length > maxFans
   )
@@ -68,6 +73,7 @@ export async function simulate(value: unknown) {
   let fans;
   try {
     wiring = picoWiring(input.value("wiring"), transport);
+    if (buttonClicks && !wiring.button) throw new Error("Connect a momentary button before clicking");
     const channels = new Map<number, number | null>();
     fans = input.list("fans").map((item) => {
       const f = new Fields(item, "virtual fan")
@@ -117,6 +123,7 @@ export async function simulate(value: unknown) {
           fans,
           encoderPowered,
           encoderSteps,
+          buttonClicks,
         }),
       );
     return parseJson((await job).stdout);

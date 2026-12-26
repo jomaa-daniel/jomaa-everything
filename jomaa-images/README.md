@@ -134,3 +134,9 @@ python3 -m unittest discover -s jomaa-images/tests -v
 ```
 
 Tests use synthetic USB inventories, streams and hub records. They do not flash physical hardware. The images deployment module preserves private state, and the hub declares the component and bench as deployment inputs. Settings are described in [config.md](config.md).
+
+## Momentary button
+
+Select **Momentary button** and **PWM fan control** during imaging. In Pico Debug, select the GPIO and save the connections. Wire the switch’s COM terminal to Pico GND and its normally open terminal to the selected GPIO. The Pico supplies the pull-up internally.
+
+A complete press and release pauses the fan at 0% PWM. The next complete click restores the saved duty. A hub change while paused sets the duty to use on resume. The button works with Wi-Fi disconnected, and a Pico restart clears the pause.

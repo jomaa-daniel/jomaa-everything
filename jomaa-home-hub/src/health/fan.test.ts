@@ -126,6 +126,27 @@ test("stale or replayed PWM reports cannot prove that a setting is applied", (t)
   assert.throws(() => store.fan.write("pico-fan", { percentSetting: 100 }));
 });
 
+test("a button pause acknowledges zero PWM while retaining the requested duty", (t) => {
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    store.close();
+  });
+  const id = "pico-fan";
+  store.enroll({ id, name: "Fan" });
+  store.record(id, heartbeat());
+  store.fan.record(id, report);
+  const { revision } = store.fan.write(id, { percentSetting: 64 });
+  const paused = { ...report, sequence: 1, appliedRevision: revision, percentCurrent: 0, pausedByButton: true };
+  assert.throws(() => store.fan.record(id, { ...paused, percentCurrent: 64 }));
+  assert.equal(store.fan.record(id, paused).command.percentSetting, 64);
+  assert.equal(store.fan.get(id).percentCurrent, 0);
+  assert.equal(store.fan.get(id).pending, false);
+  assert.equal(store.fan.get(id).report.pausedByButton, true);
+  store.fan.record(id, { ...report, sequence: 2, appliedRevision: revision, percentCurrent: 64 });
+  assert.equal(store.fan.get(id).percentCurrent, 64);
+  assert.equal(store.fan.get(id).report.pausedByButton, undefined);
+});
+
 test("tach RPM uses the measured window and expires independently of the stored reading", (t) => {
   const store = new HealthStore(":memory:");
   t.after(() => {

@@ -57,7 +57,9 @@ export function setupFanControl(client, devicesPath, failsSession, onReading) {
       : !fan
         ? "Waiting for a fan report"
         : fan.available
-          ? `Reported ${fan.percentCurrent}% · ${fan.pending ? "Pending" : "Set"} ${fan.percentSetting}%`
+          ? fan.report.pausedByButton
+            ? `Paused by button · 0% PWM · Resume at ${fan.percentSetting}%`
+            : `Reported ${fan.percentCurrent}% · ${fan.pending ? "Pending" : "Set"} ${fan.percentSetting}%`
           : `Unavailable · Set ${fan.percentSetting}%`;
     if (fan) showHistory(fan);
   }

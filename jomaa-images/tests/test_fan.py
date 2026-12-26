@@ -30,9 +30,23 @@ class Pin:
     IN, PULL_UP, IRQ_FALLING = range(3)
     def __init__(self, gpio, mode=None, pull=None):
         self.gpio, self.mode, self.pull = gpio, mode, pull
+        self.level = 1
+
+    def value(self):
+        return self.level
 
     def irq(self, *, trigger, handler, hard):
         self.trigger, self.handler, self.hard = trigger, handler, hard
+
+
+class Timer:
+    PERIODIC = 1
+
+    def __init__(self, _):
+        pass
+
+    def init(self, *, period, mode, callback, hard):
+        self.callback = callback
 
 
 class FanTests(unittest.TestCase):
@@ -41,9 +55,10 @@ class FanTests(unittest.TestCase):
         self.now = 0
         clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a-b,
                                 ticks_add=lambda a, b: a+b)
-        self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, disable_irq=lambda: True, enable_irq=self.assertTrue)
+        self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, Timer=Timer, disable_irq=lambda: True, enable_irq=self.assertTrue)
         with patch.dict(sys.modules, {"machine": self.machine, "time": clock}):
             self.firmware = runpy.run_path(str(HERE / "firmware/fan.py"))
+            self.button = runpy.run_path(str(HERE / "firmware/momentary_button.py"))["MomentaryButton"]
 
     def fan(self, **settings):
         with patch("builtins.open", return_value=io.StringIO(json.dumps({**self.config["fan"], **settings}))):
@@ -140,6 +155,40 @@ class FanTests(unittest.TestCase):
         fan.exchange(client)
         self.assertEqual(client.post.call_args.args[0]["appliedRevision"], 2)
         self.assertEqual(client.post.call_args.args[0]["sequence"], 1)
+
+    def test_complete_click_pauses_and_restores_pwm_despite_bounce_and_hub_updates(self):
+        fan = self.fan(startupPercent=67, inverted=True)
+        settings = self.config["button"]
+        button = self.button(settings["gpio"], settings, fan.toggle_pause)
+        debounce = settings["debounceMilliseconds"]
+
+        def drive(level, duration):
+            button.pin.level = level
+            button.sample(button.timer)
+            self.now += duration
+            button.sample(button.timer)
+
+        drive(0, debounce - 1)
+        drive(1, debounce)
+        self.assertEqual(fan.state()["percentCurrent"], 67)
+        drive(0, debounce)
+        self.assertEqual(fan.state()["percentCurrent"], 67)
+        drive(1, debounce - 1)
+        drive(0, debounce)
+        self.assertEqual(fan.state()["percentCurrent"], 67)
+        drive(1, debounce)
+        self.assertEqual(fan.state()["percentCurrent"], 0)
+        self.assertEqual(fan.pwm.duty, 65535)
+        self.assertTrue(fan.state()["pausedByButton"])
+        client = Mock()
+        client.post.return_value = {"command": {"revision": 0, "percentSetting": 44}}
+        fan.exchange(client)
+        self.assertTrue(client.post.call_args.args[0]["pausedByButton"])
+        self.assertEqual(fan.state()["percentCurrent"], 0)
+        drive(0, debounce)
+        drive(1, debounce)
+        self.assertEqual(fan.state()["percentCurrent"], 44)
+        self.assertNotIn("pausedByButton", fan.state())
 
     def test_invalid_or_older_commands_never_change_pwm(self):
         fan = self.fan(startupPercent=50)
