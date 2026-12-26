@@ -65,16 +65,19 @@ export function contactLabels(config) {
   const { inputContacts, fanSupplyContacts, tachGpios } = config.starter;
   return new Map([
     ...[
-      ["VIN +", "VIN GND", ...inputContacts],
-      ["FAN +12 V", "FAN GND", ...fanSupplyContacts],
-    ].flatMap(([positive, ground, first, second]) => [
-      [pointKey(contact(top, first)), positive],
-      [pointKey(contact(top, second)), ground],
+      [net.input, "VIN +", "VIN GND", ...inputContacts],
+      [net.fanPower, "FAN +12 V", "FAN GND", ...fanSupplyContacts],
+    ].flatMap(([signal, positive, ground, first, second]) => [
+      [pointKey(contact(top, first)), { label: positive, signal }],
+      [pointKey(contact(top, second)), { label: ground, signal: net.ground }],
     ]),
     ...tachGpios.flatMap((_, index) =>
       fanContacts(index).map((pad, offset) => [
         pointKey(pad),
-        `Fan ${index + 1} ${["GND", "+12 V", "TACH", "PWM"][offset]}`,
+        {
+          label: `Fan ${index + 1} ${["GND", "+12 V", "TACH", "PWM"][offset]}`,
+          signal: [net.ground, net.fanPower, fanNets(index), net.pwm][offset],
+        },
       ]),
     ),
   ]);

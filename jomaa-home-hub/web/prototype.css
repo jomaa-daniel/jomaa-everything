@@ -30,8 +30,7 @@
   color: var(--muted);
   font-size: 13px;
 }
-.tui-page #prototype button:not(.prototype-pad),
-.tui-page #prototype select {
+.tui-page #prototype button:not(.prototype-pad) {
   min-height: 34px;
   padding: 5px 9px;
   font-size: 13px;
@@ -65,10 +64,6 @@
 .prototype-workbench h2 {
   margin: 0 0 10px;
 }
-.prototype-palette select {
-  width: 100%;
-  margin-top: 4px;
-}
 .prototype-parts {
   display: grid;
   gap: 4px;
@@ -95,8 +90,8 @@
 .prototype-actions {
   margin-top: 8px;
 }
-.prototype-add {
-  margin-top: 15px;
+.prototype-workbench .prototype-add {
+  margin: 15px 0 6px;
 }
 .prototype-note {
   margin: 12px 0 0;
@@ -110,15 +105,33 @@
   color: var(--accent);
   font-size: 13px;
 }
-.prototype-board-toolbar label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  color: inherit;
+.prototype-signal-picker summary {
+  cursor: pointer;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  color: var(--ink);
 }
-.prototype-board-toolbar select {
-  max-width: 100%;
+.prototype-signal-picker[open] {
+  flex: 1 0 100%;
+}
+#prototype-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+#prototype-signals button::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+.tui-page #prototype-signals button[aria-pressed="true"] {
+  border-color: var(--signal);
+  background: var(--selected);
 }
 #prototype-status {
   margin: 0;
@@ -188,6 +201,9 @@
 .prototype-traces .selected {
   stroke-width: 2.4px;
   opacity: 1;
+}
+.prototype-traces .prototype-preview {
+  stroke-dasharray: 5 4;
 }
 .prototype-traces .highlight {
   stroke-width: 4px;
@@ -284,6 +300,8 @@
   border-radius: 3px;
   background: transparent;
   pointer-events: auto;
+  touch-action: none;
+  user-select: none;
 }
 .prototype-pad::before {
   content: "";
@@ -317,6 +335,12 @@
 .tui-page #prototype .prototype-pad[aria-pressed="true"] {
   outline: 2px solid #fff1c8;
   outline-offset: 0;
+}
+.prototype-pad.eligible::before {
+  box-shadow: 0 0 0 2px #b6dfba61;
+}
+.tui-page #prototype .prototype-pad[data-edge].eligible {
+  box-shadow: 0 0 0 1px #b6dfba61;
 }
 .prototype-board.placing .prototype-pad:not([data-edge]) {
   cursor: crosshair;

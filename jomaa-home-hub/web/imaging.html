@@ -41,6 +41,7 @@
         <div class="prototype-tools">
           <p id="prototype-dimensions"></p>
           <button id="prototype-reset" type="button">Reset layout</button>
+          <button id="prototype-starter" type="button">Load starter layout</button>
           <button id="prototype-import" type="button">Import</button>
           <button id="prototype-export" type="button">Export</button>
           <input id="prototype-file" type="file" accept="application/json,.json" hidden />
@@ -48,10 +49,10 @@
         <div class="prototype-workbench">
           <div class="prototype-surface">
             <div class="prototype-board-toolbar">
-              <label
-                >Signal
-                <select id="prototype-signal"></select
-              ></label>
+              <details id="prototype-signal-picker" class="prototype-signal-picker">
+                <summary id="prototype-signal"></summary>
+                <div id="prototype-signals" aria-label="Jumper types" role="group"></div>
+              </details>
               <span id="prototype-instruction" role="status" aria-live="polite"></span>
               <button id="prototype-cancel" type="button" hidden>Cancel</button>
             </div>
@@ -80,9 +81,7 @@
               <summary>Edge contacts</summary>
               <div id="prototype-contact-map"></div>
             </details>
-            <p class="prototype-note">
-              The drawing has three tach inputs. Current Pico firmware reports one tach input per board.
-            </p>
+            <p class="prototype-note">Current Pico firmware reports one tach input per board.</p>
           </aside>
           <aside class="prototype-palette" aria-labelledby="prototype-parts-title">
             <h2 id="prototype-parts-title">Parts</h2>
@@ -92,8 +91,8 @@
               <button id="prototype-rotate" type="button">Rotate</button>
               <button id="prototype-remove" type="button">Remove</button>
             </div>
-            <label class="prototype-add">Footprint<select id="prototype-library"></select></label>
-            <button id="prototype-add" type="button">Add part</button>
+            <h3 class="prototype-add">Add parts</h3>
+            <div id="prototype-library" class="part-buttons" aria-label="Add parts" role="group"></div>
             <p class="prototype-note">
               Buck and sensor footprints are generic. Check their pin spacing against your modules.
             </p>
@@ -328,7 +327,7 @@
               <div id="diagram-cell">
                 <aside id="parts-drawer" aria-label="Add parts">
                   <h3>Add parts</h3>
-                  <div id="pin-parts">
+                  <div id="pin-parts" class="part-buttons">
                     <button type="button" id="add-sensor">MCP9808</button>
                     <button type="button" id="add-fan">PWM fan</button>
                     <button type="button" id="add-encoder">Rotary encoder</button>

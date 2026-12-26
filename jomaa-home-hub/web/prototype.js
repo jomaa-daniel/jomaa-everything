@@ -1,10 +1,12 @@
 import { layout, header } from "/debug/prototype-config.js";
+import { bindWireDrag } from "/debug/wire-drag.js";
 import {
   footprints,
   signals,
   contactLabels,
   starterDrawing,
   footprintSize,
+  fits,
   terminalAt,
   terminalPosition,
   validateDrawing,
@@ -40,7 +42,6 @@ const contactPosition = ({ edge, number }) => ({
   y: edge === top ? 1.1 : y0 + rows + 0.55,
 });
 const gridPosition = ({ x, y }) => ({ x: x0 + x, y: y0 + y });
-const option = (value, text) => Object.assign(element("option", text), { value });
 function place(node, point) {
   node.style.left = `${(point.x * 100) / plane.width}%`;
   node.style.top = `${(point.y * 100) / plane.height}%`;
@@ -55,12 +56,15 @@ export function openPrototype(storage) {
   const traces = $("traces");
   const graphics = $("graphics");
   const status = $("status");
-  const signalPicker = $("signal");
+  const signalPicker = $("signal-picker");
   const wireList = $("wires");
   const palette = $("parts");
   let drawing = starterDrawing(layout, header);
   let selected = drawing.parts[0].id;
+  let selectedSignal = net.pwm;
+  const wired = new Map();
   let start = null;
+  let dragPoint = null;
   let moving = false;
   let focusedPad = null;
   let hoveredWire = null;
@@ -110,7 +114,10 @@ export function openPrototype(storage) {
   }
   function name(point, short = false) {
     if ("edge" in point) {
-      const label = labels.get(pointKey(point));
+      const key = pointKey(point);
+      const signal = wired.get(key);
+      const assignment = labels.get(key);
+      const label = assignment && assignment.signal === signal ? assignment.label : nets[signal]?.label;
       return short || !label ? contactDescription(point) : `${contactDescription(point)} · ${label}`;
     }
     if ("part" in point) {
@@ -143,17 +150,14 @@ export function openPrototype(storage) {
       return;
     }
     if (!start) {
-      const existing = drawing.wires.find(({ from, to }) =>
-        [from, to].some((item) => pointKey(item) === pointKey(point)),
-      );
-      if (existing) signalPicker.value = existing.signal;
+      selectedSignal = wired.get(pointKey(point)) ?? selectedSignal;
       start = point;
       say();
       render();
       return;
     }
     if (pointKey(start) === pointKey(point)) return cancel();
-    const signal = signalPicker.value;
+    const signal = wired.get(pointKey(start)) ?? wired.get(pointKey(point)) ?? selectedSignal;
     if (
       drawing.wires.some(
         ({ from, to }) =>
@@ -164,14 +168,18 @@ export function openPrototype(storage) {
       return say("Those pads are already connected.", true);
     const from = start;
     start = null;
+    const previous = selectedSignal;
+    selectedSignal = signal;
     if (!apply({ ...drawing, wires: [...drawing.wires, { id: crypto.randomUUID(), signal, from, to: point }] })) {
       start = from;
+      selectedSignal = previous;
       render();
     }
   }
 
   function cancel() {
     start = null;
+    dragPoint = null;
     moving = false;
     hoveredWire = null;
     say();
@@ -208,24 +216,31 @@ export function openPrototype(storage) {
 
   function drawWires() {
     const apart = $("isolate").checked;
-    const selectedNet = signalPicker.value;
     traces.replaceChildren(
       ...drawing.wires.flatMap((wire, index) => {
-        if (apart && wire.signal !== selectedNet) return [];
+        if (apart && wire.signal !== selectedSignal) return [];
         const path = document.createElementNS(svgNamespace, "path");
         path.setAttribute("d", pathFor(wire, index));
         path.style.setProperty("--signal", nets[wire.signal].color);
-        path.classList.toggle("selected", wire.signal === selectedNet);
+        path.classList.toggle("selected", wire.signal === selectedSignal);
         path.classList.toggle("highlight", wire.id === hoveredWire);
         path.dataset.signal = wire.signal;
         return [path];
       }),
     );
+    if (start && dragPoint) {
+      const from = coordinates(start);
+      const path = document.createElementNS(svgNamespace, "path");
+      path.setAttribute("d", `M${from.x} ${from.y} L${dragPoint.x} ${dragPoint.y}`);
+      path.style.setProperty("--signal", nets[selectedSignal].color);
+      path.classList.add("selected", "prototype-preview");
+      traces.append(path);
+    }
   }
 
   function renderWires() {
     wireList.replaceChildren();
-    const active = drawing.wires.filter(({ signal }) => signal === signalPicker.value);
+    const active = drawing.wires.filter(({ signal }) => signal === selectedSignal);
     if (!active.length) wireList.append(element("p", "No jumpers on this signal."));
     for (const wire of active) {
       const control = button("×");
@@ -253,7 +268,7 @@ export function openPrototype(storage) {
 
   function render() {
     const hadFocus = pads.contains(document.activeElement);
-    const wired = new Map();
+    wired.clear();
     for (const wire of drawing.wires) for (const pad of [wire.from, wire.to]) wired.set(pointKey(pad), wire.signal);
     const next = [];
     const pad = (point, position, center) => {
@@ -274,7 +289,11 @@ export function openPrototype(storage) {
         node.style.setProperty("--signal", nets[signal].color);
       }
       const chosen = start && identity === pointKey(start);
-      if (chosen) node.setAttribute("aria-pressed", "true");
+      const fromSignal = start && wired.get(pointKey(start));
+      if (start) {
+        node.setAttribute("aria-pressed", String(chosen));
+        node.classList.toggle("eligible", !chosen && (!fromSignal || !signal || signal === fromSignal));
+      }
       node.onclick = () => pointChosen(point, position);
       node.onfocus = () => {
         for (const active of pads.querySelectorAll('[tabindex="0"]')) active.tabIndex = -1;
@@ -299,12 +318,16 @@ export function openPrototype(storage) {
         node.toggleAttribute("data-under-part", underPart && !installed);
       }
     }
+    const edgeLabels = [];
     for (const edge of [top, bottom]) {
       for (let number = 1; number <= contactsPerEdge; number++) {
         const point = contact(edge, number);
-        pad(point, null, contactPosition(point)).textContent = number;
+        const control = pad(point, null, contactPosition(point));
+        control.textContent = number;
+        if (control.dataset.signal) edgeLabels.push(element("p", control.title));
       }
     }
+    $("contact-map").replaceChildren(...(edgeLabels.length ? edgeLabels : [element("p", "No edge contacts wired.")]));
     pads.replaceChildren(...next);
     const focus = next.find((node) => node.dataset.pad === focusedPad) ?? next[0];
     focus.tabIndex = 0;
@@ -320,11 +343,14 @@ export function openPrototype(storage) {
       control.setAttribute("aria-pressed", String(control.dataset.part === selected));
     for (const id of ["rotate", "move", "remove"]) $(id).disabled = !selected;
     $("cancel").hidden = !start && !moving;
+    $("signal").textContent = `Jumper type · ${nets[selectedSignal].label}`;
+    for (const control of $("signals").children)
+      control.setAttribute("aria-pressed", String(control.dataset.signal === selectedSignal));
     $("instruction").textContent = moving
       ? "Pick the upper-left hole for this part."
       : start
-        ? `Starting at ${name(start, true)}. Pick a second pad.`
-        : "Select a signal, then pick two pads to add a jumper.";
+        ? `${name(start, true)} → choose a highlighted pad.`
+        : "Click two pads or drag between them to add a jumper.";
     board.classList.toggle("placing", moving);
   }
 
@@ -345,10 +371,49 @@ export function openPrototype(storage) {
     render();
   }
 
-  on($("signal"), "change", () => {
-    hoveredWire = null;
-    render();
-  });
+  $("signals").replaceChildren(
+    ...Object.entries(nets).map(([signal, { label, color }]) => {
+      const control = button(label);
+      control.dataset.signal = signal;
+      control.style.setProperty("--signal", color);
+      on(control, "click", () => {
+        selectedSignal = signal;
+        signalPicker.open = false;
+        $("signal").focus();
+        cancel();
+      });
+      return control;
+    }),
+  );
+  const padButton = (node) => node?.closest(".prototype-pad");
+  const choosePad = (node) => {
+    const point = JSON.parse(node.dataset.pad);
+    pointChosen(point, "edge" in point ? null : hole(Number(node.dataset.x), Number(node.dataset.y)));
+  };
+  bindWireDrag(
+    board,
+    {
+      connector: padButton,
+      canStart: () => !start && !moving,
+      begin: choosePad,
+      move(event) {
+        const box = board.getBoundingClientRect();
+        dragPoint = {
+          x: ((event.clientX - box.left) * plane.width) / box.width,
+          y: ((event.clientY - box.top) * plane.height) / box.height,
+        };
+        drawWires();
+      },
+      finish(target) {
+        dragPoint = null;
+        if (target) choosePad(target);
+        else cancel();
+        drawWires();
+      },
+      cancel,
+    },
+    { signal: controller.signal },
+  );
   on($("isolate"), "change", drawWires);
   on($("cancel"), "click", cancel);
   on($("move"), "click", () => {
@@ -373,8 +438,7 @@ export function openPrototype(storage) {
     selected = parts[0]?.id ?? null;
     if (apply({ parts, wires })) renderParts();
   });
-  on($("add"), "click", () => {
-    const type = $("library").value;
+  function addPart(type) {
     const id = crypto.randomUUID();
     for (let y = 0; y < rows; y++)
       for (let x = 0; x < columns; x++) {
@@ -393,14 +457,33 @@ export function openPrototype(storage) {
         return;
       }
     say("There is no open area for this footprint.", true);
-  });
+  }
+  $("library").replaceChildren(
+    ...Object.entries(library).map(([type, { label }]) => {
+      const control = button(label);
+      on(control, "click", () => addPart(type));
+      return control;
+    }),
+  );
 
-  on($("reset"), "click", () => {
-    if (!confirm("Replace this drawing with the starter layout?")) return;
-    selected = "pico";
+  function replaceLayout(next, message) {
+    selected = next.parts[0]?.id ?? null;
+    selectedSignal = net.pwm;
     start = null;
+    dragPoint = null;
     moving = false;
-    if (apply(starterDrawing(layout, header), "Starter layout restored.")) renderParts();
+    hoveredWire = null;
+    signalPicker.open = false;
+    $("isolate").checked = false;
+    if (apply(next, message)) renderParts();
+  }
+  on($("reset"), "click", () => {
+    if (!confirm("Clear all parts and jumpers from this layout?")) return;
+    replaceLayout({ parts: [], wires: [] }, "Layout cleared.");
+  });
+  on($("starter"), "click", () => {
+    if (!confirm("Replace this drawing with the starter layout?")) return;
+    replaceLayout(starterDrawing(layout, header), "Starter layout loaded.");
   });
   on($("import"), "click", () => $("file").click());
   on($("file"), "change", async () => {
@@ -410,10 +493,7 @@ export function openPrototype(storage) {
     try {
       const imported = validateDrawing(JSON.parse(await file.text()), layout, library, nets);
       if (controller.signal.aborted) return;
-      selected = imported.parts[0]?.id ?? null;
-      start = null;
-      moving = false;
-      if (apply(imported, "Layout imported.")) renderParts();
+      replaceLayout(imported, "Layout imported.");
     } catch (error) {
       if (!controller.signal.aborted) say(error.message, true);
     }
@@ -473,13 +553,8 @@ export function openPrototype(storage) {
   traces.setAttribute("viewBox", `0 0 ${plane.width} ${plane.height}`);
   $("dimensions").textContent =
     `${columns} × ${rows} through-holes · ${contactsPerEdge} contacts per edge · ${pitchMillimeters} mm pitch`;
-  $("library").replaceChildren(...Object.entries(library).map(([type, entry]) => option(type, entry.label)));
-  signalPicker.replaceChildren(...Object.entries(nets).map(([id, entry]) => option(id, entry.label)));
-  signalPicker.value = net.pwm;
   $("isolate").checked = false;
-  $("contact-map").replaceChildren(
-    ...[...labels].map(([key, label]) => element("p", `${contactDescription(JSON.parse(key))} · ${label}`)),
-  );
+  signalPicker.open = false;
   renderParts();
   return () => {
     controller.abort();

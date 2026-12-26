@@ -52,13 +52,48 @@ test("prototype board edits solder pads and moves parts without a hardware conne
     assert.match(await part(/MCP9808/).innerText(), /L7/);
     assert.equal(await pad("L7").getAttribute("data-terminal"), "3V3");
 
-    await page.locator("#prototype-signal").selectOption("tach2");
+    await page.locator("#prototype-signal").click();
+    await capture("prototype-board-jumpers");
+    await page.getByRole("button", { name: "Tach 2", exact: true }).click();
     await page.getByRole("checkbox", { name: "Show selected signal only" }).check();
     assert.equal(await page.locator("#prototype-traces path").count(), 2);
     assert.equal(await wires("tach2").count(), 2);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
     await capture("prototype-board-mobile");
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole("checkbox", { name: "Show selected signal only" }).uncheck();
+    const branch = pad("N19");
+    await branch.dragTo(pad("M19"));
+    assert.equal(await wires("pwm").count(), 6);
+    assert.equal(await page.locator("#prototype-signal").innerText(), "Jumper type · Shared PWM");
+
+    const reset = page.getByRole("button", { name: "Reset layout", exact: true });
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await reset.click();
+    assert.equal(await wires("pwm").count(), 6);
+    page.once("dialog", (dialog) => dialog.accept());
+    await reset.click();
+    const allPads = page.getByRole("group", { name: "Solder pads" }).getByRole("button");
+    async function assertEmptyBoard() {
+      assert.equal(await allPads.count(), 304);
+      assert.equal(await page.locator("#prototype-parts button").count(), 0);
+      assert.equal(await page.locator("#prototype-traces path").count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Top 1", exact: true }).count(), 1);
+    }
+    await assertEmptyBoard();
+    await capture("prototype-board-cleared");
+    await page.reload();
+    await editor.waitFor();
+    await assertEmptyBoard();
+
+    const addParts = page.getByRole("group", { name: "Add parts" });
+    await addParts.getByRole("button", { name: "Raspberry Pi Pico", exact: true }).click();
+    assert.equal(await page.locator("#prototype-parts button").count(), 1);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Load starter layout", exact: true }).click();
+    assert.equal(await page.locator("#prototype-parts button").count(), 6);
+    assert.equal(await wires("pwm").count(), 4);
     assert.ok(site.network.requests.every(({ method, url }) => method === "GET" || url.pathname === "/api/clicks"));
   } finally {
     await site.close();
