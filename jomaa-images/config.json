@@ -72,7 +72,7 @@
   },
   "sensor": {"bus": 0, "address": 24},
   "encoder": {"clk": 16, "dt": 17},
-  "button": {"gpio": 22, "target": "fan", "sampleMilliseconds": 5, "debounceMilliseconds": 35},
+  "button": {"gpio": 22, "target": "fan", "debounceMilliseconds": 35},
   "strip": {
     "gpio": 20,
     "pixels": 60,

@@ -69,7 +69,7 @@ class PWM:
 
 
 class Timer:
-    PERIODIC = 1
+    ONE_SHOT = 0
 
     def __init__(self, _):
         pass
@@ -219,8 +219,6 @@ def run():
     sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, Timer=Timer, unique_id=lambda:bytes(8),
                                              bitstream=bitstream,
                                              disable_irq=lambda:0, enable_irq=lambda _:None)
-    scheduled = []
-    sys.modules["micropython"] = SimpleNamespace(schedule=lambda callback, argument: scheduled.append((callback, argument)))
     sys.path.insert(0, str(images.FIRMWARE.resolve()))
     now = 0
     time.ticks_ms = lambda:now
@@ -273,12 +271,8 @@ def run():
             for _ in range(button_clicks):
                 for level in (0, 1):
                     button.pin.drive(level)
-                    button.timer.callback(button.timer)
                     now += config["button"]["debounceMilliseconds"]
                     button.timer.callback(button.timer)
-                    while scheduled:
-                        callback, argument = scheduled.pop(0)
-                        callback(argument)
             duration = config["fan"]["pollMilliseconds"]
             now = max(now, duration)
             fans.advance(duration)

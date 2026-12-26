@@ -1,7 +1,6 @@
-"""Debounce an active-low momentary GPIO and act on a complete click."""
+"""Debounce an active-low GPIO and act on a complete press and release."""
 import machine
 import time
-from micropython import schedule
 
 
 class MomentaryButton:
@@ -12,40 +11,30 @@ class MomentaryButton:
         self.stable = self.candidate = self.pin.value()
         self.since = time.ticks_ms()
         self.pressed = False
-        self.pending = False
-        self.scheduled = False
-        self.dispatch = self._dispatch
         self.timer = machine.Timer(-1)
-        self.timer.init(period=settings["sampleMilliseconds"], mode=machine.Timer.PERIODIC,
-                        callback=self.sample, hard=True)
+        self.pin.irq(trigger=machine.Pin.IRQ_FALLING | machine.Pin.IRQ_RISING,
+                     handler=self.edge, hard=False)
 
-    def sample(self, _):
-        level = self.pin.value()
-        now = time.ticks_ms()
-        if level != self.candidate:
-            self.candidate = level
-            self.since = now
-        elif level != self.stable and time.ticks_diff(now, self.since) >= self.debounce:
-            self.stable = level
-            if level == 0:
-                self.pressed = True
-            elif self.pressed:
-                self.pressed = False
-                self.pending = not self.pending
-        if self.pending and not self.scheduled:
-            try:
-                schedule(self.dispatch, None)
-            except RuntimeError:
-                return
-            self.scheduled = True
+    def edge(self, pin):
+        level = pin.value()
+        if level == self.candidate:
+            return
+        self.candidate = level
+        self.since = time.ticks_ms()
+        self.timer.init(period=self.debounce, mode=machine.Timer.ONE_SHOT,
+                        callback=self.settle, hard=False)
 
-    def _dispatch(self, _):
-        interrupts = machine.disable_irq()
-        try:
-            pending = self.pending
-            self.pending = False
-            self.scheduled = False
-        finally:
-            machine.enable_irq(interrupts)
-        if pending:
+    def settle(self, timer):
+        if self.pin.value() != self.candidate or self.candidate == self.stable:
+            return
+        remaining = self.debounce - time.ticks_diff(time.ticks_ms(), self.since)
+        if remaining > 0:
+            timer.init(period=remaining, mode=machine.Timer.ONE_SHOT,
+                       callback=self.settle, hard=False)
+            return
+        self.stable = self.candidate
+        if self.stable == 0:
+            self.pressed = True
+        elif self.pressed:
+            self.pressed = False
             self.clicked()

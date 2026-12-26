@@ -104,11 +104,10 @@ def load_config(path=CONFIG_FILE):
             or encoder["clk"] == encoder["dt"]):
         raise ImageError("Invalid rotary encoder defaults")
     button = config.get("button")
-    if (not isinstance(button, dict) or set(button) != {"gpio", "target", "sampleMilliseconds", "debounceMilliseconds"}
+    if (not isinstance(button, dict) or set(button) != {"gpio", "target", "debounceMilliseconds"}
             or type(button["gpio"]) is not int or button["gpio"] not in pinout.HEADER
             or button["target"] not in wiring.BUTTON_TARGETS
-            or any(type(button[k]) is not int for k in ("sampleMilliseconds", "debounceMilliseconds"))
-            or not 0 < button["sampleMilliseconds"] <= button["debounceMilliseconds"]):
+            or type(button["debounceMilliseconds"]) is not int or button["debounceMilliseconds"] <= 0):
         raise ImageError("Invalid momentary button defaults")
     max_steps = config["simulation"].get("maxEncoderSteps")
     if type(max_steps) is not int or max_steps <= 0:
