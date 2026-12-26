@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/home/ui.css" />
     <link rel="stylesheet" href="/manage/imaging.css" />
     <link rel="stylesheet" href="/debug/sharing.css" />
+    <link rel="stylesheet" href="/debug/prototype.css" />
     <script type="module" src="/home/ui.js"></script>
     <script type="module" src="/manage/imaging.js"></script>
   </head>
@@ -18,7 +19,9 @@
     </header>
     <main>
       <div class="heading">
-        <h1>Pico Debug</h1>
+        <h1 id="debug-title">Pico Debug</h1>
+        <a class="prototype-nav" id="prototype-link" href="/debug/prototype" hidden>Prototype board</a>
+        <a class="prototype-nav" id="prototype-back" href="/debug" hidden>Pico Debug</a>
         <button type="button" id="share-board" hidden>Share board</button>
         <button id="refresh" type="button" hidden>Refresh devices</button>
         <button type="button" id="open-simulator" aria-controls="simulator" hidden disabled>Open simulator</button>
@@ -34,6 +37,69 @@
         </form>
       </section>
       <p id="notice" role="status" aria-live="polite">Loading connected Picos…</p>
+      <section id="prototype" aria-label="Prototype board editor" hidden>
+        <div class="prototype-tools">
+          <p id="prototype-dimensions"></p>
+          <button id="prototype-reset" type="button">Reset layout</button>
+          <button id="prototype-import" type="button">Import</button>
+          <button id="prototype-export" type="button">Export</button>
+          <input id="prototype-file" type="file" accept="application/json,.json" hidden />
+        </div>
+        <div class="prototype-workbench">
+          <aside class="prototype-palette" aria-labelledby="prototype-parts-title">
+            <h2 id="prototype-parts-title">Parts</h2>
+            <div id="prototype-parts" class="prototype-parts"></div>
+            <div class="prototype-actions">
+              <button id="prototype-move" type="button">Move</button>
+              <button id="prototype-rotate" type="button">Rotate</button>
+              <button id="prototype-remove" type="button">Remove</button>
+            </div>
+            <label class="prototype-add">Footprint<select id="prototype-library"></select></label>
+            <button id="prototype-add" type="button">Add part</button>
+            <p class="prototype-note">
+              Buck and sensor footprints are generic. Check their pin spacing against your modules.
+            </p>
+          </aside>
+          <div class="prototype-surface">
+            <div class="prototype-board-toolbar">
+              <label
+                >Signal
+                <select id="prototype-signal"></select
+              ></label>
+              <span id="prototype-instruction" role="status" aria-live="polite"></span>
+              <button id="prototype-cancel" type="button" hidden>Cancel</button>
+            </div>
+            <p id="prototype-status" role="status" aria-live="polite"></p>
+            <div
+              id="prototype-viewport"
+              class="prototype-viewport"
+              role="region"
+              aria-label="Solder board"
+              tabindex="0"
+            >
+              <div id="prototype-board" class="prototype-board">
+                <svg id="prototype-traces" class="prototype-traces" aria-hidden="true"></svg>
+                <div id="prototype-graphics" class="prototype-graphics" aria-hidden="true"></div>
+                <div id="prototype-pads" class="prototype-pads" role="group" aria-label="Solder pads"></div>
+              </div>
+            </div>
+          </div>
+          <aside class="prototype-inspector" aria-labelledby="prototype-nets-title">
+            <h2 id="prototype-nets-title">Wiring</h2>
+            <label class="prototype-check"
+              ><input id="prototype-isolate" type="checkbox" /> Show selected signal only</label
+            >
+            <div id="prototype-wires" class="prototype-wires" aria-label="Jumpers on the selected signal"></div>
+            <details class="prototype-contacts">
+              <summary>Edge contacts</summary>
+              <div id="prototype-contact-map"></div>
+            </details>
+            <p class="prototype-note">
+              The drawing has three tach inputs. Current Pico firmware reports one tach input per board.
+            </p>
+          </aside>
+        </div>
+      </section>
       <dialog id="board-sharing" aria-labelledby="share-title">
         <form id="create-share">
           <h2 id="share-title">Share a copy</h2>

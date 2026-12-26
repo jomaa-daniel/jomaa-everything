@@ -927,6 +927,7 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     "/accounts",
     "/cameras",
     "/debug",
+    "/debug/prototype",
     "/home",
     "/join",
     "/lights",

@@ -41,6 +41,7 @@
         "/home",
         "/home/style.css",
         "/debug",
+        "/debug/prototype",
         "/debug/sharing.js",
         "/debug/sharing.css",
         "/api/pico-boards",
