@@ -510,7 +510,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator('[data-gpio="21"]').click();
   await page.locator('[data-port="button-ground"]').click();
   await page.locator('[data-source="23"]').click();
-  const target = page.getByLabel("Target", { exact: true });
+  const target = page.getByRole("combobox", { name: "Button target", exact: true });
   assert.equal(await target.inputValue(), "fan");
   await target.selectOption({ label: "WS2815 RGB strip" });
   await page.getByRole("button", { name: "Click button", exact: true }).click();
