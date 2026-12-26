@@ -27,7 +27,7 @@ class PWM:
 
 
 class Pin:
-    IN, PULL_UP, IRQ_FALLING = range(3)
+    IN, PULL_UP, IRQ_FALLING, IRQ_RISING = range(4)
     def __init__(self, gpio, mode=None, pull=None):
         self.gpio, self.mode, self.pull = gpio, mode, pull
         self.level = 1
@@ -40,12 +40,13 @@ class Pin:
 
 
 class Timer:
-    PERIODIC = 1
+    ONE_SHOT = 0
 
     def __init__(self, _):
-        pass
+        self.callback = None
 
     def init(self, *, period, mode, callback, hard):
+        self.period, self.mode, self.hard = period, mode, hard
         self.callback = callback
 
 
@@ -56,9 +57,7 @@ class FanTests(unittest.TestCase):
         clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a-b,
                                 ticks_add=lambda a, b: a+b)
         self.machine = SimpleNamespace(PWM=PWM, Pin=Pin, Timer=Timer, disable_irq=lambda: True, enable_irq=self.assertTrue)
-        self.scheduled = []
-        scheduler = SimpleNamespace(schedule=lambda callback, arg: self.scheduled.append((callback, arg)))
-        with patch.dict(sys.modules, {"machine": self.machine, "time": clock, "micropython": scheduler}):
+        with patch.dict(sys.modules, {"machine": self.machine, "time": clock}):
             self.firmware = runpy.run_path(str(HERE / "firmware/fan.py"))
             self.button = runpy.run_path(str(HERE / "firmware/momentary_button.py"))["MomentaryButton"]
 
@@ -163,17 +162,22 @@ class FanTests(unittest.TestCase):
         settings = self.config["button"]
         button = self.button(settings["gpio"], settings, fan.toggle_pause)
         debounce = settings["debounceMilliseconds"]
+        self.assertIsNone(button.timer.callback)
+        self.assertEqual(button.pin.trigger, Pin.IRQ_RISING | Pin.IRQ_FALLING)
+        self.assertFalse(button.pin.hard)
 
         def drive(level, duration):
             button.pin.level = level
-            button.sample(button.timer)
+            button.pin.handler(button.pin)
+            self.assertEqual((button.timer.period, button.timer.mode, button.timer.hard),
+                             (debounce, Timer.ONE_SHOT, False))
             self.now += duration
-            button.sample(button.timer)
-            for handler, arg in self.scheduled:
-                handler(arg)
-            self.scheduled.clear()
+            callback = button.timer.callback
+            button.timer.callback = None
+            callback(button.timer)
 
         drive(0, debounce - 1)
+        self.assertEqual(button.timer.period, 1)
         drive(1, debounce)
         self.assertEqual(fan.state()["percentCurrent"], 67)
         drive(0, debounce)
@@ -194,6 +198,7 @@ class FanTests(unittest.TestCase):
         drive(1, debounce)
         self.assertEqual(fan.state()["percentCurrent"], 44)
         self.assertNotIn("pausedByButton", fan.state())
+        self.assertIsNone(button.timer.callback)
 
     def test_invalid_or_older_commands_never_change_pwm(self):
         fan = self.fan(startupPercent=50)
