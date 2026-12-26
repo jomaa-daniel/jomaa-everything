@@ -103,6 +103,6 @@
     {"id": "mcp9808", "label": "MCP9808 temperature monitor", "description": "Read Celsius from an external MCP9808 sensor on the selected I\u00b2C pins.", "requires": [], "default": false},
     {"id": "encoder", "label": "Rotary encoder", "description": "Decode CLK and DT into a signed position. Read it over USB or in Pico Debug with Health check and Wi-Fi.", "requires": [], "default": false},
     {"id": "ws2815", "label": "WS2815 RGB strip", "description": "Set the data GPIO, pixel count, and strip color in Pico Debug.", "requires": [], "default": false},
-    {"id": "button", "label": "Momentary button", "description": "Toggle fan PWM or a WS2815 strip with an active-low button. Select either output and configure the target in Pico Debug.", "requires": [], "default": false}
+    {"id": "button", "label": "Momentary button", "description": "Toggle fan PWM or a WS2815 strip with an active-low button. Select either output and configure the target in Pico Debug.", "requires": [], "requiresAny": ["fan", "ws2815"], "default": false}
   ]
 }

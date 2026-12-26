@@ -233,7 +233,7 @@ test("An image can select every feature with default or explicit wiring", async 
   });
   assert.throws(
     () => flashRequest({ ...stripOnly, features: ["button"] }, features),
-    /Select a PWM fan or WS2815 strip/,
+    /Select an output for Momentary button/,
   );
 });
 

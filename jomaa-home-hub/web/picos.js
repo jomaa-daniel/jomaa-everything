@@ -1,6 +1,6 @@
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
-import { canFlash, PicoController, selectedFeatures } from "/manage/pico-controller.js";
+import { canFlash, missingFeatureChoice, PicoController, selectedFeatures } from "/manage/pico-controller.js";
 
 const $ = (id) => document.getElementById(id);
 const node = (tag, text, className) => {
@@ -202,11 +202,12 @@ export class PicoPanel {
     $("pico-identity").hidden = !uniqueId || name.includes(uniqueId);
     $("pico-identity").textContent = uniqueId ?? "";
     $("pico-description").textContent = description;
+    const missing = panel.phase === "ready" && missingFeatureChoice(panel);
     $("pico-panel-status").textContent = panel.pollError
       ? `${panel.pollError}. Retrying status…`
       : panel.phase === "loading"
         ? "Reading installed settings…"
-        : panel.message;
+        : panel.message || (missing ? `Select an output for ${missing.label}.` : "");
     $("pico-retry").hidden = panel.phase !== "error";
     if (!previous.panel) $("pico-panel-title").focus();
     if (panel.features !== previous.panel?.features) this.#renderFeatures(panel.features);

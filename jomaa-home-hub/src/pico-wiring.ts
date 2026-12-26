@@ -3,9 +3,8 @@ import { Fields } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
 const rgbColor = /^#[0-9a-f]{6}$/;
-export const buttonTargetFeatures = { fan: "fan", strip: "ws2815" } as const;
-type ButtonTarget = keyof typeof buttonTargetFeatures;
-const buttonTargets = Object.keys(buttonTargetFeatures) as ButtonTarget[];
+const buttonTargets = ["fan", "strip"] as const;
+type ButtonTarget = (typeof buttonTargets)[number];
 
 export const picoHeader = [
   0,

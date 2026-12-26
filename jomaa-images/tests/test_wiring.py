@@ -71,7 +71,7 @@ class WiringTests(unittest.TestCase):
         result = images.image_wiring(request, self.config, self.runtime, self.wiring)
         self.assertEqual(result["button"], {**self.wiring["button"], "target": "strip"})
         self.assertFalse(result["fan"]["enabled"])
-        with self.assertRaisesRegex(images.ImageError, "Select a PWM fan or WS2815 strip"):
+        with self.assertRaisesRegex(images.ImageError, "Select an output for Momentary button"):
             images.validate_request({"features": ["button"], "wifi": None}, self.config)
         with self.assertRaisesRegex(images.ImageError, "Choose an enabled button target"):
             images.validate_request({**request, "wiring": {**result, "button": self.wiring["button"]}}, self.config)

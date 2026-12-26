@@ -37,7 +37,14 @@ function choose(features, selected, id, checked) {
       feature.requires.forEach(visit);
     } else {
       next.delete(key);
-      for (const dependent of features) if (dependent.requires.includes(key)) visit(dependent.id);
+      for (const dependent of features) {
+        const alternatives = dependent.requiresAny;
+        if (
+          dependent.requires.includes(key) ||
+          (alternatives?.includes(key) && !alternatives.some((id) => next.has(id)))
+        )
+          visit(dependent.id);
+      }
     }
   };
   visit(id);
@@ -46,6 +53,12 @@ function choose(features, selected, id, checked) {
 
 export function selectedFeatures(panel) {
   return panel.features.filter((feature) => panel.selected.has(feature.id));
+}
+
+export function missingFeatureChoice(panel) {
+  return selectedFeatures(panel).find(
+    ({ requiresAny }) => requiresAny?.length && !requiresAny.some((id) => panel.selected.has(id)),
+  );
 }
 
 function canEdit({ panel, submitting, activeRunId }) {
@@ -57,6 +70,7 @@ export function canFlash(state) {
   return (
     canEdit(state) &&
     panel.selected.size > 0 &&
+    !missingFeatureChoice(panel) &&
     state.targets.some((target) => target.id === panel.target.id && target.available)
   );
 }
