@@ -510,15 +510,19 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator('[data-gpio="21"]').click();
   await page.locator('[data-port="button-ground"]').click();
   await page.locator('[data-source="23"]').click();
-  const target = page.getByRole("combobox", { name: "Button target", exact: true });
+  const buttonPart = page.locator("#button-fields");
+  const settings = buttonPart.locator(".part-settings");
+  await buttonPart.locator(".grip").click();
+  const target = settings.getByRole("combobox", { name: "Button target", exact: true });
   assert.equal(await target.inputValue(), "fan");
   await target.selectOption({ label: "WS2815 RGB strip" });
+  const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"];
+  if (screenshotDirectory) await settings.screenshot({ path: join(screenshotDirectory, "button-target.png") });
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Click button", exact: true }).click();
   await page.locator("#strip-reading", { hasText: "37 pixels · #000000" }).waitFor();
   await page.locator("#button-fields .sim-output", { hasText: "Strip off" }).waitFor();
-  const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"];
-  if (screenshotDirectory)
-    await page.locator("#button-fields").screenshot({ path: join(screenshotDirectory, "button-strip-off.png") });
+  if (screenshotDirectory) await buttonPart.screenshot({ path: join(screenshotDirectory, "button-strip-off.png") });
   await page.getByRole("button", { name: "Click button", exact: true }).click();
   await page.locator("#strip-reading", { hasText: "37 pixels · #d72946" }).waitFor();
   await page.locator("#button-fields .sim-output", { hasText: "Strip enabled" }).waitFor();
@@ -557,7 +561,9 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(await page.locator('[data-gpio="18"]').getAttribute("data-wire"), "clk");
   assert.equal(await page.locator('[data-gpio="19"]').getAttribute("data-wire"), "dt");
   assert.equal(await page.locator('[data-gpio="20"]').getAttribute("data-wire"), "data");
+  await buttonPart.locator(".grip").click();
   assert.equal(await target.inputValue(), "strip");
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   assert.equal(wifi.restarts, 1);
   await page.goto("about:blank");
   fixture.restartBackend();
