@@ -242,6 +242,17 @@
 .prototype-handles {
   z-index: 3;
 }
+.prototype-drag-image {
+  position: fixed;
+  inset: auto;
+  z-index: 5;
+}
+.prototype-drag-image .prototype-part {
+  border-color: var(--accent);
+}
+.prototype-drag-origin {
+  opacity: 0.35;
+}
 .tui-page #prototype .prototype-handles .prototype-part-title {
   position: absolute;
   transform: translate(-50%, -50%);
