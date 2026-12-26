@@ -1,0 +1,55 @@
+{
+  "grid": { "columns": 14, "rows": 20, "contactsPerEdge": 12, "pitchMillimeters": 2.54 },
+  "footprints": {
+    "pico": { "label": "Raspberry Pi Pico", "mark": "PICO", "width": 8, "height": 20 },
+    "buck": {
+      "label": "5–20 V → 5 V buck",
+      "mark": "5 V BUCK",
+      "width": 3,
+      "height": 6,
+      "pins": [
+        { "id": "input", "label": "IN+", "x": 0, "y": 0 },
+        { "id": "inputGround", "label": "IN−", "x": 2, "y": 0 },
+        { "id": "output", "label": "OUT+", "x": 0, "y": 5 },
+        { "id": "outputGround", "label": "OUT−", "x": 2, "y": 5 }
+      ]
+    },
+    "sensor": {
+      "label": "MCP9808",
+      "width": 3,
+      "height": 4,
+      "pins": [
+        { "id": "power", "label": "3V3", "x": 0, "y": 0 },
+        { "id": "ground", "label": "GND", "x": 0, "y": 1 },
+        { "id": "sda", "label": "SDA", "x": 0, "y": 2 },
+        { "id": "scl", "label": "SCL", "x": 0, "y": 3 }
+      ]
+    },
+    "pullUp": {
+      "label": "10 kΩ pull-up",
+      "mark": "10 kΩ",
+      "width": 3,
+      "height": 1,
+      "pins": [
+        { "id": "power", "label": "3V3", "x": 2, "y": 0 },
+        { "id": "signal", "label": "TACH", "x": 0, "y": 0 }
+      ]
+    }
+  },
+  "starter": {
+    "pico": [3, 0],
+    "buck": [0, 2],
+    "sensor": [11, 4],
+    "pullUps": [
+      [11, 11],
+      [11, 13],
+      [11, 15]
+    ],
+    "pwmJunction": [13, 18],
+    "pwmGpio": 10,
+    "tachGpios": [9, 11, 12],
+    "sensorGpios": [16, 17],
+    "inputContacts": [1, 2],
+    "fanSupplyContacts": [11, 12]
+  }
+}

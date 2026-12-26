@@ -22,8 +22,27 @@ import {
 } from "/manage/circuit.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
+import { openPrototype } from "/debug/prototype.js";
 
 const $ = (id) => document.getElementById(id);
+const locationUrl = new URL(location.href);
+const isPrototype = locationUrl.pathname.replace(/\/$/, "") === "/debug/prototype";
+const node = locationUrl.searchParams.get("node");
+for (const id of ["prototype-link", "prototype-back"]) {
+  if (node !== null) {
+    const url = new URL($(id).href);
+    url.searchParams.set("node", node);
+    $(id).href = url;
+  }
+}
+if (isPrototype) {
+  document.title = "Prototype board · Jomaa Home";
+  $("debug-title").textContent = "Prototype board";
+  document.querySelector(".header-path").textContent = "/ prototype board";
+  $("prototype-back").hidden = false;
+  $("notice").textContent = "Opening prototype board…";
+}
+let closePrototype;
 const client = createJsonClient();
 const requests = new RequestScope();
 const devicesPath = "/api/devices";
@@ -135,6 +154,9 @@ function notice(message, error = false) {
   $("notice").className = error ? "error" : "";
 }
 function endSession() {
+  closePrototype?.();
+  closePrototype = null;
+  $("prototype").hidden = $("prototype-link").hidden = true;
   stopSimulation();
   stopDebug();
   selectFanControl(null);
@@ -1873,13 +1895,22 @@ async function start() {
     owner = session.owner;
     const canEdit = owner || session.scopes.includes("devices");
     const canView = session.scopes.includes("pico");
-    const requested = new URL(location.href).searchParams.get("board");
+    const requested = locationUrl.searchParams.get("board");
+    if (isPrototype && !canEdit) throw new Error("Ask the owner for Device health access.");
     if (!canEdit && !canView) throw new Error("Ask the owner for Device health or Shared Pico boards access.");
     storageKey = JSON.stringify(["pico", session.username, new URL(location.href).searchParams.get("node")]);
     signedIn = true;
     $("login-section").hidden = true;
-    $("workspace").hidden = false;
+    $("workspace").hidden = isPrototype;
     $("logout").hidden = false;
+    if (isPrototype) {
+      closePrototype?.();
+      closePrototype = openPrototype(JSON.stringify(["prototypeBoard", session.username, node]));
+      $("prototype").hidden = false;
+      notice("");
+      return;
+    }
+    $("prototype-link").hidden = !canEdit || requested !== null;
     shared = null;
     $("workspace").removeAttribute("data-shared");
     if (requested !== null || (!canEdit && canView)) {

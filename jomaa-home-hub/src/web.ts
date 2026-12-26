@@ -18,6 +18,7 @@ const pageFiles: Record<string, [string, PageAccess, string]> = {
   "/join": ["join.html", null, "Create account"],
   "/secrets": ["secrets.html", "owner", "Secrets"],
   "/debug": ["imaging.html", ["devices", "pico"], "Pico Debug"],
+  "/debug/prototype": ["imaging.html", "devices", "Prototype board"],
   "/manage": ["manage.html", ["manage", "devices"], "Devices"],
   "/lights": ["lights.html", "lights", "Lights"],
 };
@@ -47,6 +48,10 @@ const assetFiles: Record<string, [string, string]> = {
   "/secrets/style.css": ["secrets.css", css],
   "/debug/sharing.js": ["sharing.js", js],
   "/debug/sharing.css": ["sharing.css", css],
+  "/debug/prototype.js": ["prototype.js", js],
+  "/debug/prototype-model.js": ["prototype-model.js", js],
+  "/debug/prototype-config.js": ["prototype-config.js", js],
+  "/debug/prototype.css": ["prototype.css", css],
   "/manage/pin-monitor.js": ["pin-monitor.js", js],
   "/manage/fan-control.js": ["fan-control.js", js],
   "/manage/wire-activity.js": ["wire-activity.js", js],

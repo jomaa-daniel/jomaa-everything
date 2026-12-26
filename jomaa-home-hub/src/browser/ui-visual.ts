@@ -72,10 +72,22 @@ async function reviewDialog(page: Page, config: NonNullable<VisualScenario["dial
   assert.equal(await opener.and(page.locator(":focus")).count(), 1, `${filename} must restore its opener`);
 }
 
+const scenarios: readonly VisualScenario[] =
+  mode === "challenge"
+    ? [
+        ...visualScenarios,
+        {
+          name: "prototype-board",
+          path: "/debug/prototype",
+          ready: (page: Page) => page.locator("#prototype"),
+          action: (page: Page) => page.locator("#prototype-signal"),
+        },
+      ]
+    : visualScenarios;
 const manifest: string[] = [];
 const chromiumBrowser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  for (const scenario of visualScenarios) {
+  for (const scenario of scenarios) {
     const variants =
       mode === "capture"
         ? [
@@ -133,10 +145,7 @@ try {
     }
   }
   await test("every review scenario and viewport supplies evidence", async () => {
-    assert.equal(
-      manifest.length,
-      (visualScenarios.length + visualScenarios.filter((scenario) => scenario.dialog).length) * 2,
-    );
+    assert.equal(manifest.length, (scenarios.length + scenarios.filter((scenario) => scenario.dialog).length) * 2);
     await writeFile(join(output, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   });
 } finally {
