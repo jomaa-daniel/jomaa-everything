@@ -5,11 +5,19 @@ import pinout
 
 MODULE_FEATURES = {"sensor": "mcp9808", "fan": "fan", "encoder": "encoder", "strip": "ws2815"}
 RGB_COLOR = re.compile(r"#[0-9a-f]{6}")
-BUTTON_TARGETS = ("fan",)
+BUTTON_TARGETS = ("fan", "strip")
+BUTTON_TARGET_FEATURES = frozenset(MODULE_FEATURES[group] for group in BUTTON_TARGETS)
 
 
-def button_defaults(config):
-    return {key: config["button"][key] for key in ("gpio", "target")}
+def button_defaults(config, connections, installed=None):
+    preferred = config["button"]["target"]
+    target = (installed or {}).get("target", preferred)
+    enabled = [group for group in BUTTON_TARGETS if connections[group]["enabled"]]
+    if not enabled:
+        raise ValueError("Select a PWM fan or WS2815 strip for the momentary button")
+    if target not in enabled:
+        target = preferred if preferred in enabled else enabled[0]
+    return {"gpio": (installed or config["button"])["gpio"], "target": target}
 
 
 def defaults(config, runtime):

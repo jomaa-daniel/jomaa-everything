@@ -2,6 +2,8 @@
 import machine
 import time
 
+OFF_COLOR = "#000000"
+
 
 class WS2815:
     def __init__(self, wiring, settings):
@@ -12,7 +14,13 @@ class WS2815:
         self.timing = tuple(settings["bitTimingNanoseconds"])
         self.reset_us = settings["resetMicroseconds"]
         self.color = None
-        self.set_color(wiring["color"])
+        self.configured_color = wiring["color"]
+        self.paused = False
+        self.set_color(self.configured_color)
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.set_color(OFF_COLOR if self.paused else self.configured_color)
 
     def set_color(self, color):
         if color == self.color:

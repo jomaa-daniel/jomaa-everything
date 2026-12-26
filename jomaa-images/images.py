@@ -29,7 +29,7 @@ MARKER = b"JOMAA_IMAGE:"
 INSPECTION_MARKER = b"JOMAA_INSPECT:"
 FEATURE_DEPENDENCIES = {
     "health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"],
-    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [], "button": ["fan"],
+    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [], "button": [],
 }
 MAX_PERCENT = 100
 MAX_GPIO = 28
@@ -196,7 +196,7 @@ def image_wiring(request, config, runtime, installed=None):
                     connections[group] = previous.copy()
                 connections[group]["enabled"] = enabled
             if "button" in features:
-                connections["button"] = (installed or {}).get("button", wiring.button_defaults(config))
+                connections["button"] = wiring.button_defaults(config, connections, (installed or {}).get("button"))
             connections = wiring.validate(connections, transport, runtime, max_pixels, features)
     except ValueError as error:
         raise ImageError(str(error)) from None

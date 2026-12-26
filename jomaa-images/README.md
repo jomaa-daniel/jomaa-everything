@@ -137,6 +137,6 @@ Tests use synthetic USB inventories, streams and hub records. They do not flash 
 
 ## Momentary button
 
-Select **Momentary button** and **PWM fan control** during imaging. In Pico Debug, select the GPIO and save the connections. Wire the switch’s COM terminal to Pico GND and its normally open terminal to the selected GPIO. The Pico supplies the pull-up internally.
+Select **Momentary button** and an output feature during imaging. In Pico Debug, select the button GPIO and target, then save the connections. Wire the switch’s COM terminal to Pico GND and its normally open terminal to the selected GPIO. The Pico supplies the pull-up internally.
 
-A complete press and release pauses the fan at 0% PWM. The next complete click restores the saved duty. A hub change while paused sets the duty to use on resume. The button works with Wi-Fi disconnected, and a Pico restart clears the pause.
+For a fan, a complete press and release sets PWM to 0%. The next click restores the saved duty. A hub change while paused sets the duty to use on resume. For a WS2815 strip, a click turns the strip off and the next restores its configured color. Both targets work with Wi-Fi disconnected, and a Pico restart clears the pause.

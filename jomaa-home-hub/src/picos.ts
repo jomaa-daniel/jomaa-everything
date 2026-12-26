@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { picoDeviceWiring, picoWiring, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
+import { buttonTargetFeatures, picoDeviceWiring, picoWiring, wiringFeatures, type PicoWiring } from "./pico-wiring.js";
 import { Fields, isObject, parseJson } from "./json.js";
 import { releaseRoot } from "./settings.js";
 
@@ -149,6 +149,8 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
     if (features.includes(feature.id) && !feature.requires.every((id) => features.includes(id)))
       throw new PicoError(400, `Select required features for ${feature.label}`);
   }
+  if (features.includes("button") && !Object.values(buttonTargetFeatures).some((id) => features.includes(id)))
+    throw new PicoError(400, "Select a PWM fan or WS2815 strip for the momentary button");
   const ordered = catalog.filter((x) => features.includes(x.id)).map((x) => x.id);
   const supplied = f.value("wifi");
   if (features.includes("wifi") !== (supplied !== null))

@@ -134,6 +134,8 @@ def render(config=None, runtime=None, selected=None, transport=None):
     elif selected is not None:
         view = diagram(selected, transport or config["defaultWifiTransport"], runtime, config)
     else:
+        from wiring import BUTTON_TARGET_FEATURES
+
         features = config["features"]
         ids = [f["id"] for f in features]
         default = config["defaultWifiTransport"]
@@ -142,6 +144,8 @@ def render(config=None, runtime=None, selected=None, transport=None):
         for size in range(len(ids), 0, -1):
             for choice in combinations(ids, size):
                 if any(not set(f["requires"]).issubset(choice) for f in features if f["id"] in choice):
+                    continue
+                if "button" in choice and BUTTON_TARGET_FEATURES.isdisjoint(choice):
                     continue
                 radios = (default, other) if "wifi" in choice else (default,)
                 for radio in radios:

@@ -457,7 +457,11 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   const fixture = await openFixture(t, { width: 390, height: 844 });
   const { page, wifi, origin } = fixture;
   const image = wifi.files.image;
-  wifi.files.write("image.json", { ...image, installId: "d".repeat(32), features: [...image.features, "i2c"] });
+  wifi.files.write("image.json", {
+    ...image,
+    installId: "d".repeat(32),
+    features: [...image.features, "i2c", "button"],
+  });
   await wifi.report();
   await page.locator(`[data-target="${wifiUniqueId}"]`).click();
   await page.locator("#sensor-fields").waitFor();
@@ -501,7 +505,23 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await supply.locator('[data-port$="-common-ground"]').click();
   await page.locator('[data-source="28"]').click();
   await page.locator("#strip-reading", { hasText: "37 pixels · #d72946" }).waitFor();
+  await page.locator("#add-button").click();
+  await page.locator('[data-signal="gpio"]').click();
+  await page.locator('[data-gpio="21"]').click();
+  await page.locator('[data-port="button-ground"]').click();
+  await page.locator('[data-source="23"]').click();
+  const target = page.getByLabel("Target", { exact: true });
+  assert.equal(await target.inputValue(), "fan");
+  await target.selectOption({ label: "WS2815 RGB strip" });
+  await page.getByRole("button", { name: "Click button", exact: true }).click();
+  await page.locator("#strip-reading", { hasText: "37 pixels · #000000" }).waitFor();
+  await page.locator("#button-fields .sim-output", { hasText: "Strip off" }).waitFor();
   const screenshotDirectory = process.env["PICO_SCREENSHOT_DIR"];
+  if (screenshotDirectory)
+    await page.locator("#button-fields").screenshot({ path: join(screenshotDirectory, "button-strip-off.png") });
+  await page.getByRole("button", { name: "Click button", exact: true }).click();
+  await page.locator("#strip-reading", { hasText: "37 pixels · #d72946" }).waitFor();
+  await page.locator("#button-fields .sim-output", { hasText: "Strip enabled" }).waitFor();
   if (screenshotDirectory) {
     await page.locator("#encoder-fields").screenshot({ path: join(screenshotDirectory, "encoder.png") });
     await page.locator("#strip-fields").screenshot({ path: join(screenshotDirectory, "ws2815.png") });
@@ -519,6 +539,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(queued.wiring.fan.pwm, 22);
   assert.deepEqual(queued.wiring.encoder, { enabled: true, clk: 18, dt: 19 });
   assert.deepEqual(queued.wiring.strip, { enabled: true, data: 20, pixels: 37, color: "#d72946" });
+  assert.deepEqual(queued.wiring.button, { gpio: 21, target: "strip" });
   assert.equal(queued.reportedWiring.fan.enabled, false);
   assert.equal(wifi.files.connections.wiring.sensor.sda, 4);
   const command = await wifi.report();
@@ -536,6 +557,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(await page.locator('[data-gpio="18"]').getAttribute("data-wire"), "clk");
   assert.equal(await page.locator('[data-gpio="19"]').getAttribute("data-wire"), "dt");
   assert.equal(await page.locator('[data-gpio="20"]').getAttribute("data-wire"), "data");
+  assert.equal(await target.inputValue(), "strip");
   assert.equal(wifi.restarts, 1);
   await page.goto("about:blank");
   fixture.restartBackend();

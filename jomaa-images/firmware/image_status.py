@@ -43,7 +43,8 @@ if wiring["strip"]["enabled"]:
 button = None
 if "button" in wiring:
     from momentary_button import MomentaryButton
-    button = MomentaryButton(wiring["button"]["gpio"], settings["button"], fan.toggle_pause)
+    target = {"fan": fan, "strip": strip}[wiring["button"]["target"]]
+    button = MomentaryButton(wiring["button"]["gpio"], settings["button"], target.toggle_pause)
 
 def tick(ip=None):
     global due, sequence, sensor_celsius, sensor_error
