@@ -62,6 +62,8 @@ def assignments(selected, transport, runtime, config):
             assign(gpio, "Rotary encoder · " + signal.upper(), "encoder")
     if "ws2815" in selected:
         assign(config["strip"]["gpio"], "WS2815 · DIN via level shifter", "encoder")
+    if "button" in selected:
+        assign(config["button"]["gpio"], "Momentary button · active-low input", "gpio")
     return uses
 
 
@@ -109,6 +111,8 @@ def diagram(selected, transport, runtime, config):
             notes.append("Connect rotary encoder + to 3V3 and GND to Pico ground.")
         if "ws2815" in selected:
             notes.append(f'Power the WS2815 from a separate {config["strip"]["supplyVolts"]} V supply. Share ground with the Pico.')
+        if "button" in selected:
+            notes.append("Connect the normally open button between its GPIO and Pico GND. The Pico enables an internal pull-up.")
         if "temperature" in selected:
             notes.append("Temperature uses the internal sensor and needs no header pins.")
         if "health" in selected:

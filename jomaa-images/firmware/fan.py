@@ -62,6 +62,7 @@ class Fan:
         self.pwm = machine.PWM(machine.Pin(self.settings["gpio"]),
                                freq=self.settings["frequencyHz"], duty_u16=duty)
         self.percent = self.settings["startupPercent"]
+        self.paused = False
         gpio = self.settings["tachGpio"]
         self.tach = Tachometer(gpio, self.settings["pulsesPerRevolution"]) if gpio is not None else None
         self.measurement = None
@@ -71,16 +72,30 @@ class Fan:
         return MAX_DUTY - duty if self.settings["inverted"] else duty
 
     def state(self):
-        duty = self.pwm.duty_u16()
+        interrupts = machine.disable_irq()
+        try:
+            duty = self.pwm.duty_u16()
+            paused = self.paused
+        finally:
+            machine.enable_irq(interrupts)
         logical = MAX_DUTY - duty if self.settings["inverted"] else duty
         report = {"bootId": self.boot_id, "installId": self.install_id,
                   "sequence": self.sequence, "appliedRevision": self.revision,
                   "percentCurrent": duty_percent(logical),
                   "gpio": self.settings["gpio"], "frequencyHz": self.pwm.freq(),
                   "inverted": self.settings["inverted"]}
+        if paused:
+            report["pausedByButton"] = True
         if self.measurement is not None:
             report["tach"] = self.measurement
         return report
+
+    def apply(self):
+        self.pwm.duty_u16(self._duty(0 if self.paused else self.percent))
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.apply()
 
     def exchange(self, client):
         if time.ticks_diff(time.ticks_ms(), self.due) < 0:
@@ -97,8 +112,12 @@ class Fan:
                 type(percent) is not int or not 0 <= percent <= MAX_PERCENT or
                 (revision == self.revision and percent != self.percent)):
             raise ValueError("Invalid fan command")
-        self.pwm.duty_u16(self._duty(percent))
-        self.percent = percent
+        interrupts = machine.disable_irq()
+        try:
+            self.percent = percent
+            self.apply()
+        finally:
+            machine.enable_irq(interrupts)
         self.revision = revision
         self.pending = None
         self.sequence += 1

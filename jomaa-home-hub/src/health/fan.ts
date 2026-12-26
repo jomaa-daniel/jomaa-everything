@@ -55,6 +55,7 @@ interface FanReport {
   gpio: number;
   frequencyHz: number;
   inverted: boolean;
+  pausedByButton?: true;
   tach?: TachReading;
 }
 
@@ -104,7 +105,9 @@ const requiredReportFields = [
 ];
 
 function report(body: Record<string, unknown>): FanReport {
-  const f = new Fields(body, "fan report").only(...requiredReportFields, "tach").required(...requiredReportFields);
+  const f = new Fields(body, "fan report")
+    .only(...requiredReportFields, "tach", "pausedByButton")
+    .required(...requiredReportFields);
   const bootId = f.string("bootId");
   const installId = f.string("installId");
   if (bootId === null || !/^[a-f0-9]{16,64}$/.test(bootId) || installId === null || !/^[a-f0-9]{32}$/.test(installId))
@@ -112,15 +115,19 @@ function report(body: Record<string, unknown>): FanReport {
   const inverted = f.bool("inverted");
   if (inverted === null) throw new HealthError(400, "inverted must be boolean");
   const gpio = integer(f.value("gpio"), "gpio", 0, maxGpio);
+  const percentCurrent = integer(f.value("percentCurrent"), "percentCurrent", 0, maxPercent);
+  if (f.has("pausedByButton") && (f.bool("pausedByButton") !== true || percentCurrent !== 0))
+    throw new HealthError(400, "A button pause must report 0% PWM");
   return {
     bootId,
     installId,
     sequence: integer(f.value("sequence"), "sequence", 0),
     appliedRevision:
       f.value("appliedRevision") === null ? null : integer(f.value("appliedRevision"), "appliedRevision", 0),
-    percentCurrent: integer(f.value("percentCurrent"), "percentCurrent", 0, maxPercent),
+    percentCurrent,
     gpio,
     ...(f.has("tach") ? { tach: tachReading(f.value("tach"), gpio) } : {}),
+    ...(f.has("pausedByButton") ? { pausedByButton: true } : {}),
     frequencyHz: integer(f.value("frequencyHz"), "frequencyHz", 1),
     inverted,
   };
@@ -241,7 +248,7 @@ export class FanStore {
     if (
       value.appliedRevision !== null &&
       (value.appliedRevision > revision ||
-        (value.appliedRevision === revision && value.percentCurrent !== percentSetting))
+        (value.appliedRevision === revision && value.percentCurrent !== (value.pausedByButton ? 0 : percentSetting)))
     )
       throw new HealthError(400, "Fan report does not match its acknowledged command");
     this.db

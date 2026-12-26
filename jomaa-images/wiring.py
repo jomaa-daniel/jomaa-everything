@@ -5,6 +5,11 @@ import pinout
 
 MODULE_FEATURES = {"sensor": "mcp9808", "fan": "fan", "encoder": "encoder", "strip": "ws2815"}
 RGB_COLOR = re.compile(r"#[0-9a-f]{6}")
+BUTTON_TARGETS = ("fan",)
+
+
+def button_defaults(config):
+    return {key: config["button"][key] for key in ("gpio", "target")}
 
 
 def defaults(config, runtime):
@@ -25,7 +30,7 @@ def logging_buses(runtime, sensor):
 def validate(value, transport, runtime, max_pixels, features=()):
     fields = {"sensor": {"sda", "scl", "bus", "address"}, "fan": {"pwm", "tach"}, "encoder": {"clk", "dt"},
               "strip": {"data", "pixels", "color"}}
-    if not isinstance(value, dict) or set(value) != fields.keys():
+    if not isinstance(value, dict) or set(value) - {"button"} != fields.keys():
         raise ValueError("Supply all Pico module wiring")
     pins = {"sensor": ("sda", "scl"), "fan": ("pwm", "tach"), "encoder": ("clk", "dt"), "strip": ("data",)}
     used = []
@@ -43,6 +48,14 @@ def validate(value, transport, runtime, max_pixels, features=()):
                 raise ValueError("Choose Pico header GPIOs")
             if module["enabled"]:
                 used.append(gpio)
+    if "button" in value:
+        button = value["button"]
+        if (not isinstance(button, dict) or set(button) != {"gpio", "target"}
+                or type(button["gpio"]) is not int or button["gpio"] not in pinout.HEADER):
+            raise ValueError("Choose a Pico header GPIO for the button")
+        if button["target"] not in BUTTON_TARGETS or not value[button["target"]]["enabled"]:
+            raise ValueError("Choose an enabled button target")
+        used.append(button["gpio"])
     sensor = value["sensor"]
     strip = value["strip"]
     if (type(strip["pixels"]) is not int or not 1 <= strip["pixels"] <= max_pixels

@@ -165,7 +165,8 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
     wiring.sensor.enabled !== ordered.includes("mcp9808") ||
     wiring.fan.enabled !== ordered.includes("fan") ||
     wiring.encoder.enabled !== ordered.includes("encoder") ||
-    wiring.strip.enabled !== ordered.includes("ws2815")
+    wiring.strip.enabled !== ordered.includes("ws2815") ||
+    Boolean(wiring.button) !== ordered.includes("button")
   )
     throw new PicoError(400, "Wiring must match the selected functions");
   return { features: ordered, wifi, wiring };

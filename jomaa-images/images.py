@@ -29,7 +29,7 @@ MARKER = b"JOMAA_IMAGE:"
 INSPECTION_MARKER = b"JOMAA_INSPECT:"
 FEATURE_DEPENDENCIES = {
     "health": ["wifi"], "wifi": [], "temperature": [], "i2c": ["health", "wifi"],
-    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [],
+    "fan": ["health", "wifi"], "mcp9808": [], "encoder": [], "ws2815": [], "button": ["fan"],
 }
 MAX_PERCENT = 100
 MAX_GPIO = 28
@@ -103,6 +103,13 @@ def load_config(path=CONFIG_FILE):
             or any(type(gpio) is not int or gpio not in pinout.HEADER for gpio in encoder.values())
             or encoder["clk"] == encoder["dt"]):
         raise ImageError("Invalid rotary encoder defaults")
+    button = config.get("button")
+    if (not isinstance(button, dict) or set(button) != {"gpio", "target", "sampleMilliseconds", "debounceMilliseconds"}
+            or type(button["gpio"]) is not int or button["gpio"] not in pinout.HEADER
+            or button["target"] not in wiring.BUTTON_TARGETS
+            or any(type(button[k]) is not int for k in ("sampleMilliseconds", "debounceMilliseconds"))
+            or not 0 < button["sampleMilliseconds"] <= button["debounceMilliseconds"]):
+        raise ImageError("Invalid momentary button defaults")
     max_steps = config["simulation"].get("maxEncoderSteps")
     if type(max_steps) is not int or max_steps <= 0:
         raise ImageError("Invalid virtual encoder step limit")
@@ -173,7 +180,7 @@ def validate_request(value, config):
     return {**value, "features": [x["id"] for x in config["features"] if x["id"] in features]}
 
 
-def image_wiring(request, config, runtime):
+def image_wiring(request, config, runtime, installed=None):
     features = request["features"]
     transport = request["wifi"]["transport"] if request["wifi"] else config["defaultWifiTransport"]
     max_pixels = config["strip"]["maxPixels"]
@@ -183,11 +190,18 @@ def image_wiring(request, config, runtime):
         else:
             connections = wiring.defaults(config, runtime)
             for group, feature in wiring.MODULE_FEATURES.items():
-                connections[group]["enabled"] = feature in features
-            return wiring.validate(connections, transport, runtime, max_pixels, features)
+                enabled = feature in features
+                previous = (installed or {}).get(group)
+                if enabled and previous and previous["enabled"]:
+                    connections[group] = previous.copy()
+                connections[group]["enabled"] = enabled
+            if "button" in features:
+                connections["button"] = (installed or {}).get("button", wiring.button_defaults(config))
+            connections = wiring.validate(connections, transport, runtime, max_pixels, features)
     except ValueError as error:
         raise ImageError(str(error)) from None
-    if any(connections[group]["enabled"] != (feature in features) for group, feature in wiring.MODULE_FEATURES.items()):
+    if (any(connections[group]["enabled"] != (feature in features) for group, feature in wiring.MODULE_FEATURES.items())
+            or ("button" in connections) != ("button" in features)):
         raise ImageError("Wiring must match the selected functions")
     return connections
 
@@ -311,13 +325,16 @@ def prepare(output, request, config, device_config=None, certificate=None):
     shutil.copyfile(FIRMWARE / "pin_config.py", output / "pin_config.py")
     transport = None
     private_json(output / IMAGE_FILE, image)
-    private_json(output / "image_settings.json", {**config["telemetry"], "debug": config["debug"], "strip": config["strip"]})
+    private_json(output / "image_settings.json", {**config["telemetry"], "debug": config["debug"], "strip": config["strip"],
+                                                "button": config["button"]})
     shutil.copyfile(FIRMWARE / "main.py", output / "main.py")
     shutil.copyfile(FIRMWARE / "image_status.py", output / "image_status.py")
     if "encoder" in request["features"]:
         shutil.copyfile(FIRMWARE / "rotary_encoder.py", output / "rotary_encoder.py")
     if "ws2815" in request["features"]:
         shutil.copyfile(FIRMWARE / "ws2815.py", output / "ws2815.py")
+    if "button" in request["features"]:
+        shutil.copyfile(FIRMWARE / "momentary_button.py", output / "momentary_button.py")
     if "fan" in request["features"] or "health" in request["features"]:
         private_json(output / "fan_settings.json", config["fan"])
         shutil.copyfile(FIRMWARE / "fan.py", output / "fan.py")
@@ -343,6 +360,8 @@ def prepare(output, request, config, device_config=None, certificate=None):
                                       "tachGpio": connections["fan"]["tach"]},
                       "encoder": {key: connections["encoder"][key] for key in config["encoder"]},
                       "strip": {**config["strip"], "gpio": connections["strip"]["data"]}}
+    if "button" in connections:
+        diagram_config["button"] = connections["button"]
     diagram_runtime = runtime
     sensor = connections["sensor"]
     if "i2c" in image["features"]:
@@ -452,6 +471,11 @@ print({INSPECTION_MARKER.decode()!r}+json.dumps({{'uniqueId':binascii.hexlify(ma
                 if saved is None or any(saved[key] != request["wifi"][key] for key in ("ssid", "transport")):
                     raise ImageError("Saved Wi-Fi settings changed or are unavailable; reopen the Pico panel")
                 request = validate_request({**request, "wifi": saved}, self.config)
+            if "wiring" not in request and inspected.get("wiring") is not None:
+                previous = installed_state(inspected, self.config).get("wiring")
+                if previous is not None:
+                    runtime = json.loads(self.setup.provisioner().STREAM_SETTINGS.read_text())
+                    request = {**request, "wiring": image_wiring(request, self.config, runtime, previous)}
             existing.pop(uid, None)
         elif request["wifi"] is not None and request["wifi"]["password"] is None:
             raise ImageError("Saved Wi-Fi settings require a Pico running MicroPython")
@@ -643,7 +667,8 @@ def configure(target_id, value, config, host=None):
                                               runtime, config["strip"]["maxPixels"], features)
                 except ValueError as error:
                     raise ImageError(str(error)) from None
-                if any(desired[group]["enabled"] and feature not in features for group, feature in wiring.MODULE_FEATURES.items()):
+                if (any(desired[group]["enabled"] and feature not in features for group, feature in wiring.MODULE_FEATURES.items())
+                        or ("button" in desired and "button" not in features)):
                     raise ImageError("Configure only functions imaged on this Pico")
                 saved = {"revision": 0, "wiring": desired}
                 install_id = uuid.uuid4().hex

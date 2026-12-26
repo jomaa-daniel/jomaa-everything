@@ -40,6 +40,10 @@ strip = None
 if wiring["strip"]["enabled"]:
     from ws2815 import WS2815
     strip = WS2815(wiring["strip"], settings["strip"])
+button = None
+if "button" in wiring:
+    from momentary_button import MomentaryButton
+    button = MomentaryButton(wiring["button"]["gpio"], settings["button"], fan.toggle_pause)
 
 def tick(ip=None):
     global due, sequence, sensor_celsius, sensor_error

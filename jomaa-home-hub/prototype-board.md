@@ -41,6 +41,7 @@ the external fan's enclosure.
 | `externalDevices.pd`                  | Receptacle of an external USB-C PD supply.                                           |
 | `footprints.boost`                    | Generic boost converter module footprint.                                            |
 | `footprints.switch`                   | Generic two-terminal slide switch footprint.                                         |
+| `footprints.button`                   | Generic normally open momentary switch footprint.                                    |
 | `footprints.oled`                     | Generic I²C OLED module footprint.                                                   |
 | `footprints.pot`                      | Generic potentiometer footprint.                                                     |
 | `footprints.encoder`                  | Generic rotary encoder module footprint.                                             |

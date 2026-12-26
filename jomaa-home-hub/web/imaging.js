@@ -79,6 +79,7 @@ const signalGroups = {
   clk: "encoder",
   dt: "encoder",
   data: "strip",
+  gpio: "button",
 };
 const signalLabels = {
   sda: "MCP9808 / SDA",
@@ -88,6 +89,7 @@ const signalLabels = {
   clk: "Rotary encoder / CLK",
   dt: "Rotary encoder / DT",
   data: "WS2815 / DIN",
+  gpio: "Momentary button / GPIO",
 };
 let catalog;
 let targets = [];
@@ -138,9 +140,9 @@ let simulating = false;
 const standalone = () => selected?.key === simulatorKey;
 const virtual = () => simulating || standalone();
 const virtualDrawing = () => simulating && !hasBoardWiring();
-const virtualStrip = () => simulating && !hasFeature(wiringFeatures.strip);
+const virtualPart = (group) => simulating && !hasFeature(wiringFeatures[group]);
 const canWire = (group) =>
-  virtualDrawing() || hasFeature(wiringFeatures[group]) || (group === "strip" && virtualStrip());
+  virtualDrawing() || hasFeature(wiringFeatures[group]) || (["strip", "button"].includes(group) && virtualPart(group));
 const dirty = () =>
   Boolean(!standalone() && !virtualDrawing() && wiring && desiredWiring() && !equal(wiring, desiredWiring()));
 const configurable = () =>
@@ -409,12 +411,15 @@ function availablePins(group) {
   );
 }
 function validation() {
-  const { sensor, fan, encoder, strip } = wiring;
+  const { sensor, fan, encoder, strip, button } = wiring;
   const pins = availablePins();
   if (sensor.enabled && !hasFeature("mcp9808")) return "MCP9808 is not imaged on this Pico.";
   if (fan.enabled && !hasFeature("fan")) return "PWM control is not imaged on this Pico.";
   if (encoder.enabled && !hasFeature("encoder")) return "Rotary encoder is not imaged on this Pico.";
   if (strip.enabled && !canWire("strip")) return "WS2815 is not imaged on this Pico.";
+  if (button && !canWire("button")) return "Momentary button is not imaged on this Pico.";
+  if (button && !fan.enabled) return "Add a PWM fan to use as the button target.";
+  if (button && !pins.includes(button.gpio)) return "Connect the button to an available GPIO.";
   if (strip.enabled && !pins.includes(strip.data)) return "Connect DIN to an available GPIO.";
   if (strip.enabled && (!Number.isInteger(strip.pixels) || strip.pixels < 1 || strip.pixels > catalog.strip.maxPixels))
     return `Enter between 1 and ${catalog.strip.maxPixels} strip pixels.`;
@@ -440,6 +445,7 @@ function validation() {
     ...(fan.enabled ? [fan.pwm, ...(fan.tach === null ? [] : [fan.tach])] : []),
     ...(encoder.enabled ? [encoder.clk, encoder.dt] : []),
     ...(strip.enabled ? [strip.data] : []),
+    ...(button ? [button.gpio] : []),
   ];
   return new Set(used).size !== used.length ? "Each connection needs a separate GPIO." : "";
 }
@@ -461,11 +467,12 @@ const canvas = $("canvas");
 const terminals = [...canvas.querySelectorAll("[data-signal]")];
 const pins = new Map();
 const signalGroup = (signal) => signalGroups[signal];
+const wiredGroup = (group) => (group === "button" ? Boolean(wiring.button) : wiring[group].enabled);
 const pinBus = (gpio) => Math.floor(gpio / 2) % 2;
 const signals = Object.keys(signalGroups);
 function assigned(signal) {
-  const part = wiring[signalGroup(signal)];
-  return part.enabled ? part[signal] : null;
+  const group = signalGroup(signal);
+  return wiredGroup(group) ? wiring[group][signal] : null;
 }
 function onPin(gpio) {
   return signals.find((signal) => assigned(signal) === gpio);
@@ -773,9 +780,7 @@ function saveDiagram() {
     const drawing =
       standalone() || virtualDrawing()
         ? { ...diagram, wiring }
-        : virtualStrip()
-          ? { ...diagram, power: withoutStripPower(diagram.power) }
-          : diagram;
+        : { ...diagram, power: physicalConnections(diagram.power) };
     localStorage.setItem(diagramKey, JSON.stringify(drawing));
   } catch {
     notice("This browser cannot save the diagram.", true);
@@ -853,19 +858,28 @@ document.addEventListener("keydown", (event) => {
 for (const group of wiringGroups) {
   $("add-" + group).onclick = () => {
     if (shared) return;
+    if (group === "button") wiring.button = { ...catalog.button };
+    else wiring[group].enabled = true;
     const part = wiring[group];
-    part.enabled = true;
     for (const signal of signals) if (signalGroup(signal) === group) part[signal] = null;
     render();
   };
   $("remove-" + group).onclick = () => {
     if (shared) return;
     const baseline = standalone() ? catalog.defaults : (desiredWiring() ?? catalog.defaults);
-    wiring[group] = { ...baseline[group], enabled: false };
+    if (group === "button") {
+      delete wiring.button;
+      delete diagram.controls?.buttonClicks;
+      delete diagram.power["button-ground"];
+    } else wiring[group] = { ...baseline[group], enabled: false };
     choice = null;
     render();
   };
 }
+$("button-target").onchange = () => {
+  wiring.button.target = $("button-target").value;
+  render();
+};
 $("sensor-address").replaceChildren(
   ...Array.from({ length: 8 }, (_, index) => {
     const address = 0x18 + index;
@@ -947,12 +961,15 @@ function renderDiagram() {
   for (const group of wiringGroups) {
     const supported = canWire(group);
     const add = $("add-" + group);
-    add.hidden = !supported || wiring[group].enabled;
+    add.hidden = !supported || wiredGroup(group);
     add.disabled = !enabled;
-    $(group + "-fields").hidden = !supported || !wiring[group].enabled;
+    $(group + "-fields").hidden = !supported || !wiredGroup(group);
     $("remove-" + group).disabled = !enabled;
   }
   $("encoder-controls").hidden = !virtual() || !!shared;
+  $("press-button").hidden = !virtual() || !!shared;
+  $("button-target").disabled = !enabled;
+  if (wiring.button) $("button-target").value = wiring.button.target;
   const pixels = Number.isFinite(wiring.strip.pixels) ? String(wiring.strip.pixels) : "";
   if ($("strip-pixels").value !== pixels) $("strip-pixels").value = pixels;
   $("strip-pixels").max = catalog.strip.maxPixels;
@@ -1373,9 +1390,14 @@ function observeFan(fan) {
   fanObservation = report;
   const observed = [];
   const applied = report.appliedRevision;
+  const button = savedWiring()?.button;
+  const toggled = sameBoot && report.pausedByButton !== previous.pausedByButton;
+  if (button && toggled) observed.push(["gpio", button.gpio, "in"]);
   if (
-    applied !== null &&
-    ((report.percentCurrent > 0 && report.percentCurrent < 100) || (sameBoot && applied !== previous.appliedRevision))
+    toggled ||
+    (applied !== null &&
+      ((report.percentCurrent > 0 && report.percentCurrent < 100) ||
+        (sameBoot && applied !== previous.appliedRevision)))
   )
     observed.push(["pwm", report.gpio, "out"]);
   if (report.tach?.pulses > 0) observed.push(["tach", report.tach.gpio, "in"]);
@@ -2228,9 +2250,13 @@ function simulationControls(controls) {
   $("sim-polarity").value = inverted ? "inverted" : "normal";
 }
 
-function withoutStripPower(power) {
+function physicalConnections(power) {
   const connections = { ...power };
-  for (const terminal of $("strip-fields").querySelectorAll("[data-port]")) delete connections[terminal.dataset.port];
+  for (const group of ["strip", "button"]) {
+    if (!virtualPart(group)) continue;
+    for (const terminal of $(group + "-fields").querySelectorAll("[data-port]"))
+      delete connections[terminal.dataset.port];
+  }
   return connections;
 }
 
@@ -2244,10 +2270,12 @@ function toggleSimulation() {
     stopSimulation();
     if (virtualDrawing()) {
       wiring = structuredClone(desiredWiring() ?? catalog.defaults);
-    } else if (virtualStrip()) {
-      wiring.strip = structuredClone(desiredWiring().strip);
-      diagram.power = withoutStripPower(diagram.power);
+    } else {
+      if (virtualPart("strip")) wiring.strip = structuredClone(desiredWiring().strip);
+      if (virtualPart("button")) delete wiring.button;
+      diagram.power = physicalConnections(diagram.power);
     }
+    delete diagram.controls?.buttonClicks;
     simulating = false;
     void refresh({ automatic: true });
   } else {
@@ -2352,6 +2380,7 @@ function simulationInputs(snapshot = false) {
   if (!ready.sensor.enabled || ready.sensor.sda === null || ready.sensor.scl === null)
     ready.sensor = catalog.defaults.sensor;
   if (!ready.fan.enabled || ready.fan.pwm === null) ready.fan = catalog.defaults.fan;
+  if (ready.button && (!Number.isInteger(ready.button.gpio) || !ready.fan.enabled)) delete ready.button;
   if (!ready.encoder.enabled || ready.encoder.clk === null || ready.encoder.dt === null)
     ready.encoder = catalog.defaults.encoder;
   if (!ready.strip.enabled || !Number.isInteger(ready.strip.data) || !$("strip-pixels").validity.valid)
@@ -2395,6 +2424,11 @@ function simulationInputs(snapshot = false) {
     reachesHeader(canvas.querySelector('[data-port="encoder-power"]'), powerTarget) &&
     reachesHeader(canvas.querySelector('[data-port="encoder-ground"]'), powerTarget);
   const encoderSteps = diagram.controls?.encoderSteps ?? 0;
+  const buttonConnected = ready.button && reachesHeader($("button-fields").querySelector("[data-port]"), powerTarget);
+  if (!snapshot) {
+    $("press-button").disabled = !buttonConnected;
+    if (wiring.button && !buttonConnected) simOutput($("button-fields"), "Connect GPIO and ground");
+  }
   if (!snapshot && wiring.encoder.enabled) {
     for (const id of ["encoder-left", "encoder-right", "encoder-reset"]) $(id).disabled = !encoderPowered;
     if (!ready.encoder.enabled) simOutput($("encoder-fields"), "Connect CLK and DT");
@@ -2407,6 +2441,7 @@ function simulationInputs(snapshot = false) {
     sensorPowered,
     encoderPowered: Boolean(encoderPowered),
     encoderSteps,
+    ...(buttonConnected ? { buttonClicks: diagram.controls?.buttonClicks ?? 0 } : {}),
     temperature: Number($("sim-temp").value),
     automatic: $("sim-mode").value === "auto",
     pwmInverted: $("sim-polarity").value === "inverted",
@@ -2452,6 +2487,7 @@ async function runSimulation() {
     }
     if (result.encoder && body.encoderSteps)
       observed.push(["clk", body.wiring.encoder.clk, "in"], ["dt", body.wiring.encoder.dt, "in"]);
+    if (body.buttonClicks) observed.push(["gpio", body.wiring.button.gpio, "in"]);
     if (result.strip) observed.push(["data", result.strip.gpio, "out"]);
     confirmActivity(observed);
     const temperature =
@@ -2465,6 +2501,8 @@ async function runSimulation() {
     setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
     if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
     if (result.encoder) simOutput($("encoder-fields"), `Position ${result.encoder.position}`);
+    if (body.wiring.button)
+      simOutput($("button-fields"), result.fans.some((fan) => fan.pausedByButton) ? "Fan paused" : "Fan PWM enabled");
     showStrip(result.strip, stripFault);
     if (result.fans.length === 1 && active.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
     result.fans.forEach((fan, index) => {
@@ -2519,6 +2557,12 @@ $("sim-example").onclick = () => openExample(true);
 $("sim-run").onclick = runSimulation;
 $("sim-oled-example").onclick = () => openExample(true, true);
 $("simulator").querySelector(".sim-controls").oninput = queueSimulation;
+$("press-button").onclick = () => {
+  if (!virtual() || shared) return;
+  const buttonClicks = ((diagram.controls?.buttonClicks ?? 0) % 2) + 1;
+  diagram.controls = { ...diagram.controls, buttonClicks };
+  queueSimulation();
+};
 for (const [id, turn] of [
   ["encoder-left", -1],
   ["encoder-right", 1],

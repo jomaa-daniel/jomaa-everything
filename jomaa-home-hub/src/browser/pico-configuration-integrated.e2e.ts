@@ -696,6 +696,24 @@ test("Simulator runs the real Pico drivers on virtual signals without writing to
   await page.locator("#sim-duty").fill("25");
   await page.locator("#fan-fields .sim-output", { hasText: "600 RPM" }).waitFor();
   assert.equal(await page.locator("#fan-fields .rotor.spinning").count(), 1);
+  await page.locator("#add-button").click();
+  await page.locator('[data-signal="gpio"]').click();
+  await page.locator('[data-gpio="22"]').click();
+  assert.ok(await page.locator("#press-button").isDisabled());
+  await page.locator('[data-port="button-ground"]').click();
+  await page.locator('[data-source="28"]').click();
+  await page.locator("#press-button").click();
+  await page.locator("#button-fields .sim-output", { hasText: "Fan paused" }).waitFor();
+  await page.locator("#fan-fields .sim-output", { hasText: /^0% at fan.*· 0 RPM/ }).waitFor();
+  assert.equal(await page.locator("#sim-command").innerText(), "25% PWM");
+  assert.equal(await page.locator("#fan-fields .rotor.spinning").count(), 0);
+  if (screenshotDirectory) {
+    await page.locator("#board-scroll").screenshot({ path: join(screenshotDirectory, "button-paused.png") });
+  }
+  await page.locator("#press-button").click();
+  await page.locator("#button-fields .sim-output", { hasText: "Fan PWM enabled" }).waitFor();
+  await page.locator("#fan-fields .sim-output", { hasText: /^25% at fan.*· 600 RPM/ }).waitFor();
+  await page.locator("#remove-button").click();
   await page.locator('[data-splice="fan-power"]').press("Enter");
   await page.locator('[data-mode="switch"]').click();
   await page.locator("#fan-fields .sim-output", { hasText: "Stopped" }).waitFor();

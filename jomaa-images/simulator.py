@@ -68,6 +68,16 @@ class PWM:
         return self.frequency
 
 
+class Timer:
+    PERIODIC = 1
+
+    def __init__(self, _):
+        pass
+
+    def init(self, *, period, mode, callback, hard):
+        self.callback = callback
+
+
 class SensorBus:
     def __init__(self, bus, sda, scl, freq, timeout):
         self.bus, self.sda, self.scl = bus, sda.gpio, scl.gpio
@@ -136,6 +146,11 @@ class FanBank:
         for driver in self.drivers:
             driver.exchange(client)
 
+    def toggle_pause(self):
+        for driver in self.drivers:
+            if driver.settings["gpio"] == inputs["wiring"]["fan"]["pwm"]:
+                driver.toggle_pause()
+
     def advance(self, milliseconds):
         for driver, item in zip(self.drivers, inputs["fans"]):
             rpm = self.motor_rpm(driver, item)
@@ -157,6 +172,7 @@ def run():
     runtime = json.loads(module.STREAM_SETTINGS.read_text())
     max_pixels = config["strip"]["maxPixels"]
     wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime, max_pixels)
+    button_clicks = inputs.get("buttonClicks", 0)
     if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
@@ -164,6 +180,8 @@ def run():
             or type(inputs["pwmInverted"]) is not bool
             or type(inputs["encoderPowered"]) is not bool or type(inputs["encoderSteps"]) is not int
             or abs(inputs["encoderSteps"]) > model["maxEncoderSteps"]
+            or type(button_clicks) is not int or not 0 <= button_clicks <= 2
+            or button_clicks and "button" not in wire
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
         raise ValueError("Invalid simulation inputs")
     for fan in inputs["fans"]:
@@ -198,7 +216,7 @@ def run():
             raise ValueError("Unexpected WS2815 pixel data")
         strip = {"gpio": pin.gpio, "pixels": len(buffer) // 3, "color": f"#{red:02x}{green:02x}{blue:02x}"}
 
-    sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, unique_id=lambda:bytes(8),
+    sys.modules["machine"] = SimpleNamespace(Pin=Pin, PWM=PWM, I2C=SensorBus, Timer=Timer, unique_id=lambda:bytes(8),
                                              bitstream=bitstream,
                                              disable_irq=lambda:0, enable_irq=lambda _:None)
     sys.path.insert(0, str(images.FIRMWARE.resolve()))
@@ -224,11 +242,13 @@ def run():
             features.append("encoder")
         if wire["strip"]["enabled"]:
             features.append("ws2815")
+        if "button" in wire:
+            features.append("button")
         save(images.IMAGE_FILE, {"installId":"simulation","features":features})
         save(images.DEVICE_CONFIG_FILE, {"interval_seconds":config["healthIntervalSeconds"],
                                          "wifi_transport":inputs["transport"]})
-        save("wiring.json", {"revision":0,"wiring":wire})
-        save("image_settings.json", {**config["telemetry"], "strip": config["strip"]})
+        save("wiring.json", {"revision":0,"wiring": wire})
+        save("image_settings.json", {**config["telemetry"], "strip": config["strip"], "button": config["button"]})
         save("sensor_runtime.json", runtime)
         save("fan_settings.json", {**config["fan"], "inverted": inputs["pwmInverted"]})
         save(health.STREAM_SETTINGS_FILE, runtime)
@@ -240,13 +260,23 @@ def run():
             encoder = status.encoder.state()
         fans = FanBank(status)
         status.fan = fans
+        button = status.button
+        if button is not None:
+            button.clicked = fans.toggle_pause
 
         def advance(_):
             nonlocal now
             if now:
                 raise Finished()
-            now = config["fan"]["pollMilliseconds"]
-            fans.advance(now)
+            for _ in range(button_clicks):
+                for level in (0, 1):
+                    button.pin.drive(level)
+                    button.timer.callback(button.timer)
+                    now += config["button"]["debounceMilliseconds"]
+                    button.timer.callback(button.timer)
+            duration = config["fan"]["pollMilliseconds"]
+            now = max(now, duration)
+            fans.advance(duration)
 
         time.sleep_ms = advance
         time.sleep = lambda _:sys.exit("Unexpected firmware retry")
@@ -265,7 +295,8 @@ def run():
             readings.append({"percent":state["percentCurrent"],"hz":state["frequencyHz"],"pwm":state["gpio"],
                              "powered":item["supplyVolts"] > 0,"rpm":rpm, "tach":tach,"inverted":state["inverted"],
                              "signalPercent":duty_percent(driver.pwm.duty_u16()),
-                             "motorRpm":round(fans.motor_rpm(driver, item))})
+                             "motorRpm":round(fans.motor_rpm(driver, item)),
+                             **({"pausedByButton": True} if state.get("pausedByButton") else {})})
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
                           "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip}))

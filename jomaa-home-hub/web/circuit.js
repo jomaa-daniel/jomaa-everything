@@ -147,6 +147,7 @@ export const picoParts = {
   fan: { name: "4-pin fan", feature: "fan", paletteName: "PWM fan" },
   encoder: { name: "Rotary encoder", feature: "encoder" },
   strip: { name: "WS2815 RGB strip", feature: "ws2815" },
+  button: { name: "Momentary button", feature: "button" },
 };
 
 export function addPartButton(kind, label, add) {

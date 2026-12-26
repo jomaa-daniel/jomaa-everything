@@ -82,6 +82,11 @@
 | `encoder` | Default rotary encoder signal GPIOs for a prepared image. |
 | `encoder.clk` | Header GPIO for the CLK input with an internal pull-up. |
 | `encoder.dt` | Separate header GPIO for the DT input with an internal pull-up. |
+| `button` | Momentary-button GPIO, action and debounce settings. |
+| `button.gpio` | Initial GPIO input with an internal 3.3 V pull-up. |
+| `button.target` | Device state toggled by a complete click. The supported target is fan PWM. |
+| `button.sampleMilliseconds` | Time between GPIO samples, including while Wi-Fi is unavailable. |
+| `button.debounceMilliseconds` | Time each new level must remain stable before it counts. |
 | `strip` | WS2815 image defaults, simulator supply voltage and firmware timing. |
 | `strip.gpio` | Default Pico output for the strip's DIN connection. |
 | `strip.pixels` | Initial number of RGB pixels. |
