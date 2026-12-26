@@ -46,7 +46,7 @@ const assetFiles: Record<string, [string, string]> = {
   "/join/app.js": ["join.js", js],
   "/secrets/app.js": ["secrets.js", js],
   "/secrets/style.css": ["secrets.css", css],
-  "/debug/wire-drag.js": ["wire-drag.js", js],
+  "/debug/pointer-drag.js": ["pointer-drag.js", js],
   "/debug/sharing.js": ["sharing.js", js],
   "/debug/sharing.css": ["sharing.css", css],
   "/debug/prototype.js": ["prototype.js", js],

@@ -174,14 +174,16 @@
 }
 .prototype-graphics,
 .prototype-traces,
-.prototype-pads {
+.prototype-pads,
+.prototype-handles {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 .prototype-traces,
-.prototype-graphics {
+.prototype-graphics,
+.prototype-handles {
   pointer-events: none;
 }
 .prototype-graphics > span {
@@ -228,44 +230,73 @@
   border-color: #d7efe1;
   box-shadow: inset 0 0 0 1px #d7efe175;
 }
-.prototype-part-title {
-  width: min(85%, 10em);
+.prototype-handles {
+  z-index: 3;
+}
+.tui-page #prototype .prototype-handles .prototype-part-title {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: min(220px, 50%);
+  min-height: 0;
   padding: 3px;
+  border-color: transparent;
   color: #e2f2e9;
   background: #17372e;
   text-align: center;
   font-size: 10px;
   line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tui-page #prototype .prototype-handles button.prototype-part-title {
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+.tui-page #prototype .prototype-handles button.prototype-part-title:is(:hover, :focus-visible) {
+  border-color: var(--border);
 }
 .prototype-part[data-external] {
   background: #263743;
   border: 1px dashed #9db5c3;
 }
-.prototype-part[data-external] .prototype-part-title {
-  position: absolute;
-  top: calc(100% + 4px);
-  width: max-content;
-  max-width: 220px;
+.prototype-part[data-type="pd"]::before {
+  width: 61%;
+  height: 60%;
+  border: 2px solid #9db5c3;
+  border-radius: 999px;
+  background: #17232c;
+  content: "";
+}
+.tui-page #prototype .prototype-part-title[data-external] {
   background: #263743;
 }
 .prototype-graphics > .prototype-offboard-heading {
+  padding: 3px 9px;
+  border: 1px dashed var(--border);
   color: #c7d9dd;
   font-size: 12px;
   font-weight: bold;
   white-space: nowrap;
 }
+.prototype-board.dropping-off .prototype-offboard-heading,
+.prototype-placement-preview:not([hidden]) {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.prototype-placement-preview {
+  position: absolute;
+  border: 2px dashed var(--accent);
+  border-radius: 4px;
+  opacity: 0.75;
+}
 #prototype-library button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
+  min-width: 0;
   white-space: normal;
   text-align: left;
-}
-#prototype-library .part-icon {
-  flex: 0 0 26px;
-  width: 26px;
-  height: 18px;
+  overflow-wrap: anywhere;
 }
 .prototype-part[data-type="pico"] {
   border-radius: 6px;
@@ -297,26 +328,22 @@
 .prototype-part[data-type="pico"][data-turns="2"] {
   transform: rotate(180deg);
 }
-.prototype-part[data-type="pico"] .prototype-part-title {
+.tui-page #prototype .prototype-handles .prototype-part-title[data-type="pico"]:not([data-external]) {
   padding: 6px;
   font-size: 15px;
   letter-spacing: 0.14em;
-}
-.prototype-part[data-type="pico"][data-turns="2"] .prototype-part-title {
-  transform: rotate(180deg);
 }
 .prototype-part[data-type="pullUp"] {
   background: #c6a779;
   border-color: #e3c7a1;
 }
-.prototype-part[data-type="pullUp"] .prototype-part-title {
-  width: auto;
-  background: transparent;
+.tui-page #prototype .prototype-handles .prototype-part-title[data-type="pullUp"]:not([data-external]) {
+  background: #c6a779;
   color: #211e19;
-  font-size: 9px;
+  padding: 1px;
+  font-size: 8px;
 }
-.prototype-part[data-type="pullUp"][data-turns="1"] .prototype-part-title,
-.prototype-part[data-type="pullUp"][data-turns="3"] .prototype-part-title {
+.prototype-part-title[data-type="pullUp"]:is([data-turns="1"], [data-turns="3"]) {
   writing-mode: vertical-rl;
 }
 .prototype-pads {
@@ -412,6 +439,56 @@
 }
 .tui-page #prototype .prototype-jumper button {
   min-width: 32px;
+}
+.tui-page #prototype .prototype-jumper .prototype-wire-edit {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+.tui-page #prototype .prototype-wire-edit:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--selected);
+  border-color: var(--border);
+}
+.prototype-wire-edit::before {
+  flex: 0 0 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--signal);
+  content: "";
+}
+.prototype-wire-edit small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.prototype-wire-editor:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+}
+.prototype-wire-editor p {
+  margin: 0;
+  color: var(--muted);
+}
+.prototype-wire-editor label:not([hidden]) {
+  display: grid;
+  gap: 3px;
+}
+.tui-page .prototype-wire-editor input {
+  width: 100%;
+  min-width: 0;
+}
+.tui-page .prototype-wire-editor input[type="color"] {
+  width: 44px;
+  padding: 3px;
 }
 .prototype-contacts {
   margin-top: 12px;

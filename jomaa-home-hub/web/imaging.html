@@ -70,6 +70,7 @@
                 <svg id="prototype-traces" class="prototype-traces" aria-hidden="true"></svg>
                 <div id="prototype-graphics" class="prototype-graphics" aria-hidden="true"></div>
                 <div id="prototype-pads" class="prototype-pads" role="group" aria-label="Solder pads"></div>
+                <div id="prototype-handles" class="prototype-handles" role="group" aria-label="Move parts"></div>
               </div>
             </div>
           </div>
@@ -79,6 +80,18 @@
               ><input id="prototype-isolate" type="checkbox" /> Show selected signal only</label
             >
             <div id="prototype-wires" class="prototype-wires" aria-label="Jumpers on the selected signal"></div>
+            <form id="prototype-wire-editor" class="prototype-wire-editor" aria-label="Edit jumper" hidden>
+              <p id="prototype-wire-endpoints"></p>
+              <label>Label <input type="text" id="prototype-wire-label" /></label>
+              <label>Color <input type="color" id="prototype-wire-color" /></label>
+              <label id="prototype-wire-voltage-field"
+                >Voltage (V) <input type="number" step="any" id="prototype-wire-voltage"
+              /></label>
+              <div class="prototype-actions">
+                <button type="submit">Save wire</button>
+                <button type="button" id="prototype-cancel-wire">Cancel edit</button>
+              </div>
+            </form>
             <details class="prototype-contacts">
               <summary>Edge contacts</summary>
               <div id="prototype-contact-map"></div>
@@ -97,7 +110,7 @@
             <h3 class="prototype-add">Add parts</h3>
             <label class="prototype-check"><input type="checkbox" id="prototype-external" /> Add parts off board</label>
             <div id="prototype-library" class="part-buttons" aria-label="Add parts" role="group"></div>
-            <p class="prototype-note">Module footprints are generic. Check their pin spacing against your parts.</p>
+            <p class="prototype-note">Check pin spacing on generic modules.</p>
           </aside>
         </div>
       </section>
@@ -548,6 +561,25 @@
           <path d="M74 46h18" stroke="#37434e" stroke-width="4" />
           <path d="M94 46h18" stroke="#d84336" stroke-width="4" />
         </g>
+        <g id="part-pico">
+          <rect x="9" y="15" width="130" height="50" rx="5" fill="#17675d" stroke="#66c0b2" stroke-width="2" />
+          <path
+            d="M20 21h108M20 59h108"
+            stroke="#f2ca73"
+            stroke-width="5"
+            stroke-linecap="round"
+            stroke-dasharray="0 6"
+          />
+          <rect x="3" y="29" width="23" height="22" rx="3" fill="url(#alloy)" stroke="#ccd4df" />
+          <rect x="63" y="29" width="22" height="22" rx="2" fill="url(#graphite)" stroke="#0b1722" />
+        </g>
+        <g id="part-pullUp">
+          <path d="M4 40h136" stroke="url(#alloy)" stroke-width="6" />
+          <rect x="34" y="27" width="76" height="26" rx="10" fill="#d7b487" stroke="#ffdda6" stroke-width="2" />
+          <path d="M50 28v24m29-24v24" stroke="#77482f" stroke-width="5" />
+          <path d="M64 28v24" stroke="#252426" stroke-width="5" />
+          <path d="M97 28v24" stroke="#ae8530" stroke-width="5" />
+        </g>
         <g id="part-buck">
           <rect x="5" y="5" width="134" height="70" rx="5" fill="#165899" stroke="#7ebef5" stroke-width="2" />
           <path
@@ -605,10 +637,7 @@
           <use href="#pad" x="35" y="16" />
           <use href="#pad" x="109" y="16" />
           <use href="#ic" x="72" y="31" />
-          <use href="#pad" x="48" y="64" />
-          <use href="#pad" x="64" y="64" />
-          <use href="#pad" x="80" y="64" />
-          <use href="#pad" x="96" y="64" />
+          <path d="M32 64h81" stroke="#f2ca73" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 11.5" />
           <path d="M39 30v13m65-13v13" stroke="#e4cfb9" stroke-width="7" />
           <path d="M39 33v7m65-7v7" stroke="#996c55" stroke-width="7" />
         </g>

@@ -383,14 +383,16 @@
   }
 }
 #wire-menu button:not([hidden]),
-#parts-drawer button:not([hidden]) {
+#parts-drawer button:not([hidden]),
+#prototype-library button {
   display: flex;
   align-items: center;
   gap: 8px;
   justify-content: flex-start;
 }
 #parts-drawer .part-icon,
-#wire-menu .part-icon {
+#wire-menu .part-icon,
+#prototype-library .part-icon {
   width: 38px;
   height: 28px;
   flex: none;

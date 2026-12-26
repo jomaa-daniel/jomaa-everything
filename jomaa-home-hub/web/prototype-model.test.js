@@ -3,7 +3,19 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { components, picoParts } from "./circuit.js";
 import { picoHeader } from "../dist/pico-wiring.js";
-import { footprints, signals, starterDrawing, validateDrawing, contact, bottom, pin, net } from "./prototype-model.js";
+import {
+  footprints,
+  signals,
+  starterDrawing,
+  validateDrawing,
+  footprintBody,
+  terminalPosition,
+  fits,
+  contact,
+  bottom,
+  pin,
+  net,
+} from "./prototype-model.js";
 
 const config = JSON.parse(readFileSync(new URL("../prototype-board.json", import.meta.url)));
 const library = footprints(config, picoHeader, { ...components, ...picoParts });
@@ -41,6 +53,26 @@ test("every Pico Debug palette part can be added as a physical footprint or an e
     () => validateDrawing({ parts: [fan], wires: [] }, config, library, nets),
     /invalid footprint or position/,
   );
+});
+
+test("the Adafruit sensor has its eight-pin header and clears the Pico at the starter rotation", () => {
+  const { parts } = starterDrawing(config, picoHeader);
+  const sensor = parts.find(({ type }) => type === "sensor");
+  const { pins } = library.sensor;
+  assert.deepEqual(
+    pins.map(({ label }) => label),
+    ["VDD", "GND", "SCL", "SDA", "Alert", "A0", "A1", "A2"],
+  );
+  assert.deepEqual(
+    pins.map((terminal) => terminalPosition(sensor, terminal, library)),
+    Array.from({ length: 8 }, (_, i) => ({ x: sensor.x + 4, y: sensor.y + 7 - i })),
+  );
+  const pitch = config.grid.pitchMillimeters;
+  const body = footprintBody(sensor, library, pitch);
+  assert.equal(body.width * pitch, 12.7);
+  assert.equal(body.height * pitch, 20.32);
+  assert.ok(fits(sensor, parts, config, library));
+  assert.ok(!fits({ ...sensor, turns: 1 }, parts, config, library));
 });
 
 test("prototype board configuration documents every setting", () => {

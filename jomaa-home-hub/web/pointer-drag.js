@@ -1,4 +1,4 @@
-export function bindWireDrag(surface, { connector, canStart, begin, move, finish, cancel }, options) {
+export function bindPointerDrag(surface, { connector, canStart, begin, move, finish, cancel }, options) {
   const atPointer = (event) => connector(document.elementFromPoint(event.clientX, event.clientY));
   let drag = null;
 
@@ -31,7 +31,7 @@ export function bindWireDrag(surface, { connector, canStart, begin, move, finish
       if (drag?.id !== event.pointerId) return;
       const active = drag.active;
       drag = null;
-      if (active) finish(atPointer(event));
+      if (active) finish(atPointer(event), event);
     },
     options,
   );

@@ -14,6 +14,8 @@ export const net = {
   analog: "analog",
   encoderSwitch: "encoderSwitch",
 };
+const powerNets = new Set([net.input, net.ground, net.five, net.sensorPower, net.fanPower]);
+export const hasWireVoltage = (signal) => powerNets.has(signal);
 const fanNets = (index) => "tach" + (index + 1);
 export const hole = (x, y) => ({ x, y });
 export const contact = (edge, number) => ({ edge, number });
@@ -32,9 +34,9 @@ export const onBoard = (part) => ["x", "y", "turns"].some((key) => Object.hasOwn
 export function footprints(config, header, catalog) {
   const { width, height } = config.footprints.pico;
   const library = Object.fromEntries(
-    Object.entries(config.footprints).map(([type, spec]) => [
+    Object.entries({ ...config.footprints, ...config.externalDevices }).map(([type, spec]) => [
       type,
-      { ...spec, label: spec.label ?? catalog[type].name },
+      { ...spec, label: spec.label ?? catalog[type].name, mountable: Object.hasOwn(config.footprints, type) },
     ]),
   );
   return {
@@ -103,7 +105,7 @@ export function contactLabels(config) {
 
 export function starterDrawing(config, header) {
   const placement = config.starter;
-  const part = (type, [x, y], id = type) => ({ id, type, x, y, turns: 0 });
+  const part = (type, [x, y, turns = 0], id = type) => ({ id, type, x, y, turns });
   const pullUps = placement.pullUps.map((xy, index) => part(kind.pullUp, xy, kind.pullUp + (index + 1)));
   const parts = [
     part(kind.pico, placement.pico),
@@ -153,6 +155,27 @@ export function footprintSize(part, library) {
   return part.turns % 2 ? { width: height, height: width } : { width, height };
 }
 
+export function footprintBody(part, library, pitch) {
+  const spec = library[part.type];
+  const { width, height } = footprintSize(part, library);
+  const turns = part.turns ?? 0;
+  const [w, h] = spec.bodyMillimeters?.map((mm) => mm / pitch) ?? [spec.width - 0.06, spec.height - 0.06];
+  const [dx, dy] = (spec.bodyCenterOffsetMillimeters ?? [0, 0]).map((mm) => mm / pitch);
+  const [offsetX, offsetY] = [
+    [dx, dy],
+    [-dy, dx],
+    [-dx, -dy],
+    [dy, -dx],
+  ][turns];
+  const [bodyWidth, bodyHeight] = turns % 2 ? [h, w] : [w, h];
+  return {
+    x: part.x + (width - 1 - bodyWidth) / 2 + offsetX,
+    y: part.y + (height - 1 - bodyHeight) / 2 + offsetY,
+    width: bodyWidth,
+    height: bodyHeight,
+  };
+}
+
 export function terminalPosition(part, terminal, library) {
   const { width, height } = library[part.type];
   const { x, y } = terminal;
@@ -167,16 +190,24 @@ export function terminalPosition(part, terminal, library) {
 
 export function fits(part, parts, config, library) {
   const { width, height } = footprintSize(part, library);
-  if (part.x < 0 || part.y < 0 || part.x + width > config.grid.columns || part.y + height > config.grid.rows)
+  if (
+    !library[part.type].mountable ||
+    part.x < 0 ||
+    part.y < 0 ||
+    part.x + width > config.grid.columns ||
+    part.y + height > config.grid.rows
+  )
     return false;
+  const pitch = config.grid.pitchMillimeters;
+  const body = footprintBody(part, library, pitch);
   return parts.every((other) => {
     if (part.id === other.id || !onBoard(other)) return true;
-    const size = footprintSize(other, library);
+    const adjacent = footprintBody(other, library, pitch);
     return (
-      part.x + width <= other.x ||
-      other.x + size.width <= part.x ||
-      part.y + height <= other.y ||
-      other.y + size.height <= part.y
+      body.x + body.width <= adjacent.x ||
+      adjacent.x + adjacent.width <= body.x ||
+      body.y + body.height <= adjacent.y ||
+      adjacent.y + adjacent.height <= body.y
     );
   });
 }
@@ -205,7 +236,7 @@ export function validateDrawing(drawing, config, library, nets) {
       ids.has(part.id) ||
       !Object.hasOwn(library, part.type) ||
       (onBoard(part) &&
-        (library[part.type].externalOnly ||
+        (!library[part.type].mountable ||
           !bound(part.turns, 4) ||
           !bound(part.x, config.grid.columns) ||
           !bound(part.y, config.grid.rows)))
@@ -245,6 +276,12 @@ export function validateDrawing(drawing, config, library, nets) {
       pointKey(wire.from) === pointKey(wire.to)
     )
       throw new Error("A jumper has an invalid pad or signal.");
+    if (
+      (wire.label !== undefined && typeof wire.label !== "string") ||
+      (wire.color !== undefined && (typeof wire.color !== "string" || !/^#[0-9a-f]{6}$/i.test(wire.color))) ||
+      (wire.voltage !== undefined && (!hasWireVoltage(wire.signal) || !Number.isFinite(wire.voltage)))
+    )
+      throw new Error("A jumper has invalid wire properties.");
     ids.add(wire.id);
     for (const point of [wire.from, wire.to]) {
       const key = pointKey(point);
