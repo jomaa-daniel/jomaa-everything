@@ -356,6 +356,7 @@ export function openPrototype(storage) {
     moving = true;
     say();
     render();
+    pads.querySelector('[tabindex="0"]').focus();
   });
   on($("rotate"), "click", () => {
     const part = partById(selected);

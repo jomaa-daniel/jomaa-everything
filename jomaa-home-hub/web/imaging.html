@@ -46,20 +46,6 @@
           <input id="prototype-file" type="file" accept="application/json,.json" hidden />
         </div>
         <div class="prototype-workbench">
-          <aside class="prototype-palette" aria-labelledby="prototype-parts-title">
-            <h2 id="prototype-parts-title">Parts</h2>
-            <div id="prototype-parts" class="prototype-parts"></div>
-            <div class="prototype-actions">
-              <button id="prototype-move" type="button">Move</button>
-              <button id="prototype-rotate" type="button">Rotate</button>
-              <button id="prototype-remove" type="button">Remove</button>
-            </div>
-            <label class="prototype-add">Footprint<select id="prototype-library"></select></label>
-            <button id="prototype-add" type="button">Add part</button>
-            <p class="prototype-note">
-              Buck and sensor footprints are generic. Check their pin spacing against your modules.
-            </p>
-          </aside>
           <div class="prototype-surface">
             <div class="prototype-board-toolbar">
               <label
@@ -96,6 +82,20 @@
             </details>
             <p class="prototype-note">
               The drawing has three tach inputs. Current Pico firmware reports one tach input per board.
+            </p>
+          </aside>
+          <aside class="prototype-palette" aria-labelledby="prototype-parts-title">
+            <h2 id="prototype-parts-title">Parts</h2>
+            <div id="prototype-parts" class="prototype-parts"></div>
+            <div class="prototype-actions">
+              <button id="prototype-move" type="button">Move</button>
+              <button id="prototype-rotate" type="button">Rotate</button>
+              <button id="prototype-remove" type="button">Remove</button>
+            </div>
+            <label class="prototype-add">Footprint<select id="prototype-library"></select></label>
+            <button id="prototype-add" type="button">Add part</button>
+            <p class="prototype-note">
+              Buck and sensor footprints are generic. Check their pin spacing against your modules.
             </p>
           </aside>
         </div>

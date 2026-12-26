@@ -53,6 +53,15 @@
 .prototype-inspector {
   padding: 12px;
 }
+.prototype-palette {
+  grid-area: 1 / 1;
+}
+.prototype-surface {
+  grid-area: 1 / 2;
+}
+.prototype-inspector {
+  grid-area: 1 / 3;
+}
 .prototype-workbench h2 {
   margin: 0 0 10px;
 }
@@ -123,6 +132,7 @@
   color: #ffb5ad;
 }
 .prototype-viewport {
+  container-type: inline-size;
   overflow: auto;
   padding: 16px;
   background:
@@ -356,6 +366,9 @@
   .prototype-palette {
     grid-area: 2 / 2;
   }
+  .prototype-inspector {
+    grid-area: 1 / 2;
+  }
 }
 @media (max-width: 740px) {
   .prototype-workbench {
@@ -363,16 +376,10 @@
     flex-direction: column;
     align-items: stretch;
   }
-  .prototype-surface {
-    order: -2;
-  }
-  .prototype-inspector {
-    order: -1;
-  }
   .prototype-viewport {
     padding: 10px;
   }
   .prototype-board {
-    --step: clamp(19px, 5.15vw, 28px);
+    --step: clamp(17px, calc(100cqi / var(--board-width)), 28px);
   }
 }
