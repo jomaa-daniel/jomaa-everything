@@ -23,6 +23,7 @@ import {
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 import { openPrototype } from "/debug/prototype.js";
+import { bindWireDrag } from "/debug/wire-drag.js";
 
 const $ = (id) => document.getElementById(id);
 const locationUrl = new URL(location.href);
@@ -1714,36 +1715,29 @@ for (const part of [canvas, ...parts]) layout.observe(part);
 const connector = (node) =>
   node?.closest("button[data-signal],button[data-gpio],button[data-source],button[data-port]");
 canvas.addEventListener("click", (event) => activate(connector(event.target)));
-canvas.addEventListener("pointerdown", (event) => {
-  const start = connector(event.target);
-  if (!start || start.disabled || attached(start) || choice || !event.isPrimary || event.button !== 0) return;
-  drag = { start, id: event.pointerId };
-});
-canvas.addEventListener("pointermove", (event) => {
-  if (drag?.id !== event.pointerId) return;
-  if (!drag.point && connector(document.elementFromPoint(event.clientX, event.clientY)) === drag.start) return;
-  if (!drag.point) {
-    canvas.setPointerCapture(event.pointerId);
-    choice = drag.start;
+bindWireDrag(canvas, {
+  connector,
+  canStart: (start) => !start.disabled && !attached(start) && !choice,
+  begin(start) {
+    drag = { start };
+    choice = start;
     renderDiagram();
-  }
-  const box = $("wire-traces").getBoundingClientRect();
-  drag.point = { x: event.clientX - box.left, y: event.clientY - box.top };
-  drawWires();
-});
-canvas.addEventListener("pointerup", (event) => {
-  if (drag?.id !== event.pointerId) return;
-  const moving = drag.point;
-  drag = null;
-  if (!moving || !choice) return;
-  const target = connector(document.elementFromPoint(event.clientX, event.clientY));
-  if (pair(choice, target)) activate(target);
-  else cancelWire();
-  drawWires();
-});
-canvas.addEventListener("pointercancel", () => {
-  drag = null;
-  drawWires();
+  },
+  move(event) {
+    const box = $("wire-traces").getBoundingClientRect();
+    drag.point = { x: event.clientX - box.left, y: event.clientY - box.top };
+    drawWires();
+  },
+  finish(target) {
+    drag = null;
+    if (pair(choice, target)) activate(target);
+    else cancelWire();
+    drawWires();
+  },
+  cancel() {
+    drag = null;
+    cancelWire();
+  },
 });
 
 function showConnectionStatus() {

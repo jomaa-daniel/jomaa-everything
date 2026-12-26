@@ -1,0 +1,48 @@
+export function bindWireDrag(surface, { connector, canStart, begin, move, finish, cancel }, options) {
+  const atPointer = (event) => connector(document.elementFromPoint(event.clientX, event.clientY));
+  let drag = null;
+
+  surface.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      const start = connector(event.target);
+      if (start && canStart(start)) drag = { start, id: event.pointerId, active: false };
+    },
+    options,
+  );
+  surface.addEventListener(
+    "pointermove",
+    (event) => {
+      if (drag?.id !== event.pointerId) return;
+      if (!drag.active) {
+        if (atPointer(event) === drag.start) return;
+        drag.active = true;
+        surface.setPointerCapture(event.pointerId);
+        begin(drag.start);
+      }
+      move(event);
+    },
+    options,
+  );
+  surface.addEventListener(
+    "pointerup",
+    (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const active = drag.active;
+      drag = null;
+      if (active) finish(atPointer(event));
+    },
+    options,
+  );
+  surface.addEventListener(
+    "pointercancel",
+    (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const active = drag.active;
+      drag = null;
+      if (active) cancel();
+    },
+    options,
+  );
+}
