@@ -39,14 +39,12 @@ export function bindPointerDrag(
     },
     options,
   );
-  surface.addEventListener(
-    "pointercancel",
-    (event) => {
-      if (drag?.id !== event.pointerId) return;
-      const active = drag.active;
-      drag = null;
-      if (active) cancel();
-    },
-    options,
-  );
+  function cancelDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    const active = drag.active;
+    drag = null;
+    if (active) cancel();
+  }
+  surface.addEventListener("pointercancel", cancelDrag, options);
+  surface.addEventListener("lostpointercapture", cancelDrag, options);
 }

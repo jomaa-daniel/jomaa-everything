@@ -58,6 +58,11 @@ export function openPrototype(storage) {
   const traces = $("traces");
   const graphics = $("graphics");
   const handles = $("handles");
+  const dragImage = element("div");
+  dragImage.className = "prototype-handles prototype-drag-image";
+  dragImage.inert = true;
+  dragImage.hidden = true;
+  viewport.after(dragImage);
   const placementPreview = element("div");
   placementPreview.className = "prototype-placement-preview";
   placementPreview.hidden = true;
@@ -607,6 +612,9 @@ export function openPrototype(storage) {
       .find((candidate) => fits(candidate, drawing.parts, layout, library));
   }
   function cancelPartDrag() {
+    for (const node of partDrag?.source ?? []) node.classList.remove("prototype-drag-origin");
+    dragImage.hidden = true;
+    dragImage.replaceChildren();
     partDrag = null;
     placementPreview.hidden = true;
     board.classList.remove("dropping-off");
@@ -618,13 +626,25 @@ export function openPrototype(storage) {
       canStart: () => !moving,
       moveInside: true,
       begin(handle, event) {
-        partDrag = {
-          part: partById(handle.dataset.movePart ?? handle.dataset.underPart),
-          origin: pointerPosition(event),
-        };
+        const part = partById(handle.dataset.movePart ?? handle.dataset.underPart);
         if (start) cancel();
+        const source = board.querySelectorAll(`[data-move-part="${CSS.escape(part.id)}"]`);
+        const { left, top, width, height } = board.getBoundingClientRect();
+        partDrag = { part, source, origin: pointerPosition(event), clientX: event.clientX, clientY: event.clientY };
+        Object.assign(dragImage.style, {
+          left: left + "px",
+          top: top + "px",
+          width: width + "px",
+          height: height + "px",
+        });
+        dragImage.replaceChildren(...Array.from(source, (node) => node.cloneNode(true)));
+        for (const node of source) node.classList.add("prototype-drag-origin");
+        dragImage.hidden = false;
       },
       move(event) {
+        const dx = event.clientX - partDrag.clientX;
+        const dy = event.clientY - partDrag.clientY;
+        dragImage.style.transform = `translate(${dx}px, ${dy}px)`;
         const onPlate = hit(plate, event);
         const candidate = onPlate && dropPlacement(partDrag, event);
         placementPreview.hidden = !candidate;
@@ -869,6 +889,8 @@ export function openPrototype(storage) {
   renderParts();
   return () => {
     controller.abort();
+    cancelPartDrag();
+    dragImage.remove();
     pads.replaceChildren();
     palette.replaceChildren();
     traces.replaceChildren();
