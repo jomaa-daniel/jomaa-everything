@@ -8,6 +8,11 @@ export const net = {
   sda: "sda",
   scl: "scl",
   pwm: "pwm",
+  clock: "clock",
+  data: "data",
+  strip: "strip",
+  analog: "analog",
+  encoderSwitch: "encoderSwitch",
 };
 const fanNets = (index) => "tach" + (index + 1);
 export const hole = (x, y) => ({ x, y });
@@ -22,12 +27,20 @@ export function pointKey(point) {
 }
 const sameHole = (a, b) => a.x === b.x && a.y === b.y;
 
-export function footprints(config, header) {
+export const onBoard = (part) => ["x", "y", "turns"].some((key) => Object.hasOwn(part, key));
+
+export function footprints(config, header, catalog) {
   const { width, height } = config.footprints.pico;
+  const library = Object.fromEntries(
+    Object.entries(config.footprints).map(([type, spec]) => [
+      type,
+      { ...spec, label: spec.label ?? catalog[type].name },
+    ]),
+  );
   return {
-    ...config.footprints,
+    ...library,
     pico: {
-      ...config.footprints.pico,
+      ...library.pico,
       pins: header.map((gpio, index) => ({
         id: index + 1,
         label: typeof gpio === "number" ? "GP" + gpio : gpio,
@@ -48,6 +61,11 @@ export function signals(config) {
     [net.sda]: { label: "I²C SDA", color: "#5cdee9" },
     [net.scl]: { label: "I²C SCL", color: "#80b7fe" },
     [net.pwm]: { label: "Shared PWM", color: "#cfadff" },
+    [net.clock]: { label: "Encoder CLK", color: "#faa96b" },
+    [net.data]: { label: "Encoder DT", color: "#8eb2d9" },
+    [net.strip]: { label: "LED data", color: "#d6a1fe" },
+    [net.analog]: { label: "Analog", color: "#e3bbff" },
+    [net.encoderSwitch]: { label: "Encoder switch", color: "#e6f291" },
     ...Object.fromEntries(
       config.starter.tachGpios.map((_, index) => [
         fanNets(index),
@@ -143,7 +161,7 @@ export function terminalPosition(part, terminal, library) {
     [height - y - 1, x],
     [width - x - 1, height - y - 1],
     [y, width - x - 1],
-  ][part.turns];
+  ][part.turns ?? 0];
   return hole(part.x + dx, part.y + dy);
 }
 
@@ -152,7 +170,7 @@ export function fits(part, parts, config, library) {
   if (part.x < 0 || part.y < 0 || part.x + width > config.grid.columns || part.y + height > config.grid.rows)
     return false;
   return parts.every((other) => {
-    if (part.id === other.id) return true;
+    if (part.id === other.id || !onBoard(other)) return true;
     const size = footprintSize(other, library);
     return (
       part.x + width <= other.x ||
@@ -165,6 +183,7 @@ export function fits(part, parts, config, library) {
 
 export function terminalAt(point, drawing, library) {
   for (const part of drawing.parts) {
+    if (!onBoard(part)) continue;
     const terminal = library[part.type].pins.find((item) => sameHole(terminalPosition(part, item, library), point));
     if (terminal) return { part, terminal };
   }
@@ -185,14 +204,16 @@ export function validateDrawing(drawing, config, library, nets) {
       typeof part.id !== "string" ||
       ids.has(part.id) ||
       !Object.hasOwn(library, part.type) ||
-      !bound(part.turns, 4) ||
-      !bound(part.x, config.grid.columns) ||
-      !bound(part.y, config.grid.rows)
+      (onBoard(part) &&
+        (library[part.type].externalOnly ||
+          !bound(part.turns, 4) ||
+          !bound(part.x, config.grid.columns) ||
+          !bound(part.y, config.grid.rows)))
     )
       throw new Error("A part has an invalid footprint or position.");
     ids.add(part.id);
   }
-  if (!drawing.parts.every((part) => fits(part, drawing.parts, config, library)))
+  if (!drawing.parts.every((part) => !onBoard(part) || fits(part, drawing.parts, config, library)))
     throw new Error("Parts overlap or extend beyond the holes.");
   const validPoint = (point) => {
     if (!point || typeof point !== "object") return false;

@@ -1,29 +1,81 @@
 {
-  "grid": { "columns": 14, "rows": 20, "contactsPerEdge": 12, "pitchMillimeters": 2.54 },
+  "grid": {
+    "columns": 14,
+    "rows": 20,
+    "contactsPerEdge": 12,
+    "pitchMillimeters": 2.54,
+    "widthMillimeters": 40,
+    "heightMillimeters": 60
+  },
   "footprints": {
-    "pico": { "label": "Raspberry Pi Pico", "mark": "PICO", "width": 8, "height": 20 },
+    "pico": {
+      "label": "Raspberry Pi Pico",
+      "mark": "PICO",
+      "width": 8,
+      "height": 20,
+      "bodyMillimeters": [21, 51]
+    },
     "buck": {
-      "label": "5–20 V → 5 V buck",
       "mark": "5 V BUCK",
       "width": 3,
       "height": 6,
       "pins": [
-        { "id": "input", "label": "IN+", "x": 0, "y": 0 },
-        { "id": "inputGround", "label": "IN−", "x": 2, "y": 0 },
-        { "id": "output", "label": "OUT+", "x": 0, "y": 5 },
-        { "id": "outputGround", "label": "OUT−", "x": 2, "y": 5 }
+        {
+          "id": "input",
+          "label": "IN+",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "inputGround",
+          "label": "IN−",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "output",
+          "label": "OUT+",
+          "x": 0,
+          "y": 5
+        },
+        {
+          "id": "outputGround",
+          "label": "OUT−",
+          "x": 2,
+          "y": 5
+        }
       ]
     },
     "sensor": {
-      "label": "MCP9808",
       "width": 3,
       "height": 4,
       "pins": [
-        { "id": "power", "label": "3V3", "x": 0, "y": 0 },
-        { "id": "ground", "label": "GND", "x": 0, "y": 1 },
-        { "id": "sda", "label": "SDA", "x": 0, "y": 2 },
-        { "id": "scl", "label": "SCL", "x": 0, "y": 3 }
-      ]
+        {
+          "id": "power",
+          "label": "3V3",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 0,
+          "y": 1
+        },
+        {
+          "id": "sda",
+          "label": "SDA",
+          "x": 0,
+          "y": 2
+        },
+        {
+          "id": "scl",
+          "label": "SCL",
+          "x": 0,
+          "y": 3
+        }
+      ],
+      "mark": "MCP9808"
     },
     "pullUp": {
       "label": "10 kΩ pull-up",
@@ -31,8 +83,267 @@
       "width": 3,
       "height": 1,
       "pins": [
-        { "id": "power", "label": "3V3", "x": 2, "y": 0 },
-        { "id": "signal", "label": "TACH", "x": 0, "y": 0 }
+        {
+          "id": "power",
+          "label": "3V3",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "signal",
+          "label": "TACH",
+          "x": 0,
+          "y": 0
+        }
+      ]
+    },
+    "supply": {
+      "externalOnly": true,
+      "width": 3,
+      "height": 1,
+      "pins": [
+        {
+          "id": "output",
+          "label": "OUT+",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "outputGround",
+          "label": "OUT−",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 2,
+          "y": 0
+        }
+      ]
+    },
+    "pd": {
+      "externalOnly": true,
+      "width": 2,
+      "height": 1,
+      "pins": [
+        {
+          "id": "output",
+          "label": "OUT+",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "outputGround",
+          "label": "OUT−",
+          "x": 1,
+          "y": 0
+        }
+      ]
+    },
+    "boost": {
+      "mark": "BOOST",
+      "width": 3,
+      "height": 6,
+      "pins": [
+        {
+          "id": "input",
+          "label": "IN+",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "inputGround",
+          "label": "IN−",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "output",
+          "label": "OUT+",
+          "x": 0,
+          "y": 5
+        },
+        {
+          "id": "outputGround",
+          "label": "OUT−",
+          "x": 2,
+          "y": 5
+        }
+      ]
+    },
+    "switch": {
+      "mark": "SWITCH",
+      "width": 3,
+      "height": 2,
+      "pins": [
+        {
+          "id": "input",
+          "label": "IN+",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "output",
+          "label": "OUT+",
+          "x": 2,
+          "y": 0
+        }
+      ]
+    },
+    "oled": {
+      "mark": "OLED",
+      "width": 5,
+      "height": 6,
+      "pins": [
+        {
+          "id": "power",
+          "label": "VCC",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "sda",
+          "label": "SDA",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "scl",
+          "label": "SCL",
+          "x": 3,
+          "y": 0
+        }
+      ]
+    },
+    "pot": {
+      "mark": "POT",
+      "width": 3,
+      "height": 2,
+      "pins": [
+        {
+          "id": "high",
+          "label": "3V3",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "wiper",
+          "label": "Wiper",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 2,
+          "y": 0
+        }
+      ]
+    },
+    "encoder": {
+      "mark": "ENCODER",
+      "width": 5,
+      "height": 4,
+      "pins": [
+        {
+          "id": "clock",
+          "label": "CLK",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "data",
+          "label": "DT",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "button",
+          "label": "SW",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "power",
+          "label": "VCC",
+          "x": 3,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 4,
+          "y": 0
+        }
+      ]
+    },
+    "strip": {
+      "externalOnly": true,
+      "width": 4,
+      "height": 1,
+      "pins": [
+        {
+          "id": "power",
+          "label": "+V",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "data",
+          "label": "DIN",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "backup",
+          "label": "BIN",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "ground",
+          "label": "GND",
+          "x": 3,
+          "y": 0
+        }
+      ]
+    },
+    "fan": {
+      "externalOnly": true,
+      "width": 4,
+      "height": 1,
+      "pins": [
+        {
+          "id": "ground",
+          "label": "1 GND",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "power",
+          "label": "2 +V",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "tach",
+          "label": "3 Tach",
+          "x": 2,
+          "y": 0
+        },
+        {
+          "id": "pwm",
+          "label": "4 PWM",
+          "x": 3,
+          "y": 0
+        }
       ]
     }
   },
@@ -51,5 +362,9 @@
     "sensorGpios": [16, 17],
     "inputContacts": [1, 2],
     "fanSupplyContacts": [11, 12]
+  },
+  "wireLengths": {
+    "allowanceMillimeters": 10,
+    "cutIncrementMillimeters": 5
   }
 }

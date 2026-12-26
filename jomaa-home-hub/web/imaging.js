@@ -4,6 +4,8 @@ import { setupFanControl } from "/manage/fan-control.js";
 import { activityKey, wireActivity } from "/manage/wire-activity.js";
 import {
   components,
+  picoParts,
+  addPartButton,
   makePart,
   partIcon,
   buildBody,
@@ -67,7 +69,7 @@ const element = (tag, text) => {
   node.textContent = text;
   return node;
 };
-const wiringFeatures = { sensor: "mcp9808", fan: "fan", encoder: "encoder", strip: "ws2815" };
+const wiringFeatures = Object.fromEntries(Object.entries(picoParts).map(([kind, part]) => [kind, part.feature]));
 const wiringGroups = Object.keys(wiringFeatures);
 const signalGroups = {
   sda: "sensor",
@@ -596,23 +598,14 @@ function insertPart(item) {
   layout.observe(part);
   return part;
 }
-for (const [kind, name] of Object.entries({
-  sensor: "MCP9808",
-  fan: "4-pin fan",
-  encoder: "Rotary encoder",
-  strip: "WS2815 RGB strip",
-})) {
-  $("add-" + kind).prepend(partIcon(kind));
+for (const [kind, { name, paletteName = name }] of Object.entries(picoParts)) {
+  $("add-" + kind).replaceChildren(partIcon(kind), paletteName);
   buildBody($(kind + "-fields"), name);
 }
 for (const button of $("wire-menu").querySelectorAll("[data-mode]")) button.prepend(partIcon(button.dataset.mode));
 for (const [kind, spec] of Object.entries(components)) {
   if (spec.inline) continue;
-  const add = element("button", kind === "fan" ? "Extra fan" : spec.name);
-  add.prepend(partIcon(kind));
-  add.dataset.add = kind;
-  add.type = "button";
-  add.onclick = () => {
+  const add = addPartButton(kind, kind === "fan" ? "Extra fan" : spec.name, () => {
     if (shared) return;
     const item = { kind, id: "part-" + crypto.randomUUID() };
     diagram.items.push(item);
@@ -622,7 +615,8 @@ for (const [kind, spec] of Object.entries(components)) {
     renderDiagram();
     part.querySelector(".grip").focus({ preventScroll: true });
     part.scrollIntoView({ block: "center", inline: "nearest" });
-  };
+  });
+  add.dataset.add = kind;
   $("palette").append(add);
 }
 canvas.addEventListener("input", (event) => {
