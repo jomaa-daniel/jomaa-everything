@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, type Locator } from "playwright-core";
+import { simulate } from "../health/pico-simulator.js";
 import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { configurationMock } from "./pico-configuration-mock.js";
 import { MockBrowser } from "./mock-browser.js";
@@ -192,6 +193,16 @@ test("Disconnected Pico edits survive reload and wait for an explicit save on re
     modules: [configurationMock({ officeOnline: () => online, officeUsb: () => false })],
   });
   t.after(() => site.close());
+  site.network.use({
+    name: "Pico simulator",
+    routes: [
+      {
+        method: "POST",
+        path: "/api/devices/picos/simulate",
+        respond: async ({ body }) => ({ json: await simulate(body) }),
+      },
+    ],
+  });
   const { page } = site;
   const office = page.locator('[data-target="0123456789abcdef"]');
   const writes = () => site.network.requests.filter((request) => request.method === "PUT");
@@ -218,7 +229,12 @@ test("Disconnected Pico edits survive reload and wait for an explicit save on re
   assert.equal(await page.locator("#wire-traces .power-wire").count(), 1);
   assert.ok(await save.isDisabled());
   await page.getByRole("button", { name: "Simulate board", exact: true }).click();
-  await page.locator("#simulator").waitFor();
+  await page.locator("#sim-reading", { hasText: "No response" }).waitFor();
+  const sensorPins = await page.locator("#sensor-fields .terminal").allTextContents();
+  assert.deepEqual(
+    sensorPins.map((label) => label.trim()),
+    ["VDD", "GND", "SCL", "SDA"],
+  );
   assert.equal(await pin.getAttribute("data-wire"), "pwm");
   await page.getByRole("button", { name: "Stop simulation", exact: true }).click();
   await page.locator("#selection-status", { hasText: "Draft saved in this browser" }).waitFor();
