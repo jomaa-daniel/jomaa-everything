@@ -61,7 +61,7 @@ export function wiringFeatures(features: readonly string[], wiring: PicoWiring):
 export interface PicoWiring {
   sensor: { enabled: boolean; bus: number; sda: number; scl: number; address: number };
   fan: { enabled: boolean; pwm: number; tach: number | null };
-  encoder: { enabled: boolean; clk: number; dt: number };
+  encoder: { enabled: boolean; clk: number; dt: number; sw?: number; target?: ButtonTarget };
   strip: { enabled: boolean; data: number; pixels: number; color: string };
   button?: { gpio: number; target: ButtonTarget };
 }
@@ -102,13 +102,20 @@ export function stripReading(value: unknown) {
 }
 
 export function encoderReading(value: unknown) {
-  const reading = new Fields(value, "rotary encoder").only("position", "clk", "dt").required("position", "clk", "dt");
+  const reading = new Fields(value, "rotary encoder")
+    .only("position", "clk", "dt", "sw", "clicks")
+    .required("position", "clk", "dt");
   const position = reading.int("position");
   const clk = reading.int("clk");
   const dt = reading.int("dt");
   if (position === null || !Number.isSafeInteger(position) || (clk !== 0 && clk !== 1) || (dt !== 0 && dt !== 1))
     throw new Error("Invalid rotary encoder reading");
-  return { position, clk, dt };
+  if (!reading.has("sw") && !reading.has("clicks")) return { position, clk, dt };
+  const sw = reading.int("sw");
+  const clicks = reading.int("clicks");
+  if ((sw !== 0 && sw !== 1) || clicks === null || !Number.isSafeInteger(clicks) || clicks < 0)
+    throw new Error("Invalid encoder switch reading");
+  return { position, clk, dt, sw, clicks };
 }
 
 export function wiringCatalog() {
@@ -195,7 +202,7 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     .only("enabled", "pwm", "tach")
     .required("enabled", "pwm", "tach");
   const encoder = new Fields(root.value("encoder"), "rotary encoder")
-    .only("enabled", "clk", "dt")
+    .only("enabled", "clk", "dt", "sw", "target")
     .required("enabled", "clk", "dt");
   const strip = new Fields(root.value("strip"), "WS2815 strip")
     .only("enabled", "data", "pixels", "color")
@@ -221,13 +228,21 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     encoder: { enabled: enabled(encoder), clk: pin(encoder, "clk"), dt: pin(encoder, "dt") },
     strip: { enabled: enabled(strip), data: pin(strip, "data"), ...stripSettings(strip, catalog.strip.maxPixels) },
   };
+  function buttonTarget(control: Fields) {
+    const target = buttonTargets.find((group) => control.string("target") === group);
+    if (!target || !result[target].enabled) throw new Error("Choose an enabled button target");
+    return target;
+  }
+  if (encoder.has("sw")) result.encoder.sw = pin(encoder, "sw");
+  if (encoder.has("target")) {
+    if (!encoder.has("sw")) throw new Error("Connect SW before choosing an encoder switch target");
+    result.encoder.target = buttonTarget(encoder);
+  }
   if (root.has("button")) {
     const button = new Fields(root.value("button"), "momentary button")
       .only("gpio", "target")
       .required("gpio", "target");
-    const target = buttonTargets.find((group) => button.string("target") === group);
-    if (!target || !result[target].enabled) throw new Error("Choose an enabled button target");
-    result.button = { gpio: pin(button, "gpio"), target };
+    result.button = { gpio: pin(button, "gpio"), target: buttonTarget(button) };
   }
   if (
     result.sensor.sda % 2 !== 0 ||
@@ -240,6 +255,7 @@ export function picoWiring(value: unknown, transport: string | null, features: r
     ...(result.sensor.enabled ? [result.sensor.sda, result.sensor.scl] : []),
     ...(result.fan.enabled ? [result.fan.pwm, ...(result.fan.tach === null ? [] : [result.fan.tach])] : []),
     ...(result.encoder.enabled ? [result.encoder.clk, result.encoder.dt] : []),
+    ...(result.encoder.enabled && result.encoder.sw !== undefined ? [result.encoder.sw] : []),
     ...(result.strip.enabled ? [result.strip.data] : []),
     ...(result.button ? [result.button.gpio] : []),
   ];

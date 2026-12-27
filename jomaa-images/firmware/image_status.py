@@ -32,18 +32,20 @@ fan = None
 if wiring["fan"]["enabled"]:
     from fan import Fan
     fan = Fan(boot_id, image["installId"], wiring["fan"])
-encoder = None
-if wiring["encoder"]["enabled"]:
-    from rotary_encoder import RotaryEncoder
-    encoder = RotaryEncoder(wiring["encoder"])
 strip = None
 if wiring["strip"]["enabled"]:
     from ws2815 import WS2815
     strip = WS2815(wiring["strip"], settings["strip"])
+outputs = {"fan": fan, "strip": strip}
+encoder = None
+if wiring["encoder"]["enabled"]:
+    from rotary_encoder import RotaryEncoder
+    control = wiring["encoder"]
+    encoder = RotaryEncoder(control, settings["button"], outputs.get(control.get("target")))
 button = None
 if "button" in wiring:
     from momentary_button import MomentaryButton
-    target = {"fan": fan, "strip": strip}[wiring["button"]["target"]]
+    target = outputs[wiring["button"]["target"]]
     button = MomentaryButton(wiring["button"]["gpio"], settings["button"], target.toggle_pause)
 
 def tick(ip=None):

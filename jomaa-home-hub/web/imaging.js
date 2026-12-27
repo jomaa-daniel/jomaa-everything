@@ -1,5 +1,5 @@
 import { setupSharing, sharedLinks, sharedDrawing, simulateSharedDrawing } from "/debug/sharing.js";
-import { renderMonitor, clearMonitor } from "/manage/pin-monitor.js";
+import { renderMonitor, clearMonitor, clickCount } from "/manage/pin-monitor.js";
 import { setupFanControl } from "/manage/fan-control.js";
 import { activityKey, wireActivity } from "/manage/wire-activity.js";
 import {
@@ -78,6 +78,7 @@ const signalGroups = {
   tach: "fan",
   clk: "encoder",
   dt: "encoder",
+  sw: "encoder",
   data: "strip",
   gpio: "button",
 };
@@ -88,6 +89,7 @@ const signalLabels = {
   tach: "PWM controller / tach",
   clk: "Rotary encoder / CLK",
   dt: "Rotary encoder / DT",
+  sw: "Rotary encoder / SW",
   data: "WS2815 / DIN",
   gpio: "Momentary button / GPIO",
 };
@@ -97,6 +99,16 @@ const buttonTargetText = {
 };
 function buttonTargets(board) {
   return catalog.buttonTargets.filter((group) => board[group].enabled);
+}
+function renderButtonTarget(select, control, enabled, optional = false) {
+  const targets = buttonTargets(wiring);
+  const target = targets.includes(control.target) ? control.target : "";
+  const choices = optional || !target ? ["", ...targets] : targets;
+  const prompt = optional ? "Monitor only" : "Choose a target";
+  if (choices.length !== select.options.length || choices.some((value, i) => select.options[i].value !== value))
+    select.replaceChildren(...choices.map((value) => new Option(buttonTargetText[value]?.label ?? prompt, value)));
+  select.value = target;
+  select.disabled = !enabled || !targets.length;
 }
 let catalog;
 let targets = [];
@@ -471,6 +483,8 @@ function validation() {
   if (fan.enabled && fan.pwm === null) return "Connect PWM to finish the fan. Tach is optional.";
   if (encoder.enabled && (encoder.clk === null || encoder.dt === null))
     return "Connect both CLK and DT to finish the rotary encoder.";
+  if (encoder.enabled && encoder.target && !buttonTargets(wiring).includes(encoder.target))
+    return "Choose an enabled output for SW.";
   if (
     sensor.enabled &&
     (![sensor.sda, sensor.scl].every((p) => availablePins("sensor").includes(p)) ||
@@ -481,12 +495,13 @@ function validation() {
     return "Choose SDA and SCL pins on the selected I²C bus.";
   if (fan.enabled && (!pins.includes(fan.pwm) || (fan.tach !== null && !pins.includes(fan.tach))))
     return "Choose available PWM and tach pins.";
-  if (encoder.enabled && ![encoder.clk, encoder.dt].every((p) => pins.includes(p)))
-    return "Choose available CLK and DT pins.";
+  const encoderPins = [encoder.clk, encoder.dt];
+  if (encoder.sw !== undefined) encoderPins.push(encoder.sw);
+  if (encoder.enabled && !encoderPins.every((p) => pins.includes(p))) return "Choose available CLK and DT pins.";
   const used = [
     ...(sensor.enabled ? [sensor.sda, sensor.scl] : []),
     ...(fan.enabled ? [fan.pwm, ...(fan.tach === null ? [] : [fan.tach])] : []),
-    ...(encoder.enabled ? [encoder.clk, encoder.dt] : []),
+    ...(encoder.enabled ? encoderPins : []),
     ...(strip.enabled ? [strip.data] : []),
     ...(button ? [button.gpio] : []),
   ];
@@ -499,7 +514,8 @@ function connectionSummary(group, value) {
   if (group === "sensor")
     return `I²C${connection.bus} / 0x${connection.address.toString(16)} / SDA ${pin(connection.sda)} / SCL ${pin(connection.scl)}`;
   if (group === "fan") return `PWM ${pin(connection.pwm)} / tach ${pin(connection.tach)}`;
-  return `CLK ${pin(connection.clk)} / DT ${pin(connection.dt)}`;
+  const sw = connection.sw === undefined ? "" : ` / SW ${pin(connection.sw)}`;
+  return `CLK ${pin(connection.clk)} / DT ${pin(connection.dt)}${sw}`;
 }
 function updateApplyStatus() {
   if (!wifiReady()) return;
@@ -515,7 +531,7 @@ const pinBus = (gpio) => Math.floor(gpio / 2) % 2;
 const signals = Object.keys(signalGroups);
 function assigned(signal) {
   const group = signalGroup(signal);
-  return wiredGroup(group) ? wiring[group][signal] : null;
+  return wiredGroup(group) ? (wiring[group][signal] ?? null) : null;
 }
 function onPin(gpio) {
   return signals.find((signal) => assigned(signal) === gpio);
@@ -853,9 +869,16 @@ function pair(a, b) {
   }
   return null;
 }
+function clearSignal(signal) {
+  if (signal === "sw") {
+    delete wiring.encoder.sw;
+    delete wiring.encoder.target;
+    delete diagram.controls?.encoderClicks;
+  } else wiring[signalGroup(signal)][signal] = null;
+}
 function detach(button) {
   const signal = button.dataset.signal || onPin(Number(button.dataset.gpio));
-  if (signal) wiring[signalGroup(signal)][signal] = null;
+  if (signal) clearSignal(signal);
   else {
     const port = button.dataset.port && powerTarget(button) ? button : connectedPort(button);
     delete diagram.power[port.dataset.port];
@@ -906,8 +929,7 @@ for (const group of wiringGroups) {
       const { gpio, target } = catalog.button;
       wiring.button = { gpio, target: available.includes(target) ? target : (available[0] ?? target) };
     } else wiring[group].enabled = true;
-    const part = wiring[group];
-    for (const signal of signals) if (signalGroup(signal) === group) part[signal] = null;
+    for (const signal of signals) if (signalGroup(signal) === group) clearSignal(signal);
     render();
   };
   $("remove-" + group).onclick = () => {
@@ -918,6 +940,8 @@ for (const group of wiringGroups) {
       delete diagram.controls?.buttonClicks;
       delete diagram.power["button-ground"];
     } else wiring[group] = { ...baseline[group], enabled: false };
+    if (group === "encoder") clearSignal("sw");
+    if (wiring.encoder.target === group) delete wiring.encoder.target;
     choice = null;
     render();
   };
@@ -925,6 +949,13 @@ for (const group of wiringGroups) {
 $("button-target").onchange = () => {
   wiring.button.target = $("button-target").value;
   delete diagram.controls?.buttonClicks;
+  render();
+};
+$("encoder-target").onchange = () => {
+  const target = $("encoder-target").value;
+  if (target) wiring.encoder.target = target;
+  else delete wiring.encoder.target;
+  delete diagram.controls?.encoderClicks;
   render();
 };
 $("sensor-address").replaceChildren(
@@ -1015,18 +1046,8 @@ function renderDiagram() {
   }
   $("encoder-controls").hidden = !virtual() || !!shared;
   $("press-button").hidden = !virtual() || !!shared;
-  if (wiring.button) {
-    const select = $("button-target");
-    const targets = buttonTargets(wiring);
-    const target = targets.includes(wiring.button.target) ? wiring.button.target : "";
-    const choices = target ? targets : ["", ...targets];
-    if (choices.length !== select.options.length || choices.some((value, i) => select.options[i].value !== value))
-      select.replaceChildren(
-        ...choices.map((value) => new Option(buttonTargetText[value]?.label ?? "Choose a target", value)),
-      );
-    select.value = target;
-    select.disabled = !enabled || !targets.length;
-  }
+  if (wiring.button) renderButtonTarget($("button-target"), wiring.button, enabled);
+  renderButtonTarget($("encoder-target"), wiring.encoder, enabled && assigned("sw") !== null, true);
   const pixels = Number.isFinite(wiring.strip.pixels) ? String(wiring.strip.pixels) : "";
   if ($("strip-pixels").value !== pixels) $("strip-pixels").value = pixels;
   $("strip-pixels").max = catalog.strip.maxPixels;
@@ -1092,7 +1113,7 @@ function renderDiagram() {
       button.dataset.wire = linked ? part.dataset.trunk : "";
       button.onclick = () => {
         if (linked) {
-          wiring[signalGroup(part.dataset.trunk)][part.dataset.trunk] = null;
+          clearSignal(part.dataset.trunk);
           render();
         }
       };
@@ -1482,6 +1503,11 @@ function observeCapture(data, wiring) {
     for (const signal of ["clk", "dt"])
       if (levels.some((level) => level[signal] !== last.encoder[signal]))
         observed.push([signal, encoder[signal], "in"]);
+    if (
+      encoder.sw !== undefined &&
+      levels.some((level) => level.sw !== last.encoder.sw || level.clicks !== last.encoder.clicks)
+    )
+      observed.push(["sw", encoder.sw, "in"]);
   }
   confirmActivity(observed, data.ageMilliseconds);
 }
@@ -2118,7 +2144,9 @@ function showSamples(data) {
   setText("debug-fan-pins", connectionSummary("fan", savedWiring()));
   setText("debug-encoder-pins", connectionSummary("encoder", savedWiring()));
   setText("debug-encoder-position", encoder.enabled ? `Position ${last?.encoder?.position ?? "—"}` : "");
-  setText("debug-encoder-levels", last?.encoder ? `CLK ${last.encoder.clk} / DT ${last.encoder.dt}` : "");
+  const reading = last?.encoder;
+  const sw = reading?.sw === undefined ? "" : ` / SW ${reading.sw} · ${clickCount(reading.clicks)}`;
+  setText("debug-encoder-levels", reading ? `CLK ${reading.clk} / DT ${reading.dt}${sw}` : "");
   for (const id of ["debug-temperature", "debug-register", "debug-duty", "debug-rpm", "debug-stats"]) setText(id, "");
   $("fan-key").hidden = !fan.enabled || last?.edges == null;
   if (!last) return;
@@ -2178,6 +2206,8 @@ function showSamples(data) {
           row.level,
           row.encoder?.position,
           row.encoder ? `${row.encoder.clk} / ${row.encoder.dt}` : null,
+          row.encoder?.sw,
+          row.encoder?.clicks,
         ])
           tr.append(element("td", value ?? "—"));
         return tr;
@@ -2336,9 +2366,11 @@ function toggleSimulation() {
     } else if (hasBoardWiring()) {
       if (virtualPart("strip")) wiring.strip = structuredClone(desiredWiring().strip);
       if (virtualPart("button")) delete wiring.button;
+      if (wiring.encoder.target && !buttonTargets(wiring).includes(wiring.encoder.target)) delete wiring.encoder.target;
       diagram.power = physicalConnections(diagram.power);
     }
     delete diagram.controls?.buttonClicks;
+    delete diagram.controls?.encoderClicks;
     simulating = false;
     void refresh({ automatic: true });
   } else {
@@ -2448,6 +2480,7 @@ function simulationInputs(snapshot = false) {
     ready.encoder = catalog.defaults.encoder;
   if (!ready.strip.enabled || !Number.isInteger(ready.strip.data) || !$("strip-pixels").validity.valid)
     ready.strip = catalog.defaults.strip;
+  if (ready.encoder.target && !buttonTargets(ready).includes(ready.encoder.target)) delete ready.encoder.target;
   const targetReady = ready.button && buttonTargets(ready).includes(ready.button.target);
   if (ready.button && (!Number.isInteger(ready.button.gpio) || !targetReady)) delete ready.button;
   const stripFault = !wiring.strip.enabled
@@ -2489,6 +2522,8 @@ function simulationInputs(snapshot = false) {
     reachesHeader(canvas.querySelector('[data-port="encoder-power"]'), powerTarget) &&
     reachesHeader(canvas.querySelector('[data-port="encoder-ground"]'), powerTarget);
   const encoderSteps = diagram.controls?.encoderSteps ?? 0;
+  const switchConnected = encoderPowered && Number.isInteger(ready.encoder.sw);
+  const encoderClicks = switchConnected ? (diagram.controls?.encoderClicks ?? 0) : 0;
   const buttonConnected = ready.button && reachesHeader($("button-fields").querySelector("[data-port]"), powerTarget);
   if (!snapshot) {
     $("press-button").disabled = !buttonConnected;
@@ -2502,6 +2537,7 @@ function simulationInputs(snapshot = false) {
     }
   }
   if (!snapshot && wiring.encoder.enabled) {
+    $("encoder-click").disabled = !switchConnected || encoderClicks >= catalog.simulation.maxEncoderSteps;
     for (const id of ["encoder-left", "encoder-right", "encoder-reset"]) $(id).disabled = !encoderPowered;
     if (!ready.encoder.enabled) simOutput($("encoder-fields"), "Connect CLK and DT");
     else if (!encoderPowered) simOutput($("encoder-fields"), "Connect + to 3V3 and GND to ground");
@@ -2513,6 +2549,7 @@ function simulationInputs(snapshot = false) {
     sensorPowered,
     encoderPowered: Boolean(encoderPowered),
     encoderSteps,
+    ...(switchConnected ? { encoderClicks } : {}),
     ...(buttonConnected ? { buttonClicks: diagram.controls?.buttonClicks ?? 0 } : {}),
     temperature: Number($("sim-temp").value),
     automatic: $("sim-mode").value === "auto",
@@ -2559,6 +2596,7 @@ async function runSimulation() {
     }
     if (result.encoder && body.encoderSteps)
       observed.push(["clk", body.wiring.encoder.clk, "in"], ["dt", body.wiring.encoder.dt, "in"]);
+    if (result.encoder?.clicks) observed.push(["sw", body.wiring.encoder.sw, "in"]);
     if (body.buttonClicks) observed.push(["gpio", body.wiring.button.gpio, "in"]);
     if (result.strip) observed.push(["data", result.strip.gpio, "out"]);
     confirmActivity(observed);
@@ -2572,7 +2610,11 @@ async function runSimulation() {
     setText("sim-command", result.percent + "% PWM");
     setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
     if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
-    if (result.encoder) simOutput($("encoder-fields"), `Position ${result.encoder.position}`);
+    if (result.encoder) {
+      const clicks = result.encoder.clicks;
+      const sw = clicks === undefined ? "" : ` · SW ${clickCount(clicks)}`;
+      simOutput($("encoder-fields"), `Position ${result.encoder.position}${sw}`);
+    }
     if (body.wiring.button && !$("press-button").disabled) {
       const text = buttonTargetText[body.wiring.button.target];
       simOutput($("button-fields"), result.buttonPaused ? text.paused : text.active);
@@ -2637,6 +2679,11 @@ $("press-button").onclick = () => {
   diagram.controls = { ...diagram.controls, buttonClicks };
   queueSimulation();
 };
+$("encoder-click").onclick = () => {
+  if (!virtual() || shared) return;
+  diagram.controls = { ...diagram.controls, encoderClicks: (diagram.controls?.encoderClicks ?? 0) + 1 };
+  queueSimulation();
+};
 for (const [id, turn] of [
   ["encoder-left", -1],
   ["encoder-right", 1],
@@ -2647,6 +2694,7 @@ for (const [id, turn] of [
     const limit = catalog.simulation.maxEncoderSteps;
     const steps = (diagram.controls?.encoderSteps ?? 0) + turn;
     diagram.controls = { ...diagram.controls, encoderSteps: turn ? Math.max(-limit, Math.min(limit, steps)) : 0 };
+    if (!turn) delete diagram.controls.encoderClicks;
     queueSimulation();
   };
 }

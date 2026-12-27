@@ -24,7 +24,7 @@ class WiringTests(unittest.TestCase):
     def test_custom_pins_are_written_to_the_image(self):
         self.wiring["sensor"].update(enabled=True, sda=8, scl=9)
         self.wiring["fan"].update(enabled=True, pwm=22, tach=14)
-        self.wiring["encoder"].update(enabled=True, clk=18, dt=19)
+        self.wiring["encoder"].update(enabled=True, clk=18, dt=19, sw=26, target="fan")
         self.wiring["strip"].update(enabled=True, data=20, pixels=37, color="#d72946")
         self.wiring["button"] = {"gpio": 21, "target": "fan"}
         with tempfile.TemporaryDirectory() as temp:
@@ -48,9 +48,22 @@ class WiringTests(unittest.TestCase):
             self.assertNotIn("Conflict", sheet)
             self.assertIn("Rotary encoder · CLK", sheet)
             self.assertIn("Rotary encoder · DT", sheet)
+            self.assertIn("Rotary encoder · SW", sheet)
             self.assertIn("WS2815 · DIN", sheet)
             self.assertIn("Momentary button", sheet)
             self.assertTrue((output / "momentary_button.py").is_file())
+
+    def test_encoder_switch_needs_a_free_gpio_and_works_without_a_standalone_button(self):
+        self.wiring["encoder"].update(enabled=True, sw=18)
+        request = {"features": ["encoder"], "wifi": None, "wiring": self.wiring}
+        with tempfile.TemporaryDirectory() as temp:
+            image = Path(temp) / "image"
+            images.prepare(image, request, self.config)
+            self.assertTrue((image / "momentary_button.py").is_file())
+        for pin in (0, 1, self.wiring["encoder"]["clk"], self.wiring["encoder"]["dt"]):
+            self.wiring["encoder"]["sw"] = pin
+            with self.subTest(pin=pin), self.assertRaises(images.ImageError):
+                images.validate_request(request, self.config)
 
     def test_adding_button_retains_installed_fan_gpio_assignments(self):
         self.wiring["fan"].update(enabled=True, pwm=10, tach=9)

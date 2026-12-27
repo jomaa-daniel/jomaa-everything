@@ -35,6 +35,7 @@ export async function simulate(value: unknown) {
     "fans",
     "encoderPowered",
     "encoderSteps",
+    "encoderClicks",
     "buttonClicks",
   );
   const temperature = input.number("temperature"),
@@ -44,6 +45,7 @@ export async function simulate(value: unknown) {
     sensorPowered = input.bool("sensorPowered"),
     encoderPowered = input.bool("encoderPowered"),
     encoderSteps = input.int("encoderSteps"),
+    encoderClicks = input.has("encoderClicks") ? input.int("encoderClicks") : 0,
     buttonClicks = input.has("buttonClicks") ? input.int("buttonClicks") : 0;
   if (
     minCelsius === null ||
@@ -59,6 +61,9 @@ export async function simulate(value: unknown) {
     encoderPowered === null ||
     encoderSteps === null ||
     Math.abs(encoderSteps) > maxEncoderSteps ||
+    encoderClicks === null ||
+    encoderClicks < 0 ||
+    encoderClicks > maxEncoderSteps ||
     buttonClicks === null ||
     buttonClicks < 0 ||
     buttonClicks > 2 ||
@@ -73,6 +78,8 @@ export async function simulate(value: unknown) {
   let fans;
   try {
     wiring = picoWiring(input.value("wiring"), transport);
+    if (encoderClicks && (!encoderPowered || !wiring.encoder.enabled || wiring.encoder.sw === undefined))
+      throw new Error("Power the rotary encoder and connect SW before clicking");
     if (buttonClicks && !wiring.button) throw new Error("Connect a momentary button before clicking");
     const channels = new Map<number, number | null>();
     fans = input.list("fans").map((item) => {
@@ -123,6 +130,7 @@ export async function simulate(value: unknown) {
           fans,
           encoderPowered,
           encoderSteps,
+          encoderClicks,
           buttonClicks,
         }),
       );

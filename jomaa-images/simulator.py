@@ -173,6 +173,7 @@ def run():
     max_pixels = config["strip"]["maxPixels"]
     wire = wiring.validate(inputs["wiring"], inputs["transport"], runtime, max_pixels)
     button_clicks = inputs.get("buttonClicks", 0)
+    encoder_clicks = inputs.get("encoderClicks", 0)
     if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
@@ -180,6 +181,8 @@ def run():
             or type(inputs["pwmInverted"]) is not bool
             or type(inputs["encoderPowered"]) is not bool or type(inputs["encoderSteps"]) is not int
             or abs(inputs["encoderSteps"]) > model["maxEncoderSteps"]
+            or type(encoder_clicks) is not int or not 0 <= encoder_clicks <= model["maxEncoderSteps"]
+            or encoder_clicks and not (wire["encoder"]["enabled"] and "sw" in wire["encoder"] and inputs["encoderPowered"])
             or type(button_clicks) is not int or not 0 <= button_clicks <= 2
             or button_clicks and "button" not in wire
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
@@ -254,28 +257,34 @@ def run():
         save(health.STREAM_SETTINGS_FILE, runtime)
         import main
         status = main.status
-        encoder = None
-        if status.encoder is not None and inputs["encoderPowered"]:
+        encoder = status.encoder if inputs["encoderPowered"] else None
+        if encoder is not None:
             rotate(wire["encoder"], inputs["encoderSteps"])
-            encoder = status.encoder.state()
         fans = FanBank(status)
+        if encoder is not None and wire["encoder"].get("target") == "fan":
+            encoder.target = fans
         status.fan = fans
         button = status.button
         if button is not None and wire["button"]["target"] == "fan":
             button.clicked = fans.toggle_pause
 
+        def click(control, count):
+            nonlocal now
+            for _ in range(count):
+                for level in (0, 1):
+                    control.pin.drive(level)
+                    now += config["button"]["debounceMilliseconds"]
+                    control.timer.callback(control.timer)
+
         def advance(_):
             nonlocal now
             if now:
                 raise Finished()
-            for _ in range(button_clicks):
-                for level in (0, 1):
-                    button.pin.drive(level)
-                    now += config["button"]["debounceMilliseconds"]
-                    button.timer.callback(button.timer)
-            duration = config["fan"]["pollMilliseconds"]
-            now = max(now, duration)
-            fans.advance(duration)
+            click(button, button_clicks)
+            if encoder_clicks:
+                click(encoder.switch, encoder_clicks)
+            now = max(now, config["fan"]["pollMilliseconds"])
+            fans.advance(now)
 
         time.sleep_ms = advance
         time.sleep = lambda _:sys.exit("Unexpected firmware retry")
@@ -302,7 +311,8 @@ def run():
                              else any(fan.get("pausedByButton", False) for fan in readings))
         print(json.dumps({"transfers": transfers, "firmware":health.FIRMWARE,"temperature":status.sensor_celsius,
                           "raw":status.sensor.raw if status.sensor_celsius is not None else None,
-                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,"encoder":encoder,"strip":strip,
+                          "error":status.sensor_error,"percent":hub.percent,"fans":readings,
+                          "encoder":encoder.state() if encoder is not None else None,"strip":strip,
                           "buttonPaused":button_paused}))
 
 

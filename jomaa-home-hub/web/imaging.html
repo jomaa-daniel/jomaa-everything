@@ -312,6 +312,8 @@
                         <th>Tach level</th>
                         <th>Encoder position</th>
                         <th>CLK / DT</th>
+                        <th>SW</th>
+                        <th>Clicks</th>
                       </tr>
                     </thead>
                     <tbody id="debug-rows"></tbody>
@@ -410,17 +412,6 @@
                           aria-label="Rotary encoder"
                           hidden
                         >
-                          <button type="button" class="terminal" data-signal="clk">CLK</button>
-                          <button type="button" class="terminal" data-signal="dt">DT</button>
-                          <button
-                            type="button"
-                            class="terminal"
-                            data-port="encoder-power"
-                            data-kind="3V3"
-                            aria-label="Encoder + (3V3)"
-                          >
-                            +
-                          </button>
                           <button
                             type="button"
                             class="terminal"
@@ -430,9 +421,23 @@
                           >
                             GND
                           </button>
+                          <button
+                            type="button"
+                            class="terminal"
+                            data-port="encoder-power"
+                            data-kind="3V3"
+                            aria-label="Encoder + (3V3)"
+                          >
+                            +
+                          </button>
+                          <button type="button" class="terminal" data-signal="sw">SW</button>
+                          <button type="button" class="terminal" data-signal="dt">DT</button>
+                          <button type="button" class="terminal" data-signal="clk">CLK</button>
+                          <label>SW action<select id="encoder-target" aria-label="Encoder SW action"></select></label>
                           <div id="encoder-controls" role="group" aria-label="Turn virtual rotary encoder" hidden>
                             <button type="button" id="encoder-left" aria-label="Turn counterclockwise">−</button>
                             <button type="button" id="encoder-right" aria-label="Turn clockwise">+</button>
+                            <button type="button" id="encoder-click">Click SW</button>
                             <button type="button" id="encoder-reset">Reset</button>
                           </div>
                           <button type="button" id="remove-encoder" class="erase" aria-label="Remove rotary encoder">
@@ -709,7 +714,7 @@
         </g>
         <g id="part-encoder">
           <rect x="33" y="8" width="78" height="58" rx="5" fill="#174144" stroke="#81b3aa" stroke-width="2" />
-          <path d="M51 63v13m14-13v13m14-13v13m14-13v13" stroke="url(#alloy)" stroke-width="5" />
+          <path d="M44 63v13m14-13v13m14-13v13m14-13v13m14-13v13" stroke="url(#alloy)" stroke-width="5" />
           <circle cx="72" cy="35" r="25" fill="url(#alloy)" />
           <circle
             cx="72"

@@ -253,7 +253,8 @@
 #canvas [data-wire="data"] {
   --wire: #bdb4ff;
 }
-#canvas [data-wire="gpio"] {
+#canvas [data-wire="gpio"],
+#canvas [data-wire="sw"] {
   --wire: #93cae6;
 }
 #canvas button[data-wire]:not([data-wire=""]) {
@@ -305,6 +306,15 @@
 .part.encoder {
   grid-area: 2/1;
   --component-width: 138px;
+}
+#canvas .encoder .component {
+  min-height: calc(5 * var(--spacing));
+}
+#encoder-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
 }
 .part.strip {
   grid-area: 1/3;

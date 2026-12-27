@@ -41,6 +41,12 @@ def validate(value, transport, runtime, max_pixels, features=()):
     if not isinstance(value, dict) or set(value) - {"button"} != fields.keys():
         raise ValueError("Supply all Pico module wiring")
     pins = {"sensor": ("sda", "scl"), "fan": ("pwm", "tach"), "encoder": ("clk", "dt"), "strip": ("data",)}
+    encoder = value["encoder"]
+    if isinstance(encoder, dict) and "sw" in encoder:
+        fields["encoder"].add("sw")
+        pins["encoder"] += ("sw",)
+        if "target" in encoder:
+            fields["encoder"].add("target")
     used = []
     for group, keys in fields.items():
         module = value[group]
@@ -61,9 +67,12 @@ def validate(value, transport, runtime, max_pixels, features=()):
         if (not isinstance(button, dict) or set(button) != {"gpio", "target"}
                 or type(button["gpio"]) is not int or button["gpio"] not in pinout.HEADER):
             raise ValueError("Choose a Pico header GPIO for the button")
-        if button["target"] not in BUTTON_TARGETS or not value[button["target"]]["enabled"]:
-            raise ValueError("Choose an enabled button target")
         used.append(button["gpio"])
+    for control in (value.get("button", {}), encoder):
+        if "target" in control:
+            target = control["target"]
+            if target not in BUTTON_TARGETS or not value[target]["enabled"]:
+                raise ValueError("Choose an enabled button target")
     sensor = value["sensor"]
     strip = value["strip"]
     if (type(strip["pixels"]) is not int or not 1 <= strip["pixels"] <= max_pixels
