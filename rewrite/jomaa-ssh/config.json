@@ -1,0 +1,18 @@
+{
+  "client": {
+    "alias": "jerry",
+    "user": "jerry",
+    "binary": "~/.local/bin/cloudflared",
+    "releaseTimeoutSeconds": 60,
+    "instructions": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+  },
+  "server": {
+    "binary": "/usr/sbin/sshd",
+    "state": "~/.local/share/jomaa-ssh",
+    "unit": "jomaa-ssh.service",
+    "commandTimeoutSeconds": 120,
+    "loginGraceSeconds": 20,
+    "maxAuthTries": 3,
+    "restartSeconds": 2
+  }
+}
