@@ -63,6 +63,11 @@ Use **Open Pico Imaging** for USB flashing. This browser remembers the selected
 Pico for your account and reopens it when available. Signing out clears the
 selection.
 
+When a Pico disconnects, you can keep editing its wiring and simulate the draft.
+The browser saves disconnected edits for that Pico and account. After reconnecting,
+choose **Save connections** to apply the draft or **Discard draft** to restore the
+Pico’s saved signal assignments.
+
 Add an MCP9808 or four-pin fan. Tap any connected pin to remove its wire.
 Tap two free pins in either order or drag between them to connect. The first
 SDA or SCL pin sets the I²C bus. **Save connections** sends the signal
