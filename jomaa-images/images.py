@@ -341,7 +341,7 @@ def prepare(output, request, config, device_config=None, certificate=None):
         shutil.copyfile(FIRMWARE / "rotary_encoder.py", output / "rotary_encoder.py")
     if "ws2815" in request["features"]:
         shutil.copyfile(FIRMWARE / "ws2815.py", output / "ws2815.py")
-    if "button" in request["features"]:
+    if "button" in request["features"] or "encoder" in request["features"]:
         shutil.copyfile(FIRMWARE / "momentary_button.py", output / "momentary_button.py")
     if "fan" in request["features"] or "health" in request["features"]:
         private_json(output / "fan_settings.json", config["fan"])
@@ -366,7 +366,8 @@ def prepare(output, request, config, device_config=None, certificate=None):
                 module.private_write(output / "health_ca.der", certificate)
     diagram_config = {**config, "fan": {**config["fan"], "gpio": connections["fan"]["pwm"],
                                       "tachGpio": connections["fan"]["tach"]},
-                      "encoder": {key: connections["encoder"][key] for key in config["encoder"]},
+                      "encoder": {key: connections["encoder"][key] for key in ("clk", "dt", "sw")
+                                  if key in connections["encoder"]},
                       "strip": {**config["strip"], "gpio": connections["strip"]["data"]}}
     if "button" in connections:
         diagram_config["button"] = connections["button"]

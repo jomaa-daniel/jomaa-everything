@@ -9,7 +9,7 @@ CONFIG = json.loads((ROOT / 'jomaa-images/config.json').read_text())
 
 
 class SimulatorTests(unittest.TestCase):
-    def simulate(self, encoder=False, strip=False, button=None, fan=True, **changes):
+    def simulate(self, encoder=False, strip=False, button=None, fan=True, switch=None, **changes):
         payload = {"transport": CONFIG["defaultWifiTransport"], "wiring": {"sensor": {"enabled": True, "bus": 0, "sda": 4, "scl": 5, "address": 24},
                               "fan": {"enabled": fan, "pwm": 15, "tach": 14},
                               "encoder": {"enabled": encoder, "clk": 20, "dt": 21},
@@ -19,6 +19,8 @@ class SimulatorTests(unittest.TestCase):
                    "encoderPowered": False, "encoderSteps": 0, **changes}
         if button:
             payload["wiring"]["button"] = {"gpio": CONFIG["button"]["gpio"], "target": button}
+        if switch:
+            payload["wiring"]["encoder"].update(switch)
         return json.loads(subprocess.check_output(CONFIG["simulation"]["command"], cwd=ROOT,
                                                   input=json.dumps(payload), text=True))
 
@@ -31,6 +33,18 @@ class SimulatorTests(unittest.TestCase):
     def test_strip_decodes_the_firmware_frame_on_the_assigned_pin(self):
         self.assertIsNone(self.simulate()["strip"])
         self.assertEqual(self.simulate(strip=True)["strip"], {"gpio": 18, "pixels": 37, "color": "#d72946"})
+
+    def test_shaft_clicks_use_the_button_driver_independently_of_rotation(self):
+        for target in (None, "fan", "strip"):
+            switch = {"sw": 19}
+            if target:
+                switch["target"] = target
+            for clicks in (1, 2):
+                result = self.simulate(encoder=True, switch=switch, encoderPowered=True, encoderSteps=-3,
+                                       encoderClicks=clicks, strip=True, automatic=False, percent=46)
+                self.assertEqual(result["encoder"], {"position": -3, "clk": 1, "dt": 1, "sw": 1, "clicks": clicks})
+                self.assertEqual(result["fans"][0]["percent"], 0 if target == "fan" and clicks == 1 else 46)
+                self.assertEqual(result["strip"]["color"], "#000000" if target == "strip" and clicks == 1 else "#d72946")
 
     def test_register_decode_and_temperature_response(self):
         cold = self.simulate(temperature=-10.5)

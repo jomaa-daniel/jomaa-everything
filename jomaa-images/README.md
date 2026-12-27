@@ -115,7 +115,9 @@ Select **Rotary encoder** in Pico Imaging. The pinout sheet shows the CLK and DT
 
 In **Pico Debug**, select the physical Pico, add or move its encoder wires, then choose **Save connections**. The Pico restarts with the selected signal GPIOs. If you simulated the connected board first, stop the simulation to save those edits. **Health check** and **Wi-Fi** enable wireless saving and the **Start debug** live view. For a USB-only image, select the Pico's USB connection to save. Use the wiring drawing to place power and ground and to plan simulation-only parts.
 
-In the simulator, wire all four terminals and use the turn buttons. The virtual knob sends CLK and DT transitions through the same firmware decoder. The pin monitor shows the decoded position and input levels.
+For a five-pin encoder, connect **GND** to ground, **+** to 3V3 and **SW**, **DT** and **CLK** to separate GPIOs. SW is optional. Pressing the shaft pulls SW low. A debounced release counts one click. The encoder settings let you monitor clicks or toggle a fan or WS2815 strip. Rotation works with SW disconnected.
+
+In the simulator, use the turn buttons and **Click SW**. The virtual knob sends transitions through the firmware decoder and button handler. The pin monitor shows the decoded position, input levels and switch clicks.
 
 ## WS2815 RGB strip
 

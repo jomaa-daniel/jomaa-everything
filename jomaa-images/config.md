@@ -48,7 +48,7 @@
 | `simulation.command` | Fixed interpreter and simulator script, relative to the release. |
 | `simulation.maxConcurrent` | Maximum simultaneous simulation jobs on a hub. |
 | `simulation.maxFans` | Maximum simulated fan channels in a request. |
-| `simulation.maxEncoderSteps` | Maximum absolute number of quadrature cycles in one simulation run. |
+| `simulation.maxEncoderSteps` | Maximum rotation steps in either direction and maximum shaft clicks per simulation run. |
 | `simulation.oled` | Virtual monochrome I²C display. |
 | `simulation.oled.model` | Board marking shown by the display controls. |
 | `simulation.oled.width` | Display width in pixels. |
