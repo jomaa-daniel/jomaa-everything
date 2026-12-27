@@ -1,0 +1,19 @@
+{
+  "commandTimeoutMs": 15000,
+  "commissionTimeoutMs": 300000,
+  "requestTimeoutMs": 360000,
+  "headersTimeoutMs": 10000,
+  "closeTimeoutMs": 10000,
+  "pruneIntervalMs": 3600000,
+  "bodyBytes": 65536,
+  "reportBytes": 4096,
+  "reportRetrySeconds": 15,
+  "loginFailures": 5,
+  "globalFailures": 50,
+  "loginWindowMs": 900000,
+  "limiterClients": 10000,
+  "healthDatabase": "data/health.sqlite",
+  "organizationDatabase": "organization.sqlite",
+  "layout": "config.json",
+  "fabric": "data/matter"
+}

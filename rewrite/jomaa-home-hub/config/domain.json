@@ -1,0 +1,33 @@
+{
+  "sqliteBusyMs": 5000,
+  "layout": {
+    "timeoutMs": 15000,
+    "maxBytes": 1048576,
+    "command": ["python3", "scripts/assign_matter_group.py"]
+  },
+  "matter": {
+    "endpoint": 1,
+    "minKelvin": 2700,
+    "maxKelvin": 6500,
+    "maxNodeIdAttempts": 5,
+    "inventoryFile": "inventory.sqlite",
+    "otaDirectory": "ota-uploads",
+    "initialRetryMs": 1000,
+    "maxRetryMs": 30000,
+    "probeMs": 30000
+  },
+  "govee": {
+    "baseURL": "https://openapi.api.govee.com",
+    "timeoutMs": 10000,
+    "maxBytes": 1048576
+  },
+  "health": {
+    "retentionDays": 30,
+    "intervalSeconds": 60,
+    "reportMinimumMs": 5000,
+    "offlineMinimumSeconds": 90,
+    "offlineIntervals": 3,
+    "logLimit": 100,
+    "logMax": 200
+  }
+}

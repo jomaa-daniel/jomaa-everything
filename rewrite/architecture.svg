@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120" role="img" aria-labelledby="title desc">
+  <title id="title">How the home hub handles a request</title>
+  <desc id="desc">A page sends an operation through a gateway. The hub binds each route to its permission and handler. Dispatch checks access and chooses a local feature or a remote hub. Feature services control writes to storage and hardware.</desc>
+  <defs>
+    <style>
+      text{font-family:Inter,"DejaVu Sans",sans-serif;fill:#142f43}
+      .h{font-size:43px;font-weight:bold;letter-spacing:-1.2px}
+      .section{font-size:17px;letter-spacing:2.3px;font-weight:bold;fill:#49647b}
+      .name{font-size:23px;font-weight:bold}
+      .body{font-size:19px;fill:#395268}
+      .small{font-size:17px;fill:#425e71}
+      .code{font-size:18px;font-family:"DejaVu Sans Mono",monospace;fill:#136659}
+      .note{font-size:17px;fill:#176757;font-weight:bold}
+      .flow{fill:none;stroke:#3c667d;stroke-width:3;marker-end:url(#arr);stroke-linejoin:round}
+      .line{fill:none;stroke:#3c667d;stroke-width:3}
+      .card{fill:#fff;stroke:#c6d6df;stroke-width:2}
+      .dark{fill:#13374b}
+      .light{fill:#fff}
+      .mint{fill:#95edcc}
+    </style>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="6.3" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#3c667d"/></marker>
+  </defs>
+  <rect width="1600" height="1120" rx="24" fill="#f4f8fa"/>
+  <text x="56" y="56" class="section">JOMAA HOME HUB  /  ARCHITECTURE</text>
+  <text x="54" y="117" class="h">How the hub handles a request</text>
+  <rect x="1098" y="58" width="446" height="64" rx="32" fill="#d9f1eb"/>
+  <text x="1321" y="98" text-anchor="middle" class="note">9 pages   ·   76 routes   ·   1 access policy</text>
+
+  <text x="56" y="179" class="section">01   BROWSER</text>
+  <rect x="56" y="204" width="520" height="158" rx="17" class="card"/>
+  <text x="82" y="244" class="name">Pages and views</text>
+  <text x="82" y="278" class="body">Home, Join, Accounts, Secrets</text>
+  <text x="82" y="306" class="body">Devices, Lights, Cameras</text>
+  <text x="82" y="334" class="body">Pico Debug, Prototype</text>
+  <path d="M576 283H638" class="flow"/>
+  <rect x="644" y="204" width="426" height="158" rx="17" class="card"/>
+  <text x="670" y="244" class="name">Page controllers</text>
+  <text x="670" y="278" class="body">Keep selections and drafts local.</text>
+  <text x="670" y="306" class="body">Cancel superseded requests.</text>
+  <text x="670" y="337" class="code">BoardSession · RequestScope</text>
+  <path d="M1070 283H1132" class="flow"/>
+  <rect x="1138" y="204" width="406" height="158" rx="17" class="card"/>
+  <text x="1164" y="244" class="name">Feature gateways</text>
+  <text x="1164" y="278" class="body">Encode IDs and commands.</text>
+  <text x="1164" y="306" class="body">Send requests to the hub.</text>
+  <text x="1164" y="337" class="code">BoardGateway · JSON client</text>
+  <path d="M1341 362V429" class="flow"/>
+  <text x="1358" y="405" class="small">HTTPS</text>
+
+  <text x="56" y="412" class="section">02   HUB</text>
+  <rect x="1138" y="435" width="406" height="154" rx="17" class="dark"/>
+  <text x="1164" y="476" class="name light">Match the request</text>
+  <text x="1164" y="510" class="body light">Each handler declares its route,</text>
+  <text x="1164" y="538" class="body light">permission and response limit.</text>
+  <text x="1164" y="566" class="code mint">Api · Router</text>
+  <path d="M1138 513H1076" class="flow"/>
+  <rect x="644" y="435" width="426" height="154" rx="17" class="dark"/>
+  <text x="670" y="476" class="name light">Check access</text>
+  <text x="670" y="510" class="body light">Verify the caller and origin.</text>
+  <text x="670" y="538" class="body light">Select the authorized home.</text>
+  <text x="670" y="566" class="code mint">Dispatch · Principal</text>
+  <path d="M644 513H582" class="flow" stroke-dasharray="7 4"/>
+  <rect x="56" y="435" width="520" height="154" rx="17" fill="#e7eef9" stroke="#c4d5ed" stroke-width="2"/>
+  <text x="82" y="476" class="name">Remote home</text>
+  <text x="82" y="510" class="body">Forward a signed request. The receiving</text>
+  <text x="82" y="538" class="body">hub verifies the delegated permission.</text>
+  <text x="82" y="566" class="code">Federation · Delegation</text>
+  <path d="M857 589V642" class="flow"/>
+  <text x="877" y="624" class="small">Local request</text>
+
+  <rect x="56" y="648" width="1488" height="74" rx="17" fill="#d9f1eb" stroke="#a5d5cc" stroke-width="2"/>
+  <text x="82" y="694" class="name">Feature handlers</text>
+  <text x="383" y="694" class="body">Validate input, invoke the service and stop work when the caller disconnects.</text>
+  <text x="1509" y="694" text-anchor="end" class="code">RequestContext</text>
+  <path class="flow" d="M1366 722V792"/>
+  <path class="flow" d="M234 722V792"/>
+  <path class="flow" d="M612 722V792"/>
+  <path class="flow" d="M988 722V792"/>
+  <rect x="56" y="798" width="356" height="176" rx="17" class="card"/>
+  <rect x="433" y="798" width="356" height="176" rx="17" class="card"/>
+  <rect x="811" y="798" width="356" height="176" rx="17" class="card"/>
+  <rect x="1188" y="798" width="356" height="176" rx="17" class="card"/>
+  <text x="80" y="837" class="name">Accounts</text>
+  <text x="80" y="871" class="body">Redeem invites and save</text>
+  <text x="80" y="898" class="body">grants in one transaction.</text>
+  <text x="80" y="939" class="code">Accounts · SQLite</text>
+  <text x="457" y="837" class="name">Devices and lights</text>
+  <text x="457" y="871" class="body">Queue room changes and</text>
+  <text x="457" y="898" class="body">control Matter and Govee.</text>
+  <text x="457" y="939" class="code">LayoutChanges · Hub</text>
+  <text x="835" y="837" class="name">Pico and health</text>
+  <text x="835" y="871" class="body">Track USB runs, process</text>
+  <text x="835" y="898" class="body">reports and stream data.</text>
+  <text x="835" y="939" class="code">PicoRuns · HealthStore</text>
+  <text x="1212" y="837" class="name">Cameras</text>
+  <text x="1212" y="871" class="body">Serve live video, events</text>
+  <text x="1212" y="898" class="body">and recorded clips.</text>
+  <text x="1212" y="939" class="code">Cameras · Frigate</text>
+
+  <path d="M56 1016H1544" stroke="#c6d6df" stroke-width="2"/>
+  <text x="56" y="1069" class="section">RUNTIME</text>
+  <text x="222" y="1069" class="body">Startup connects the services. Lifetime closes listeners, timers and stores in reverse order.</text>
+  <text x="1544" y="1069" text-anchor="end" class="code">run · Lifetime</text>
+</svg>

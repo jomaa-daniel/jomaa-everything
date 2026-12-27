@@ -1,0 +1,12 @@
+{
+  "requestSeconds": 20,
+  "statusSeconds": 5,
+  "probeSeconds": 2,
+  "commissionSeconds": 330,
+  "usbSeconds": 40,
+  "activationSeconds": 90,
+  "activationPollSeconds": 2,
+  "inventoryDirectory": "data/light-inventory",
+  "developmentMatter": "data/matter",
+  "entry": "dist/main.js"
+}
