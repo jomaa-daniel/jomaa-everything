@@ -8,11 +8,6 @@ import { Delegation, type Principal } from "./principal.js";
 import type { Sessions } from "./sessions.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-function access(principal: Principal | null, scope: Scope): Access {
-  if (!principal) return "signed-out";
-  return principal.permits(scope) ? "allowed" : "forbidden";
-}
-
 function authorize(principal: Principal | null, requirement: Scope | Entry.Owner) {
   if (!principal) throw new HttpError(401, "sign in first");
   if (requirement === Entry.Owner) {
@@ -32,15 +27,12 @@ export class Dispatch {
   ) {}
 
   private liveAccess(req: IncomingMessage, initial: Principal | null, target = this.federation.local): Access {
-    const permission = Capability.Devices;
-    if (this.federation.local.mode === "node") return access(initial, permission);
-    const current = this.sessions.principal(req);
-    const allowed = access(current, permission);
-    if (allowed !== "allowed") return allowed;
-    const grants = current?.session.grants ?? null;
-    return this.federation
-      .available(grants, permission)
-      .some((node) => node.id === target.id && node.scopes.includes(permission))
+    const delegated = this.federation.local.mode === "node";
+    const principal = delegated ? initial : this.sessions.principal(req);
+    if (!principal) return "signed-out";
+    if (!principal.permits(Capability.Devices)) return "forbidden";
+    if (delegated) return "allowed";
+    return this.federation.permits(principal.session?.grants ?? null, Capability.Devices, target)
       ? "allowed"
       : "forbidden";
   }
@@ -59,7 +51,7 @@ export class Dispatch {
     let principal: Principal | null = null;
     const mutation = method !== "GET" && method !== "HEAD";
     if (local.mode === "node") {
-      if (this.federation.publicRequest(req)) {
+      if (this.federation.publicRequest(method, path)) {
         if (requires !== Entry.Public && requires !== Entry.Reporter) throw new HttpError(404, "not found");
       } else {
         if (!isScope(requires)) throw new NodeError(403, "This node accepts delegated capabilities only");

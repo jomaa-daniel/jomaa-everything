@@ -1,6 +1,6 @@
 import { nodeURL, refreshNodePicker } from "/home/nodes.js";
 import { updateUIHints } from "/home/ui.js";
-import { Health } from "/manage/health.js";
+import { createHealth } from "/manage/health.js";
 import { PicoPanel } from "/manage/picos.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
@@ -20,7 +20,7 @@ const controller = new ManageController({
 mountDevices({
   controller,
   workspace: new Workspace(controller, emptyFilters),
-  createHealth: (handlers) => new Health(client, nodeURL, new RequestScope(), handlers),
+  createHealth: (handlers) => createHealth(client, nodeURL, new RequestScope(), handlers),
   createImaging: (onDenied) => new PicoPanel(onDenied),
   emptyFilter,
   updateUIHints,

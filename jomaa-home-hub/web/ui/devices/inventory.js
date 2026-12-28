@@ -3,41 +3,14 @@ import { assign } from "./actions.js";
 import { panels } from "./workspace.js";
 import { deviceCount } from "./labels.js";
 export function inventoryView({ controller, workspace, health, setBusy, update, showTab, emptyFilter }) {
-  const filters = [
-    {
-      control: $("capability-filter"),
-      choices: (list) => list.capability,
-      get: () => workspace.filters.capability,
-      empty: "Not reported",
-      set: (value) => {
-        workspace.filters.capability = value;
-      },
-    },
-    {
-      control: $("group-filter"),
-      choices: (list) => list.group,
-      get: () => workspace.filters.group,
-      empty: "No group",
-      set: (value) => {
-        workspace.filters.group = value;
-      },
-    },
-    {
-      control: $("status-filter"),
-      choices: (list) => list.status,
-      get: () => workspace.filters.status,
-      empty: "Not reported",
-      set: (value) => {
-        workspace.filters.status = value;
-      },
-    },
-  ];
+  const filters = Object.keys(workspace.filters).map((field) => ({ field, control: $(field + "-filter") }));
+  const filtered = () => Object.values(workspace.filters).some((value) => value !== null);
   function renderFilters() {
     const choices = controller.catalog.filterChoices();
-    for (const filter of filters) {
-      const { control, empty } = filter;
-      const selected = filter.get();
-      const distinct = new Set(filter.choices(choices));
+    for (const { field, control } of filters) {
+      const selected = workspace.filters[field];
+      const empty = control === $("group-filter") ? "No group" : "Not reported";
+      const distinct = new Set(choices[field]);
       const values = [null, ...Array.from(distinct).sort()];
       if (selected !== null && !distinct.has(selected)) values.push(selected);
       const changed =
@@ -56,7 +29,7 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     const status = $("device-summary");
     status.hidden = !controller.access.health || counts.size === 0;
     status.textContent = Array.from(counts, ([label, count]) => count + " " + label).join(" · ");
-    $("clear-filters").hidden = !filters.some((filter) => filter.get() !== null);
+    $("clear-filters").hidden = !filtered();
   }
 
   function groupOptions(device) {
@@ -110,10 +83,10 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
   }
 
   function rowStatus(device) {
-    const value = controller.catalog.status(device.key);
+    const value = device.status;
     const missing = controller.access.health ? "Checking…" : "Health access required";
     const status = element("td", value || missing, value ? "health-state " + value : "unassigned");
-    const details = controller.catalog.statusDetail(device.key);
+    const details = device.connection;
     if (details)
       status.title = [details.statusSource, "Checked " + new Date(details.checkedAt).toLocaleString(), details.reason]
         .filter(Boolean)
@@ -121,7 +94,7 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     return status;
   }
   function categoryCell(device) {
-    const category = controller.catalog.types.find((type) => type.id === device.typeId);
+    const category = device.assignedType;
     const label = element("span", undefined, "category-name");
     if (category) {
       const swatch = element("span", undefined, "type-swatch");
@@ -161,9 +134,9 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     const visible = workspace.visible();
     const count = controller.catalog.devices.length;
     const matches = visible.length;
-    const filtered = workspace.search || filters.some((filter) => filter.get() !== null);
+    const limited = workspace.search || filtered();
     $("device-count").textContent = count;
-    $("visible-count").textContent = (filtered ? matches + " of " : "") + deviceCount(count);
+    $("visible-count").textContent = (limited ? matches + " of " : "") + deviceCount(count);
     const index = visible.findIndex((device) => device.key === workspace.selected);
     $("selection-position").textContent = index < 0 ? "" : index + 1 + " / " + matches;
     $("assignment-rows").replaceChildren(...visible.map(deviceRow));
@@ -229,9 +202,9 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     }
   };
   $("editor-back").onclick = closeEditor;
-  for (const filter of filters) {
-    filter.control.onchange = (event) => {
-      filter.set(JSON.parse(event.target.value));
+  for (const { control, field } of filters) {
+    control.onchange = () => {
+      workspace.filters[field] = JSON.parse(control.value);
       workspace.editorOpen = false;
       render();
     };

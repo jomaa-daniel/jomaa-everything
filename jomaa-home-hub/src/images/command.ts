@@ -72,10 +72,10 @@ function target(row: unknown): PicoTarget {
 }
 function savedRadio(value: unknown) {
   if (value === null) return null;
-  const network = new Fields(value, "saved Wi-Fi").only("ssid", "transport").required("ssid", "transport");
+  const network = new Fields(value, "saved Wi-Fi").exact("ssid", "transport");
   const { ssid, transport } = wifiSettings({
-    ssid: network.string("ssid"),
-    transport: network.string("transport"),
+    ssid: network.value("ssid"),
+    transport: network.value("transport"),
     password: null,
   });
   return { ssid, transport };
@@ -156,20 +156,20 @@ export class ImageCommand implements PicoImager {
       emit,
     });
   }
-  async state(targetId: string) {
-    const response = await this.#execute({
-      args: ["state", "--target", targetId],
-      seconds: this.settings.inspectionTimeoutSeconds,
-    });
-    return state(response);
+  async #inspect(args: string[], input?: PicoWiring) {
+    const seconds = this.settings.inspectionTimeoutSeconds;
+    return state(
+      await this.#execute({
+        args,
+        seconds,
+        ...(input ? { input, failure: "Pico wiring was not confirmed; check USB access and refresh" } : {}),
+      }),
+    );
   }
-  async configure(targetId: string, input: PicoWiring) {
-    const response = await this.#execute({
-      args: ["configure", "--target", targetId],
-      seconds: this.settings.inspectionTimeoutSeconds,
-      input,
-      failure: "Pico wiring was not confirmed; check USB access and refresh",
-    });
-    return state(response);
+  state(targetId: string) {
+    return this.#inspect(["state", "--target", targetId]);
+  }
+  configure(targetId: string, input: PicoWiring) {
+    return this.#inspect(["configure", "--target", targetId], input);
   }
 }

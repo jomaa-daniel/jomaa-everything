@@ -6,6 +6,11 @@ import { HealthError, allowed, integer, text, ReporterState, storedHeartbeat, ty
 const deviceSelect = `SELECT c.id, c.name, c.interval_seconds, c.revoked, c.enrolled_at,
   d.registered_at, d.last_seen, d.latest FROM credentials c LEFT JOIN devices d ON d.id = c.id`;
 const hash = (token: string) => createHash("sha256").update(token).digest();
+function issue(write: (digest: Buffer) => void) {
+  const token = randomBytes(32).toString("hex");
+  write(hash(token));
+  return token;
+}
 
 function status(
   revoked: boolean,
@@ -69,10 +74,12 @@ export class Credentials {
     if (this.db.prepare("SELECT id FROM credentials WHERE id=?").get(id)) {
       throw new HealthError(409, "device already enrolled; rotate its credential to provision again");
     }
-    const token = randomBytes(32).toString("hex");
-    this.db
-      .prepare("INSERT INTO credentials(id,name,token_hash,interval_seconds,enrolled_at) VALUES(?,?,?,?,?)")
-      .run(id, name, hash(token), interval, this.now());
+    const insert = this.db.prepare(
+      "INSERT INTO credentials(id,name,token_hash,interval_seconds,enrolled_at) VALUES(?,?,?,?,?)",
+    );
+    const token = issue((digest) => {
+      insert.run(id, name, digest, interval, this.now());
+    });
     return { device: this.get(id), token };
   }
 
@@ -104,8 +111,9 @@ export class Credentials {
 
   rotate(id: string): { device: ManagedDevice; token: string } {
     this.get(id);
-    const token = randomBytes(32).toString("hex");
-    this.db.prepare("UPDATE credentials SET token_hash=?,revoked=0 WHERE id=?").run(hash(token), id);
+    const token = issue((digest) => {
+      this.db.prepare("UPDATE credentials SET token_hash=?,revoked=0 WHERE id=?").run(digest, id);
+    });
     return { device: this.get(id), token };
   }
 }

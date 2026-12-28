@@ -39,48 +39,28 @@ export function reportRun(state, run) {
 }
 
 /** One host-wide status read survives changes to the inspected board. */
-export class RunMonitor {
-  #id = null;
-  #cancel;
-  #schedule;
-  #operation;
-  #read;
-  #delay;
-  #receive;
-  #fail;
-  constructor({ schedule, requests, read, delay, receive, fail }) {
-    this.#schedule = schedule;
-    this.#operation = requests.operation();
-    this.#read = read;
-    this.#delay = delay;
-    this.#receive = receive;
-    this.#fail = fail;
+export function monitorRuns({ schedule, requests, read, delay, receive, fail }) {
+  let current = null;
+  let cancel;
+  const operation = requests.operation();
+  function queue(id) {
+    cancel = schedule(() => {
+      if (id !== current) return;
+      cancel = undefined;
+      void operation.run(
+        (signal) => read(id, signal),
+        receive,
+        (error) => fail(id, error),
+        () => queue(id),
+      );
+    }, delay());
   }
-  watch(id) {
-    if (this.#id === id) return;
-    this.#id = id;
-    this.#cancel?.();
-    this.#cancel = undefined;
-    this.#operation.cancel();
-    if (id !== null) this.#queue(id);
-  }
-  #queue(id) {
-    this.#cancel = this.#schedule(() => {
-      this.#cancel = undefined;
-      void this.#poll(id);
-    }, this.#delay());
-  }
-  async #poll(id) {
-    if (id !== this.#id) return;
-    const operation = this.#operation.begin();
-    try {
-      const result = await this.#read(id, operation.signal);
-      if (operation.isCurrent()) this.#receive(result);
-    } catch (error) {
-      if (operation.isCurrent()) this.#fail(id, error);
-    } finally {
-      if (operation.isCurrent() && id === this.#id) this.#queue(id);
-      operation.finish();
-    }
-  }
+  return (id) => {
+    if (id === current) return;
+    current = id;
+    cancel?.();
+    cancel = undefined;
+    operation.cancel();
+    if (id !== null) queue(id);
+  };
 }

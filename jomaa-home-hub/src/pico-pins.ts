@@ -31,52 +31,37 @@ export enum Signal {
 }
 
 function part<T extends object>(
+  select: (wiring: PicoWiring) => T | undefined,
   feature: PicoFeature,
   name: string,
-  select: (wiring: PicoWiring) => T | undefined,
   ...signals: (`${Signal}` & keyof T)[]
 ) {
+  function present(wiring: PicoWiring) {
+    const value = select(wiring);
+    return value && (!("enabled" in value) || value.enabled) ? value : undefined;
+  }
   return {
     feature,
     name,
     signals,
-    active: (wiring: PicoWiring) => select(wiring) !== undefined,
-    pins(wiring: PicoWiring): number[] {
-      const connection = select(wiring);
+    active: (wiring: PicoWiring) => !!present(wiring),
+    pins(wiring: PicoWiring) {
+      const connection = present(wiring);
       if (!connection) return [];
-      return signals.flatMap((key) => {
-        const gpio = connection[key];
-        return typeof gpio === "number" ? [gpio] : [];
+      return signals.flatMap((signal) => {
+        const pin = connection[signal];
+        return typeof pin === "number" ? [pin] : [];
       });
     },
   };
 }
 
 export const wiringParts = {
-  sensor: part(
-    PicoFeature.Sensor,
-    "MCP9808",
-    ({ sensor }: PicoWiring) => (sensor.enabled ? sensor : undefined),
-    Signal.Sda,
-    Signal.Scl,
-  ),
-  fan: part(
-    PicoFeature.Fan,
-    "PWM control",
-    ({ fan }: PicoWiring) => (fan.enabled ? fan : undefined),
-    Signal.Pwm,
-    Signal.Tach,
-  ),
-  encoder: part(
-    PicoFeature.Encoder,
-    "Rotary encoder",
-    ({ encoder }: PicoWiring) => (encoder.enabled ? encoder : undefined),
-    Signal.Clk,
-    Signal.Dt,
-    Signal.Sw,
-  ),
-  strip: part(PicoFeature.Strip, "WS2815", ({ strip }: PicoWiring) => (strip.enabled ? strip : undefined), Signal.Data),
-  button: part(PicoFeature.Button, "Momentary button", ({ button }: PicoWiring) => button, Signal.Gpio),
+  sensor: part((w: PicoWiring) => w.sensor, PicoFeature.Sensor, "MCP9808", Signal.Sda, Signal.Scl),
+  fan: part((w: PicoWiring) => w.fan, PicoFeature.Fan, "PWM control", Signal.Pwm, Signal.Tach),
+  encoder: part((w: PicoWiring) => w.encoder, PicoFeature.Encoder, "Rotary encoder", Signal.Clk, Signal.Dt, Signal.Sw),
+  strip: part((w: PicoWiring) => w.strip, PicoFeature.Strip, "WS2815", Signal.Data),
+  button: part((w: PicoWiring) => w.button, PicoFeature.Button, "Momentary button", Signal.Gpio),
 } satisfies Record<keyof PicoWiring, unknown>;
 export const wiringGroups = Object.keys(wiringParts) as (keyof PicoWiring)[];
 

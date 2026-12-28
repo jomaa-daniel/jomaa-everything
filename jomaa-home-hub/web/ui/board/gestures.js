@@ -1,8 +1,16 @@
 import { $ } from "./dom.js";
 import { sensorAddresses, wiringGroups, wiringParts } from "/debug/pico-pins.js";
+import { terminalFor } from "/debug/wiring-draft.js";
 import { bindPointerDrag } from "/debug/pointer-drag.js";
 
 export function bindGestures(scene) {
+  function connect(button) {
+    const commit = scene.power.pair(scene.choice, button);
+    if (!commit) return scene.cancelWire();
+    commit();
+    scene.choice = null;
+    scene.changed();
+  }
   function activate(button) {
     if (!button || button.disabled || !scene.selection?.editable) return;
     if (button === scene.choice) scene.choice = null;
@@ -10,12 +18,7 @@ export function bindGestures(scene) {
       scene.choice = null;
       scene.power.detach(button);
     } else if (!scene.choice) scene.choice = button;
-    else {
-      const apply = scene.power.pair(scene.choice, button);
-      if (!apply) return;
-      apply();
-      scene.choice = null;
-    }
+    else return connect(button);
     scene.changed();
   }
 
@@ -55,7 +58,13 @@ export function bindGestures(scene) {
   $("strip-color").oninput = edit((draft) => draft.setColor($("strip-color").value));
   const connector = (node) =>
     node?.closest("button[data-signal],button[data-gpio],button[data-source],button[data-port]");
-  scene.canvas.addEventListener("click", (event) => activate(connector(event.target)));
+  scene.canvas.addEventListener("click", ({ target }) => {
+    const via = target.closest("[data-through]");
+    if (!via) return activate(connector(target));
+    if (via.disabled || !scene.selection?.editable) return;
+    terminalFor(via.dataset.through).disconnect(scene.selection.wiring);
+    scene.changed();
+  });
   bindPointerDrag(scene.canvas, {
     connector,
     canStart: (start) => !start.disabled && !scene.power.attached(start) && !scene.choice,
@@ -73,13 +82,8 @@ export function bindGestures(scene) {
     finish(target) {
       if (!scene.drag) return;
       scene.drag = null;
-      if (scene.power.pair(scene.choice, target)) activate(target);
-      else scene.cancelWire();
-      scene.draw();
+      connect(target);
     },
-    cancel() {
-      scene.drag = null;
-      scene.cancelWire();
-    },
+    cancel: () => scene.cancelWire(),
   });
 }

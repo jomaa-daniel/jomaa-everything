@@ -1,16 +1,10 @@
+import { Rejection } from "../rejection.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Fields, isObject, JsonShapeError, parseJson } from "../json.js";
 import { requestBody } from "../request-body.js";
 import { runtime } from "../runtime-settings.js";
 
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class HttpError extends Rejection {}
 export function writeJSON(res: ServerResponse, status: number, value: unknown) {
   if (res.headersSent || res.destroyed) return;
   res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
@@ -51,4 +45,10 @@ export function requireSameOrigin(req: IncomingMessage) {
     throw denied();
   }
   if (host !== req.headers.host) throw denied();
+}
+
+/** Check availability only for local requests. The gateway can forward without a local service. */
+export function requireService<T>(service: T | null | undefined, message: string) {
+  if (service == null) throw new HttpError(503, message);
+  return service;
 }

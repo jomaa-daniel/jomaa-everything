@@ -2,128 +2,98 @@ import { $ } from "../dom.js";
 import { stamp } from "./facts.js";
 import { renderCaptures } from "./capture-view.js";
 
-export class Captures {
-  #lines = new Map();
-  #cursor = null;
-  #stream;
-  #page;
-  #probe;
-  #id;
-  #limit;
-  #paused = false;
-  #gateway;
-  #fail;
-  #denied;
-  constructor({ gateway, scope, fail, denied }) {
-    this.#gateway = gateway;
-    this.#fail = fail;
-    this.#denied = denied;
-    this.#page = scope.operation();
-    this.#probe = scope.operation();
-    $("i2c-section").ontoggle = () => {
-      if ($("i2c-section").open) this.open();
-      else this.stop();
-    };
-    $("i2c-pause").onclick = () => this.#pause(!this.#paused);
-    $("i2c-more").onclick = () => this.#older();
-  }
-  select(id, limit) {
-    this.stop();
-    this.#id = id;
-    this.#limit = limit;
-    this.#lines.clear();
-    this.#cursor = null;
-    $("i2c-section").open = false;
-    this.#pause(false);
-    this.#render();
-  }
-  #render() {
-    renderCaptures(this.#lines, this.#cursor);
-  }
-  #pause(paused) {
-    this.#paused = paused;
-    $("i2c-pause").textContent = paused ? "Resume" : "Pause";
-    if (paused) {
-      this.stop();
-      $("i2c-status").textContent = "Paused";
-    } else this.open();
-  }
-  stop() {
-    this.#page.cancel();
-    this.#probe.cancel();
-    const stream = this.#stream;
-    this.#stream = undefined;
+export function bindCaptures({ gateway, scope, fail, denied }) {
+  const lines = new Map();
+  const section = $("i2c-section"),
+    more = $("i2c-more"),
+    toggle = $("i2c-pause"),
+    status = $("i2c-status");
+  const page = scope.operation(),
+    probe = scope.operation();
+  let stream,
+    id,
+    limit,
+    cursor,
+    paused = false;
+  function stop() {
+    page.cancel();
+    probe.cancel();
     stream?.close();
-    $("i2c-more").disabled = false;
+    stream = undefined;
+    more.disabled = false;
   }
-  async #older() {
-    if (!this.#id || this.#cursor === null) return;
-    if (!this.#paused) this.#pause(true);
-    const op = this.#page.begin();
-    $("i2c-more").disabled = true;
-    try {
-      const page = await this.#gateway.earlier(this.#id, this.#cursor, op.signal);
-      if (!op.isCurrent()) return;
-      for (const entry of page.logs) this.#lines.set(entry.id, entry);
-      this.#cursor = page.nextCursor;
-      this.#render();
-    } catch (error) {
-      if (op.isCurrent()) this.#fail(error);
-    } finally {
-      if (op.isCurrent()) $("i2c-more").disabled = false;
-      op.finish();
-    }
+  function pause(value) {
+    paused = value;
+    toggle.textContent = paused ? "Resume" : "Pause";
+    if (!paused) return open();
+    stop();
+    status.textContent = "Paused";
   }
-  async #check() {
-    const read = this.#probe.begin();
-    try {
-      await this.#gateway.session(read.signal);
-    } catch (error) {
-      if (read.isCurrent()) this.#fail(error);
-    } finally {
-      read.finish();
-    }
+  function display({ logs, nextCursor }) {
+    for (const row of logs) lines.set(row.id, row);
+    cursor = nextCursor;
+    renderCaptures(lines, cursor);
   }
-  open() {
+  function select(device, count) {
+    stop();
+    id = device;
+    limit = count;
+    lines.clear();
+    section.open = false;
+    pause(false);
+    display({ logs: [], nextCursor: null });
+  }
+  function older() {
+    if (!id || cursor === null) return;
+    if (!paused) pause(true);
+    more.disabled = true;
+    return page.run(
+      (signal) => gateway.earlier(id, cursor, signal),
+      display,
+      fail,
+      () => (more.disabled = false),
+    );
+  }
+  function open() {
     if (
-      this.#paused ||
-      this.#stream ||
-      !this.#id ||
-      !$("i2c-section").open ||
+      paused ||
+      stream ||
+      !id ||
+      !section.open ||
       $("devices-panel").hidden ||
       !$("device-editor").getClientRects().length
     )
       return;
-    this.#page.cancel();
-    $("i2c-more").disabled = false;
-    $("i2c-status").textContent = "Connecting…";
-    const stream = this.#gateway.listen(this.#id);
-    this.#stream = stream;
-    stream.addEventListener("snapshot", (event) => {
-      if (this.#stream !== stream) return;
-      const snapshot = JSON.parse(event.data);
-      this.#lines = new Map(snapshot.logs.map((entry) => [entry.id, entry]));
-      this.#cursor = snapshot.nextCursor;
-      $("i2c-status").textContent = "Live · Waiting for captures";
-      this.#render();
+    page.cancel();
+    more.disabled = false;
+    status.textContent = "Connecting…";
+    const connection = (stream = gateway.listen(id));
+    const on = (name, receive) =>
+      connection.addEventListener(name, (event) => {
+        if (stream === connection) receive(event);
+      });
+    on("snapshot", (event) => {
+      lines.clear();
+      display(JSON.parse(event.data));
+      status.textContent = "Live · Waiting for captures";
     });
-    stream.addEventListener("capture", (event) => {
-      if (this.#stream !== stream) return;
+    on("capture", (event) => {
       const entry = JSON.parse(event.data);
-      this.#lines.set(entry.id, entry);
-      const ids = [...this.#lines.keys()].sort((a, b) => b - a);
-      ids.slice(this.#limit).forEach((id) => this.#lines.delete(id));
-      if (ids.length >= this.#limit) this.#cursor = ids[this.#limit - 1];
-      $("i2c-status").textContent = "Live · Received " + stamp(entry.receivedAt);
-      this.#render();
+      lines.set(entry.id, entry);
+      const ids = [...lines.keys()].sort((a, b) => b - a);
+      for (const old of ids.slice(limit)) lines.delete(old);
+      if (ids.length >= limit) cursor = ids[limit - 1];
+      status.textContent = "Live · Received " + stamp(entry.receivedAt);
+      renderCaptures(lines, cursor);
     });
-    stream.addEventListener("denied", () => {
-      if (this.#stream === stream) this.#denied();
+    on("denied", denied);
+    on("error", () => {
+      status.textContent = "Disconnected · Reconnecting…";
+      void probe.run((signal) => gateway.session(signal), undefined, fail);
     });
-    stream.onerror = () => {
-      if (this.#stream !== stream) return;
-      $("i2c-status").textContent = "Disconnected · Reconnecting…";
-      void this.#check();
-    };
   }
+  section.ontoggle = () => (section.open ? open() : stop());
+  toggle.onclick = () => pause(!paused);
+  more.onclick = older;
+  return { select, open, stop };
 }

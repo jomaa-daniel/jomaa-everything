@@ -18,33 +18,24 @@ export function boardView(session) {
   const list = $("pico-list");
   function inventory() {
     const current = session.selection;
-    const entries = [...session.boards];
-    if (current && !current.standalone && !entries.some((item) => item.key === current.key))
-      entries.push({ ...current.target, usb: null, wifi: null });
-    const cards = JSON.stringify([
-      current?.key,
-      current?.saving,
-      entries.map((board) => [board.key, board.name, targetStatus(board)]),
-    ]);
+    const rows = session.boards.map((board) => ({ key: board.key, name: board.name, status: targetStatus(board) }));
+    if (current && !current.standalone && !rows.some((row) => row.key === current.key)) {
+      rows.push({ key: current.key, name: current.target.name, status: "Disconnected" });
+    }
+    const cards = JSON.stringify([current?.key, current?.saving, rows]);
     if (cards === lastCards) return;
     lastCards = cards;
-    $("devices-empty").hidden = entries.length > 0;
+    $("devices-empty").hidden = !!rows.length;
     list.replaceChildren(
-      ...entries.map((target) => {
+      ...rows.map(({ key, name, status }) => {
         const card = element("li");
-        const button = element("button");
-        button.type = "button";
-        button.dataset.target = target.key;
-        button.setAttribute("aria-pressed", String(target.key === current?.key));
-        button.disabled = Boolean(current?.saving);
-        button.append(element("strong", target.name), element("small", targetStatus(target)));
+        const button = Object.assign(element("button"), { type: "button", disabled: !!current?.saving });
+        button.dataset.target = key;
+        button.ariaPressed = String(key === current?.key);
+        button.append(element("strong", name), element("small", status));
         button.onclick = () => {
-          if (
-            session.selection?.key === target.key ||
-            (session.selection?.unsavedChanges && !confirm("Discard unsaved connection changes?"))
-          )
-            return;
-          void session.choose(target);
+          if (key === session.selection?.key || !session.canLeave()) return;
+          void session.choose(key);
           list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
         };
         card.append(button);
@@ -55,29 +46,28 @@ export function boardView(session) {
   function status() {
     const board = session.selection;
     const live = board.simulating ? session.boards.find((item) => item.key === board.key) : board.target;
-    const message = board.standalone
-      ? ""
-      : !reachable(live)
-        ? board.draftSaved
-          ? "Disconnected · Draft saved in this browser. Reconnect to apply."
-          : "Disconnected"
-        : board.simulating
-          ? ""
-          : board.inspecting
-            ? "Reading installed image and wiring…"
-            : board.usbBusy
-              ? "A USB imaging operation is active."
-              : board.inspectionError
-                ? `Could not read this Pico: ${board.inspectionError}`
-                : board.imageChanged
-                  ? "The Pico image changed while you were editing. Your draft is kept; review its saved connections or discard the draft."
-                  : board.applied
-                    ? ""
-                    : "Image this Pico with the current firmware over USB to read and configure its connections.";
+    const connected = reachable(live);
+    const physical = connected && !board.virtual;
+    const error = physical && !!board.inspectionError;
+    const warning = physical && board.imageChanged;
+    let message = "";
+    if (!connected && !board.standalone) {
+      message = board.draftSaved ? "Disconnected · Draft saved in this browser. Reconnect to apply." : "Disconnected";
+    } else if (physical) {
+      if (board.inspecting) message = "Reading installed image and wiring…";
+      else if (board.usbBusy) message = "A USB imaging operation is active.";
+      else if (error) message = "Could not read this Pico: " + board.inspectionError;
+      else if (warning)
+        message =
+          "The Pico image changed while you were editing. Your draft is kept; review its saved connections or discard the draft.";
+      else if (!board.applied)
+        message = "Image this Pico with the current firmware over USB to read and configure its connections.";
+    }
+    const status = $("selection-status");
     setText("selection-status", message);
-    $("retry-inspection").hidden = board.simulating || !reachable(live) || !board.inspectionError;
-    $("selection-status").classList.toggle("error", !!(!board.simulating && reachable(live) && board.inspectionError));
-    $("selection-status").classList.toggle("warning", !!(!board.simulating && reachable(live) && board.imageChanged));
+    $("retry-inspection").hidden = !error;
+    status.classList.toggle("error", error);
+    status.classList.toggle("warning", warning);
   }
   function action() {
     const board = session.selection;
@@ -113,14 +103,16 @@ export function boardView(session) {
     $("wiring-fields").disabled = board.saving;
     $("share-board").hidden = !session.owner || !!board.shared || (!board.hasBoardWiring && !board.virtual);
     $("share-board").disabled = session.pending;
-    $("save").hidden = board.simulating || (!board.dirty && !board.saving);
-    $("save").title = board.disconnected
+    const dirty = board.dirty;
+    const save = $("save");
+    save.hidden = board.simulating || (!dirty && !board.saving);
+    save.title = board.disconnected
       ? "Reconnect this Pico to apply the draft"
       : board.saveProblem || "Apply settings to this Pico";
-    $("save").disabled = !board.canSave;
+    save.disabled = !board.canSave;
     setText("save", board.saving ? "Saving…" : "Save connections");
     setText("apply-status", board.saveStatus);
-    $("discard").hidden = board.simulating || !board.dirty;
+    $("discard").hidden = board.simulating || !dirty;
     $("discard").disabled = board.saving;
     const current = !board.simulating && board.wifiReady ? board.configuration : null;
     setText(
@@ -132,13 +124,8 @@ export function boardView(session) {
   function clear() {
     lastCards = undefined;
     list.replaceChildren();
-    $("workspace").hidden =
-      $("configuration").hidden =
-      $("share-board").hidden =
-      $("refresh").hidden =
-      $("open-simulator").hidden =
-        true;
-    $("shared-drawings").hidden = true;
+    for (const id of ["workspace", "configuration", "share-board", "refresh", "open-simulator", "shared-drawings"])
+      $(id).hidden = true;
     $("shared-drawings").replaceChildren();
     $("board-sharing").close();
     $("workspace").removeAttribute("data-shared");

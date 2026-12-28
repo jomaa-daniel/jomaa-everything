@@ -4,12 +4,12 @@ import { rail, componentFor, components, picoParts } from "/manage/circuit.js";
 import { matchesBus, terminalFor } from "/debug/wiring-draft.js";
 import { supplyVoltage, createsLoop, powerPath, reachesHeader, loadPath, hasCommonGround } from "./power.js";
 
-export function connectionsFor(scene, selection) {
+export function connectionsFor(scene) {
   const canvas = scene.canvas;
   const connectedPort = (source) => scene.ports.find((port) => powerTarget(port) === source);
   function voltageWarning(pin) {
     const volts = supplyVoltage(pin, powerTarget);
-    const { minVolts, maxVolts } = selection().catalog.vsys;
+    const { minVolts, maxVolts } = scene.selection.catalog.vsys;
     if (volts && volts >= minVolts && volts <= maxVolts) return "";
     return (
       (volts ? volts + " V is outside the VSYS range." : "Set the source voltage.") +
@@ -39,7 +39,7 @@ export function connectionsFor(scene, selection) {
   }
   function sourceType(source) {
     return (
-      source.dataset.kind ?? selection().catalog.header[Number(source.dataset.source) - 1] ?? source.dataset.source
+      source.dataset.kind ?? scene.selection.catalog.header[Number(source.dataset.source) - 1] ?? source.dataset.source
     );
   }
   function sourceKey(pin) {
@@ -54,7 +54,7 @@ export function connectionsFor(scene, selection) {
       const part = pin.closest("[data-rail]");
       if (seen.has(part)) return null;
       seen.add(part);
-      if (part.dataset.trunk) return selection().draft.assigned(terminalFor(part.dataset.trunk));
+      if (part.dataset.trunk) return terminalFor(part.dataset.trunk).assigned(scene.selection.wiring);
       pin = lookupSource(scene.diagram.power[part.querySelector("[data-port]").dataset.port]);
     }
     return pin?.dataset.gpio === undefined ? null : Number(pin.dataset.gpio);
@@ -76,8 +76,8 @@ export function connectionsFor(scene, selection) {
     const gpio = gpioSource(pin);
     if (gpio === null) return Boolean(pin.dataset.source);
     if (
-      !selection().board.pins(selection().wiring.sensor).available(gpio) ||
-      (pin.dataset.gpio !== undefined && selection().draft.at(gpio))
+      !scene.selection.board.pins(scene.selection.wiring.sensor).available(gpio) ||
+      (pin.dataset.gpio !== undefined && scene.selection.draft.at(gpio))
     )
       return false;
     if (type === Signal.Pwm || type === Signal.Tach) return true;
@@ -94,8 +94,8 @@ export function connectionsFor(scene, selection) {
   }
   function attached(button) {
     const { gpio, signal, port, source } = button.dataset;
-    if (signal) return selection().draft.assigned(terminalFor(signal)) !== null;
-    if (gpio !== undefined) return Boolean(selection().draft.at(Number(gpio)) || connectedPort(button));
+    if (signal) return terminalFor(signal).assigned(scene.selection.wiring) !== null;
+    if (gpio !== undefined) return Boolean(scene.selection.draft.at(Number(gpio)) || connectedPort(button));
     if (port && powerTarget(button)) return true;
     return source !== undefined && Boolean(connectedPort(button));
   }
@@ -107,7 +107,7 @@ export function connectionsFor(scene, selection) {
     const pin = terminal === a ? b : a;
     const { signal, port } = terminal.dataset;
     if (signal && pin.dataset.gpio !== undefined)
-      return selection().draft.connect(terminalFor(signal), selection().board, Number(pin.dataset.gpio));
+      return terminalFor(signal).connection(scene.selection.wiring, scene.selection.board, Number(pin.dataset.gpio));
     if (port && matchesPort(terminal, pin)) {
       if (port === vsys && supplyVoltage(pin, powerTarget) && voltageWarning(pin)) return null;
       if (pin.dataset.source !== undefined && createsLoop(terminal.closest(".part"), pin.closest(".part"), powerTarget))
@@ -120,8 +120,8 @@ export function connectionsFor(scene, selection) {
     return null;
   }
   function detach(button) {
-    const terminal = terminalFor(button.dataset.signal) ?? selection().draft.at(Number(button.dataset.gpio));
-    if (terminal) selection().draft.disconnect(terminal);
+    const terminal = terminalFor(button.dataset.signal) ?? scene.selection.draft.at(Number(button.dataset.gpio));
+    if (terminal) terminal.disconnect(scene.selection.wiring);
     else {
       const port = button.dataset.port && powerTarget(button) ? button : connectedPort(button);
       scene.diagram.disconnect(port.dataset.port);
@@ -142,9 +142,9 @@ export function connectionsFor(scene, selection) {
   function stripPower(board, path = loadPath($("strip-fields"), powerTarget)) {
     if (!path || !hasCommonGround(path, board, powerTarget)) return "Connect strip power and common ground";
     const volts = supplyVoltage(powerTarget($("strip-power")), powerTarget);
-    return volts === selection().catalog.strip.supplyVolts
+    return volts === scene.selection.catalog.strip.supplyVolts
       ? ""
-      : `Set the strip supply to ${selection().catalog.strip.supplyVolts} V`;
+      : `Set the strip supply to ${scene.selection.catalog.strip.supplyVolts} V`;
   }
   function headerCircuit(positive, negative) {
     const path = new Set();
@@ -164,7 +164,7 @@ export function connectionsFor(scene, selection) {
     const component = componentFor(part);
     const path = loadPath(part, powerTarget);
     if (component === components.fan) {
-      const spinning = !!path && (!selection().virtual || scene.motorSpeeds.get(part) > 0);
+      const spinning = !!path && (!scene.selection.virtual || scene.motorSpeeds.get(part) > 0);
       part.querySelector(".rotor").classList.toggle("spinning", spinning);
       if (!spinning) return null;
     }

@@ -17,69 +17,48 @@ export class OwnerSession {
     this.#page = undefined;
     this.#view.signedOut();
   }
-  async #enter(page, login) {
+  open(page, login) {
     this.close();
-    const read = this.#access.begin();
     this.#view.loading();
-    try {
-      if (login) await this.#client.request("/api/login", { method: "POST", body: login, signal: read.signal });
-      if (!read.isCurrent()) return;
-      const session = await this.#client.request("/api/session", { signal: read.signal });
-      if (!read.isCurrent()) return;
-      if (!session.owner) {
-        this.#view.restricted();
-        return;
-      }
-      this.#page = page;
-      await page.load();
-      if (read.isCurrent()) this.#view.ready();
-    } catch (error) {
-      if (!read.isCurrent()) return;
-      this.close();
-      if (login || error.status !== 401) this.#view.error(error);
-    } finally {
-      read.finish();
-    }
+    return this.#access.run(
+      async (signal, request) => {
+        if (login) await this.#client.login(login, signal);
+        if (request.isCurrent()) return this.#client.session(signal);
+      },
+      async (session, request) => {
+        if (!session.owner) return this.#view.restricted();
+        this.#page = page;
+        await page.load();
+        if (request.isCurrent()) this.#view.ready();
+      },
+      (error) => {
+        this.close();
+        if (login || error.status !== 401) this.#view.error(error);
+      },
+    );
   }
-  open(page) {
-    return this.#enter(page);
+  signOut() {
+    return this.#access.run(
+      this.#client.logout,
+      () => this.close(),
+      (error) => this.#reject(error),
+    );
   }
-  signIn(password, page) {
-    return this.#enter(page, { password });
-  }
-  async signOut() {
-    const signingOut = this.#access.begin();
-    try {
-      await this.#client.request("/api/logout", { method: "POST", body: {}, signal: signingOut.signal });
-      if (signingOut.isCurrent()) this.close();
-    } catch (error) {
-      if (!signingOut.isCurrent()) return;
-      if (error.status === 401) this.close();
-      else this.#view.error(error);
-    } finally {
-      signingOut.finish();
-    }
+  #reject(error, reject = this.#view.error) {
+    if (error.status === 401) this.close();
+    else return reject(error);
   }
   operation() {
-    const handle = this.#scope.operation();
+    const { run, cancel } = this.#scope.operation();
     return {
-      cancel: () => handle.cancel(),
-      run: async (request, accept, reject = this.#view.error) => {
-        if (!this.#page) return;
-        const op = handle.begin();
-        try {
-          const result = await request((path, options = {}) =>
-            this.#client.request(path, { ...options, signal: op.signal }),
-          );
-          if (op.isCurrent()) return await accept(result);
-        } catch (error) {
-          if (!op.isCurrent()) return;
-          if (error.status === 401) this.close();
-          else await reject(error);
-        } finally {
-          op.finish();
-        }
-      },
+      cancel,
+      run: (request, accept, reject) =>
+        this.#page &&
+        run(
+          (signal) => request((path, options) => this.#client.request(path, { ...options, signal })),
+          accept,
+          (error) => this.#reject(error, reject),
+        ),
     };
   }
 }

@@ -11,11 +11,6 @@ export class WiringSave {
   #last = null;
   #saved = false;
 
-  reset() {
-    this.#last = null;
-    this.#saved = false;
-  }
-
   confirmUsb() {
     this.#last = null;
     this.#saved = true;

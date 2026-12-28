@@ -56,28 +56,21 @@ function viewState(state, busy) {
 }
 
 function observations(state, answers) {
-  const confirmed = new Map(),
-    failures = new Map();
-  let observed = false;
-  for (const [i, answer] of answers.entries()) {
+  const confirmed = Object.create(null);
+  const failed = Object.create(null);
+  if (answers.every((answer) => answer.status === "rejected"))
+    throw answers[0].reason;
+  for (const [index, answer] of answers.entries()) {
     if (answer.status === "fulfilled") {
-      observed = true;
-      for (const [id, value] of Object.entries(answer.value.devices))
-        confirmed.set(id, value);
-      for (const [id, reason] of Object.entries(answer.value.failed))
-        failures.set(id, reason);
+      Object.assign(confirmed, answer.value.devices);
+      Object.assign(failed, answer.value.failed);
     } else {
       const reason = describeError(answer.reason);
-      for (const id of deviceIds(state.targets, state.selected[i]))
-        failures.set(id, reason);
+      for (const id of deviceIds(state.targets, state.selected[index]))
+        failed[id] = reason;
     }
   }
-  if (!observed) throw answers[0].reason;
-  return {
-    confirmed: Object.fromEntries(confirmed),
-    failed: Object.fromEntries(failures),
-    stale: false,
-  };
+  return { confirmed: { ...confirmed }, failed: { ...failed }, stale: false };
 }
 
 export class LightsController {
@@ -135,26 +128,22 @@ export class LightsController {
   async signIn(credentials) {
     if (this.#state.authentication !== Access.signedOut) return false;
     this.#read.cancel();
-    const attempt = this.#login.begin();
     this.#publish({
       loginMessage: clearMessage,
       authentication: Access.signingIn,
       reconnect: false,
       loading: false,
     });
-    try {
-      await this.#gateway.signIn(credentials, { signal: attempt.signal });
-    } catch (error) {
-      if (attempt.isCurrent())
+    const signedIn = await this.#login.run(
+      (signal) => this.#gateway.signIn(credentials, { signal }),
+      () => true,
+      (error) =>
         this.#publish({
           loginMessage: { error: true, text: describeError(error) },
           authentication: Access.signedOut,
-        });
-      attempt.finish();
-      return false;
-    }
-    if (!attempt.isCurrent()) return false;
-    attempt.finish();
+        }),
+    );
+    if (!signedIn) return false;
     this.#replaceSession(Access.signedIn);
     await this.refresh();
     return this.#state.authentication === Access.signedIn;
@@ -215,30 +204,29 @@ export class LightsController {
       signal.removeEventListener("abort", resolve);
     }
   }
-  async #observe(patch, prepare) {
-    const request = this.#read.begin();
-    this.#publish(patch);
-    try {
-      if (prepare) await prepare(request);
-      if (!request.isCurrent() || !this.#state.selected.length) return;
-      await this.#afterWrites(request);
-      if (!request.isCurrent()) return;
-      const replies = await Promise.allSettled(
-        this.#state.selected.map((id) => this.#readTarget(id, request)),
-      );
-      if (request.isCurrent())
-        this.#publish(observations(this.#state, replies));
-    } catch (error) {
-      if (request.isCurrent()) this.#unavailable(error);
-    } finally {
-      if (request.isCurrent()) {
-        request.finish();
+  #observe(patch, prepare) {
+    return this.#read.run(
+      async (_, request) => {
+        this.#publish(patch);
+        if (prepare) await prepare(request);
+        if (!request.isCurrent() || !this.#state.selected.length) return;
+        await this.#afterWrites(request);
+        if (request.isCurrent())
+          return Promise.allSettled(
+            this.#state.selected.map((id) => this.#readTarget(id, request)),
+          );
+      },
+      (replies) => {
+        if (replies) this.#publish(observations(this.#state, replies));
+      },
+      (error) => this.#unavailable(error),
+      () => {
         const toggle = this.#powerRequested;
         this.#powerRequested = false;
         this.#publish({ loading: false });
         if (toggle && summarize(this.state).total) this.togglePower();
-      }
-    }
+      },
+    );
   }
   async #readTarget(id, request) {
     try {
@@ -265,11 +253,9 @@ export class LightsController {
     this.#publish({ failed, stale: !!this.#state.confirmed });
   }
   togglePower() {
-    if (this.#state.selected.length) {
-      if (!this.#state.loading)
-        return this.command({ on: !summarize(this.state).on });
-      this.#powerRequested = true;
-    }
+    if (!this.#state.selected.length) return;
+    if (this.#state.loading) this.#powerRequested = true;
+    else return this.command({ on: !summarize(this.state).on });
   }
   command(changes, { swatch = null } = {}) {
     const { authentication, selected, loading } = this.#state;

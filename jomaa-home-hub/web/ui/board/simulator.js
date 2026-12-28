@@ -68,19 +68,18 @@ export function simulator(scene, session, observations) {
       setText("sim-state", `Connect up to ${limit} simulated fans.`);
       return;
     }
-    const job = request.begin();
-    try {
-      const result = await session.gateway.simulate(input.body, selection.shared, job.signal);
-      if (!job.isCurrent() || scene.selection !== selection || !selection.virtual) return;
-      observations.simulation(input.body, result);
-      displayResults(scene, input, result, run);
-    } catch (error) {
-      if (!job.isCurrent()) return;
-      if (denied(error) || (selection.shared && error.status === 404)) session.failed(error, true);
-      else setText("sim-state", error.message);
-    } finally {
-      job.finish();
-    }
+    return request.run(
+      (signal) => session.gateway.simulate(input.body, selection.shared, signal),
+      (result) => {
+        if (scene.selection !== selection || !selection.virtual) return;
+        observations.simulation(input.body, result);
+        displayResults(scene, input, result, run);
+      },
+      (error) => {
+        if (denied(error) || (selection.shared && error.status === 404)) session.failed(error, true);
+        else setText("sim-state", error.message);
+      },
+    );
   }
   function snapshot() {
     const { owner, shared, pending } = session;
@@ -99,26 +98,22 @@ export function simulator(scene, session, observations) {
   }
   $("sim-run").onclick = run;
   $("simulator").querySelector(".sim-controls").oninput = schedule;
-  $("press-button").onclick = () => {
-    if (!scene.selection?.virtual || scene.selection.shared) return;
-    scene.diagram.clickButton();
-    schedule();
-  };
-  $("encoder-click").onclick = () => {
-    if (!scene.selection?.virtual || scene.selection.shared || $("encoder-click").disabled) return;
-    scene.diagram.clickSwitch(scene.selection.catalog.simulation.maxEncoderSteps);
-    schedule();
-  };
+  function control(button, edit) {
+    button.onclick = () => {
+      const selection = scene.selection;
+      if (!selection?.virtual || selection.shared || button.disabled) return;
+      edit(scene.diagram, selection.catalog.simulation.maxEncoderSteps);
+      schedule();
+    };
+  }
+  control($("press-button"), (diagram) => diagram.clickButton());
+  control($("encoder-click"), (diagram, max) => diagram.clickSwitch(max));
   for (const [id, turn] of [
     ["encoder-left", -1],
     ["encoder-right", 1],
     ["encoder-reset", 0],
   ]) {
-    $(id).onclick = () => {
-      if (!scene.selection?.virtual || scene.selection.shared) return;
-      scene.diagram.rotate(turn, scene.selection.catalog.simulation.maxEncoderSteps);
-      schedule();
-    };
+    control($(id), (diagram, max) => diagram.rotate(turn, max));
   }
   return { stop, schedule, controls, snapshot };
 }

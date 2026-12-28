@@ -1,8 +1,28 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { transaction } from "../database.js";
 import { domain } from "../domain-settings.js";
 import type { Credentials } from "./credentials.js";
-import { HealthError, ReporterState, heartbeat, integer, storedHeartbeat, type Heartbeat } from "./reporter.js";
+import { HealthError, ReporterState, heartbeat, integer, storedHeartbeat } from "./reporter.js";
+
+export enum HistoryTable {
+  Health = "health_logs",
+  I2C = "i2c_logs",
+}
+
+/** A device's newest log page ends at an exclusive cursor, in both history tables. */
+export function logPage<T extends { id: number }>(
+  db: DatabaseSync,
+  table: HistoryTable,
+  device: string,
+  limit: number,
+  before: number | undefined,
+  decode: (row: Record<string, SQLOutputValue>) => T,
+) {
+  const cursor = before === undefined ? Number.MAX_SAFE_INTEGER : integer(before, "before", 1);
+  const query = db.prepare(`SELECT * FROM ${table} WHERE device_id=? AND id<? ORDER BY id DESC LIMIT ?`);
+  const logs = query.all(device, cursor, limit).map(decode);
+  return { logs, nextCursor: logs[limit - 1]?.id ?? null };
+}
 
 /** Registration, report history and the sequence watermark commit together. */
 export class ReporterHistory {
@@ -41,26 +61,14 @@ export class ReporterHistory {
       return { registered: device.registeredAt === null, duplicate: false, nextIntervalSeconds };
     });
   }
-  logs(
-    id: string,
-    limit = domain.health.logLimit,
-    before?: number,
-  ): { logs: { id: number; receivedAt: number; heartbeat: Heartbeat }[]; nextCursor: number | null } {
+  logs(id: string, limit = domain.health.logLimit, before?: number) {
     this.credentials.get(id);
     integer(limit, "limit", 1, domain.health.logMax);
-    if (before !== undefined) integer(before, "before", 1, Number.MAX_SAFE_INTEGER);
-    const rows = this.db
-      .prepare(
-        `SELECT id,received_at,payload FROM health_logs
-      WHERE device_id=? AND id<? ORDER BY id DESC LIMIT ?`,
-      )
-      .all(id, before ?? Number.MAX_SAFE_INTEGER, limit);
-    const logs = rows.map((r) => ({
-      id: Number(r["id"]),
-      receivedAt: Number(r["received_at"]),
-      heartbeat: storedHeartbeat(String(r["payload"])),
+    return logPage(this.db, HistoryTable.Health, id, limit, before, (row) => ({
+      id: Number(row["id"]),
+      receivedAt: Number(row["received_at"]),
+      heartbeat: storedHeartbeat(String(row["payload"])),
     }));
-    return { logs, nextCursor: logs.length === limit ? (logs.at(-1)?.id ?? null) : null };
   }
 
   prune(cutoff: number) {

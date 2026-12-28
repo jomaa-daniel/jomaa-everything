@@ -21,6 +21,31 @@ export function action(text, label, className, run) {
   button.addEventListener("click", run);
   return button;
 }
+export function bindLogin(signIn) {
+  $("login-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    const username = $("username")?.value.trim();
+    const credentials = { password: $("password").value };
+    if (username) credentials.username = username;
+    $("password").value = "";
+    button.disabled = true;
+    try {
+      await signIn(credentials);
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
+export function mountPage(start, stop) {
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void start();
+  });
+  void start();
+}
+
 export function restoreFocus(id) {
   if (!id) return;
   const target = $(id);

@@ -1,3 +1,11 @@
+const arrows = new Map([
+  ["ArrowLeft", { x: -1, y: 0 }],
+  ["ArrowUp", { x: 0, y: -1 }],
+  ["ArrowRight", { x: 1, y: 0 }],
+  ["ArrowDown", { x: 0, y: 1 }],
+]);
+export const arrowStep = (key) => arrows.get(key);
+
 /** A connector owns a gesture only after the pointer has left it or moved on a draggable part. */
 export function bindPointerDrag(surface, gestures, options) {
   const locate = (event) => gestures.connector(document.elementFromPoint(event.clientX, event.clientY));

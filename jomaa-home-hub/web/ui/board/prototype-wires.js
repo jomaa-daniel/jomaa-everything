@@ -58,8 +58,7 @@ export function wireInspector(editor, on) {
       const path = trace(geometry.wireRoute(wire, index), geometry.colorFor(wire));
       if (selected) path.classList.add("selected");
       if (wire.id === state.editingWire || wire.id === state.hoveredWire) path.classList.add("highlight");
-      if (geometry.requiresMeasurement(wire.from) || geometry.requiresMeasurement(wire.to))
-        path.classList.add("prototype-lead");
+      if (geometry.requiresMeasurement(wire)) path.classList.add("prototype-lead");
       path.dataset.signal = wire.signal;
       paths.push(path);
     }
@@ -136,5 +135,5 @@ export function wireInspector(editor, on) {
   on($("cancel-wire"), "click", dismiss);
   on(isolate, "change", drawWires);
   on($("cancel"), "click", editor.cancel);
-  return { drawWires, renderWires };
+  return { drawWires, refresh };
 }

@@ -1,12 +1,12 @@
+import { Rejection } from "../rejection.js";
 import type { PicoWiring } from "../pico-wiring.js";
 import type { WifiTransport } from "../pico-pins.js";
 export const bootIdFormat = /^[a-f0-9]{32}$/;
-export const terminal = (status: string) => status === "passed" || status === "failed";
-
-export const runStatuses = ["queued", "running", "passed", "failed"] as const;
-export const checkStatuses = ["pending", "running", "passed", "failed"] as const;
-export const reportedStatuses = ["running", "passed", "failed"] as const;
 export const resultStatuses = ["passed", "failed"] as const;
+export const reportedStatuses = ["running", ...resultStatuses] as const;
+export const runStatuses = ["queued", ...reportedStatuses] as const;
+export const checkStatuses = ["pending", ...reportedStatuses] as const;
+export const terminal = (status: string) => oneOf(resultStatuses, status);
 export const oneOf = <T extends string>(values: readonly T[], value: string | null): value is T =>
   values.some((x) => x === value);
 export const ssidMaxBytes = 32;
@@ -40,9 +40,7 @@ export interface PicoState {
   features: string[];
   wifi: Omit<WifiSettings, "password"> | null;
 }
-export interface FlashRequest {
-  wiring?: PicoWiring;
-  features: string[];
+export interface FlashRequest extends PicoState {
   wifi: WifiSettings | null;
 }
 export interface ImageCheck {
@@ -51,16 +49,7 @@ export interface ImageCheck {
   message: string;
   evidence: Record<string, unknown> | null;
 }
-export type ImageEvent =
-  | { type: "stage"; stage: string; message: string; runtimeTargetId: string | null }
-  | {
-      type: "check";
-      feature: string;
-      status: (typeof reportedStatuses)[number];
-      message: string;
-      evidence: unknown;
-    }
-  | { type: "result"; status: (typeof resultStatuses)[number]; message: string };
+export type ImageEvent = ReturnType<typeof import("./events.js").imageEvent>;
 export interface ImageRun {
   id: string;
   targetId: string;
@@ -84,23 +73,6 @@ export interface PicoImager {
   /** Flashes the target, passing each structured event it reports, unvalidated, to emit. */
   flash(targetId: string, request: FlashRequest, emit: (event: unknown) => void): Promise<void>;
 }
-export interface ImageSettings {
-  command: string[];
-  runStateFile: string;
-  pollMilliseconds: number;
-  historyLimit: number;
-  commandTimeoutSeconds: number;
-  inspectionTimeoutSeconds: number;
-  flashTimeoutSeconds: number;
-  maxOutputBytes: number;
-  maxRequestBytes: number;
-}
+export type ImageSettings = ReturnType<typeof import("./options.js").imageSettings>;
 
-export class PicoError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class PicoError extends Rejection {}

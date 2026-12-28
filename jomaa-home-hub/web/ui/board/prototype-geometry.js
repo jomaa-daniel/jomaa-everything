@@ -96,10 +96,9 @@ export function prototypeGeometry(model) {
     return points.concat(end);
   }
 
-  function requiresMeasurement(point) {
-    return "part" in point && !onBoard(model.part(point.part));
+  function requiresMeasurement({ from, to }) {
+    return [from, to].some((point) => "part" in point && !onBoard(model.part(point.part)));
   }
-
   const colorFor = (wire) => wire.color ?? nets[wire.signal].color;
   const endpoints = ({ from, to }) => [from, to].map((point) => name(point, true)).join(" → ");
 
@@ -122,14 +121,14 @@ export function prototypeGeometry(model) {
     }
   }
   function measurements(wire, index) {
-    if ([wire.from, wire.to].some(requiresMeasurement)) return null;
+    if (requiresMeasurement(wire)) return null;
     const points = wireRoute(wire, index);
-    const route = points
-      .slice(1)
-      .reduce(
-        (length, point, i) => length + Math.hypot(point.x - points[i].x, point.y - points[i].y) * pitchMillimeters,
-        0,
-      );
+    let route = 0;
+    for (let i = 1; i < points.length; i++) {
+      const current = points[i],
+        previous = points[i - 1];
+      route += Math.hypot(current.x - previous.x, current.y - previous.y) * pitchMillimeters;
+    }
     const { allowanceMillimeters, cutIncrementMillimeters } = layout.wireLengths;
     const cut = Math.ceil((route + allowanceMillimeters) / cutIncrementMillimeters) * cutIncrementMillimeters;
     return { route, cut };

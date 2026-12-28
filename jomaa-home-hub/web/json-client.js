@@ -15,14 +15,24 @@ async function responseBody(response, method) {
 }
 
 export function createJsonClient({ fetch: send = globalThis.fetch, route = (path) => path } = {}) {
+  async function request(path, { method = "GET", body, signal } = {}) {
+    const options = { method, credentials: "same-origin", cache: "no-store", signal };
+    if (body !== undefined) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+    return responseBody(await send(route(path), options), method);
+  }
+  const get = (path, signal) => request(path, { signal });
+  const post = (path, body, signal) => request(path, { method: "POST", body, signal });
   return {
-    async request(path, { method = "GET", body, signal } = {}) {
-      const options = { method, credentials: "same-origin", cache: "no-store", signal };
-      if (body !== undefined) {
-        options.headers = { "Content-Type": "application/json" };
-        options.body = JSON.stringify(body);
-      }
-      return responseBody(await send(route(path), options), method);
-    },
+    request,
+    get,
+    post,
+    patch: (path, body, signal) => request(path, { method: "PATCH", body, signal }),
+    session: (signal) => get("/api/session", signal),
+    login: (body, signal) => post("/api/login", body, signal),
+    logout: (signal) => post("/api/logout", {}, signal),
   };
 }
+export const accessDenied = (error) => error.status === 401 || error.status === 403;

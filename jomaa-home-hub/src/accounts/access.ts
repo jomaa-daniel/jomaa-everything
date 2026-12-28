@@ -1,3 +1,4 @@
+import { Rejection } from "../rejection.js";
 import { settings } from "../settings.js";
 /** The pages an account can be granted, by scope ID. */
 export const ScopeId = {
@@ -43,14 +44,7 @@ export function refusal(scope: Scope) {
 /** Whether a request may use a scope: signed out (401), signed in without the scope (403), or allowed. */
 export type Access = "signed-out" | "forbidden" | "allowed";
 
-export class AccountError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class AccountError extends Rejection {}
 
 export interface Grant {
   node: string;

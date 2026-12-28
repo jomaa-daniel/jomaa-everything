@@ -153,78 +153,57 @@ function previewWiring(wiring, board, validPixels) {
 
 /** Editable connections for one board. Snapshots and previews never share live hardware state. */
 export class WiringDraft {
-  #wiring;
   constructor(value) {
-    this.#wiring = structuredClone(value);
-  }
-  get value() {
-    return this.#wiring;
+    this.value = structuredClone(value);
   }
   get sensorConnected() {
-    return sensorConnected(this.#wiring);
-  }
-  get button() {
-    return this.#wiring.button;
-  }
-  get sensor() {
-    return this.#wiring.sensor;
-  }
-  get strip() {
-    return this.#wiring.strip;
+    return sensorConnected(this.value);
   }
   at(gpio) {
-    return onPin(this.#wiring, gpio);
-  }
-  assigned(terminal) {
-    return terminal.assigned(this.#wiring);
-  }
-  connect(terminal, board, gpio) {
-    return terminal.connection(this.#wiring, board, gpio);
-  }
-  disconnect(terminal) {
-    terminal.disconnect(this.#wiring);
+    return onPin(this.value, gpio);
   }
   add(group, board) {
     const part = wiringParts[group];
-    if (!board.supports(part) || part.active(this.#wiring)) return;
-    addPart(this.#wiring, group, board);
+    if (!board.supports(part) || part.active(this.value)) return;
+    addPart(this.value, group, board);
   }
   remove(group, baseline) {
     if (Object.hasOwn(baseline, group) && wiringParts[group] !== wiringParts.button)
-      this.#wiring[group] = { ...baseline[group], enabled: false };
-    else delete this.#wiring[group];
-    if (wiringParts[group] === wiringParts.encoder) this.disconnect(terminalFor(Signal.Sw));
-    if (this.#wiring.encoder.target === group) delete this.#wiring.encoder.target;
+      this.value[group] = { ...baseline[group], enabled: false };
+    else delete this.value[group];
+    if (wiringParts[group] === wiringParts.encoder) terminalFor(Signal.Sw).disconnect(this.value);
+    if (this.value.encoder.target === group) delete this.value.encoder.target;
   }
   retarget(board, target) {
-    if (!this.button || !board.validButtonTarget(this.#wiring, target)) return false;
-    this.button.target = target;
+    const { button } = this.value;
+    if (!button || !board.validButtonTarget(this.value, target)) return false;
+    button.target = target;
     return true;
   }
   setSwitchTarget(board, target) {
-    const { encoder } = this.#wiring;
+    const { encoder } = this.value;
     if (!encoder.enabled || !Number.isInteger(encoder.sw)) return false;
     if (!target) delete encoder.target;
-    else if (board.validButtonTarget(this.#wiring, target)) encoder.target = target;
+    else if (board.validButtonTarget(this.value, target)) encoder.target = target;
     else return false;
     return true;
   }
   setAddress(address) {
-    this.sensor.address = address;
+    this.value.sensor.address = address;
   }
   setPixels(pixels) {
-    this.strip.pixels = pixels;
+    this.value.strip.pixels = pixels;
   }
   setColor(color) {
-    this.strip.color = color;
+    this.value.strip.color = color;
   }
   matches(value) {
-    return JSON.stringify(this.#wiring) === JSON.stringify(value);
+    return JSON.stringify(this.value) === JSON.stringify(value);
   }
   problem(board) {
-    return draftProblem(this.#wiring, board);
+    return draftProblem(this.value, board);
   }
   preview(board, validPixels) {
-    return previewWiring(this.#wiring, board, validPixels);
+    return previewWiring(this.value, board, validPixels);
   }
 }

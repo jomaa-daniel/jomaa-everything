@@ -1,27 +1,11 @@
+import { Rejection } from "../rejection.js";
 import { isIP } from "node:net";
 import { isObject, parseJson } from "../json.js";
-export class HealthError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class HealthError extends Rejection {}
 
 const ReporterHealth = { Healthy: "healthy", Degraded: "degraded" } as const;
 
-export interface Heartbeat {
-  bootId: string;
-  sequence: number;
-  firmware: string;
-  uptimeSeconds: number;
-  freeHeapBytes: number;
-  rssi?: number;
-  ip?: string;
-  status: (typeof ReporterHealth)[keyof typeof ReporterHealth];
-  message?: string;
-}
+export type Heartbeat = ReturnType<typeof heartbeat>;
 
 export const ReporterState = {
   Pending: "pending",
@@ -71,38 +55,29 @@ export function integer(value: unknown, name: string, min = 0, max = Number.MAX_
 }
 
 export const bootPattern = /^[a-f0-9]{16,64}$/;
-export function heartbeat(body: Record<string, unknown>): Heartbeat {
-  const {
-    bootId: reportedBoot,
-    sequence,
-    firmware,
-    uptimeSeconds,
-    freeHeapBytes,
-    status,
-    rssi,
-    message,
-    ip,
-    ...extra
-  } = body;
-  allowed(extra, []);
-  const bootId = text(reportedBoot, "bootId", 16, 64);
+function ipAddress(input: unknown) {
+  const address = text(input, "ip", 3, 45);
+  if (!isIP(address)) throw new HealthError(400, "ip must be an IP address");
+  return address;
+}
+export function heartbeat(body: Record<string, unknown>) {
+  const bootId = text(body["bootId"], "bootId", 16, 64);
   if (!bootPattern.test(bootId)) throw new HealthError(400, "bootId must be hexadecimal");
+  const status = body["status"];
   if (status !== ReporterHealth.Healthy && status !== ReporterHealth.Degraded)
     throw new HealthError(400, "status must be healthy or degraded");
-  const ping: Heartbeat = {
+  const { rssi, message, ip } = body;
+  const ping = {
     status,
     bootId,
-    sequence: integer(sequence, "sequence"),
-    firmware: text(firmware, "firmware", 1, 80),
-    uptimeSeconds: integer(uptimeSeconds, "uptimeSeconds"),
-    freeHeapBytes: integer(freeHeapBytes, "freeHeapBytes"),
-  };
-  if (rssi !== undefined) ping.rssi = integer(rssi, "rssi", -127, 0);
-  if (ip !== undefined) {
-    const address = text(ip, "ip", 3, 45);
-    if (isIP(address) === 0) throw new HealthError(400, "ip must be an IP address");
-    ping.ip = address;
-  }
-  if (message !== undefined) ping.message = text(message, "message", 1, 240);
+    sequence: integer(body["sequence"], "sequence"),
+    firmware: text(body["firmware"], "firmware", 1, 80),
+    uptimeSeconds: integer(body["uptimeSeconds"], "uptimeSeconds"),
+    freeHeapBytes: integer(body["freeHeapBytes"], "freeHeapBytes"),
+    ...(rssi === undefined ? {} : { rssi: integer(rssi, "rssi", -127, 0) }),
+    ...(message === undefined ? {} : { message: text(message, "message", 1, 240) }),
+    ...(ip === undefined ? {} : { ip: ipAddress(ip) }),
+  } as const;
+  allowed(body, Object.keys(ping));
   return ping;
 }

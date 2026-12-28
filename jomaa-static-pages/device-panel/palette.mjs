@@ -66,14 +66,7 @@ export function colors(hex, percent) {
   return {
     glow,
     ink: contrast > 0.18 ? "#1d1405" : "#fff",
-    gradient:
-      "linear-gradient(to right, " +
-      dim +
-      ", " +
-      glow +
-      " 55%, " +
-      bright +
-      ")",
+    gradient: `linear-gradient(to right, ${dim}, ${glow} 55%, ${bright})`,
   };
 }
 

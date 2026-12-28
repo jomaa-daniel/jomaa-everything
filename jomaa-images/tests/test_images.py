@@ -41,6 +41,16 @@ class ImagesTests(unittest.TestCase):
             with self.assertRaises(images.ImageError):
                 images.load_config(file)
 
+    def test_pinout_rejects_invalid_or_conflicting_header_positions(self):
+        pins = self.config["header"]
+        for header in (pins[:-1], [pins[1], *pins[1:]], ["other", *pins[1:]], [False, *pins[1:]],
+                       [pins[1], pins[0], *pins[2:]]):
+            with self.subTest(header=header):
+                file = self.path / "config.json"
+                file.write_text(json.dumps({**self.config, "header": header}))
+                with self.assertRaisesRegex(images.ImageError, "header"):
+                    images.load_config(file)
+
     def test_feature_dependencies_invalid_requests_have_no_outputs(self):
         for request in ({"features": [], "wifi": None}, {"features": ["temperature", "temperature"], "wifi": None},
                         {"features": ["unknown"], "wifi": None}, {"features": ["health"], "wifi": None}, {"features": ["i2c"], "wifi": None},

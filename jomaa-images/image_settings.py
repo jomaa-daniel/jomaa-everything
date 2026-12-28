@@ -24,6 +24,8 @@ def validate_setup(setup):
 
 def load_config(path=CONFIG_FILE):
     config = json.loads(Path(path).read_text())
+    if pinout.header_pins(config.get("header")) != pinout.HEADER:
+        raise ImageError("The image must use the board header from the current release")
     for key in ("commandTimeoutSeconds", "inspectionTimeoutSeconds", "flashTimeoutSeconds", "verificationSeconds", "usbTimeoutSeconds",
                 "returnTimeoutSeconds", "pollMilliseconds", "historyLimit", "maxOutputBytes",
                 "maxRequestBytes", "healthIntervalSeconds", "inspectionAttempts", "signalActivityMilliseconds"):

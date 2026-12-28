@@ -10,13 +10,9 @@ export function pctToLevel(pct: number): number {
 export function levelToPct(level: number): number {
   return scale(level, maxLevel, 100);
 }
-export function kelvinToMireds(k: number): number {
-  return Math.round(1e6 / k);
-}
-
-export function miredsToKelvin(m: number): number {
-  return Math.round(1e6 / m);
-}
+/** The same reciprocal conversion maps either scale onto the other. */
+const reciprocal = (value: number) => Math.round(1e6 / value);
+export { reciprocal as kelvinToMireds, reciprocal as miredsToKelvin };
 
 /** Converts to Matter's 0-254 hue and saturation scales. */
 export function rgbToHueSat({ r, g, b }: RGB): [hue: number, saturation: number] {

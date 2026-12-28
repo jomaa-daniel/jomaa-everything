@@ -1,3 +1,4 @@
+import { accessDenied } from "./json-client.js";
 const permissions = ({ owner, scopes }) => ({
   manage: Boolean(owner || scopes.includes("manage")),
   health: Boolean(owner || scopes.includes("devices")),
@@ -45,60 +46,57 @@ export class ManageController {
     this.#stale = this.#saving = false;
   }
   async load(publish) {
-    const request = this.#fetch.begin();
-    try {
-      await this.#gateway.prepare(request.signal);
-      if (!request.isCurrent()) return false;
-      const actor = await this.#gateway.session(request.signal);
-      if (!request.isCurrent()) return false;
-      const access = permissions(actor);
-      if (!access.manage && !access.health)
-        throw Object.assign(new Error("Your account has no device access. Ask the hub owner to grant it."), {
-          status: 403,
-          missingAccess: true,
-        });
-      const result = access.manage ? await this.#gateway.catalog(request.signal) : null;
-      if (!request.isCurrent()) return false;
-      if (result) this.#catalog.load(result);
-      else if (this.#access.manage) this.#catalog = this.#createCatalog();
-      if (!access.health) this.#catalog.clearHealth();
-      this.#access = access;
-      await publish(request);
-      if (!request.isCurrent()) return false;
-      this.#stale = false;
-      return true;
-    } catch (error) {
-      if (request.isCurrent()) throw error;
-      return false;
-    } finally {
-      request.finish();
-    }
+    const loaded = await this.#fetch.run(
+      async (signal, request) => {
+        await this.#gateway.prepare(signal);
+        if (!request.isCurrent()) return;
+        const actor = await this.#gateway.session(signal);
+        if (!request.isCurrent()) return;
+        const access = permissions(actor);
+        if (!access.manage && !access.health)
+          throw Object.assign(new Error("Your account has no device access. Ask the hub owner to grant it."), {
+            status: 403,
+            missingAccess: true,
+          });
+        const result = access.manage ? await this.#gateway.catalog(signal) : null;
+        if (!request.isCurrent()) return;
+        if (result) this.#catalog.load(result);
+        else if (this.#access.manage) this.#catalog = this.#createCatalog();
+        if (!access.health) this.#catalog.clearHealth();
+        this.#access = access;
+        await publish(request);
+        return true;
+      },
+      () => {
+        this.#stale = false;
+        return true;
+      },
+    );
+    return !!loaded;
   }
   async save(change, { onStart, onWrite, reload }) {
     if (this.locked) return null;
-    const operation = this.#save.begin();
     this.#saving = true;
-    try {
-      onStart();
-      await this.#gateway.save(change, operation.signal);
-      if (!operation.isCurrent()) return null;
-      onWrite();
-      try {
-        const refreshed = await reload();
-        return refreshed && operation.isCurrent() ? { refreshError: null } : null;
-      } catch (error) {
-        if (!operation.isCurrent()) return null;
-        if (error.status === 401 || error.status === 403) throw error;
-        this.#stale = true;
-        return { refreshError: error };
-      }
-    } catch (error) {
-      if (operation.isCurrent()) throw error;
-      return null;
-    } finally {
-      if (operation.isCurrent()) this.#saving = false;
-      operation.finish();
-    }
+    const result = await this.#save.run(
+      (signal) => {
+        onStart();
+        return this.#gateway.save(change, signal);
+      },
+      async (_, operation) => {
+        onWrite();
+        try {
+          return (await reload()) && operation.isCurrent() ? { refreshError: null } : null;
+        } catch (error) {
+          if (!operation.isCurrent()) return null;
+          if (accessDenied(error)) throw error;
+          this.#stale = true;
+          return { refreshError: error };
+        }
+      },
+      undefined,
+      () => (this.#saving = false),
+    );
+    return result ?? null;
   }
   signIn(credentials) {
     return this.#changeSession((signal) => this.#gateway.login(credentials, signal), false);
@@ -110,16 +108,12 @@ export class ManageController {
     this.#fetch.cancel();
     this.#save.cancel();
     this.#saving = leaving;
-    const operation = this.#authenticate.begin();
-    try {
-      await send(operation.signal);
-      return operation.isCurrent();
-    } catch (error) {
-      if (operation.isCurrent()) throw error;
-      return false;
-    } finally {
-      if (operation.isCurrent()) this.#saving = false;
-      operation.finish();
-    }
+    const active = await this.#authenticate.run(
+      send,
+      () => true,
+      undefined,
+      () => (this.#saving = false),
+    );
+    return !!active;
   }
 }

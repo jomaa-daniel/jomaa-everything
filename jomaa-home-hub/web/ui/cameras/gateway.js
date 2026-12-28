@@ -1,12 +1,10 @@
 const cameras = "/api/cameras";
 const camera = (id) => cameras + "/" + encodeURIComponent(id);
-export function cameraGateway(client) {
-  const get = (path, options) => client.request(path, options);
-  const post = (path, body, options) => client.request(path, { ...options, method: "POST", body });
+export function cameraGateway({ login, logout, session, request: get }) {
   return {
-    signIn: (body, options) => post("/api/login", body, options),
-    signOut: (options) => post("/api/logout", {}, options),
-    readSession: (options) => get("/api/session", options),
+    signIn: (credentials, { signal }) => login(credentials, signal),
+    signOut: ({ signal }) => logout(signal),
+    readSession: ({ signal }) => session(signal),
     readInventory: (options) => get(cameras, options),
     readHistory: (id, before, options) =>
       get(camera(id) + "/history" + (before === null ? "" : "?before=" + encodeURIComponent(before)), options),

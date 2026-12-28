@@ -87,14 +87,14 @@ export class HealthStore {
   picos() {
     const candidates = this.#credentials
       .list()
-      .filter((device) => device.latest?.firmware.startsWith("jomaa-pico-health/"));
-    const toBoard = (device: ManagedDevice) => this.#board(device);
-    const boards = new Map<string | ManagedDevice, ReturnType<typeof toBoard>>();
-    for (const device of candidates) {
-      const board = toBoard(device);
-      const key = board.uniqueId ?? device;
+      .filter((d) => d.latest?.firmware.startsWith("jomaa-pico-health/"))
+      .map((device) => this.#board(device));
+    type Board = (typeof candidates)[number];
+    const boards = new Map<string | Board, Board>();
+    for (const board of candidates) {
+      const key = board.uniqueId ?? board;
       const previous = boards.get(key);
-      if (previous && online(previous) && (!online(device) || previous.configuration)) continue;
+      if (previous && online(previous) && (!online(board) || previous.configuration)) continue;
       boards.set(key, board);
     }
     return [...boards.values()];

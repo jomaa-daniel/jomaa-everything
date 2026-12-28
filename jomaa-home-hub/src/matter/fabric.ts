@@ -51,11 +51,9 @@ export class Fabric {
   #controller: MatterController | null = null;
   #monitor: MatterMonitor | null = null;
   #observers = new ObserverGroup();
-  readonly #opts: MatterOptions;
-  readonly #inventory: MatterInventory;
-  constructor(opts: MatterOptions) {
-    this.#opts = opts;
-    this.#inventory = new MatterInventory(join(opts.storagePath, domain.matter.inventoryFile));
+  readonly inventory: MatterInventory;
+  constructor(private readonly opts: MatterOptions) {
+    this.inventory = new MatterInventory(join(opts.storagePath, domain.matter.inventoryFile));
     const level = process.env["MATTER_LOG_LEVEL"]?.toLowerCase() ?? "";
     Logger.level = logLevels.get(level) ?? LogLevel.NOTICE;
     const { vars } = this.#env;
@@ -66,14 +64,11 @@ export class Fabric {
       vars.set("ble.hci.id", opts.bluetoothAdapter);
     }
   }
-  get inventory() {
-    return this.#inventory;
-  }
   recordContact(nodeId: number, uptime?: number | null) {
     try {
       this.inventory.seen(nodeId, uptime);
     } catch (err) {
-      this.#opts.log.warn("matter contact recording failed", { nodeId, err });
+      this.opts.log.warn("matter contact recording failed", { nodeId, err });
     }
   }
   monitor({ handler }: Running) {
@@ -94,7 +89,7 @@ export class Fabric {
         read: (id, paths) => handler.handleReadAttributes(NodeId(BigInt(id)), paths, true),
       },
       this.inventory,
-      this.#opts.log,
+      this.opts.log,
     );
     this.#monitor.start();
   }
@@ -122,13 +117,13 @@ export class Fabric {
       try {
         this.inventory.remove(nodeId);
       } catch (err) {
-        this.#opts.log.warn("matter inventory removal failed", { nodeId, err });
+        this.opts.log.warn("matter inventory removal failed", { nodeId, err });
       }
     });
   }
 
   async start(): Promise<Running> {
-    const tempDir = join(this.#opts.storagePath, domain.matter.otaDirectory);
+    const tempDir = join(this.opts.storagePath, domain.matter.otaDirectory);
     const options = {
       serverVersion: controllerVersion(),
       bleProxyEnabled: false,
@@ -158,7 +153,7 @@ export class Fabric {
       try {
         await release();
       } catch (err) {
-        this.#opts.log.warn(description, { err });
+        this.opts.log.warn(description, { err });
       }
     };
     if (controller) await close("stopping the matter controller failed", () => controller.stop());
@@ -169,7 +164,7 @@ export class Fabric {
     try {
       await this.teardown();
     } finally {
-      this.#inventory.close();
+      this.inventory.close();
       await this.#env.runtime.close();
     }
   }

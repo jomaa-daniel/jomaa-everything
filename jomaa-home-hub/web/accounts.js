@@ -1,10 +1,10 @@
 import { createJsonClient } from "./json-client.js";
 import { RequestScope } from "./request-scope.js";
 import { OwnerSession } from "./ui/accounts/session.js";
-import { $, notify } from "./ui/dom.js";
+import { $, notify, bindLogin, mountPage } from "./ui/dom.js";
 export { $, element, notify, when } from "./ui/dom.js";
 
-export function mountOwnerPage(create) {
+export function mountOwnerPage(Controller, View) {
   const session = new OwnerSession(createJsonClient(), new RequestScope(), {
     loading: () => display({ loading: true }),
     signedOut: () => display({ signedOut: true }),
@@ -19,25 +19,16 @@ export function mountOwnerPage(create) {
     $("content").hidden = !ready;
     $("logout").hidden = !restricted && !ready;
   }
-  const page = create(session);
-  const start = () => session.open(page);
-  $("login-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const button = event.submitter;
-    button.disabled = true;
-    const password = $("password").value;
-    $("password").value = "";
-    try {
-      notify("");
-      await session.signIn(password, page);
-    } finally {
-      button.disabled = false;
-    }
+  const view = new View();
+  const page = new Controller(session, view);
+  view.bind(page);
+  bindLogin((credentials) => {
+    notify("");
+    return session.open(page, credentials);
   });
-  $("logout").addEventListener("click", () => session.signOut());
-  window.addEventListener("pagehide", () => session.close());
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) void start();
-  });
-  void start();
+  $("logout").onclick = () => session.signOut();
+  mountPage(
+    () => session.open(page),
+    () => session.close(),
+  );
 }

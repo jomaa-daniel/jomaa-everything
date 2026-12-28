@@ -10,11 +10,9 @@ export function bindAccess(client, page, link) {
     url.searchParams.set("node", node);
     link.href = url;
   }
-  const scope = new RequestScope();
-  const authentication = scope.operation();
-
+  const authentication = new RequestScope().operation();
   function clear() {
-    scope.reset();
+    authentication.cancel();
     page.close();
     link.hidden = true;
     $("login-section").hidden = false;
@@ -24,56 +22,42 @@ export function bindAccess(client, page, link) {
     if (close || denied(error)) clear();
     notice(error.message, true);
   }
-  async function start(credentials) {
-    const request = authentication.begin();
-    try {
-      const { signal } = request;
-      if (credentials) {
-        await client.request("/api/login", { method: "POST", body: credentials, signal });
-        if (!request.isCurrent()) return;
-        $("password").value = "";
-      }
-      const session = await client.request("/api/session", { signal });
-      if (!request.isCurrent()) return;
-      const access = {
-        owner: session.owner,
-        edit: session.owner || session.scopes.includes("devices"),
-        shared: session.owner || session.scopes.includes("pico"),
-        username: session.username,
-        node,
-        requested,
-      };
-      $("login-section").hidden = true;
-      $("logout").hidden = false;
-      await page.open(access, failed, request);
-    } catch (error) {
-      if (request.isCurrent()) {
-        clear();
-        notice(error.message, true);
-      }
-    } finally {
-      request.finish();
-    }
+  function start(credentials) {
+    return authentication.run(
+      async (signal) => {
+        if (credentials) {
+          await client.request("/api/login", { method: "POST", body: credentials, signal });
+          if (signal.aborted) return;
+          $("password").value = "";
+        }
+        return client.request("/api/session", { signal });
+      },
+      ({ owner, scopes, username }, request) => {
+        $("login-section").hidden = true;
+        $("logout").hidden = false;
+        const edit = owner || scopes.includes("devices"),
+          shared = owner || scopes.includes("pico");
+        return page.open({ owner, username, node, requested, edit, shared }, failed, request);
+      },
+      (error) => failed(error, true),
+    );
   }
   $("login-form").onsubmit = (event) => {
     event.preventDefault();
     const username = $("username").value.trim();
     void start({ ...(username && { username }), password: $("password").value });
   };
-  $("logout").onclick = async () => {
-    if (!page.canLeave()) return;
-    const request = authentication.begin();
-    try {
-      await client.request("/api/logout", { method: "POST", signal: request.signal });
-      if (!request.isCurrent()) return;
-      page.forget();
-      clear();
-      notice("Signed out.");
-    } catch (error) {
-      if (request.isCurrent()) failed(error);
-    } finally {
-      request.finish();
-    }
+  $("logout").onclick = () => {
+    if (page.canLeave())
+      void authentication.run(
+        (signal) => client.request("/api/logout", { method: "POST", signal }),
+        () => {
+          page.forget();
+          clear();
+          notice("Signed out.");
+        },
+        failed,
+      );
   };
   window.addEventListener("pagehide", clear);
   window.addEventListener("pageshow", (event) => {

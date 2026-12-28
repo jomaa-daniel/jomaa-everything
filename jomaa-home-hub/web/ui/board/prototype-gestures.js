@@ -1,22 +1,15 @@
 import { $, element, say } from "./prototype-dom.js";
 import { footprintBody, onBoard } from "/debug/prototype-model.js";
-import { bindPointerDrag } from "/debug/pointer-drag.js";
-
-const directions = new Map([
-  ["ArrowLeft", [-1, 0]],
-  ["ArrowUp", [0, -1]],
-  ["ArrowRight", [1, 0]],
-  ["ArrowDown", [0, 1]],
-]);
+import { bindPointerDrag, arrowStep } from "/debug/pointer-drag.js";
 function handleKeys(pads, editor, event) {
-  const move = directions.get(event.key);
+  const move = arrowStep(event.key);
   if (event.key === "Escape") {
     event.stopPropagation();
     editor.cancel();
   } else if (move) {
     event.stopPropagation();
     event.preventDefault();
-    pads.move(event.target, ...move);
+    pads.move(event.target, move.x, move.y);
   }
 }
 

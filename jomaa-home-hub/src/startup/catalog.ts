@@ -1,4 +1,4 @@
-import { positive, section } from "./schema.js";
+import { positive, section, fileName } from "./schema.js";
 import { isScope, scopes, type Scope } from "../accounts.js";
 import { Fields, isObject, parseJson } from "../json.js";
 
@@ -21,14 +21,7 @@ export interface NodeCatalog {
   defaultNode: string;
   identityFile: string;
   routing: Record<Scope, "account" | "request">;
-  transport: {
-    requestTimeoutSeconds: number;
-    maxRequestBytes: number;
-    maxResponseBytes: number;
-    delegationLifetimeSeconds: number;
-    secretMinLength: number;
-    replayLimit: number;
-  };
+  transport: ReturnType<typeof readTransport>;
   nodes: NodeConfig[];
 }
 
@@ -146,7 +139,7 @@ function parseRouting(raw: unknown): NodeCatalog["routing"] {
   });
   return Object.fromEntries(values) as NodeCatalog["routing"];
 }
-const readTransport = section<NodeCatalog["transport"]>({
+const readTransport = section({
   requestTimeoutSeconds: positive,
   maxRequestBytes: positive,
   maxResponseBytes: positive,
@@ -167,10 +160,8 @@ export function parseCatalog(text: string): NodeCatalog {
     "transport",
     "nodes",
   );
-  const defaultNode = root.string("defaultNode") ?? "",
-    identityFile = root.string("identityFile");
-  if (!identityFile || identityFile.includes("/") || [".", ".."].includes(identityFile))
-    throw new Error("identityFile must be a file name");
+  const defaultNode = root.string("defaultNode") ?? "";
+  const identityFile = fileName(root.value("identityFile"), "identityFile");
   const entries = root.value("nodes");
   if (!Array.isArray(entries) || !entries.length) throw new Error("nodes must be a nonempty list");
   const nodes = entries.map(nodeConfig);

@@ -1,4 +1,5 @@
-import { RunMonitor, active, reportRun, updateInventory } from "./ui/imaging/runs.js";
+import { accessDenied } from "./json-client.js";
+import { monitorRuns, active, reportRun, updateInventory } from "./ui/imaging/runs.js";
 import { Panel, BootMode, canEdit, canFlash, choose, flashOptions, imageSelection } from "./ui/imaging/selection.js";
 export { Panel, BootMode, usesWifi, canFlash, selectedFeatures, missingFeatureChoice } from "./ui/imaging/selection.js";
 
@@ -51,7 +52,7 @@ export class PicoController {
     this.#inventory = requests.operation();
     this.#submission = requests.operation();
     this.#inspection = requests.operation();
-    this.#monitor = new RunMonitor({
+    this.#monitor = monitorRuns({
       requests,
       schedule,
       delay: () => this.state.pollMilliseconds,
@@ -78,14 +79,14 @@ export class PicoController {
   }
   #applyHost(change) {
     this.#update(change);
-    this.#monitor.watch(this.state.activeRunId);
+    this.#monitor(this.state.activeRunId);
   }
   #record(run) {
     this.#latest = run;
     this.#applyHost(reportRun(this.state, run));
   }
   #restricted(error) {
-    const denied = [401, 403].includes(error.status);
+    const denied = accessDenied(error);
     if (denied) this.#denied();
     return denied;
   }
@@ -93,7 +94,7 @@ export class PicoController {
     if (this.state.signedIn === signedIn) return;
     if (!signedIn) {
       this.#scope.reset();
-      this.#monitor.watch(null);
+      this.#monitor(null);
       this.#latest = undefined;
       this.#update(initialState());
       return;
@@ -101,72 +102,57 @@ export class PicoController {
     this.#update({ signedIn });
     void this.refresh();
   }
-  async refresh() {
+  refresh() {
     if (!this.state.signedIn) return;
     const prior = this.#latest;
-    const read = this.#inventory.begin();
     this.#update({ inventoryError: null, loading: true });
-    try {
-      const snapshot = await this.#gateway.inventory(read.signal);
-      if (read.isCurrent()) {
-        const newer = this.#latest === prior ? undefined : this.#latest;
-        this.#applyHost(updateInventory(this.state, snapshot, newer));
-      }
-    } catch (error) {
-      if (read.isCurrent() && !this.#restricted(error)) this.#update({ inventoryError: error.message, loading: false });
-    } finally {
-      read.finish();
-    }
+    return this.#inventory.run(
+      (signal) => this.#gateway.inventory(signal),
+      (snapshot) =>
+        this.#applyHost(updateInventory(this.state, snapshot, prior === this.#latest ? undefined : this.#latest)),
+      (error) => {
+        if (!this.#restricted(error)) this.#update({ inventoryError: error.message, loading: false });
+      },
+    );
   }
   close() {
     this.#inspection.cancel();
     this.#update({ panel: null });
   }
-  async open(id) {
+  open(id) {
     const { signedIn, targets, panel } = this.state;
-    const target = targets.find((device) => device.id === id) ?? (panel?.target.id === id ? panel.target : null);
+    const target = targets.find((board) => board.id === id) ?? (panel?.target.id === id ? panel.target : null);
     if (!signedIn || !target) return;
-    const request = this.#inspection.begin();
     this.#update({ panel: beginInspection(target) });
-    try {
-      const catalog = await this.#gateway.catalog(request.signal);
-      if (!request.isCurrent()) return;
-      this.#patchPanel({ features: catalog.features, transport: catalog.defaultWifiTransport });
-      const { history } = this.state.panel.target;
-      if (history.length && !this.state.panel.run) {
-        const run = await this.#gateway.run(history[0].id, request.signal);
+    return this.#inspection.run(
+      (signal) => this.#gateway.catalog(signal),
+      async (catalog, request) => {
+        this.#patchPanel({ features: catalog.features, transport: catalog.defaultWifiTransport });
+        const { history } = this.state.panel.target;
+        if (history.length && !this.state.panel.run) {
+          const run = await this.#gateway.run(history[0].id, request.signal);
+          if (!request.isCurrent()) return;
+          if (!this.state.panel.run) this.#resume(run);
+        }
+        const current = this.state.panel;
+        if (active(current.run)) return this.#patchPanel(imageSelection(catalog, null, current.run));
+        const board = this.state.targets.find((device) => device.id === id);
+        if (!board?.available) {
+          this.#patchPanel({
+            message: current.target.unavailableReason ?? "This Pico is no longer connected. Use Refresh USB to check.",
+            phase: Panel.unavailable,
+          });
+          return;
+        }
+        const installed = board.mode === BootMode.runtime ? await this.#gateway.inspect(id, request.signal) : null;
         if (!request.isCurrent()) return;
-        if (!this.state.panel.run) this.#resume(run);
-      }
-      const current = this.state.panel;
-      if (active(current.run)) {
-        this.#patchPanel({
-          phase: Panel.ready,
-          selected: new Set(current.run.features),
-          transport: current.run.wifiTransport ?? catalog.defaultWifiTransport,
-        });
-        return;
-      }
-      const connected = this.state.targets.find((device) => device.id === id);
-      if (!connected?.available) {
-        this.#patchPanel({
-          message: current.target.unavailableReason ?? "This Pico is no longer connected. Use Refresh USB to check.",
-          phase: Panel.unavailable,
-        });
-        return;
-      }
-      let installed = null;
-      if (connected.mode === BootMode.runtime) installed = await this.#gateway.inspect(id, request.signal);
-      if (request.isCurrent()) {
         const { run } = this.state.panel;
         this.#patchPanel(imageSelection(catalog, installed, active(run) ? run : null));
-      }
-    } catch (error) {
-      if (request.isCurrent() && !this.#restricted(error))
-        this.#patchPanel({ message: error.message, phase: Panel.error });
-    } finally {
-      request.finish();
-    }
+      },
+      (error) => {
+        if (!this.#restricted(error)) this.#patchPanel({ message: error.message, phase: Panel.error });
+      },
+    );
   }
   #resume(run) {
     if (active(run) && this.state.activeRunId === null) this.#record(run);
@@ -180,24 +166,22 @@ export class PicoController {
   setWifi({ ssid, transport, reuseWifi }) {
     if (canEdit(this.state)) this.#patchPanel({ ssid, transport, reuseWifi });
   }
-  async flash(password) {
+  flash(password) {
     if (!canFlash(this.state)) return;
     const { panel } = this.state;
     const { id } = panel.target;
-    const request = this.#submission.begin();
     const body = flashOptions(panel, password);
     this.#update({ panel: { ...panel, message: "" }, submitting: true });
-    try {
-      const result = await this.#gateway.flash(id, body, request.signal);
-      if (request.isCurrent()) this.#submitted(result);
-    } catch (error) {
-      if (!request.isCurrent() || this.#restricted(error)) return;
-      if (this.state.panel?.target.id === id) this.#patchPanel({ message: error.message });
-      void this.refresh();
-    } finally {
-      if (request.isCurrent()) this.#update({ submitting: false });
-      request.finish();
-    }
+    return this.#submission.run(
+      (signal) => this.#gateway.flash(id, body, signal),
+      (run) => this.#submitted(run),
+      (error) => {
+        if (this.#restricted(error)) return;
+        if (this.state.panel?.target.id === id) this.#patchPanel({ message: error.message });
+        void this.refresh();
+      },
+      () => this.#update({ submitting: false }),
+    );
   }
   #submitted(run) {
     if (this.state.activeRunId !== null || run.id === this.#latest?.id) return;

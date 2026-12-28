@@ -1,52 +1,24 @@
 import { readFileSync } from "node:fs";
 import { PicoFeature } from "../pico-pins.js";
-import { imageConfig, ImageSection } from "./options.js";
+import { image, fan } from "./options.js";
+import { flag, section, positive, text } from "../startup/schema.js";
 import { imageCatalog } from "./catalog.js";
-import { parseJson } from "../json.js";
+import { Fields, parseJson } from "../json.js";
 import { releaseRoot } from "../settings.js";
 type ButtonTarget = "fan" | "strip";
-export const picoHeader = [
-  0,
-  1,
-  "GND",
-  2,
-  3,
-  4,
-  5,
-  "GND",
-  6,
-  7,
-  8,
-  9,
-  "GND",
-  10,
-  11,
-  12,
-  13,
-  "GND",
-  14,
-  15,
-  16,
-  17,
-  "GND",
-  18,
-  19,
-  20,
-  21,
-  "GND",
-  22,
-  "RUN",
-  26,
-  27,
-  "AGND",
-  28,
-  "ADC_VREF",
-  "3V3",
-  "3V3_EN",
-  "GND",
-  "VSYS",
-  "VBUS",
-] as const;
+function header() {
+  const contacts = image.list("header");
+  if (contacts.length !== 40) throw new Error("Expected the 40-pin Pico header");
+  const gpios = new Set<number>();
+  return contacts.map((pin) => {
+    if (typeof pin === "string" && pin.length) return pin;
+    if (typeof pin !== "number" || !Number.isInteger(pin) || pin < 0 || pin > 28 || gpios.has(pin))
+      throw new Error("Invalid or duplicate Pico header GPIO");
+    gpios.add(pin);
+    return pin;
+  });
+}
+export const picoHeader = Object.freeze(header());
 
 export interface PicoWiring {
   sensor: { enabled: boolean; bus: number; sda: number; scl: number; address: number };
@@ -58,77 +30,86 @@ export interface PicoWiring {
   button?: { gpio: number; target: ButtonTarget };
 }
 
-function streamPins() {
-  const path = new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot);
-  const stream = new ImageSection(parseJson(readFileSync(path, "utf8")), "Pico stream");
-  const radio = stream.child("espUart");
-  const buses = stream.list("buses").map((row) => {
-    const channel = new ImageSection(row, "I²C");
-    return { id: channel.whole("id"), sda: channel.whole("sda"), scl: channel.whole("scl") };
-  });
-  return { buses, reserved: [radio.whole("tx"), radio.whole("rx")], i2cHz: stream.positive("frequencyHz") };
+function whole(value: unknown, path: string) {
+  if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  throw new Error("Invalid integer " + path);
+}
+function numeric(value: unknown, path: string) {
+  if (typeof value === "number") return value;
+  throw new Error("Invalid number " + path);
 }
 
-function simulation(source: ImageSection, i2cHz: number) {
-  const limits = source.child("simulation");
-  const screen = limits.child("oled");
-  const addresses = screen.list("addresses").map((address) => {
-    if (typeof address !== "string") throw new Error("Invalid OLED address");
-    return address;
-  });
+const busPins = section({ id: whole, sda: whole, scl: whole }, true);
+function streamPins() {
+  const path = new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot);
+  const stream = new Fields(parseJson(readFileSync(path, "utf8")), "Pico stream");
+  const { tx, rx } = section({ tx: whole, rx: whole }, true)(stream.value("espUart"), "espUart");
   return {
-    oled: {
-      model: screen.text("model"),
-      width: screen.positive("width"),
-      height: screen.positive("height"),
-      addresses,
-    },
-    i2cHz,
-    pwmInverted: source.child("fan").flag("inverted"),
-    referenceVolts: source.child("telemetry").numeric("referenceVolts"),
-    minCelsius: limits.numeric("minCelsius"),
-    maxCelsius: limits.numeric("maxCelsius"),
-    idleCelsius: limits.numeric("idleCelsius"),
-    fullCelsius: limits.numeric("fullCelsius"),
-    maxRpm: limits.positive("maxRpm"),
-    maxFans: limits.positive("maxFans"),
-    maxEncoderSteps: limits.positive("maxEncoderSteps"),
-    exampleFanVolts: limits.numeric("exampleFanVolts"),
-    inputDelayMilliseconds: limits.positive("inputDelayMilliseconds"),
+    buses: stream.list("buses").map((row) => busPins(row, "I²C")),
+    reserved: [tx, rx],
+    i2cHz: positive(stream.value("frequencyHz"), "frequencyHz"),
   };
 }
 
+const { buses, reserved, i2cHz } = streamPins();
+const simulation = section(
+  {
+    oled: section(
+      {
+        model: text,
+        width: positive,
+        height: positive,
+        addresses: (raw: unknown) => {
+          if (raw === null) return [];
+          if (!Array.isArray(raw)) throw new Error("Invalid OLED addresses");
+          return raw.map((item) => text(item, "OLED address"));
+        },
+      },
+      true,
+    ),
+    minCelsius: numeric,
+    maxCelsius: numeric,
+    idleCelsius: numeric,
+    fullCelsius: numeric,
+    maxRpm: positive,
+    maxFans: positive,
+    maxEncoderSteps: positive,
+    exampleFanVolts: numeric,
+    inputDelayMilliseconds: positive,
+  },
+  true,
+);
 function output(id: unknown): ButtonTarget {
   if (id === PicoFeature.Fan) return "fan";
   if (id === PicoFeature.Strip) return "strip";
   throw new Error("Invalid momentary button output");
 }
 
-export function wiringCatalog() {
-  const source = imageConfig();
-  const catalog = imageCatalog(source);
+function readCatalog() {
+  const catalog = imageCatalog(image);
   const definitions = new Map(catalog.features.map((item) => [item.id, item]));
   for (const feature of Object.values(PicoFeature))
     if (!definitions.has(feature)) throw new Error("Invalid board feature catalog");
   const buttonTargets = definitions.get(PicoFeature.Button)?.requiresAny?.map(output) ?? [];
-  const button = source.child("button");
-  const selected = button.text("target");
-  const target = buttonTargets.find((candidate) => candidate === selected);
+  const button = section({ gpio: whole, target: text }, true)(image.value("button"), "button");
+  const target = buttonTargets.find((candidate) => candidate === button.target);
   if (!target) throw new Error("Invalid default button target");
-  const { buses, reserved, i2cHz } = streamPins();
-  const hardware = source.child("sensor");
-  const busId = hardware.whole("bus");
-  const bus = buses.find((item) => item.id === busId);
-  if (!bus) throw new Error("MCP9808 default bus is not configured");
-  const fan = source.child("fan");
-  const encoder = source.child("encoder");
-  const strip = source.child("strip");
-  const vsys = source.child("vsys");
+
+  const { bus, address } = section({ bus: whole, address: whole }, true)(image.value("sensor"), "sensor");
+  const pins = buses.find((row) => row.id === bus);
+  if (!pins) throw new Error("MCP9808 default bus is not configured");
+
+  const encoder = section({ clk: whole, dt: whole }, true)(image.value("encoder"), "encoder");
+  const { gpio, pixels, color, ...strip } = section(
+    { gpio: whole, pixels: positive, color: text, maxPixels: positive, supplyVolts: numeric },
+    true,
+  )(image.value("strip"), "strip");
+  const { referenceVolts } = section({ referenceVolts: numeric }, true)(image.value("telemetry"), "telemetry");
   const defaults = {
-    sensor: { enabled: false, bus: busId, sda: bus.sda, scl: bus.scl, address: hardware.whole("address") },
-    fan: { enabled: false, pwm: fan.whole("gpio"), tach: fan.int("tachGpio") },
-    encoder: { enabled: false, clk: encoder.whole("clk"), dt: encoder.whole("dt") },
-    strip: { enabled: false, data: strip.whole("gpio"), pixels: strip.positive("pixels"), color: strip.text("color") },
+    sensor: { enabled: false, bus, sda: pins.sda, scl: pins.scl, address },
+    fan: { enabled: false, pwm: whole(fan.value("gpio"), "fan.gpio"), tach: fan.int("tachGpio") },
+    encoder: { enabled: false, ...encoder },
+    strip: { enabled: false, data: gpio, pixels, color },
   } satisfies PicoWiring;
   return {
     ...catalog,
@@ -137,11 +118,22 @@ export function wiringCatalog() {
     reserved,
     loggingBuses: buses,
     buttonTargets,
-    button: { gpio: button.whole("gpio"), target },
-    strip: { maxPixels: strip.positive("maxPixels"), supplyVolts: strip.numeric("supplyVolts") },
-    vsys: { minVolts: vsys.numeric("minVolts"), maxVolts: vsys.numeric("maxVolts") },
-    simulation: simulation(source, i2cHz),
-    signalActivityMilliseconds: source.positive("signalActivityMilliseconds"),
-    pollMilliseconds: source.positive("pollMilliseconds"),
+    button: { gpio: button.gpio, target },
+    strip,
+    vsys: section({ minVolts: numeric, maxVolts: numeric }, true)(image.value("vsys"), "vsys"),
+    simulation: {
+      ...simulation(image.value("simulation"), "simulation"),
+      i2cHz,
+      pwmInverted: flag(fan.value("inverted"), "fan.inverted"),
+      referenceVolts,
+    },
+    signalActivityMilliseconds: positive(image.value("signalActivityMilliseconds"), "signalActivityMilliseconds"),
+    pollMilliseconds: positive(image.value("pollMilliseconds"), "pollMilliseconds"),
   };
+}
+
+// Editors change their own wiring draft without mutating the installation defaults.
+const configured = readCatalog();
+export function wiringCatalog() {
+  return structuredClone(configured);
 }

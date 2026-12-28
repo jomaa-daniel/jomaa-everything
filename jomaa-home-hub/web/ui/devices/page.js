@@ -1,4 +1,5 @@
-import { $, restoreFocus } from "../dom.js";
+import { accessDenied } from "../../json-client.js";
+import { $, restoreFocus, bindLogin, mountPage } from "../dom.js";
 import { inventoryView } from "./inventory.js";
 import { collections } from "./collections.js";
 import { panels, tabs } from "./workspace.js";
@@ -59,7 +60,7 @@ export function mountDevices({ controller, workspace, createHealth, createImagin
   }
 
   function error(reason, login = false) {
-    if ([401, 403].includes(reason.status)) {
+    if (accessDenied(reason)) {
       if (!login && !reason.missingAccess) return endSession();
       signedIn(false);
     }
@@ -189,13 +190,8 @@ export function mountDevices({ controller, workspace, createHealth, createImagin
     $("device-search").focus();
   });
 
-  $("login-form").onsubmit = async (event) => {
-    event.preventDefault();
-    const button = event.submitter;
-    const username = $("username").value.trim();
-    button.disabled = true;
+  bindLogin(async (credentials) => {
     try {
-      const credentials = { password: $("password").value, ...(username ? { username } : {}) };
       if (!(await controller.signIn(credentials))) return;
       notice("");
       if (!(await load())) return;
@@ -203,11 +199,8 @@ export function mountDevices({ controller, workspace, createHealth, createImagin
       $(workspace.tab.id + "-tab").focus();
     } catch (reason) {
       error(reason, true);
-    } finally {
-      $("password").value = "";
-      button.disabled = false;
     }
-  };
+  });
   $("logout").onclick = async () => {
     try {
       const request = controller.signOut();
@@ -238,9 +231,5 @@ export function mountDevices({ controller, workspace, createHealth, createImagin
       notice("Sign in to manage devices.");
     }
   }
-  window.addEventListener("pagehide", () => signedIn(false));
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) void start();
-  });
-  void start();
+  mountPage(start, () => signedIn(false));
 }

@@ -3,7 +3,7 @@ import { validate, type Device, type Features, type State, type Command } from "
 import type { GoveeClient } from "./govee.js";
 import { failures, type Group } from "./group.js";
 import type { MatterNodes } from "./matter/nodes.js";
-import { Observation } from "./lights/observation.js";
+import { observe } from "./lights/observation.js";
 import { Synchronizer } from "./lights/synchronizer.js";
 import { TargetGraph, type DeviceBinding, type roomKind } from "./lights/targets.js";
 export { NotFoundError } from "./lights/targets.js";
@@ -18,12 +18,9 @@ export interface DeviceTarget {
   features: Features;
 }
 
-export interface RoomTarget {
-  id: string;
-  name: string;
+export interface RoomTarget extends Omit<DeviceTarget, "kind"> {
   kind: typeof roomKind;
   members: string[];
-  features: Features;
 }
 
 /** Which driver runs a device; "test" for the stand-ins in tests. */
@@ -42,13 +39,10 @@ export interface StateResult {
  * sends it with each sync; the hub only tracks revisions. null fields aren't
  * checked.
  */
-export interface Desired {
+export interface Desired extends Omit<Command, "color"> {
   /** "" for clients that don't say. */
   clientId: string;
   revision: number | null;
-  on: boolean | null;
-  brightness: number | null;
-  colorTemperaturePct: number | null;
 }
 
 /** What a sync pass found and fixed, by device id. */
@@ -105,8 +99,7 @@ export class Hub {
     return this.#graph.groupNames(ids);
   }
   async state(id: string, signal: AbortSignal): Promise<StateResult> {
-    const snapshot = await Observation.read(this.#graph.require(id), signal);
-    return snapshot.report();
+    return (await observe(this.#graph.require(id), signal)).report;
   }
   async command(
     id: string,

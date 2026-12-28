@@ -1,4 +1,5 @@
 import { $ } from "./dom.js";
+import { arrowStep } from "/debug/pointer-drag.js";
 
 const zoomLevels = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
 const gap = 10;
@@ -8,29 +9,42 @@ const zeroInsets = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
 const boundsOf = (node) => node.getBoundingClientRect();
 const pitchOf = (canvas) => parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch"));
 
+// Both scrolling and component movement own one captured primary pointer.
+function trackDrag(surface, begin, move, finish) {
+  let drag;
+  surface.addEventListener("pointerdown", (event) => {
+    if (drag || event.button !== 0 || !event.isPrimary) return;
+    const state = begin(event);
+    if (!state) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, state };
+    (state.handle ?? surface).setPointerCapture(drag.id);
+  });
+  surface.addEventListener("pointermove", (event) => {
+    if (drag?.id === event.pointerId) move(drag.state, event.clientX - drag.x, event.clientY - drag.y);
+  });
+  surface.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId !== drag?.id) return;
+    const { state } = drag;
+    drag = null;
+    finish(state);
+  });
+}
+
 class PanPlane {
   view = $("board-scroll");
   plane = $("pan-plane");
   margins = zeroInsets();
   constructor() {
-    const surface = this.view;
-    let drag;
-    surface.addEventListener("pointerdown", (e) => {
-      if (drag || e.button !== 0 || !e.isPrimary) return;
-      if (e.target.closest(".part,#pico-board,.hit,button")) return;
-      const { x, y } = this.offset();
-      drag = { pointer: e.pointerId, anchor: points(x + e.clientX, y + e.clientY) };
-      surface.setPointerCapture(drag.pointer);
-      surface.classList.add("panning");
-    });
-    surface.addEventListener("pointermove", (e) => {
-      if (drag?.pointer === e.pointerId) this.pan(points(drag.anchor.x - e.clientX, drag.anchor.y - e.clientY));
-    });
-    surface.addEventListener("lostpointercapture", (e) => {
-      if (drag?.pointer !== e.pointerId) return;
-      drag = null;
-      surface.classList.remove("panning");
-    });
+    trackDrag(
+      this.view,
+      ({ target }) => {
+        if (target.closest(".part,#pico-board,.hit,button")) return;
+        this.view.classList.add("panning");
+        return this.offset();
+      },
+      ({ x, y }, dx, dy) => this.pan(points(x - dx, y - dy)),
+      () => this.view.classList.remove("panning"),
+    );
   }
   offset() {
     return points(this.view.scrollLeft - this.margins.left, this.view.scrollTop - this.margins.top);
@@ -120,29 +134,23 @@ function gridColumns(scene) {
     levels.set(part, longest);
     return longest;
   }
-  const banks = new Map([[0, [pico]]]);
-  for (const part of visible) {
-    const rank = (1 + level(part)) * (supply.has(part) ? -1 : 1);
-    if (!banks.has(rank)) banks.set(rank, []);
-    banks.get(rank).push(part);
-  }
+  const banks = Map.groupBy(visible, (part) => (1 + level(part)) * (supply.has(part) ? -1 : 1));
+  banks.set(0, [pico]);
   const rows = Math.max(...Array.from(banks.values(), (bank) => bank.length));
   const order = (part) => {
-    const output = inputs.get(part).at(0);
-    if (!output) return 0;
-    return Array.prototype.indexOf.call(output.parentElement.children, output);
+    const pin = inputs.get(part)[0];
+    return pin ? [...pin.parentElement.children].indexOf(pin) : 0;
   };
   const plan = {};
-  const grouped = [...banks.keys()].sort((a, b) => a - b);
-  const ranks = [...grouped.filter((i) => i > 0), 0, ...grouped.filter((i) => i < 0)];
-  for (const [i, rank] of ranks.entries()) {
-    const column = i + 1;
+  // Place consumers before the Pico and supply stages after it.
+  const ranks = [...banks.keys()].sort((a, b) => Math.sign(b) - Math.sign(a) || a - b);
+  for (const [column, rank] of ranks.entries()) {
     if (rank === 0) {
-      plan[pico.id] = ["1", column, "span " + rows].join(" / ");
+      plan[pico.id] = `1 / ${column + 1} / span ${rows}`;
       continue;
     }
     const bank = banks.get(rank).sort((a, b) => order(a) - order(b));
-    for (const [row, item] of bank.entries()) plan[item.id] = [row + 1, column].join(" / ");
+    for (const [row, part] of bank.entries()) plan[part.id] = `${row + 1} / ${column + 1}`;
   }
   return plan;
 }
@@ -162,12 +170,6 @@ function translate(part, canvas, point) {
   const { x, y, width, height } = moveRegion(canvas, part);
   part.style.translate = x + width * point.x - part.offsetLeft + "px " + (y + height * point.y - part.offsetTop) + "px";
 }
-const deltas = new Map([
-  ["ArrowUp", points(0, -1)],
-  ["ArrowDown", points(0, 1)],
-  ["ArrowLeft", points(-1, 0)],
-  ["ArrowRight", points(1, 0)],
-]);
 
 export function createViewport(scene) {
   const { canvas } = scene;
@@ -208,8 +210,7 @@ export function createViewport(scene) {
   function move(part, origin, dx, dy) {
     const region = moveRegion(canvas, part);
     scene.diagram.positions[part.id] = points(origin.x + dx / region.width, origin.y + dy / region.height);
-    positionParts();
-    scene.draw();
+    scene.redraw();
   }
   function bindMovement(part) {
     const grip = part.querySelector(".grip");
@@ -217,65 +218,54 @@ export function createViewport(scene) {
     const panel = grip.popoverTargetElement;
     grip.title = (panel ? "Click to edit · " : "") + "Drag to move or focus and use the arrow keys";
     grip.addEventListener("keydown", (event) => {
-      const direction = deltas.get(event.key);
+      const direction = arrowStep(event.key);
       if (!enabled() || !direction) return;
       event.preventDefault();
       const amount = event.shiftKey ? 1 : gap;
       move(part, positionOf(part), amount * direction.x, amount * direction.y);
       scene.save();
     });
-    let suppressClick = false;
+    let moved = false;
     grip.addEventListener(
       "click",
-      (e) => {
-        if (suppressClick && e.detail) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
+      (event) => {
+        if (moved && event.detail) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
         }
-        suppressClick = false;
+        moved = false;
       },
       true,
     );
-    part.addEventListener("pointerdown", (event) => {
-      suppressClick = false;
-      if (
-        motion ||
-        !enabled() ||
-        event.button !== 0 ||
-        !event.isPrimary ||
-        event.target.closest("button:not(.grip),label,select,input")
-      )
-        return;
-      const handle = event.target.closest(".grip") ?? part;
-      motion = {
-        pointer: event.pointerId,
-        part,
-        handle,
-        origin: positionOf(part),
-        start: points(event.clientX, event.clientY),
-        scale: canvas.offsetWidth / boundsOf(canvas).width,
-      };
-      handle.setPointerCapture(event.pointerId);
-    });
-    part.addEventListener("pointermove", (event) => {
-      if (motion?.pointer !== event.pointerId || motion.part !== part) return;
-      const { start, scale, origin } = motion;
-      const dx = (event.clientX - start.x) * scale;
-      const dy = (event.clientY - start.y) * scale;
-      if (!suppressClick) {
-        if (dx === 0 && dy === 0) return;
-        suppressClick = true;
-        part.classList.add("moving");
-        if (panel?.matches(":popover-open")) panel.hidePopover();
-      }
-      move(part, origin, dx, dy);
-    });
-    part.addEventListener("lostpointercapture", (event) => {
-      if (motion?.pointer !== event.pointerId || motion.handle !== event.target) return;
-      motion = null;
-      part.classList.remove("moving");
-      scene.save();
-    });
+    trackDrag(
+      part,
+      ({ target }) => {
+        moved = false;
+        if (motion || !enabled() || target.closest("button:not(.grip),label,select,input")) return;
+        motion = {
+          handle: target.closest(".grip") ?? part,
+          origin: positionOf(part),
+          scale: canvas.offsetWidth / boundsOf(canvas).width,
+        };
+        return motion;
+      },
+      (drag, dx, dy) => {
+        if (motion !== drag) return;
+        if (!moved) {
+          if (!dx && !dy) return;
+          moved = true;
+          part.classList.add("moving");
+          if (panel?.matches(":popover-open")) panel.hidePopover();
+        }
+        move(part, drag.origin, dx * drag.scale, dy * drag.scale);
+      },
+      (drag) => {
+        if (drag !== motion) return;
+        motion = null;
+        part.classList.remove("moving");
+        scene.save();
+      },
+    );
   }
   function arrange(format) {
     if (scene.selection?.shared) return;

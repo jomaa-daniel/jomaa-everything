@@ -1,16 +1,8 @@
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { settings } from "../settings.js";
-import { HealthError, allowed, bootPattern } from "./reporter.js";
+import { HealthError, allowed, bootPattern, integer } from "./reporter.js";
 
-export interface Capture {
-  bootId: string;
-  sequence: number;
-  bus: number;
-  startUs: number;
-  endUs: number;
-  data: string;
-  dropped: number;
-}
+export type Capture = ReturnType<typeof capture>;
 
 export interface CaptureLog extends Capture {
   id: number;
@@ -20,12 +12,7 @@ export interface CaptureLog extends Capture {
   condensed: string;
 }
 
-export function integer(value: unknown, name: string, min = 0): number {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= min) return value;
-  throw new HealthError(400, `${name} must be a whole number of at least ${min}`);
-}
-
-export function capture(body: Record<string, unknown>): Capture {
+export function capture(body: Record<string, unknown>) {
   const { data, bootId, sequence, bus, startUs, endUs, dropped, ...extras } = body;
   allowed(extras, []);
   if (typeof bootId !== "string" || !bootPattern.test(bootId)) throw new HealthError(400, "bootId must be hexadecimal");

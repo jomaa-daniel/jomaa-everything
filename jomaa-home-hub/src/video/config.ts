@@ -1,33 +1,17 @@
+import { Rejection } from "../rejection.js";
 import { Fields, isObject, parseJson } from "../json.js";
-export interface CameraConfig {
-  server: { hlsAddress: string };
-  playback: { refreshSeconds: number; requestTimeoutSeconds: number; autoplay: boolean; muted: boolean };
-  cameras: {
-    id: string;
-    name: string;
-    sourceEnv: string;
-    monitoring: { enabled: boolean; config: Record<string, unknown> };
-  }[];
-}
-
-export class CameraError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export type CameraConfig = ReturnType<typeof parseCameraConfig>;
+export class CameraError extends Rejection {}
 
 import { flag, positive, section, text as name } from "../startup/schema.js";
 
-const playbackSettings = section<CameraConfig["playback"]>({
+const playbackSettings = section({
   refreshSeconds: positive,
   requestTimeoutSeconds: positive,
   autoplay: flag,
   muted: flag,
 });
-function camera(raw: unknown): CameraConfig["cameras"][number] {
+function camera(raw: unknown) {
   const f = new Fields(raw, "camera").exact("id", "name", "sourceEnv", "monitoring");
   const id = f.string("id") ?? "",
     label = f.string("name") ?? "",
@@ -51,7 +35,7 @@ function httpOrigin(url: URL) {
     !url.hash
   );
 }
-export function parseCameraConfig(raw: string): CameraConfig {
+export function parseCameraConfig(raw: string) {
   const root = new Fields(parseJson(raw), "camera config").required("server", "playback", "cameras");
   const server = new Fields(root.value("server"), "server");
   const hlsAddress = name(server.value("hlsAddress"), "server.hlsAddress");
@@ -67,19 +51,8 @@ export function parseCameraConfig(raw: string): CameraConfig {
   return { server: { hlsAddress }, playback: playbackSettings(root.value("playback"), "playback"), cameras };
 }
 
-export interface MonitoringConfig {
-  enabled: boolean;
-  origin: string;
-  history: {
-    lookbackHours: number;
-    limit: number;
-    motionBucketSeconds: number;
-    maxClipSeconds: number;
-    maxMediaBytes: number;
-    requestTimeoutSeconds: number;
-  };
-}
-const historySettings = section<MonitoringConfig["history"]>({
+export type MonitoringConfig = ReturnType<typeof parseMonitoringConfig>;
+const historySettings = section({
   lookbackHours: positive,
   limit: positive,
   motionBucketSeconds: positive,
@@ -87,7 +60,7 @@ const historySettings = section<MonitoringConfig["history"]>({
   maxMediaBytes: positive,
   requestTimeoutSeconds: positive,
 });
-export function parseMonitoringConfig(text: string): MonitoringConfig {
+export function parseMonitoringConfig(text: string) {
   const root = new Fields(parseJson(text), "monitoring config").required("enabled", "container", "history");
   const container = new Fields(root.value("container"), "container");
   const ports = new Fields(container.value("ports"), "ports");

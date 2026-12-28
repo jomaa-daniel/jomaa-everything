@@ -1,20 +1,8 @@
+import { Rejection } from "../rejection.js";
 import type { Grant, Scope } from "../accounts.js";
 import { Routing, type NodeCatalog, type NodeConfig } from "../nodes.js";
-import type { IncomingMessage } from "node:http";
 
-export class NodeError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-interface Reachable {
-  home: NodeConfig;
-  permitted: Scope[];
-}
+export class NodeError extends Rejection {}
 
 /** Keep node policy and account grants in one intersection, including when grants change mid-session. */
 export class Homes {
@@ -30,30 +18,33 @@ export class Homes {
   assignedByAccount(scope: Scope) {
     return this.config.routing[scope] === Routing.Account;
   }
-  #visible(grants: Grant[] | null) {
-    const result: Reachable[] = [];
+  #visible(grants: Grant[] | null, scope?: Scope) {
+    const result = [];
     for (const home of this.config.nodes) {
       if (!home.enabled) continue;
       const permitted =
         grants === null
-          ? [...home.scopes]
-          : home.scopes.filter((scope) =>
-              grants.some((grant) => grant.node === home.id && grant.scopes.includes(scope)),
+          ? home.scopes
+          : home.scopes.filter((capability) =>
+              grants.some((grant) => grant.node === home.id && grant.scopes.includes(capability)),
             );
-      if (grants === null || permitted.length) result.push({ home, permitted });
+      if (scope ? !permitted.includes(scope) : grants !== null && !permitted.length) continue;
+      result.push({ home, permitted });
     }
     return result;
   }
-  available(grants: Grant[] | null, scope?: Scope) {
-    const result: { id: string; name: string; scopes: Scope[] }[] = [];
-    for (const { home, permitted } of this.#visible(grants)) {
-      if (grants !== null && scope && !permitted.includes(scope)) continue;
-      result.push({ id: home.id, name: home.name, scopes: permitted });
-    }
-    return result;
+  available(grants: Grant[] | null) {
+    return this.#visible(grants).map(({ home, permitted }) => ({
+      id: home.id,
+      name: home.name,
+      scopes: [...permitted],
+    }));
+  }
+  permits(grants: Grant[] | null, scope: Scope, target: NodeConfig) {
+    return this.#visible(grants, scope).some(({ home }) => home.id === target.id);
   }
   target(grants: Grant[] | null, scope: Scope, requested: string | null): NodeConfig {
-    const eligible = this.#visible(grants).filter(({ permitted }) => permitted.includes(scope));
+    const eligible = this.#visible(grants, scope);
     if (grants && this.assignedByAccount(scope)) {
       if (requested !== null) throw new NodeError(400, "This capability uses the account's assigned home");
       const [first, ...others] = eligible;
@@ -83,8 +74,7 @@ export class Homes {
       }
     }
   }
-  publicRequest({ url, method }: IncomingMessage) {
-    const resource = new URL(url ?? "/", "http://hub");
-    return this.local.publicRoutes.some(([verb, path]) => verb === method && path === resource.pathname);
+  publicRequest(method: string, path: string) {
+    return this.local.publicRoutes.some(([verb, route]) => verb === method && route === path);
   }
 }

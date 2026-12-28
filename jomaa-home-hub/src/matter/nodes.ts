@@ -1,32 +1,23 @@
+import type { Observation } from "./inventory.js";
 export { summarize } from "./descriptors.js";
 /**
  * One commissioned Matter device. Attributes are keyed by
  * "endpoint/cluster/attribute", e.g. "1/6/0" is OnOff on endpoint 1.
  */
-export interface MatterNode {
+export interface MatterNode extends Observation {
   nodeId: number;
   available: boolean;
   isBridge: boolean;
   attributes: Readonly<Record<string, unknown>>;
-  displayName: string | null;
-  lastSeen: number | null;
-  uptimeSeconds: number | null;
-  uptimeObservedAt: number | null;
 }
 
 /** The short form of a node, for listing. */
-export interface NodeSummary {
-  nodeId: number;
-  available: boolean;
-  isBridge: boolean;
+export interface NodeSummary extends Omit<MatterNode, "attributes" | "displayName"> {
   /** Endpoints exposing a boolean OnOff attribute. */
   lightEndpoints: number[];
   vendor: string | null;
   product: string | null;
   label: string | null;
-  lastSeen: number | null;
-  uptimeSeconds: number | null;
-  uptimeObservedAt: number | null;
   type: string;
   capabilities: string[];
 }

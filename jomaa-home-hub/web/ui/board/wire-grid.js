@@ -14,8 +14,8 @@ class Frontier {
     const cell = stack.pop();
     if (stack.length === 0) {
       this.#buckets.delete(priority);
-      this.#next = this.#buckets.size ? priority + 1 : Infinity;
-      while (this.#buckets.size && !this.#buckets.has(this.#next)) this.#next++;
+      this.#next = Infinity;
+      for (const cost of this.#buckets.keys()) this.#next = Math.min(cost, this.#next);
     }
     return { cell, priority };
   }

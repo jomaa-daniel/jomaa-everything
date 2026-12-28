@@ -62,6 +62,5 @@ export function displayResults(scene, input, result, runSimulation) {
     },
   });
   setText("sim-state", shared ? "Shared simulation" : "Ran " + result.firmware);
-  scene.viewport.positionParts();
-  scene.draw();
+  scene.redraw();
 }

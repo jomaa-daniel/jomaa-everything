@@ -6,14 +6,14 @@ const patch = (path, body) => ({ path, method: "PATCH", body });
 const reporter = (id) => "/api/devices/" + encodeURIComponent(id);
 const matter = (id) => "/api/matter/nodes/" + encodeURIComponent(id);
 
-export function createDeviceGateway(client, prepare) {
+export function createDeviceGateway({ session, login, logout, get, request }, prepare) {
   return {
     prepare,
-    session: (signal) => client.request("/api/session", { signal }),
-    catalog: (signal) => client.request(management, { signal }),
-    save: ({ path, method, body }, signal) => client.request(path, { method, body, signal }),
-    login: (body, signal) => client.request("/api/login", { method: "POST", body, signal }),
-    logout: (signal) => client.request("/api/logout", { method: "POST", body: {}, signal }),
+    session,
+    login,
+    logout,
+    catalog: (signal) => get(management, signal),
+    save: ({ path, method, body }, signal) => request(path, { method, body, signal }),
   };
 }
 

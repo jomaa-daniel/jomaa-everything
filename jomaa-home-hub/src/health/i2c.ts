@@ -1,35 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { settings } from "../settings.js";
 import { transaction } from "../database.js";
-import { HealthError } from "./reporter.js";
-import { capture, condense, expand, integer, type CaptureLog, type Capture } from "./capture.js";
+import { HealthError, integer } from "./reporter.js";
+import { HistoryTable, logPage } from "./history.js";
+import { capture, condense, expand, type CaptureLog, type Capture } from "./capture.js";
 export { condense, expand, type Capture, type CaptureLog } from "./capture.js";
 
-class CaptureViewers {
-  readonly #listeners = new Map<string, Set<(entry: CaptureLog) => void>>();
-  #clients = 0;
-  subscribe(id: string, listener: (entry: CaptureLog) => void) {
-    if (this.#clients >= settings.i2c.maxLiveClients) throw new HealthError(503, "too many live viewers");
-    const observers = this.#listeners.get(id) ?? new Set<(entry: CaptureLog) => void>();
-    const forward = (entry: CaptureLog) => {
-      listener(entry);
-    };
-    observers.add(forward);
-    this.#listeners.set(id, observers);
-    this.#clients++;
-    return () => {
-      if (!observers.delete(forward)) return;
-      this.#clients--;
-      if (!observers.size) this.#listeners.delete(id);
-    };
-  }
-  publish(id: string, entry: CaptureLog) {
-    for (const observer of this.#listeners.get(id) ?? []) observer(entry);
-  }
-}
 /** Raw captures use the health connection, with separate sequence tracking and live notifications. */
 export class I2CStore {
-  readonly #viewers = new CaptureViewers();
+  readonly #viewers = new Set<{ id: string; listener: (entry: CaptureLog) => void }>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -59,7 +38,7 @@ export class I2CStore {
     const point = capture(body);
     const entry = transaction(this.db, () => this.#append(id, point));
     if (!entry) return { duplicate: true };
-    this.#viewers.publish(id, entry);
+    for (const viewer of this.#viewers) if (viewer.id === id) viewer.listener(entry);
     return { duplicate: false, entry };
   }
   #append(id: string, point: Capture) {
@@ -125,16 +104,15 @@ export class I2CStore {
     const count = integer(limit, "limit", 1);
     const { liveRows, historyLimit } = settings.i2c;
     if (count > Math.max(historyLimit, liveRows)) throw new HealthError(400, "limit too large");
-    const until = before === undefined ? Number.MAX_SAFE_INTEGER : integer(before, "before", 1);
-    const query = this.db.prepare("SELECT * FROM i2c_logs WHERE device_id=? AND id < ? ORDER BY id DESC LIMIT ?");
-    const logs = query.all(id, until, count).map(toLog);
-    const cursor = logs[count - 1];
-    return { logs, nextCursor: cursor?.id ?? null };
+    return logPage(this.db, HistoryTable.I2C, id, count, before, toLog);
   }
 
   subscribe(id: string, listener: (entry: CaptureLog) => void): () => void {
     this.requireDevice(id);
-    return this.#viewers.subscribe(id, listener);
+    if (this.#viewers.size >= settings.i2c.maxLiveClients) throw new HealthError(503, "too many live viewers");
+    const viewer = { id, listener };
+    this.#viewers.add(viewer);
+    return () => this.#viewers.delete(viewer);
   }
 
   prune(cutoff: number): void {

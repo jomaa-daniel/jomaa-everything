@@ -1,22 +1,23 @@
 import { HealthError } from "../health/reporter.js";
-import { imageConfig, ImageSection } from "./options.js";
+import { image, fan } from "./options.js";
+import { positive, section } from "../startup/schema.js";
 import { encoderReading } from "../pico-wiring.js";
 
-function captureSettings() {
-  const root = imageConfig();
-  const timing = new ImageSection(root.value("debug"), "debug");
-  const motor = new ImageSection(root.value("fan"), "fan");
-  return {
-    reportMilliseconds: timing.positive("reportMilliseconds"),
-    sampleMilliseconds: timing.positive("sampleMilliseconds"),
-    leaseMilliseconds: timing.positive("leaseMilliseconds"),
-    bufferSamples: timing.positive("bufferSamples"),
-    windowSamples: timing.positive("windowSamples"),
-    pulsesPerRevolution: motor.int("pulsesPerRevolution"),
-    inverted: motor.bool("inverted"),
-  };
-}
-export const capture = captureSettings();
+const timing = section(
+  {
+    reportMilliseconds: positive,
+    sampleMilliseconds: positive,
+    leaseMilliseconds: positive,
+    bufferSamples: positive,
+    windowSamples: positive,
+  },
+  true,
+);
+export const capture = {
+  ...timing(image.value("debug"), "debug"),
+  pulsesPerRevolution: fan.int("pulsesPerRevolution"),
+  inverted: fan.bool("inverted"),
+};
 const maxDuty = 0xffff;
 const counterRange = 2 ** 30;
 const minuteMs = 60_000;

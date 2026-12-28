@@ -5,7 +5,7 @@ import { OrganizationError, type Organization } from "../organization.js";
 import { JsonShapeError, type Fields } from "../json.js";
 import type { Log } from "../log.js";
 import { Capability, type Router } from "../http/router.js";
-import { HttpError, readBody, writeJSON } from "../http/message.js";
+import { HttpError, readBody } from "../http/message.js";
 
 /** Decode each management request into a single operation before queueing it. */
 export class Management {
@@ -15,10 +15,9 @@ export class Management {
     private readonly log: Log,
   ) {}
   register(router: Router) {
-    router.get("/api/manage", Capability.Manage, ({ res }) => {
-      writeJSON(res, 200, this.catalog.management());
-    });
-    router.post("/api/manage", Capability.Manage, async ({ req, res }) => {
+    const manage = router.json(Capability.Manage);
+    manage.get("/api/manage", () => this.catalog.management());
+    manage.post("/api/manage", async ({ req }) => {
       const body = await readBody(req);
       try {
         await this.changes.manage(this.#decode(body));
@@ -28,7 +27,7 @@ export class Management {
         this.log.error("management update failed", { error });
         throw new HttpError(500, "Management update failed. Refresh and try again.");
       }
-      writeJSON(res, 200, { ok: true });
+      return { ok: true };
     });
   }
   #decode(body: Fields): (org: Organization) => void | Promise<void> {
@@ -53,19 +52,13 @@ export class Management {
           org.deleteType(id);
         };
       }
-      case RoomEdit.Create: {
-        body.string("id");
-        const name = body.only("action", "id", "name").string("name") ?? "";
-        return () => this.changes.createRoom(name);
-      }
-      case RoomEdit.Rename: {
+      case RoomEdit.Create:
+      case RoomEdit.Rename:
+      case RoomEdit.Delete: {
         const id = body.only("action", "id", "name").string("id");
         const name = body.string("name") ?? "";
-        return () => this.changes.renameRoom(id, name);
-      }
-      case RoomEdit.Delete: {
-        body.string("name");
-        const id = body.only("action", "id", "name").string("id");
+        if (action === RoomEdit.Create) return () => this.changes.createRoom(name);
+        if (action === RoomEdit.Rename) return () => this.changes.renameRoom(id, name);
         return (org) => this.changes.deleteRoom(org, id);
       }
       case DeviceEdit.Rename: {

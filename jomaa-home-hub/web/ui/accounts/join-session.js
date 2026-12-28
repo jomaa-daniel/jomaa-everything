@@ -23,16 +23,11 @@ export class JoinSession {
     this.#credentials = undefined;
   }
   async #post(path, body) {
-    const request = this.#op.begin();
     try {
-      const response = await this.#client.request(path, { method: "POST", body, signal: request.signal });
-      if (request.isCurrent()) return response;
-    } catch (reason) {
-      if (!request.isCurrent()) return;
-      if (reason.status === 404 && this.#token) this.#retireToken();
-      throw reason;
-    } finally {
-      request.finish();
+      return await this.#op.run((signal) => this.#client.post(path, body, signal));
+    } catch (error) {
+      if (error.status === 404 && this.#token) this.#retireToken();
+      throw error;
     }
   }
   check() {
@@ -48,7 +43,7 @@ export class JoinSession {
   }
   async enter(destination) {
     if (!this.#credentials) return;
-    const result = await this.#post("/api/login", this.#credentials);
+    const result = await this.#op.run((signal) => this.#client.login(this.#credentials, signal));
     if (!result) return;
     this.close();
     location.replace(destination.href);

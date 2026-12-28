@@ -1,22 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
-import { isWifiTransport, PicoFeature, validFeatures, type WifiTransport } from "../pico-pins.js";
+import { isWifiTransport, PicoFeature, validFeatures } from "../pico-pins.js";
 import { configuredWiring, picoDeviceWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { HealthError, online, type ManagedDevice } from "./reporter.js";
 import { isDeepStrictEqual } from "node:util";
 
-interface Configuration {
-  features: string[];
-  installId: string;
-  uniqueId: string;
-  transport: WifiTransport;
-  revision: number;
-  appliedRevision: number;
-  wiring: PicoWiring;
-  reportedWiring: PicoWiring;
-  celsius: number | null;
-  sensorError: string | null;
-}
+type Configuration = ReturnType<typeof readReport> & { revision: number; reportedWiring: PicoWiring };
 
 function readReport(f: Fields) {
   const ids = f.list("features");
@@ -38,8 +27,8 @@ function readReport(f: Fields) {
     !/^[a-f0-9]{16}$/.test(uniqueId) ||
     appliedRevision === null ||
     appliedRevision < 0 ||
-    (f.value("celsius") !== null && (celsius === null || !Number.isFinite(celsius))) ||
-    (f.value("sensorError") !== null && (sensorError === null || sensorError.length > 240))
+    (celsius !== null && !Number.isFinite(celsius)) ||
+    (sensorError !== null && sensorError.length > 240)
   )
     throw new HealthError(400, "Invalid Pico configuration report");
   try {
@@ -49,17 +38,6 @@ function readReport(f: Fields) {
     throw new HealthError(400, "Invalid reported wiring");
   }
 }
-
-const reportFields = [
-  "features",
-  "installId",
-  "uniqueId",
-  "transport",
-  "appliedRevision",
-  "wiring",
-  "celsius",
-  "sensorError",
-];
 
 /** Only the same installation and exact desired pins can acknowledge a pending edit. */
 function reconcile(previous: Configuration | null, incoming: ReturnType<typeof readReport>): Configuration {
@@ -131,8 +109,9 @@ export class PicoConfigurations {
     return this.#save(id, { ...saved, wiring: desired, revision: revision + 1 });
   }
   report(id: string, value: unknown) {
-    const fields = new Fields(value, "Pico configuration report").only(...reportFields).required(...reportFields);
+    const fields = new Fields(value, "Pico configuration report");
     const incoming = readReport(fields);
+    fields.exact(...Object.keys(incoming));
     const next = reconcile(this.get(id), incoming);
     const { revision, wiring } = this.#save(id, next);
     return { revision, wiring };

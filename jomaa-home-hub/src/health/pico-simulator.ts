@@ -1,18 +1,18 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Fields, parseJson } from "../json.js";
-import { imageConfig, imageSettings, ImageSection } from "../images/options.js";
+import { simulator as limits, imageSettings, imageCommand } from "../images/options.js";
+import { positive } from "../startup/schema.js";
 import { isWifiTransport, type WifiTransport } from "../pico-pins.js";
 import { simulatedWiring, type PicoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
 import { HealthError } from "./reporter.js";
 
-const limits = new ImageSection(imageConfig().value("simulation"), "simulator");
-const command = limits.command();
-const capacity = limits.positive("maxConcurrent");
-const fanCount = limits.positive("maxFans");
-const travel = limits.positive("maxEncoderSteps");
-const maximum = limits.positive("maxCelsius");
+const command = imageCommand(limits.value("command"));
+const capacity = positive(limits.value("maxConcurrent"), "simulation.maxConcurrent");
+const fanCount = positive(limits.value("maxFans"), "simulation.maxFans");
+const travel = positive(limits.value("maxEncoderSteps"), "simulation.maxEncoderSteps");
+const maximum = positive(limits.value("maxCelsius"), "simulation.maxCelsius");
 const minimum = limits.int("minCelsius");
 const execute = promisify(execFile);
 
@@ -26,9 +26,8 @@ function bounded(value: number | null, min: number, max: number) {
 /** A PWM channel can drive several simulated fans, all with the same requested duty. */
 function fanBank(items: readonly unknown[], wiring: PicoWiring, transport: WifiTransport) {
   const duties = new Map<number, number | null>();
-  const keys = ["supplyVolts", "ratedVolts", "tach", "pwm", "override"];
   return items.map((item) => {
-    const source = new Fields(item, "virtual fan").only(...keys).required(...keys);
+    const source = new Fields(item, "virtual fan").exact("supplyVolts", "ratedVolts", "tach", "pwm", "override");
     const supplyVolts = source.number("supplyVolts");
     const ratedVolts = source.number("ratedVolts");
     if (!ratedVolts || supplyVolts === null || supplyVolts < 0 || ratedVolts < supplyVolts)

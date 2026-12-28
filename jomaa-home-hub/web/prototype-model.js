@@ -72,12 +72,8 @@ class FanConnector {
 
 const connectors = (layout) => layout.tachGpios.map((gpio, i) => new FanConnector(i, gpio));
 export function signals({ starter }) {
-  const result = {};
-  const add = (key, { label, color }) => {
-    result[key] = { label, color };
-  };
-  for (const [id, descriptor] of Object.entries(fixed)) add(id, descriptor);
-  for (const connector of connectors(starter)) add(connector.tach, connector.reading);
+  const result = Object.fromEntries(Object.entries(fixed).map(([id, { label, color }]) => [id, { label, color }]));
+  for (const connector of connectors(starter)) result[connector.tach] = connector.reading;
   return result;
 }
 export function contactLabels({ starter }) {
@@ -256,9 +252,8 @@ function assertJumperProperties({ signal, label, color, voltage }) {
 }
 
 class DrawingIndex {
-  signals = new Map();
   parts = new Map();
-  #links = new Map();
+  links = new Map();
   #wires = new Set();
   constructor(drawing, { grid }, library, nets) {
     if (!Array.isArray(drawing?.parts) || !Array.isArray(drawing.wires))
@@ -268,19 +263,10 @@ class DrawingIndex {
     for (const part of drawing.parts) this.#register(part);
     for (const part of this.parts.values()) {
       if (!onBoard(part)) continue;
-      if (!this.placeable(part)) throw new Error("Parts overlap or extend beyond the holes.");
+      if (!this.mounts.fits(part)) throw new Error("Parts overlap or extend beyond the holes.");
       this.mounts.mount(part);
     }
     for (const wire of drawing.wires) this.#install(wire, nets);
-  }
-  atHole(point) {
-    return this.mounts.at(point);
-  }
-  placeable(part) {
-    return this.mounts.fits(part);
-  }
-  connected(start, end) {
-    return this.#links.get(start)?.has(end);
   }
   #register(part) {
     const { grid, library } = this.mounts;
@@ -307,13 +293,13 @@ class DrawingIndex {
         point.number > 0 &&
         point.number <= grid.contactsPerEdge
       );
-    return inside(point.x, grid.columns) && inside(point.y, grid.rows) && !this.atHole(point)?.terminal;
+    return inside(point.x, grid.columns) && inside(point.y, grid.rows) && !this.mounts.at(point)?.terminal;
   }
   #link(a, b, signal) {
-    if (this.signals.has(a) && this.signals.get(a) !== signal) throw new Error("Different signals share a solder pad.");
-    this.signals.set(a, signal);
-    if (!this.#links.has(a)) this.#links.set(a, new Set());
-    this.#links.get(a).add(b);
+    if (!this.links.has(a)) this.links.set(a, { signal, targets: new Set() });
+    const link = this.links.get(a);
+    if (link.signal !== signal) throw new Error("Different signals share a solder pad.");
+    link.targets.add(b);
   }
   #install(wire, nets) {
     const valid =
@@ -356,10 +342,10 @@ export class PrototypeBoard {
     return this.#index.parts.get(id);
   }
   signalAt(point) {
-    return this.#index.signals.get(pointKey(point));
+    return this.#index.links.get(pointKey(point))?.signal;
   }
   atHole(point) {
-    return this.#index.atHole(point);
+    return this.#index.mounts.at(point);
   }
   replace(drawing) {
     this.#index = new DrawingIndex(drawing, this.config, this.library, this.nets);
@@ -393,7 +379,7 @@ export class PrototypeBoard {
     return directions.map((turns) => ({ ...part, x, y, turns })).find((candidate) => this.fits(candidate));
   }
   fits(candidate) {
-    return this.#index.placeable(candidate);
+    return this.#index.mounts.fits(candidate);
   }
   position(part, x, y) {
     const placement = this.placement(part, x, y);
@@ -402,22 +388,21 @@ export class PrototypeBoard {
   }
   add(type, external) {
     const part = { id: crypto.randomUUID(), type };
-    const { parts, wires } = this.#index.drawing;
+    const place = (candidate) => this.replace({ ...this.drawing, parts: [...this.drawing.parts, candidate] });
     if (external || !this.library[type].mountable) {
-      this.replace({ parts: [...parts, part], wires });
+      place(part);
       return part.id;
     }
-    for (let y = 0; y < this.config.grid.rows; y++) {
-      for (let x = 0; x < this.config.grid.columns; x++) {
-        const next = this.placement(part, x, y);
-        if (!next) continue;
-        try {
-          this.replace({ parts: [...parts, next], wires });
-        } catch {
-          continue;
-        }
-        return part.id;
+    const { columns, rows } = this.config.grid;
+    for (let i = 0; i < rows * columns; i++) {
+      const candidate = this.placement(part, i % columns, Math.floor(i / columns));
+      if (!candidate) continue;
+      try {
+        place(candidate);
+      } catch {
+        continue;
       }
+      return part.id;
     }
     throw new Error("There is no open area for this footprint.");
   }
@@ -425,8 +410,8 @@ export class PrototypeBoard {
     const start = pointKey(from);
     const end = pointKey(to);
     const { wires, parts } = this.#index.drawing;
-    if (this.#index.connected(start, end)) throw new Error("Those pads are already connected.");
-    const signal = this.signalAt(from) ?? this.signalAt(to) ?? selectedSignal;
+    if (this.#index.links.get(start)?.targets.has(end)) throw new Error("Those pads are already connected.");
+    const signal = this.#index.links.get(start)?.signal ?? this.#index.links.get(end)?.signal ?? selectedSignal;
     this.replace({ parts, wires: [...wires, { id: crypto.randomUUID(), signal, from, to }] });
     return signal;
   }

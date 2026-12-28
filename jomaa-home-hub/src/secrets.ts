@@ -1,3 +1,4 @@
+import { Rejection } from "./rejection.js";
 import { replaceFile } from "./secrets/atomic-write.js";
 import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,14 +17,7 @@ import {
 export const mask = "••••••••";
 
 /** A request the Secrets page refuses, with its HTTP status. Messages never contain values. */
-export class SecretsError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class SecretsError extends Rejection {}
 
 export interface KeySummary {
   key: string;

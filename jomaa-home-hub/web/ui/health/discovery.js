@@ -2,146 +2,134 @@ import { $, notify } from "../dom.js";
 import { renderDiscovered } from "./discovery-view.js";
 import { deviceSources } from "../devices/actions.js";
 
-export class Discovery {
-  #gateway;
-  #scan;
-  #pair;
-  #interval;
-  #refresh;
-  #select;
-  #denied;
-  #timer;
-  #target;
-  #pairing = false;
-  constructor({ gateway, scope, refresh, select, denied }) {
-    this.#gateway = gateway;
-    this.#scan = scope.operation();
-    this.#pair = scope.operation();
-    this.#refresh = refresh;
-    this.#select = select;
-    this.#denied = denied;
-    $("add").onclick = () => this.#open();
-    $("close-discover").onclick = () => $("discover-dialog").close();
-    $("discover-dialog").onclose = () => {
-      if (!$("discover-dialog").open) this.#stop();
-    };
-    $("rescan").onclick = () => this.#start();
-    $("back-to-discovery").onclick = () => {
-      if (this.#pairing) return;
-      $("matter-pair-dialog").close();
-      this.#open();
-    };
-    $("matter-pair-dialog").oncancel = (event) => {
-      if (this.#pairing) event.preventDefault();
-    };
-    $("matter-pair-dialog").onclose = () => {
-      if ($("matter-pair-dialog").open) return;
-      this.#target = undefined;
-      $("matter-code").value = "";
-    };
-    $("matter-pair-form").onsubmit = (event) => {
-      event.preventDefault();
-      void this.#submit();
-    };
+export function bindDiscovery({ gateway, scope, refresh, choose, fail }) {
+  const scan = scope.operation(),
+    pair = scope.operation();
+  const dialog = $("discover-dialog"),
+    pairDialog = $("matter-pair-dialog"),
+    code = $("matter-code");
+  const rescan = $("rescan"),
+    back = $("back-to-discovery"),
+    progress = $("matter-pair-progress"),
+    problem = $("matter-pair-error");
+  let interval, timer, device;
+  function stop() {
+    clearTimeout(timer);
+    scan.cancel();
   }
-  configure(settings) {
-    this.#interval = settings.discoveryRefreshSeconds * 1000;
-  }
-  #stop() {
-    clearTimeout(this.#timer);
-    this.#scan.cancel();
-  }
-  close() {
-    this.#stop();
-    this.#pair.cancel();
-    this.#busy(false);
-    this.#target = undefined;
-    $("discover-dialog").close();
-    $("matter-pair-dialog").close();
-    $("matter-code").value = "";
-    $("scan-results").replaceChildren();
-  }
-  #open() {
-    $("discover-dialog").showModal();
-    this.#start();
-  }
-  #start() {
-    this.#stop();
+  function start() {
+    stop();
     $("scan-results").replaceChildren();
     $("scan-loading").hidden = false;
     $("scan-error").hidden = $("scan-empty").hidden = true;
     $("scan-status").textContent = "Scanning your network…";
-    void this.#discover();
+    discover();
   }
-  async #discover() {
-    if (!$("discover-dialog").open) return;
-    const scan = this.#scan.begin();
-    $("rescan").disabled = true;
-    try {
-      const result = await this.#gateway.scan(scan.signal);
-      if (!scan.isCurrent() || !$("discover-dialog").open) return;
-      renderDiscovered(result.devices, (device) => this.#choose(device));
-      $("scan-error").hidden = true;
-      this.#timer = setTimeout(() => this.#discover(), this.#interval);
-    } catch (error) {
-      if (!scan.isCurrent()) return;
-      if (error.status === 401 || error.status === 403) return this.#denied();
-      $("scan-status").textContent = "Scan unavailable";
-      $("scan-error").textContent = error.message;
-      $("scan-error").hidden = false;
-      $("scan-empty").hidden = true;
-    } finally {
-      if (scan.isCurrent()) {
-        $("rescan").disabled = false;
+  function open() {
+    dialog.showModal();
+    start();
+  }
+  function discover() {
+    if (!dialog.open) return;
+    rescan.disabled = true;
+    void scan.run(
+      (signal) => gateway.scan(signal),
+      ({ devices }) => {
+        if (!dialog.open) return;
+        renderDiscovered(devices, select);
+        $("scan-error").hidden = true;
+        timer = setTimeout(discover, interval);
+      },
+      (error) =>
+        fail(error, () => {
+          $("scan-status").textContent = "Scan unavailable";
+          $("scan-error").textContent = error.message;
+          $("scan-error").hidden = false;
+          $("scan-empty").hidden = true;
+        }),
+      () => {
+        rescan.disabled = false;
         $("scan-loading").hidden = true;
-      }
-      scan.finish();
-    }
+      },
+    );
   }
-  #choose(device) {
-    this.#stop();
-    $("discover-dialog").close();
-    this.#target = device;
-    $("matter-code").value = "";
+  function select(target) {
+    stop();
+    dialog.close();
+    device = target;
+    code.value = "";
     $("matter-pair-name").textContent = device.deviceName || "Matter device";
-    $("matter-pair-progress").textContent = $("matter-pair-error").textContent = "";
-    $("matter-pair-dialog").showModal();
-    $("matter-code").focus();
+    progress.textContent = problem.textContent = "";
+    pairDialog.showModal();
+    code.focus();
   }
-  #busy(value) {
-    this.#pairing = value;
-    $("matter-register").disabled = $("back-to-discovery").disabled = $("matter-code").disabled = value;
+  function busy(value) {
+    $("matter-register").disabled = back.disabled = code.disabled = value;
   }
-  async #submit() {
-    if (this.#pairing || !this.#target) return;
-    const operation = this.#pair.begin();
-    this.#busy(true);
-    $("matter-pair-error").textContent = "";
-    $("matter-pair-progress").textContent = "Pairing and registering… This can take a few minutes.";
-    try {
-      const { node } = await this.#gateway.pair(this.#target, $("matter-code").value);
-      if (!operation.isCurrent()) return;
-      $("matter-pair-dialog").close();
-      notify("Matter device registered.", true);
-      try {
-        await this.#refresh();
-        if (operation.isCurrent()) this.#select(deviceSources.matter.key(node.node_id));
-      } catch {
-        if (operation.isCurrent())
-          $("notice").textContent = "Matter device registered. Refresh to check its connection.";
-      }
-    } catch (error) {
-      if (!operation.isCurrent()) return;
-      if (error.status === 401 || error.status === 403) return this.#denied();
-      $("matter-pair-progress").textContent = "";
-      $("matter-pair-error").textContent = error.message;
-      await this.#refresh().catch(() => {});
-    } finally {
-      if (operation.isCurrent()) {
-        this.#busy(false);
-        $("matter-code").value = "";
-      }
-      operation.finish();
-    }
+  function reset() {
+    device = undefined;
+    code.value = "";
   }
+  function close() {
+    stop();
+    pair.cancel();
+    busy(false);
+    reset();
+    dialog.close();
+    pairDialog.close();
+    $("scan-results").replaceChildren();
+  }
+  $("add").onclick = open;
+  $("close-discover").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    if (!dialog.open) stop();
+  };
+  rescan.onclick = start;
+  back.onclick = () => {
+    if (code.disabled) return;
+    pairDialog.close();
+    open();
+  };
+  pairDialog.oncancel = (event) => {
+    if (code.disabled) event.preventDefault();
+  };
+  pairDialog.onclose = () => {
+    if (!pairDialog.open) reset();
+  };
+  $("matter-pair-form").onsubmit = (event) => {
+    event.preventDefault();
+    if (code.disabled || !device) return;
+    busy(true);
+    problem.textContent = "";
+    progress.textContent = "Pairing and registering… This can take a few minutes.";
+    void pair.run(
+      () => gateway.pair(device, code.value),
+      async ({ node }, request) => {
+        pairDialog.close();
+        notify("Matter device registered.", true);
+        try {
+          await choose(request, deviceSources.matter.key(node.node_id));
+        } catch {
+          if (request.isCurrent())
+            $("notice").textContent = "Matter device registered. Refresh to check its connection.";
+        }
+      },
+      (error) =>
+        fail(error, () => {
+          progress.textContent = "";
+          problem.textContent = error.message;
+          return refresh().catch(() => {});
+        }),
+      () => {
+        busy(false);
+        code.value = "";
+      },
+    );
+  };
+  return {
+    close,
+    configure(settings) {
+      interval = settings.discoveryRefreshSeconds * 1000;
+    },
+  };
 }

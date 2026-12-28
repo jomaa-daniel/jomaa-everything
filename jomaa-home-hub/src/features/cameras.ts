@@ -1,67 +1,53 @@
-import { writeJSON } from "../http/message.js";
-import { Capability, type RequestContext, type Router } from "../http/router.js";
-import { CameraError, type Cameras } from "../cameras.js";
-import { type Federation } from "../federation.js";
+import { Capability, type Router } from "../http/router.js";
+import { requireService } from "../http/message.js";
+import type { Cameras } from "../cameras.js";
+import type { Federation } from "../federation.js";
 
 export class CameraRoutes {
   constructor(
     private readonly cameras: Cameras | null,
     private readonly federation: Federation,
   ) {}
-
-  register(routes: Router) {
-    routes.get("/api/cameras", Capability.Cameras, (context) => {
-      this.#cameraList(context);
+  get #source() {
+    return requireService(this.cameras, "Camera streaming is unavailable on this hub");
+  }
+  get #history() {
+    return requireService(this.cameras?.monitoring, "Camera monitoring is unavailable on this hub");
+  }
+  register(router: Router) {
+    const access = Capability.Cameras;
+    const root = "/api/cameras";
+    const media = root + "/{id}";
+    const limit = this.cameras?.monitoring?.config.history.maxMediaBytes;
+    const cameras = router.json(access, root, { noStore: true });
+    cameras.get("", () => {
+      const { id, name } = this.federation.local;
+      return { ...this.#source.inventory(), node: { id, name } };
     });
-    routes.get("/api/cameras/{id}/hls/{file}", Capability.Cameras, (context) => this.#cameraMedia(context));
-    routes.get("/api/cameras/{id}/history", Capability.Cameras, (context) => this.#cameraHistory(context));
-    routes.get(
-      "/api/cameras/{id}/events/{event}/{file}",
-      Capability.Cameras,
-      (context) => this.#cameraEventMedia(context),
-      this.cameras?.monitoring?.config.history.maxMediaBytes,
+    cameras.get("/{id}/history", ({ url, params: [id = ""], signal }) =>
+      this.#history.history(id, url.searchParams.get("before"), signal),
     );
-    routes.get(
-      "/api/cameras/{id}/recordings/{start}/{end}/clip.mp4",
-      Capability.Cameras,
-      (context) => this.#cameraRecording(context),
-      this.cameras?.monitoring?.config.history.maxMediaBytes,
+    router.stream(media + "/hls/{file}", access, ({ req, res, params: [id = "", file = ""], signal }) =>
+      this.#source.media(req, res, id, file, signal),
     );
-    routes.get("/api/cameras/{id}/recordings/{start}/snapshot.jpg", Capability.Cameras, (context) =>
-      this.#cameraSnapshot(context),
+    router.stream(
+      media + "/events/{event}/{file}",
+      access,
+      ({ req, res, params: [id = "", event = "", file = ""], signal }) =>
+        this.#history.eventMedia(req, res, id, event, file, signal),
+      limit,
     );
-  }
-
-  #source() {
-    if (this.cameras) return this.cameras;
-    throw new CameraError(503, "Camera streaming is unavailable on this hub");
-  }
-  #cameraList({ res }: RequestContext) {
-    const { id, name } = this.federation.local;
-    const inventory = this.#source().inventory();
-    res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 200, { ...inventory, node: { id, name } });
-  }
-  #cameraMedia({ req, res, params: [id = "", name = ""], signal }: RequestContext) {
-    return this.#source().media(req, res, id, name, signal);
-  }
-  #monitoring() {
-    const service = this.cameras?.monitoring;
-    if (service) return service;
-    throw new CameraError(503, "Camera monitoring is unavailable on this hub");
-  }
-  async #cameraHistory({ url, params: [id = ""], signal, res }: RequestContext) {
-    res.setHeader("Cache-Control", "no-store");
-    const history = await this.#monitoring().history(id, url.searchParams.get("before"), signal);
-    writeJSON(res, 200, history);
-  }
-  #cameraEventMedia({ req, res, params: [camera = "", event = "", file = ""], signal }: RequestContext) {
-    return this.#monitoring().eventMedia(req, res, camera, event, file, signal);
-  }
-  #cameraRecording({ req, res, params: [camera = "", start = "", end = ""], signal }: RequestContext) {
-    return this.#monitoring().recording(req, res, camera, start, end, signal);
-  }
-  #cameraSnapshot({ req, res, params: [camera = "", time = ""], signal }: RequestContext) {
-    return this.#monitoring().snapshot(req, res, camera, time, signal);
+    router.stream(
+      media + "/recordings/{start}/{end}/clip.mp4",
+      access,
+      ({ req, res, params: [id = "", start = "", end = ""], signal }) =>
+        this.#history.recording(req, res, id, start, end, signal),
+      limit,
+    );
+    router.stream(
+      media + "/recordings/{start}/snapshot.jpg",
+      access,
+      ({ req, res, params: [id = "", time = ""], signal }) => this.#history.snapshot(req, res, id, time, signal),
+    );
   }
 }

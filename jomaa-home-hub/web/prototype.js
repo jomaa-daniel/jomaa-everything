@@ -87,8 +87,7 @@ export function openPrototype(storage) {
     change(() => {
       load();
       Object.assign(state, initial());
-      $("signal-picker").open = false;
-      $("isolate").checked = false;
+      closePicker();
     }, message);
   }
   function choosePosition() {
@@ -151,8 +150,11 @@ export function openPrototype(storage) {
     }),
   );
   files.bind(on, signal, replace);
-  $("isolate").checked = false;
-  $("signal-picker").open = false;
+  function closePicker() {
+    $("isolate").checked = false;
+    $("signal-picker").open = false;
+  }
+  closePicker();
   view.renderParts();
   return () => {
     controller.abort();

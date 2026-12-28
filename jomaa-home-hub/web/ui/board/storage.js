@@ -9,23 +9,29 @@ export class BoardStorage {
     this.notify = notify;
   }
 
-  selected() {
+  #read(key) {
     try {
-      return localStorage.getItem(this.#key);
+      return localStorage.getItem(key);
     } catch {
       return null;
     }
   }
-
-  select(key) {
+  #write(key, value, problem) {
     try {
-      if (key) localStorage.setItem(this.#key, key);
-      else localStorage.removeItem(this.#key);
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
+      return true;
     } catch {
-      // Selection memory is optional.
+      if (problem) this.notify(problem, true);
+      return false;
     }
   }
-
+  selected() {
+    return this.#read(this.#key);
+  }
+  select(key) {
+    this.#write(this.#key, key || null);
+  }
   draftKey(board) {
     return JSON.stringify([this.#key, "draft", board]);
   }
@@ -38,35 +44,22 @@ export class BoardStorage {
   }
 
   writeDraft(board, snapshot) {
-    try {
-      const key = this.draftKey(board);
-      if (snapshot) localStorage.setItem(key, JSON.stringify(snapshot));
-      else localStorage.removeItem(key);
-      return true;
-    } catch {
-      this.notify("This browser cannot save the wiring draft.", true);
-      return false;
-    }
+    return this.#write(this.draftKey(board), snapshot, "This browser cannot save the wiring draft.");
   }
-
   drawingKey(board, simulated) {
     return JSON.stringify([this.#key, "diagram", board, ...(simulated ? [simulatorKey] : [])]);
   }
 
   load(key) {
     try {
-      return JSON.parse(localStorage.getItem(key));
+      return JSON.parse(this.#read(key));
     } catch {
       return null;
     }
   }
 
   save(key, drawing) {
-    try {
-      localStorage.setItem(key, JSON.stringify(drawing));
-    } catch {
-      this.notify("This browser cannot save the diagram.", true);
-    }
+    this.#write(key, drawing, "This browser cannot save the diagram.");
   }
 }
 

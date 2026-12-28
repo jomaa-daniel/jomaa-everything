@@ -1,5 +1,5 @@
 import { MatterDevice } from "../layout/protocol.js";
-import { HttpError, writeJSON, readBody, withTimeout } from "../http/message.js";
+import { HttpError, readBody, withTimeout } from "../http/message.js";
 import { Capability, type RequestContext, type Router } from "../http/router.js";
 import { runtime } from "../runtime-settings.js";
 import { type Hub } from "../hub.js";
@@ -20,28 +20,52 @@ export class MatterRoutes {
     private readonly organization: Organization | null,
   ) {}
 
-  register(routes: Router) {
-    routes.get("/api/matter/nodes", Capability.Devices, (context) => this.#matterNodes(context));
-    routes.get("/api/matter/discover", Capability.Devices, (context) => this.#matterDiscover(context));
-    routes.post("/api/matter/register", Capability.Devices, (context) => this.#matterRegister(context));
-    routes.patch("/api/matter/nodes/{nodeId}/name", Capability.Devices, (context) => this.#matterRename(context));
-    routes.patch("/api/matter/nodes/{nodeId}/group", Capability.Devices, (context) => this.#matterGroup(context));
-    routes.delete("/api/matter/nodes/{nodeId}", Capability.Devices, (context) => this.#matterRemove(context));
-    routes.post("/api/matter/commission", Capability.Devices, (context) => this.#matterCommission(context));
-    routes.post("/api/matter/wifi", Capability.Devices, (context) => this.#matterWiFi(context));
-    routes.post("/api/matter/thread", Capability.Devices, (context) => this.#matterThread(context));
+  register(router: Router) {
+    const matter = router.json(Capability.Devices, "/api/matter");
+    matter.get("/nodes", async () => ({ nodes: await this.#matterCall(() => this.matter.nodes()) }));
+    matter.get("/discover", async ({ signal }) => ({
+      devices: await this.#matterCall(() => this.matter.discover(withTimeout(signal, runtime.commandTimeoutMs))),
+    }));
+    matter.post("/register", (ctx) => this.#matterRegister(ctx), 201);
+    matter.patch("/nodes/{nodeId}/name", (ctx) => this.#matterRename(ctx));
+    matter.patch("/nodes/{nodeId}/group", async ({ req, params }) => {
+      const nodeId = positiveNode(params[0]);
+      const groupId = (await readBody(req)).exact("groupId").string("groupId");
+      await this.layout.assignNode(nodeId, groupId);
+      return {
+        node: { nodeId, groups: this.hub.groupsForMatter(nodeId), groupIds: this.hub.directGroupsForMatter(nodeId) },
+      };
+    });
+    matter.delete("/nodes/{nodeId}", async ({ params: [raw = ""], signal }) => {
+      const id = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) throw new HttpError(400, "nodeId must be a number");
+      await this.#matterCall(() => this.matter.removeNode(id, withTimeout(signal, runtime.commandTimeoutMs)));
+      this.organization?.removeDevice(MatterDevice.key(id));
+      return { ok: true };
+    });
+    matter.post("/commission", async ({ req, signal }) => {
+      const body = (await readBody(req)).only("code", "networkOnly");
+      const code = required(body.string("code"), "code");
+      const networkOnly = body.bool("networkOnly") ?? false;
+      const node = await this.#matterCall(() =>
+        this.matter.commission(code, networkOnly, withTimeout(signal, runtime.commissionTimeoutMs)),
+      );
+      return { node };
+    });
+    matter.post("/wifi", async ({ req }) => {
+      const fields = (await readBody(req)).only("ssid", "password");
+      const network = required(fields.string("ssid"), "ssid");
+      await this.#matterCall(() => this.matter.setWiFiCredentials(network, fields.string("password") ?? ""));
+      return { ok: true };
+    });
+    matter.post("/thread", async ({ req }) => {
+      const dataset = required((await readBody(req)).only("dataset").string("dataset"), "dataset");
+      await this.#matterCall(() => this.matter.setThreadDataset(dataset));
+      return { ok: true };
+    });
   }
 
-  async #matterNodes({ res }: RequestContext): Promise<void> {
-    const nodes = await this.#matterCall(() => this.matter.nodes());
-    writeJSON(res, 200, { nodes });
-  }
-  async #matterDiscover({ res, signal }: RequestContext): Promise<void> {
-    const devices = await this.#matterCall(() => this.matter.discover(withTimeout(signal, runtime.commandTimeoutMs)));
-    writeJSON(res, 200, { devices });
-  }
-
-  async #matterRegister({ req, res, signal }: RequestContext): Promise<void> {
+  async #matterRegister({ req, signal }: RequestContext) {
     const body = (await readBody(req)).only("code", "instanceName");
     const raw = (body.string("code") ?? "").trim();
     const code = raw.startsWith("MT:") ? raw : raw.replace(/[\s-]/g, "");
@@ -54,7 +78,7 @@ export class MatterRoutes {
       const node = await this.#matterCall(() =>
         this.matter.register(code, instanceName, withTimeout(signal, runtime.commissionTimeoutMs)),
       );
-      writeJSON(res, 201, { node });
+      return { node };
     } catch (err) {
       if (err instanceof HttpError) {
         throw new HttpError(err.status, err.message.replaceAll(code, "[redacted]").replaceAll(raw, "[redacted]"));
@@ -63,7 +87,7 @@ export class MatterRoutes {
     }
   }
 
-  async #matterRename({ req, res, params }: RequestContext): Promise<void> {
+  async #matterRename({ req, params }: RequestContext) {
     const nodeId = positiveNode(params[0]);
     const name = ((await readBody(req)).only("name").string("name") ?? "").trim();
     if (name.length < 1 || name.length > 80) throw new HttpError(400, "name must contain 1 to 80 characters");
@@ -72,56 +96,9 @@ export class MatterRoutes {
       if (!subject) throw new HttpError(404, "Matter node not found");
       return this.matter.rename(subject.nodeId, name);
     });
-    writeJSON(res, 200, { node });
+    return { node };
   }
 
-  async #matterGroup({ req, res, params }: RequestContext): Promise<void> {
-    const nodeId = positiveNode(params[0]);
-    const groupId = (await readBody(req)).only("groupId").required("groupId").string("groupId");
-    await this.layout.assignNode(nodeId, groupId);
-    writeJSON(res, 200, {
-      node: { nodeId, groups: this.hub.groupsForMatter(nodeId), groupIds: this.hub.directGroupsForMatter(nodeId) },
-    });
-  }
-
-  async #matterRemove({ res, params, signal }: RequestContext): Promise<void> {
-    const raw = params[0] ?? "";
-    const id = Number(raw);
-    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) {
-      throw new HttpError(400, "nodeId must be a number");
-    }
-    await this.#matterCall(() => this.matter.removeNode(id, withTimeout(signal, runtime.commandTimeoutMs)));
-    this.organization?.removeDevice(MatterDevice.key(id));
-    writeJSON(res, 200, { ok: true });
-  }
-
-  async #matterCommission({ req, res, signal }: RequestContext): Promise<void> {
-    const body = (await readBody(req)).only("code", "networkOnly");
-    const code = body.string("code") ?? "";
-    if (code === "") {
-      throw new HttpError(400, "code is required");
-    }
-    const networkOnly = body.bool("networkOnly") ?? false;
-    const node = await this.#matterCall(() =>
-      this.matter.commission(code, networkOnly, withTimeout(signal, runtime.commissionTimeoutMs)),
-    );
-    writeJSON(res, 200, { node });
-  }
-
-  async #configure({ res }: RequestContext, apply: () => Promise<unknown>) {
-    await this.#matterCall(apply);
-    writeJSON(res, 200, { ok: true });
-  }
-  async #matterWiFi(context: RequestContext) {
-    const fields = (await readBody(context.req)).only("ssid", "password");
-    const network = required(fields.string("ssid"), "ssid");
-    await this.#configure(context, () => this.matter.setWiFiCredentials(network, fields.string("password") ?? ""));
-  }
-  async #matterThread(context: RequestContext) {
-    const fields = (await readBody(context.req)).only("dataset");
-    const dataset = required(fields.string("dataset"), "dataset");
-    await this.#configure(context, () => this.matter.setThreadDataset(dataset));
-  }
   async #matterCall<T>(operation: () => T | Promise<T>): Promise<T> {
     try {
       if (!this.matter.ready) throw new MatterNotReadyError();

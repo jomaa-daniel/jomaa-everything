@@ -21,51 +21,41 @@ function track(node, gradient) {
   node.style.setProperty("--track", gradient);
 }
 
-class Rooms {
-  #records = [];
-  #inventory;
-  constructor(controller) {
-    this.select = (ids) => controller.select(ids);
-  }
-  #tab(tab) {
-    const button = document.createElement("button");
+function roomPicker(controller) {
+  const list = $("tab-list");
+  let inventory,
+    buttons = new Map();
+  function buttonFor({ key, name, ids }) {
+    const button = buttons.get(key) ?? document.createElement("button");
     button.className = "room-btn";
-    button.textContent = tab.name;
-    button.dataset.tab = tab.key;
-    button.onclick = () => this.select(tab.ids);
-    return { tab, button };
+    button.dataset.tab = key;
+    button.textContent = name;
+    button.onclick = () => controller.select(ids);
+    return [key, button];
   }
-  render({ targets, selected, authentication }) {
-    if (targets !== this.#inventory) {
-      this.#inventory = targets;
+  return ({ targets, selected, authentication }) => {
+    if (targets !== inventory) {
+      inventory = targets;
       const tabs = roomTabs(targets);
-      const unchanged =
-        tabs.length === this.#records.length &&
-        tabs.every(({ key, name }, i) => {
-          const old = this.#records[i].tab;
-          return old.key === key && old.name === name;
-        });
-      if (!unchanged) {
-        this.#records = tabs.map((tab) => this.#tab(tab));
-        $("tab-list").replaceChildren(
-          ...this.#records.map((entry) => entry.button),
+      const changed =
+        tabs.length !== buttons.size ||
+        tabs.some(
+          ({ key, name }, index) =>
+            list.children[index] !== buttons.get(key) ||
+            buttons.get(key)?.textContent !== name,
         );
+      if (changed) {
+        buttons = new Map(tabs.map(buttonFor));
+        list.replaceChildren(...buttons.values());
       }
     }
-    $("tabs").hidden =
-      authentication !== Access.signedIn || this.#records.length < 2;
-    let current;
-    for (const { tab, button } of this.#records) {
-      if (
-        selected.length === tab.ids.length &&
-        selected.every((id) => tab.ids.includes(id))
-      ) {
-        button.setAttribute("aria-current", "true");
-        current = tab;
-      } else button.removeAttribute("aria-current");
+    $("tabs").hidden = authentication !== Access.signedIn || buttons.size < 2;
+    const active = selected.length === 1 ? selected[0] : null;
+    for (const [id, button] of buttons) {
+      if (id === active) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
     }
-    return current;
-  }
+  };
 }
 
 class Swatches {
@@ -148,20 +138,19 @@ class Swatches {
 }
 
 class Slider {
-  constructor(input, wrap, output, fallback, describe, commit) {
+  constructor(input, fallback, describe, commit) {
     this.input = input;
-    this.wrap = wrap;
-    this.output = output;
+    this.wrap = $(input.id + "-wrap");
+    const output = $(input.id + "-value");
     this.fallback = fallback;
-    this.describe = describe;
+    this.paint = (value, mixed = false, caption) => {
+      this.wrap.style.setProperty("--pct", (value ?? fallback) + "%");
+      const text = value === null ? "" : describe(value, mixed);
+      output.textContent = caption ?? text;
+      input.setAttribute("aria-valuetext", text || "Unknown");
+    };
     input.oninput = () => this.paint(input.valueAsNumber);
     input.onchange = () => commit(input.valueAsNumber);
-  }
-  paint(value, mixed = false, caption) {
-    this.wrap.style.setProperty("--pct", (value ?? this.fallback) + "%");
-    const text = value === null ? "" : this.describe(value, mixed);
-    this.output.textContent = caption ?? text;
-    this.input.setAttribute("aria-valuetext", text || "Unknown");
   }
   render(available, { value, mixed }, override) {
     this.input.value = value ?? this.fallback;
@@ -178,16 +167,14 @@ class Settings {
   constructor(controller, labels) {
     this.#brightness = new Slider(
       $("brightness"),
-      $("brightness-wrap"),
-      $("brightness-value"),
+
       100,
       (value, mixed) => (mixed ? labels.mixed : value + "%"),
       (brightness) => controller.command({ on: true, brightness }),
     );
     this.#temperature = new Slider(
       $("temperature"),
-      $("temperature-wrap"),
-      $("temperature-value"),
+
       50,
       temperatureWord,
       (colorTemperaturePct) =>
@@ -245,9 +232,9 @@ function powerNote(app, selection, summary) {
     .join(" · ");
 }
 
-function renderPower(state, selection, summary, tab, glow) {
+function renderPower(state, selection, summary, glow) {
   const count = selection?.deviceCount;
-  $("target-title").textContent = tab?.name ?? selection?.name ?? "Lights";
+  $("target-title").textContent = selection?.name ?? "Lights";
   $("target-description").textContent = selection
     ? count + (count === 1 ? " device" : " devices")
     : "";
@@ -286,7 +273,7 @@ function renderSession({ authentication, loginMessage, reconnect }) {
 export function lightsView(controller, labels) {
   let state = controller.state;
   let expanded = false;
-  const rooms = new Rooms(controller);
+  const rooms = roomPicker(controller);
   const swatches = new Swatches(controller);
   const settings = new Settings(controller, labels);
   const password = $("password");
@@ -301,7 +288,7 @@ export function lightsView(controller, labels) {
     }
     if (previous.announcement !== next.announcement)
       announce(next.announcement);
-    const tab = rooms.render(state);
+    rooms(state);
     if (!renderSession(state)) {
       if (
         changed &&
@@ -316,7 +303,7 @@ export function lightsView(controller, labels) {
     const selection = describeSelection(state),
       summary = summarize(state);
     const glow = colors(state.color, summary.temperature.value ?? 50);
-    renderPower(state, selection, summary, tab, glow);
+    renderPower(state, selection, summary, glow);
     renderDevices(state, expanded, labels.devices);
     settings.render(state, selection, summary, glow);
     swatches.render(state, selection);

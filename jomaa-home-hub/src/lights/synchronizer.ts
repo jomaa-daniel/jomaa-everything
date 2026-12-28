@@ -1,30 +1,23 @@
-import { errorMessage, noChange, type Command, type Device, type State } from "../device.js";
+import { applicable, errorMessage, noChange, type Command, type Device, type State } from "../device.js";
 import type { Desired, SyncResult } from "../hub.js";
-import { Observation } from "./observation.js";
+import { observe } from "./observation.js";
 
 // Quantizing white temperature and brightness can shift their percentages by one point.
 const tolerance = 1;
 
 function correction(device: Device, current: State, want: Desired) {
-  const command = { ...noChange };
-  if (want.on !== null && want.on !== current.on) command.on = want.on;
-  if (want.on === false) return command;
-  const capabilities = device.features();
-  if (
-    capabilities.brightness &&
-    want.brightness !== null &&
-    Math.abs(current.brightness - want.brightness) > tolerance
-  ) {
-    command.brightness = want.brightness;
-  }
-  if (
-    capabilities.colorTemperature &&
-    want.colorTemperaturePct !== null &&
-    Math.abs(current.colorTemperaturePct - want.colorTemperaturePct) > tolerance
-  ) {
-    command.colorTemperaturePct = want.colorTemperaturePct;
-  }
-  return command;
+  const differs = (actual: number, requested: number | null) =>
+    requested !== null && Math.abs(actual - requested) > tolerance ? requested : null;
+  if (want.on === false) return { ...noChange, on: current.on ? false : null };
+  return applicable(
+    {
+      on: want.on === current.on ? null : want.on,
+      brightness: differs(current.brightness, want.brightness),
+      colorTemperaturePct: differs(current.colorTemperaturePct, want.colorTemperaturePct),
+      color: null,
+    },
+    device.features(),
+  );
 }
 
 /** Every target commanded by the same client participates in its revision sequence. */
@@ -46,11 +39,11 @@ export class Synchronizer {
     });
     if (stale()) return cancelled({});
 
-    const snapshot = await Observation.read(target, signal);
-    const { devices: observed, failed } = snapshot.report();
+    const { report, observed: readings } = await observe(target, signal);
+    const { devices: observed, failed } = report;
     const corrected: Record<string, string[]> = {};
     const fixes = new Map<Device, Command>();
-    snapshot.forEach((device, state) => {
+    for (const [device, state] of readings) {
       const command = correction(device, state, want);
       const fields = Object.entries(command)
         .filter(([, value]) => value !== null)
@@ -59,7 +52,7 @@ export class Synchronizer {
         fixes.set(device, command);
         corrected[device.id] = fields;
       }
-    });
+    }
     if (fixes.size && stale()) return cancelled(observed);
     await Promise.all(
       [...fixes].map(async ([device, command]) => {

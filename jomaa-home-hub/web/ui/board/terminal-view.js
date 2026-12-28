@@ -115,10 +115,8 @@ function powerPads({ power, ports, sources }, show) {
 export function renderTerminals(scene) {
   const { selection, pins, ports, parts } = scene;
   const { catalog, board, wiring, draft, shared, editable: enabled } = selection;
-  const { attached, pair, matchesPort, connectedPort, powerType, sourceType, voltageWarning } = scene.power;
+  const { attached, pair, matchesPort, connectedPort } = scene.power;
   if (!enabled || scene.choice?.closest("[hidden]") || (scene.choice && attached(scene.choice))) scene.choice = null;
-  const selectedPin = scene.choice?.dataset.gpio;
-  const signal = scene.choice?.dataset.signal;
   function showConnector(button, available = true) {
     const active = button === scene.choice;
     const eligible = Boolean(scene.choice && pair(scene.choice, button));
@@ -137,17 +135,19 @@ export function renderTerminals(scene) {
     showConnector(
       pin,
       assignedSignal ||
-        terminals.some((terminal) => draft.connect(terminal, board, gpio)) ||
+        terminals.some((terminal) => terminal.connection(wiring, board, gpio)) ||
         ports.some((port) => matchesPort(port, pin)),
     );
     pin.title = reserved ? "Reserved by the image" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
   }
   for (const group of wiringGroups) {
-    const supported = board.supports(wiringParts[group]);
+    const part = wiringParts[group];
+    const supported = board.supports(part);
+    const active = part.active(wiring);
     const add = $("add-" + group);
-    add.hidden = !supported || wiringParts[group].active(wiring);
+    add.hidden = !supported || active;
     add.disabled = !enabled;
-    $(group + "-fields").hidden = !supported || !wiringParts[group].active(wiring);
+    $(group + "-fields").hidden = !supported || !active;
     $("remove-" + group).disabled = !enabled;
   }
   $("encoder-controls").hidden = !selection.virtual || !!shared;
@@ -173,70 +173,48 @@ export function renderTerminals(scene) {
   scene.readings();
   for (const part of parts) {
     if (!part.dataset.trunk) continue;
-    const linked = terminalFor(part.dataset.trunk).assigned(wiring) !== null;
+    const terminal = terminalFor(part.dataset.trunk);
+    const linked = terminal.assigned(wiring) !== null;
     for (const button of part.querySelectorAll("[data-through]")) {
       button.disabled = !enabled || !linked || Boolean(scene.choice);
-      button.dataset.wire = linked ? part.dataset.trunk : "";
-      button.onclick = () => {
-        if (linked) {
-          draft.disconnect(terminalFor(part.dataset.trunk));
-          scene.changed();
-        }
-      };
+      button.dataset.wire = linked ? terminal.signal : "";
     }
   }
-  const roles =
-    selectedPin === undefined
-      ? []
-      : terminals
-          .filter((terminal) => draft.connect(terminal, board, Number(selectedPin)))
-          .map(({ signal: id, part }) => {
-            if (part === wiringParts.sensor) return `I²C${pinBus(Number(selectedPin))} ${id.toUpperCase()}`;
-            if (part === wiringParts.fan) return id === Signal.Pwm ? "Fan PWM" : "Fan tach";
-            return signalLabels[id];
-          });
-
   $("cancel-wire").hidden = !scene.choice;
-  let hint = "Drag a part to move it · Drag the grid to pan · Click a part for settings";
-  if (signal) hint = signalLabels[signal] + " → choose a highlighted GPIO.";
-  else if (selectedPin !== undefined) hint = `GP${selectedPin} → ${roles.join(" · ")}`;
-  else if (scene.choice) {
-    const type = scene.choice.dataset.port ? powerType(scene.choice) : sourceType(scene.choice);
-    const mate =
-      type === ground
-        ? "a GND pin"
-        : type === sensorSupply
-          ? "Pico 3V3"
-          : type === "return"
-            ? "fan return on the external supply"
-            : "external supply +";
-    hint =
-      scene.choice.getAttribute("aria-label") +
-      " → " +
-      (scene.choice.dataset.port
-        ? mate
-        : type === ground
-          ? "a ground terminal"
-          : type === sensorSupply
-            ? "sensor VDD"
-            : type === "return"
-              ? "fan GND pin 1"
-              : "fan supply pin 2");
+  setText("diagram-hint", hintFor(scene));
+}
+
+const contacts = new Map([
+  [ground, ["a GND pin", "a ground terminal"]],
+  [sensorSupply, ["Pico 3V3", "sensor VDD"]],
+  [rail.negative, ["fan return on the external supply", "fan GND pin 1"]],
+  [rail.external, ["external supply +", "fan supply pin 2"]],
+]);
+
+function hintFor({ selection, choice, power, ports }) {
+  if (selection.shared)
+    return "Shared copy · Flip switches and click components to adjust voltage. Changes reset on reload.";
+  if (!choice) return "Drag a part to move it · Drag the grid to pan · Click a part for settings";
+  const { port, kind, source, gpio, signal } = choice.dataset;
+  if (signal) return signalLabels[signal] + " → choose a highlighted GPIO.";
+  if (gpio !== undefined) {
+    const pin = Number(gpio);
+    const roles = terminals
+      .filter((t) => t.connection(selection.wiring, selection.board, pin))
+      .map(({ signal, part }) => {
+        if (part === wiringParts.sensor) return "I²C" + pinBus(pin) + " " + signal.toUpperCase();
+        if (part === wiringParts.fan) return signal === Signal.Pwm ? "Fan PWM" : "Fan tach";
+        return signalLabels[signal];
+      });
+    for (const pad of ports)
+      if (!pad.closest("[hidden]") && power.pair(pad, choice)) roles.push(pad.getAttribute("aria-label"));
+    return "GP" + gpio + " → " + roles.join(" · ");
   }
-  if (scene.choice?.dataset.kind) hint = scene.choice.getAttribute("aria-label") + " → choose a highlighted terminal.";
-  if (selectedPin !== undefined) {
-    const names = ports
-      .filter((port) => !port.closest("[hidden]") && pair(port, scene.choice))
-      .map((port) => port.getAttribute("aria-label"));
-    if (names.length) hint = "GP" + selectedPin + " → " + roles.concat(names).join(" · ");
-  }
-  if (scene.choice?.dataset.port === vsys) hint = "VSYS → choose a regulated power output.";
-  if (scene.choice?.dataset.source && sourceType(scene.choice) === "external") {
-    const warning = voltageWarning(scene.choice);
-    if (warning) hint += " " + warning;
-  }
-  setText(
-    "diagram-hint",
-    shared ? "Shared copy · Flip switches and click components to adjust voltage. Changes reset on reload." : hint,
-  );
+  if (port === vsys) return "VSYS → choose a regulated power output.";
+  const type = port ? power.powerType(choice) : power.sourceType(choice);
+  const target = kind
+    ? "choose a highlighted terminal."
+    : (contacts.get(type) ?? contacts.get(rail.external))[port ? 0 : 1];
+  const warning = source && power.sourceType(choice) === rail.external && power.voltageWarning(choice);
+  return choice.getAttribute("aria-label") + " → " + target + (warning ? " " + warning : "");
 }

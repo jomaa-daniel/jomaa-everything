@@ -1,5 +1,5 @@
 import { $, setText } from "./dom.js";
-import { components } from "/manage/circuit.js";
+import { components, rail } from "/manage/circuit.js";
 import { terminalFor } from "/debug/wiring-draft.js";
 import { Signal } from "/debug/pico-pins.js";
 export function spliceMenu(scene) {
@@ -13,29 +13,24 @@ export function spliceMenu(scene) {
     if (menu.matches(":popover-open")) menu.hidePopover();
   }
   function openWireMenu(port, point) {
-    if (!attached(port) || scene.selection.saving || scene.choice || !scene.selection.editable) return;
-    const signal = port.dataset.signal;
-    const rail = signal ?? powerType(port);
+    const { signal } = port.dataset;
+    const conductor = signal ?? powerType(port);
     const owner = scene.diagram;
-    const source = signal ? scene.selection.draft.assigned(terminalFor(signal)) : powerTarget(port);
+    const read = () => (signal ? terminalFor(signal).assigned(scene.selection.wiring) : powerTarget(port));
+    const available = () =>
+      scene.selection?.editable && !scene.choice && scene.diagram === owner && port.isConnected && attached(port);
+    if (!available()) return;
+    const source = read();
     setText("wire-name", port.getAttribute("aria-label"));
     for (const button of menu.querySelectorAll("button")) {
       const kind = button.dataset.mode;
       button.hidden =
-        (!components[kind].inline && rail !== "external") ||
-        (kind === "parallel" && [Signal.Tach, "analog"].includes(rail));
+        (!components[kind].inline && conductor !== rail.external) ||
+        (components[kind] === components.parallel && [Signal.Tach, rail.analog].includes(conductor));
       button.onclick = () => {
         closeWireMenu();
-        if (
-          scene.selection.saving ||
-          scene.diagram !== owner ||
-          !scene.selection.editable ||
-          !port.isConnected ||
-          !attached(port) ||
-          source !== (signal ? scene.selection.draft.assigned(terminalFor(signal)) : powerTarget(port))
-        )
-          return;
-        const item = { kind, id: "part-" + crypto.randomUUID(), rail, signal };
+        if (!available() || source !== read()) return;
+        const item = { kind, id: "part-" + crypto.randomUUID(), rail: conductor, signal };
         if (!scene.diagram.add(item)) return;
         const part = scene.insert(item);
         if (!signal) {

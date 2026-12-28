@@ -136,50 +136,47 @@ class Fan {
     const delay = this.fan?.pollMilliseconds ?? this.interval;
     this.timer = setTimeout(() => this.refresh(), delay);
   }
-  async refresh() {
+  refresh() {
     if (document.hidden || this.saving) return;
     this.pause();
-    const job = this.reads.begin();
-    try {
-      const result = await this.api.client.request(this.path, { signal: job.signal });
-      if (!job.isCurrent()) return;
-      this.fan = result.fan;
-      this.view.show(this);
-      this.api.onReading(this.fan);
-    } catch (error) {
-      if (job.isCurrent() && !this.api.failsSession(error)) this.view.unavailable(error);
-    } finally {
-      if (job.isCurrent()) this.poll();
-      job.finish();
-    }
+    return this.reads.run(
+      (signal) => this.api.client.request(this.path, { signal }),
+      ({ fan }) => {
+        this.fan = fan;
+        this.view.show(this);
+        this.api.onReading(fan);
+      },
+      (error) => {
+        if (!this.api.failsSession(error)) this.view.unavailable(error);
+      },
+      () => this.poll(),
+    );
   }
-  async submit() {
+  submit() {
     const { number, slider } = this.view;
     if (this.saving || !this.dirty || !this.fan?.available || !number.validity.valid) return;
     this.pause();
-    const job = this.updates.begin();
     const body = { percentSetting: number.valueAsNumber };
     const restore = document.activeElement === slider;
     this.saving = true;
     this.view.error.hidden = true;
     this.view.show(this);
-    try {
-      const saved = await this.api.client.request(this.path, { method: "PUT", body, signal: job.signal });
-      if (job.isCurrent()) {
-        this.fan = saved.fan;
+    return this.updates.run(
+      (signal) => this.api.client.request(this.path, { method: "PUT", body, signal }),
+      ({ fan }) => {
+        this.fan = fan;
         this.dirty = false;
-      }
-    } catch (error) {
-      if (job.isCurrent() && !this.api.failsSession(error)) this.view.rejected(error);
-    } finally {
-      if (job.isCurrent()) {
+      },
+      (error) => {
+        if (!this.api.failsSession(error)) this.view.rejected(error);
+      },
+      () => {
         this.saving = false;
         this.view.show(this);
         if (restore && document.activeElement === document.body) slider.focus({ preventScroll: true });
         this.poll();
-      }
-      job.finish();
-    }
+      },
+    );
   }
 }
 

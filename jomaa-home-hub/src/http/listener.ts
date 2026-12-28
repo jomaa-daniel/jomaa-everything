@@ -1,18 +1,14 @@
+import { Rejection } from "../rejection.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { InvalidCommandError } from "../device.js";
 import { NotFoundError } from "../hub.js";
-import { AccountError } from "../accounts.js";
 import type { Dispatch } from "../access/policy.js";
-import { CameraError } from "../cameras.js";
-import { NodeError } from "../federation.js";
 import { HealthError } from "../health/store.js";
 import { JsonShapeError } from "../json.js";
 import { visitorScheme } from "../limiter.js";
 import type { Log } from "../log.js";
-import { PicoError } from "../picos.js";
 import { BodyLimitError } from "../request-body.js";
 import { runtime } from "../runtime-settings.js";
-import { SecretsError } from "../secrets.js";
 import { deploySettings } from "../settings.js";
 import { HttpError, writeJSON } from "./message.js";
 
@@ -24,20 +20,8 @@ function refuse(req: IncomingMessage, res: ServerResponse) {
   } else writeJSON(res, 403, { error: "use HTTPS" });
 }
 
-function failure(
-  error: unknown,
-  log: Log,
-): HttpError | AccountError | NodeError | CameraError | PicoError | HealthError | SecretsError {
-  if (
-    error instanceof HttpError ||
-    error instanceof AccountError ||
-    error instanceof NodeError ||
-    error instanceof CameraError ||
-    error instanceof PicoError ||
-    error instanceof HealthError ||
-    error instanceof SecretsError
-  )
-    return error;
+function failure(error: unknown, log: Log): Rejection {
+  if (error instanceof Rejection) return error;
   if (error instanceof InvalidCommandError) return new HttpError(400, error.message);
   if (error instanceof NotFoundError) return new HttpError(404, error.message);
   if (error instanceof BodyLimitError) return new HttpError(413, error.message);

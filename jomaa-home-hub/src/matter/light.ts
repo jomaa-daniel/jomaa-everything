@@ -24,41 +24,30 @@ enum Action {
 const transition = { transitionTime: 0, optionsMask: 0, optionsOverride: 0 };
 
 class Endpoint {
-  readonly power: string;
-  readonly level: string;
-  readonly hue: string;
-  readonly white: string;
-  readonly warm: string;
-  readonly cool: string;
-  constructor(private readonly config: MatterDeviceConfig) {
-    const path = (cluster: Cluster, attribute: number) => `${config.endpoint}/${cluster}/${attribute}`;
-    this.power = path(Cluster.Power, 0);
-    this.level = path(Cluster.Level, 0);
-    this.hue = path(Cluster.Color, ColorAttribute.Hue);
-    this.white = path(Cluster.Color, ColorAttribute.Temperature);
-    this.cool = path(Cluster.Color, ColorAttribute.MinTemperature);
-    this.warm = path(Cluster.Color, ColorAttribute.MaxTemperature);
+  constructor(private readonly config: MatterDeviceConfig) {}
+  #attribute(cluster: Cluster, attribute = 0) {
+    return `${this.config.endpoint}/${cluster}/${attribute}`;
   }
   supported({ attributes }: MatterNode): Features {
     return {
-      brightness: this.level in attributes,
-      color: this.hue in attributes,
-      colorTemperature: this.white in attributes,
+      brightness: this.#attribute(Cluster.Level) in attributes,
+      color: this.#attribute(Cluster.Color, ColorAttribute.Hue) in attributes,
+      colorTemperature: this.#attribute(Cluster.Color, ColorAttribute.Temperature) in attributes,
     };
   }
   range({ attributes }: MatterNode): [number, number] {
-    const cool = attributes[this.cool],
-      warm = attributes[this.warm];
+    const cool = attributes[this.#attribute(Cluster.Color, ColorAttribute.MinTemperature)],
+      warm = attributes[this.#attribute(Cluster.Color, ColorAttribute.MaxTemperature)];
     if (typeof cool !== "number" || typeof warm !== "number" || !(cool > 0 && warm > cool))
       return [this.config.minKelvin, this.config.maxKelvin];
     return [miredsToKelvin(warm), miredsToKelvin(cool)];
   }
   read(node: MatterNode): State {
-    const on = node.attributes[this.power];
+    const on = node.attributes[this.#attribute(Cluster.Power)];
     if (typeof on !== "boolean")
       throw new MatterError(`matter node ${node.nodeId} has no OnOff on endpoint ${this.config.endpoint}`);
-    const brightness = node.attributes[this.level],
-      white = node.attributes[this.white];
+    const brightness = node.attributes[this.#attribute(Cluster.Level)],
+      white = node.attributes[this.#attribute(Cluster.Color, ColorAttribute.Temperature)];
     return {
       on,
       brightness: typeof brightness === "number" ? levelToPct(brightness) : 0,

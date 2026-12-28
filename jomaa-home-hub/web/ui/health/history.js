@@ -1,75 +1,60 @@
 import { $, element } from "../dom.js";
 import { stamp } from "./facts.js";
 
-export class History {
-  #read;
-  #gateway;
-  #fail;
-  #loaded = false;
-  #loading = false;
-  #older = false;
-  #cursor = null;
-  #id;
-  #limit;
-  constructor({ gateway, scope, fail }) {
-    this.#gateway = gateway;
-    this.#read = scope.operation();
-    this.#fail = fail;
-    $("more").onclick = () => this.load(true);
-    $("health-logs").ontoggle = () => {
-      if (!this.#loaded && !this.#loading) void this.load();
-    };
+export function bindHistory({ gateway, scope, fail }) {
+  const read = scope.operation();
+  const section = $("health-logs"),
+    rows = $("log-rows"),
+    more = $("more"),
+    loading = $("logs-loading");
+  let id, limit, loaded, older, cursor;
+  function select(device, count) {
+    read.cancel();
+    id = device;
+    limit = count;
+    loaded = older = section.open = more.disabled = false;
+    cursor = null;
+    loading.hidden = $("no-logs").hidden = more.hidden = true;
+    rows.replaceChildren();
   }
-  select(id, limit) {
-    this.#read.cancel();
-    this.#id = id;
-    this.#limit = limit;
-    this.#loaded = this.#loading = this.#older = false;
-    this.#cursor = null;
-    $("health-logs").open = false;
-    $("logs-loading").hidden = $("no-logs").hidden = $("more").hidden = true;
-    $("log-rows").replaceChildren();
+  function load(append = false) {
+    if (!id || !section.open) return;
+    more.disabled = true;
+    loading.hidden = loaded;
+    return read.run(
+      (signal) => gateway.history(id, limit, append ? cursor : null, signal),
+      ({ logs, nextCursor }) => {
+        loaded = true;
+        older = append;
+        if (!append) rows.replaceChildren();
+        for (const { heartbeat, receivedAt } of logs) {
+          const row = rows.insertRow();
+          row.insertCell().textContent = stamp(receivedAt);
+          row.insertCell().append(element("span", heartbeat.status, "status " + heartbeat.status));
+          row.insertCell().textContent = Math.round(heartbeat.freeHeapBytes / 1024) + " KB";
+          row.insertCell().textContent = heartbeat.message || "—";
+        }
+        cursor = nextCursor;
+        more.hidden = cursor === null;
+        $("no-logs").hidden = rows.children.length > 0;
+      },
+      fail,
+      () => {
+        loading.hidden = true;
+        more.disabled = false;
+      },
+    );
   }
-  refresh(force = false) {
-    if (!force && (this.#older || this.#loading)) return;
-    return this.load();
-  }
-  async load(append = false) {
-    if (!this.#id || !$("health-logs").open || (append && (this.#cursor === null || this.#loading))) return;
-    const read = this.#read.begin();
-    this.#loading = true;
-    $("logs-loading").hidden = this.#loaded;
-    $("more").disabled = true;
-    try {
-      const result = await this.#gateway.history(this.#id, this.#limit, append ? this.#cursor : null, read.signal);
-      if (!read.isCurrent()) return;
-      this.#loaded = true;
-      this.#older = append;
-      if (!append) $("log-rows").replaceChildren();
-      for (const { heartbeat, receivedAt } of result.logs) {
-        const row = element("tr");
-        const status = element("td");
-        status.append(element("span", heartbeat.status, "status " + heartbeat.status));
-        row.append(
-          element("td", stamp(receivedAt)),
-          status,
-          element("td", Math.round(heartbeat.freeHeapBytes / 1024) + " KB"),
-          element("td", heartbeat.message || "—"),
-        );
-        $("log-rows").append(row);
-      }
-      this.#cursor = result.nextCursor;
-      $("more").hidden = this.#cursor === null;
-      $("no-logs").hidden = $("log-rows").children.length > 0;
-    } catch (error) {
-      if (read.isCurrent()) this.#fail(error);
-    } finally {
-      if (read.isCurrent()) {
-        this.#loading = false;
-        $("logs-loading").hidden = true;
-        $("more").disabled = false;
-      }
-      read.finish();
-    }
-  }
+  more.onclick = () => {
+    if (cursor !== null && !more.disabled) void load(true);
+  };
+  section.ontoggle = () => {
+    if (!loaded && !more.disabled) void load();
+  };
+  return {
+    select,
+    refresh(force) {
+      if (force || (!older && !more.disabled)) return load();
+    },
+  };
 }

@@ -1,5 +1,6 @@
 import { FanControl } from "@matter/main/clusters";
-import { imageConfig, ImageSection } from "../images/options.js";
+import { fan } from "../images/options.js";
+import { positive } from "../startup/schema.js";
 import { Fields } from "../json.js";
 
 import { HealthError, bootPattern, integer } from "./reporter.js";
@@ -14,9 +15,8 @@ export class FanProfile {
   readonly staleMilliseconds: number;
   readonly #range = new Map<FanControl.FanMode, number>();
   constructor() {
-    const fan = new ImageSection(imageConfig().value("fan"), "fan");
-    this.pollMilliseconds = fan.positive("pollMilliseconds");
-    this.staleMilliseconds = fan.positive("staleMilliseconds");
+    this.pollMilliseconds = positive(fan.value("pollMilliseconds"), "fan.pollMilliseconds");
+    this.staleMilliseconds = positive(fan.value("staleMilliseconds"), "fan.staleMilliseconds");
     this.startupPercent = integer(fan.value("startupPercent"), "fan.startupPercent", 0, maxPercent);
     const low = integer(fan.value("lowPercent"), "fan.lowPercent", 1, maxPercent - 1);
     const medium = integer(fan.value("mediumPercent"), "fan.mediumPercent", 1, maxPercent - 1);
@@ -32,41 +32,21 @@ export class FanProfile {
     throw new Error("Invalid stored fan duty");
   }
   request(body: Record<string, unknown>, current: FanState) {
-    if (Object.keys(body).length === 1) {
-      if (Object.hasOwn(body, "percentSetting")) {
-        const requested = body["percentSetting"];
-        return requested === null ? current.percentSetting : integer(requested, "percentSetting", 0, maxPercent);
-      }
-      if (Object.hasOwn(body, "fanMode")) {
-        const mode = body["fanMode"];
-        integer(mode, "fanMode", FanControl.FanMode.Off, FanControl.FanMode.High);
-        for (const [choice, duty] of this.#range) if (choice === mode) return duty;
-        throw new HealthError(400, "Unsupported fanMode");
-      }
+    const [key, ...others] = Object.keys(body);
+    if (others.length || (key !== "fanMode" && key !== "percentSetting"))
+      throw new HealthError(400, "Write one of fanMode or percentSetting");
+    if (key === "percentSetting") {
+      const requested = body["percentSetting"];
+      return requested === null ? current.percentSetting : integer(requested, "percentSetting", 0, maxPercent);
     }
-    throw new HealthError(400, "Write one of fanMode or percentSetting");
+    const mode = body["fanMode"];
+    integer(mode, "fanMode", FanControl.FanMode.Off, FanControl.FanMode.High);
+    for (const [choice, duty] of this.#range) if (choice === mode) return duty;
+    throw new HealthError(400, "Unsupported fanMode");
   }
 }
 
-interface TachReading {
-  gpio: number;
-  pulsesPerRevolution: number;
-  pulses: number;
-  elapsedMilliseconds: number;
-}
-
-export interface FanReport {
-  bootId: string;
-  installId: string;
-  sequence: number;
-  appliedRevision: number | null;
-  percentCurrent: number;
-  gpio: number;
-  frequencyHz: number;
-  inverted: boolean;
-  pausedByButton?: true;
-  tach?: TachReading;
-}
+export type FanReport = ReturnType<typeof report>;
 
 export interface FanCommand {
   revision: number;
@@ -90,9 +70,9 @@ export interface FanState extends FanCommand {
   report: FanReport;
 }
 
-function tachReading(value: unknown, output: number): TachReading {
+function tachReading(value: unknown, output: number) {
   const fields = new Fields(value, "tach").only("gpio", "pulses", "elapsedMilliseconds", "pulsesPerRevolution");
-  const read = (name: keyof TachReading, min: number, max = Number.MAX_SAFE_INTEGER) =>
+  const read = (name: string, min: number, max = Number.MAX_SAFE_INTEGER) =>
     integer(fields.value(name), "tach." + name, min, max);
   const gpio = read("gpio", 0, maxGpio);
   if (gpio === output) throw new HealthError(400, "Tach and PWM need separate GPIOs");
@@ -111,24 +91,13 @@ function identify(source: Fields) {
   throw new HealthError(400, "Invalid fan boot or install identity");
 }
 
-export function report(body: unknown): FanReport {
-  const required = [
-    "bootId",
-    "installId",
-    "sequence",
-    "appliedRevision",
-    "percentCurrent",
-    "gpio",
-    "frequencyHz",
-    "inverted",
-  ];
-  const fields = new Fields(body, "fan report").only(...required, "tach", "pausedByButton").required(...required);
+export function report(body: unknown) {
+  const fields = new Fields(body, "fan report").required("appliedRevision");
   const identity = identify(fields);
   const inverted = fields.bool("inverted");
   if (inverted === null) throw new HealthError(400, "inverted must be boolean");
-  const read = (name: keyof FanReport, min = 0, max = Number.MAX_SAFE_INTEGER) =>
-    integer(fields.value(name), name, min, max);
-  const value: FanReport = {
+  const read = (name: string, min = 0, max = Number.MAX_SAFE_INTEGER) => integer(fields.value(name), name, min, max);
+  const value = {
     ...identity,
     inverted,
     gpio: read("gpio", 0, maxGpio),
@@ -137,13 +106,16 @@ export function report(body: unknown): FanReport {
     frequencyHz: read("frequencyHz", 1),
     appliedRevision: fields.value("appliedRevision") === null ? null : read("appliedRevision"),
   };
+  fields.only(...Object.keys(value), "tach", "pausedByButton");
   if (fields.has("pausedByButton")) {
     if (value.percentCurrent !== 0 || fields.bool("pausedByButton") !== true)
       throw new HealthError(400, "A button pause must report 0% PWM");
-    value.pausedByButton = true;
   }
-  if (fields.has("tach")) value.tach = tachReading(fields.value("tach"), value.gpio);
-  return value;
+  return {
+    ...value,
+    ...(fields.has("pausedByButton") ? { pausedByButton: true as const } : {}),
+    ...(fields.has("tach") ? { tach: tachReading(fields.value("tach"), value.gpio) } : {}),
+  };
 }
 
 export function verifyReport(value: FanReport, previous: FanReport | undefined, command: FanCommand) {

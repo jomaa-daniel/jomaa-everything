@@ -30,19 +30,17 @@ function quietRefresh() {
   if (canRefreshQuietly()) void controller.refresh(true);
 }
 let interval;
-function poll() {
-  clearInterval(interval);
+function start() {
   interval = setInterval(quietRefresh, config.refreshSeconds * 1000);
 }
 document.addEventListener("visibilitychange", quietRefresh);
 window.addEventListener("pagehide", () => clearInterval(interval));
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) {
-    poll();
-    quietRefresh();
-  }
+  if (!event.persisted) return;
+  start();
+  quietRefresh();
 });
-poll();
+start();
 void controller.refresh();
 
 // Safari supplies haptic feedback for a switch toggle even without navigator.vibrate.

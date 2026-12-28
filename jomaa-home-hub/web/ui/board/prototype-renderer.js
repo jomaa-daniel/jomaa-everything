@@ -24,30 +24,18 @@ class Pads {
     const { geometry } = this.editor;
     const edge = (side, n) => this.#edges.get(side)?.[n - 1];
     const grid = (x, y) => this.#grid[y]?.[x];
-    if (index !== undefined) {
-      (this.#external[index + dx + dy] ?? edge(bottom, 1))?.focus();
-      return;
-    }
+    if (index !== undefined) return (this.#external[index + dx + dy] ?? edge(bottom, 1))?.focus();
     if (position) {
       const x = position.x + dx,
         y = position.y + dy;
-      if (y < 0 || y >= this.#grid.length) {
-        edge(y < 0 ? top : bottom, Math.round(x - geometry.inset) + 1)?.focus();
-      } else grid(x, y)?.focus();
-      return;
+      if (y >= 0 && y < this.#grid.length) return grid(x, y)?.focus();
+      return edge(y < 0 ? top : bottom, Math.round(x - geometry.inset) + 1)?.focus();
     }
-    if (dx) {
-      edge(point.edge, point.number + dx)?.focus();
-      return;
-    }
+    if (dx) return edge(point.edge, point.number + dx)?.focus();
     const above = point.edge === top;
     if (above && dy < 0) return;
-    if (!above && dy > 0) {
-      this.#external[0]?.focus();
-      return;
-    }
-    const x = Math.round(geometry.contactPosition(point).x - geometry.x0);
-    grid(x, above ? 0 : this.#grid.length - 1)?.focus();
+    if (!above && dy > 0) return this.#external[0]?.focus();
+    grid(Math.round(geometry.inset + point.number - 1), above ? 0 : this.#grid.length - 1)?.focus();
   }
   #activate(node) {
     if (this.#current) this.#current.tabIndex = -1;
@@ -245,8 +233,7 @@ export function boardRenderer(editor, inspector) {
     if (refreshList) palette.replaceChildren(...model.drawing.parts.map(partItem));
     drawPlane();
     pads.refresh();
-    inspector.drawWires();
-    inspector.renderWires();
+    inspector.refresh();
     controls();
   }
 

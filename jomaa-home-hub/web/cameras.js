@@ -1,4 +1,4 @@
-import { $ } from "./ui/dom.js";
+import { $, bindLogin, mountPage } from "./ui/dom.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 import { CameraController } from "/cameras/controller.js";
@@ -17,23 +17,11 @@ const controller = new CameraController({
   render: view.render.bind(view),
 });
 
-function submit(form, handle) {
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    handle();
-  });
-}
-submit($("login-form"), () => {
-  const credentials = { password: $("password").value };
-  $("password").value = "";
-  const username = $("username").value.trim();
-  if (username) credentials.username = username;
-  void controller.signIn(credentials);
-});
-submit($("recording-form"), () => {
-  const start = Date.parse($("recording-start").value);
-  controller.playRange(start / 1000, $("recording-length").valueAsNumber);
-});
+bindLogin((credentials) => controller.signIn(credentials));
+$("recording-form").onsubmit = (event) => {
+  event.preventDefault();
+  controller.playRange(Date.parse($("recording-start").value) / 1000, $("recording-length").valueAsNumber);
+};
 $("logout").onclick = () => controller.signOut();
 $("refresh").onclick = () => controller.refresh();
 $("history-older").onclick = () => controller.older();
@@ -43,6 +31,7 @@ const camera = $("history-camera"),
   kind = $("history-kind");
 camera.onchange = () => controller.selectCamera(camera.value);
 kind.onchange = () => controller.setKind(kind.value);
-window.addEventListener("pagehide", () => controller.stop());
-window.addEventListener("pageshow", () => controller.start());
-void controller.start();
+mountPage(
+  () => controller.start(),
+  () => controller.stop(),
+);

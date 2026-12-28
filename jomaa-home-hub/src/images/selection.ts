@@ -38,8 +38,7 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
 }
 
 export function wifiSettings(value: unknown): WifiSettings {
-  const keys = ["ssid", "password", "transport"];
-  const input = new Fields(value, "Wi-Fi").only(...keys).required(...keys);
+  const input = new Fields(value, "Wi-Fi").exact("ssid", "password", "transport");
   const ssid = input.string("ssid"),
     password = input.string("password"),
     transport = input.string("transport");

@@ -1,4 +1,4 @@
-import { HttpError, writeJSON, readBody } from "../http/message.js";
+import { HttpError, readBody } from "../http/message.js";
 import { Entry, type RequestContext, type Router } from "../http/router.js";
 import { isScope, scopes, passwordLength, type Grant, type Accounts } from "../accounts.js";
 import { Fields } from "../json.js";
@@ -13,36 +13,57 @@ export class AccountRoutes {
     private readonly log: Log,
   ) {}
 
-  register(routes: Router) {
-    routes.post("/api/invites/check", Entry.Public, (context) => this.#inviteCheck(context));
-    routes.post("/api/join", Entry.Public, (context) => this.#join(context));
-    routes.get("/api/invites", Entry.Owner, (context) => {
-      this.#inviteList(context);
+  register(router: Router) {
+    const people = this.accounts;
+    const invites = router.json(Entry.Owner, "/api/invites");
+    const accounts = router.json(Entry.Owner, "/api/accounts");
+    const signup = router.json(Entry.Public);
+    signup.post("/api/invites/check", async ({ req }) => {
+      const token = (await readBody(req)).only("token").string("token") ?? "";
+      return { expiresAt: people.openInvite(token).expiresAt, passwordLength };
     });
-    routes.get("/api/invites/{id}", Entry.Owner, (context) => {
-      this.#inviteDetail(context);
+    signup.post("/api/join", (context) => this.#join(context), 201);
+    invites.get("", () => ({ invites: people.invites() }));
+    invites.get("/{id}", ({ params: [id = ""] }) => {
+      const invite = people.invite(id);
+      const candidate = invite.account && people.account(invite.account.username);
+      const account = candidate?.createdAt === invite.account?.createdAt ? candidate : null;
+      return { invite, account, activity: people.inviteActivity(id) };
     });
-    routes.patch("/api/invites/{id}", Entry.Owner, (context) => this.#inviteExpiration(context));
-    routes.put("/api/invites/{id}/grants", Entry.Owner, (context) => this.#inviteGrants(context));
-    routes.post("/api/invites", Entry.Owner, (context) => this.#inviteCreate(context));
-    routes.delete("/api/invites/{id}", Entry.Owner, (context) => {
-      this.#inviteRevoke(context);
+    invites.post("", async (context) => people.createInvite(await this.#grants(context)), 201);
+    invites.patch("/{id}", async ({ req, params: [id = ""] }) => {
+      const expiresAt = (await readBody(req)).exact("expiresAt").int("expiresAt");
+      if (expiresAt === null) throw new HttpError(400, "expiresAt must be a whole-number timestamp");
+      return { invite: people.setInviteExpiration(id, expiresAt) };
     });
-    routes.get("/api/accounts", Entry.Owner, (context) => {
-      this.#accountList(context);
+    invites.put("/{id}/grants", async (context) => ({
+      invite: people.setInviteGrants(context.params[0] ?? "", await this.#grants(context)),
+    }));
+    invites.delete("/{id}", ({ params: [id = ""] }) => {
+      people.revokeInvite(id);
+      return { ok: true };
     });
-    routes.put("/api/accounts/{username}/grants", Entry.Owner, (context) => this.#accountGrants(context));
-    routes.delete("/api/accounts/{username}", Entry.Owner, (context) => {
-      this.#accountDelete(context);
+    accounts.get("", () => ({
+      accounts: people.accounts(),
+      invites: people.invites(),
+      scopes,
+      nodes: this.federation.available(null),
+      routing: this.federation.config.routing,
+    }));
+    accounts.put("/{username}/grants", async (context) => {
+      const grants = await this.#grants(context);
+      const account = people.setGrants(context.params[0] ?? "", grants);
+      this.log.info("account grants changed", { username: account.username, grants: account.grants });
+      return { account };
+    });
+    accounts.delete("/{username}", ({ params: [username = ""] }) => {
+      people.deleteAccount(username);
+      this.log.info("account deleted", { username });
+      return { ok: true };
     });
   }
 
-  async #inviteCheck({ req, res }: RequestContext): Promise<void> {
-    const token = (await readBody(req)).only("token").string("token") ?? "";
-    writeJSON(res, 200, { expiresAt: this.accounts.openInvite(token).expiresAt, passwordLength });
-  }
-
-  async #join({ req, res }: RequestContext): Promise<void> {
+  async #join({ req }: RequestContext) {
     const body = (await readBody(req)).only("token", "username", "password");
     const account = await this.accounts.join(
       body.string("token") ?? "",
@@ -51,81 +72,24 @@ export class AccountRoutes {
     );
     this.log.info("account created", { username: account.username });
     const nodes = this.federation.available(account.grants);
-    const destinations = pages.flatMap((page) => {
-      const required = page.access.scopes;
-      return nodes
-        .filter((node) => required.some((scope) => node.scopes.includes(scope)))
-        .map((node) => {
-          const bound = required.some(
-            (scope) => node.scopes.includes(scope) && this.federation.assignedByAccount(scope),
-          );
-          return {
-            href: bound ? page.path : `${page.path}?${new URLSearchParams({ [nodeQuery]: node.id }).toString()}`,
-            name: bound ? page.name : `${page.name} · ${node.name}`,
-          };
-        });
-    });
-    writeJSON(res, 201, { account, destinations });
+    const destinations = [];
+    for (const page of pages) {
+      for (const node of nodes) {
+        const granted = page.access.scopes.filter((scope) => node.scopes.includes(scope));
+        if (!granted.length) continue;
+        if (granted.some((scope) => this.federation.assignedByAccount(scope))) {
+          destinations.push({ href: page.path, name: page.name });
+        } else {
+          const query = new URLSearchParams({ [nodeQuery]: node.id });
+          destinations.push({ href: page.path + "?" + query.toString(), name: page.name + " · " + node.name });
+        }
+      }
+    }
+    return { account, destinations };
   }
 
-  #inviteList({ res }: RequestContext): void {
-    writeJSON(res, 200, { invites: this.accounts.invites() });
-  }
-
-  #inviteDetail({ res, params }: RequestContext): void {
-    const id = params[0] ?? "";
-    const invite = this.accounts.invite(id);
-    const candidate = invite.account ? this.accounts.account(invite.account.username) : null;
-    const account = candidate?.createdAt === invite.account?.createdAt ? candidate : null;
-    writeJSON(res, 200, { invite, account, activity: this.accounts.inviteActivity(id) });
-  }
-
-  async #inviteExpiration({ req, res, params }: RequestContext): Promise<void> {
-    const expiresAt = (await readBody(req)).only("expiresAt").required("expiresAt").int("expiresAt");
-    if (expiresAt === null) throw new HttpError(400, "expiresAt must be a whole-number timestamp");
-    writeJSON(res, 200, { invite: this.accounts.setInviteExpiration(params[0] ?? "", expiresAt) });
-  }
-
-  async #inviteGrants({ req, res, params }: RequestContext): Promise<void> {
-    const grants = this.#readGrants((await readBody(req)).only("grants").required("grants"));
-    writeJSON(res, 200, { invite: this.accounts.setInviteGrants(params[0] ?? "", grants) });
-  }
-
-  async #inviteCreate({ req, res }: RequestContext): Promise<void> {
-    const grants = this.#readGrants((await readBody(req)).only("grants"));
-    writeJSON(res, 201, this.accounts.createInvite(grants));
-  }
-
-  #inviteRevoke({ res, params }: RequestContext): void {
-    this.accounts.revokeInvite(params[0] ?? "");
-    writeJSON(res, 200, { ok: true });
-  }
-
-  #accountList({ res }: RequestContext): void {
-    writeJSON(res, 200, {
-      accounts: this.accounts.accounts(),
-      invites: this.accounts.invites(),
-      scopes,
-      nodes: this.federation.available(null),
-      routing: this.federation.config.routing,
-    });
-  }
-
-  async #accountGrants({ req, res, params }: RequestContext): Promise<void> {
-    const grants = this.#readGrants((await readBody(req)).only("grants").required("grants"));
-    const account = this.accounts.setGrants(params[0] ?? "", grants);
-    this.log.info("account grants changed", { username: account.username, grants: account.grants });
-    writeJSON(res, 200, { account });
-  }
-
-  #accountDelete({ res, params }: RequestContext): void {
-    const username = params[0] ?? "";
-    this.accounts.deleteAccount(username);
-    this.log.info("account deleted", { username });
-    writeJSON(res, 200, { ok: true });
-  }
-
-  #readGrants(body: Fields): Grant[] {
+  async #grants({ req }: RequestContext) {
+    const body = (await readBody(req)).exact("grants");
     const entries = body.value("grants");
     if (!Array.isArray(entries)) throw new HttpError(400, "grants must be a list");
     const grants = entries.map(grantFromRequest);

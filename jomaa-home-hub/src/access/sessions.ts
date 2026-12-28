@@ -1,6 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { HttpError, writeJSON, readBody } from "../http/message.js";
+import { HttpError, readBody } from "../http/message.js";
 import { Entry, type RequestContext, type Router } from "../http/router.js";
 import { sessionLifetimeMs, type Accounts } from "../accounts.js";
 import { type Federation, nodeQuery } from "../federation.js";
@@ -31,20 +31,27 @@ export class Sessions {
     this.#passwordTag = ownerPasswordTag(password);
   }
 
-  register(routes: Router) {
-    routes.post("/api/login", Entry.Public, (context) => this.#login(context));
-    routes.post("/api/logout", Entry.Public, (context) => {
-      this.#logout(context);
+  register(router: Router) {
+    const publicRoutes = router.json(Entry.Public);
+    const session = router.json(Entry.Session);
+    publicRoutes.post("/api/login", (ctx) => this.#login(ctx));
+    publicRoutes.post("/api/logout", ({ req, res }) => {
+      this.#replaceSession(req, res, "");
+      return { ok: true };
     });
-    routes.get("/api/session", Entry.Session, (context) => {
-      this.#session(context);
+    session.get("/api/nodes", (ctx) => {
+      const { owner, grants } = identity(ctx);
+      return { owner, nodes: this.federation.available(grants), routing: this.federation.config.routing };
     });
-    routes.get("/api/nodes", Entry.Session, (context) => {
-      this.#nodes(context);
+    session.get("/api/session", (ctx) => {
+      const { owner, username, grants } = identity(ctx);
+      const home = ctx.url.searchParams.get(nodeQuery);
+      const nodes = this.federation.available(grants).filter((node) => home === null || node.id === home);
+      if (home !== null && !nodes.length) throw new HttpError(403, "Node access refused");
+      return { owner, username, scopes: [...new Set(nodes.flatMap((node) => node.scopes))] };
     });
   }
-
-  async #login({ req, res }: RequestContext): Promise<void> {
+  async #login({ req, res }: RequestContext) {
     const body = (await readBody(req)).only("username", "password");
     const username = body.string("username");
     const password = body.string("password") ?? "";
@@ -64,12 +71,7 @@ export class Sessions {
       throw new HttpError(401, username === null ? "wrong password" : "wrong username or password");
     }
     this.#replaceSession(req, res, token);
-    writeJSON(res, 200, { token });
-  }
-
-  #logout({ req, res }: RequestContext): void {
-    this.#replaceSession(req, res, "");
-    writeJSON(res, 200, { ok: true });
+    return { token };
   }
   #replaceSession(req: IncomingMessage, res: ServerResponse, value: string) {
     const previous = requestToken(req);
@@ -79,28 +81,6 @@ export class Sessions {
     if (isHTTPS(req)) attributes.push("Secure");
     res.setHeader("Set-Cookie", attributes.join("; "));
   }
-  #session({ req, res, principal }: RequestContext): void {
-    if (!principal?.session) throw new HttpError(401, "sign in first");
-    const granted = this.federation.available(principal.session.grants);
-    const requested = new URL(req.url ?? "/", "http://hub").searchParams.get(nodeQuery);
-    if (requested !== null && !granted.some((node) => node.id === requested))
-      throw new HttpError(403, "Node access refused");
-    const effective = [
-      ...new Set(granted.filter((node) => requested === null || node.id === requested).flatMap((node) => node.scopes)),
-    ];
-    const { owner, username } = principal.session;
-    writeJSON(res, 200, { owner, username, scopes: effective });
-  }
-
-  #nodes({ res, principal }: RequestContext): void {
-    if (!principal?.session) throw new HttpError(401, "sign in first");
-    writeJSON(res, 200, {
-      owner: principal.session.owner,
-      nodes: this.federation.available(principal.session.grants),
-      routing: this.federation.config.routing,
-    });
-  }
-
   principal(req: IncomingMessage): SessionPrincipal | null {
     const token = requestToken(req);
     if (token === "") return null;
@@ -124,6 +104,10 @@ export class Sessions {
       throw new HttpError(403, "wrong password");
     }
   }
+}
+function identity({ principal }: RequestContext) {
+  if (!principal?.session) throw new HttpError(401, "sign in first");
+  return principal.session;
 }
 function reserve(limiter: LoginLimiter, client: string, res: ServerResponse, denied: string) {
   const attempt = limiter.begin(client);

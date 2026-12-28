@@ -20,25 +20,25 @@ export function liveCapture(session, observations) {
     setText("debug-stats", "");
   }
 
-  async function read() {
+  function read() {
     if (!owner) return;
     if (owner !== session.selection || !owner.canCapture) return stop();
-    const request = pending.begin();
     let delay = owner.catalog.pollMilliseconds;
-    try {
-      const data = await session.gateway.capture(owner.wifi.id, request.signal);
-      if (!request.isCurrent()) return;
-      delay = data.reportMilliseconds;
-      observations.capture(data, owner.applied);
-      showSamples(data, owner);
-    } catch (error) {
-      if (!request.isCurrent()) return;
-      if (denied(error)) session.failed(error);
-      else setText("debug-state", "Stream paused · " + error.message);
-    } finally {
-      if (request.isCurrent() && owner) timer = setTimeout(read, delay);
-      request.finish();
-    }
+    return pending.run(
+      (signal) => session.gateway.capture(owner.wifi.id, signal),
+      (data) => {
+        delay = data.reportMilliseconds;
+        observations.capture(data, owner.applied);
+        showSamples(data, owner);
+      },
+      (error) => {
+        if (denied(error)) session.failed(error);
+        else setText("debug-state", "Stream paused · " + error.message);
+      },
+      () => {
+        timer = setTimeout(read, delay);
+      },
+    );
   }
   $("debug-toggle").onclick = () => {
     if (owner) return stop();

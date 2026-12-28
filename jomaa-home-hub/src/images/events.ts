@@ -1,14 +1,6 @@
 import { Fields, isObject } from "../json.js";
 import { isWifiTransport } from "../pico-pins.js";
-import {
-  oneOf,
-  runStatuses,
-  checkStatuses,
-  reportedStatuses,
-  resultStatuses,
-  type ImageEvent,
-  type ImageRun,
-} from "./types.js";
+import { oneOf, runStatuses, checkStatuses, reportedStatuses, resultStatuses, type ImageRun } from "./types.js";
 
 class EventData extends Fields {
   constructor(
@@ -43,29 +35,25 @@ class EventData extends Fields {
   }
 }
 
-enum Output {
-  Stage = "stage",
-  Check = "check",
-  Result = "result",
-}
-export function imageEvent(value: unknown): ImageEvent {
+const Output = { Stage: "stage", Check: "check", Result: "result" } as const;
+export function imageEvent(value: unknown) {
   const data = new EventData(value, "imaging event");
   switch (data.string("type")) {
     case Output.Check: {
       data.exact("type", "check");
       const item = new EventData(data.value("check"), "check event").exact("feature", "status", "message", "evidence");
-      return { type: Output.Check, ...item.check(reportedStatuses) };
+      return { type: Output.Check, ...item.check(reportedStatuses) } as const;
     }
     case Output.Stage: {
       data.exact("type", "stage", "message", "runtimeTargetId");
       const runtimeTargetId = data.string("runtimeTargetId");
       if (runtimeTargetId !== null && !/^runtime-[a-f0-9]+$/.test(runtimeTargetId))
         throw new Error("Invalid stage event");
-      return { type: Output.Stage, runtimeTargetId, stage: data.text("stage"), message: data.text("message") };
+      return { type: Output.Stage, runtimeTargetId, stage: data.text("stage"), message: data.text("message") } as const;
     }
     case Output.Result:
       data.exact("type", "status", "message");
-      return { type: Output.Result, status: data.status(resultStatuses), message: data.text("message") };
+      return { type: Output.Result, status: data.status(resultStatuses), message: data.text("message") } as const;
     default:
       return data.fail();
   }

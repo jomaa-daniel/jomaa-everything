@@ -11,7 +11,7 @@ export class ImageVerification {
     private readonly history: ImageHistory,
   ) {}
   #proof(value: unknown) {
-    const id = new Fields(value, "installed startup").only("bootId").required("bootId").string("bootId");
+    const id = new Fields(value, "installed startup").exact("bootId").string("bootId");
     if (!id || !bootIdFormat.test(id) || (this.#boot !== null && id !== this.#boot))
       throw new Error("Invalid boot ID from installed startup");
     this.#boot = id;
@@ -22,19 +22,20 @@ export class ImageVerification {
     const event = imageEvent(value);
     const clean = (text: string) => (password ? text.replaceAll(password, "[redacted]") : text);
     const run = this.run;
+    const message = clean(event.message);
     if (event.type === "stage") {
       run.stage = clean(event.stage);
-      run.message = clean(event.message);
+      run.message = message;
       if (event.runtimeTargetId !== null) run.runtimeTargetId = event.runtimeTargetId;
     } else if (event.type === "check") {
       const check = run.checks.find((c) => c.feature === event.feature);
       if (!check) throw new Error("Invalid image check");
       check.evidence = event.status === "passed" ? this.#proof(event.evidence) : null;
-      check.message = clean(event.message);
+      check.message = message;
       check.status = event.status;
     } else {
       this.#final = event.status;
-      run.message = clean(event.message);
+      run.message = message;
     }
     run.updatedAt = Date.now();
     this.history.flush();

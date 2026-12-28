@@ -157,7 +157,7 @@ document.addEventListener("click", (event) => {
     return;
   const destination = new URL(link.href, location.href);
   if (destination.pathname === location.pathname && destination.search === location.search) return;
-  leaving = confirm("Discard unsaved connection changes?");
+  leaving = session.canLeave();
   if (!leaving) event.preventDefault();
 });
 window.addEventListener("beforeunload", (event) => {

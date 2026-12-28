@@ -51,28 +51,21 @@ export class BoardSession {
     this.owner = access.owner;
     this.storage = new BoardStorage(access.username, access.node, this.view.notice);
     this.view.enter(access);
-    if (access.requested !== null || !access.edit) {
-      if (!access.shared) throw new Error("You do not have access to this shared board.");
-      const first = this.owner ? null : await sharedLinks(this.gateway.client, access.requested, request.signal);
-      if (!request.isCurrent()) return;
-      const id = access.requested ?? first;
-      if (!id) {
-        this.view.notice("No boards have been shared with this account.");
-        return;
-      }
-      const { snapshot, catalog } = await sharedDrawing(this.gateway.client, id, request.signal);
-      if (!request.isCurrent()) return;
-      if (!snapshot.drawing?.wiring) throw new Error("Ask the owner to share a new copy of this board.");
-      this.shared = { id, ...snapshot };
-      this.catalog = catalog;
-      this.view.enterShared();
-      this.openExample();
-      return;
-    }
-    if (!this.owner && access.shared) await sharedLinks(this.gateway.client, null, request.signal);
-    if (request.isCurrent()) await this.refresh();
+    const first =
+      access.shared && !this.owner ? await sharedLinks(this.gateway.client, access.requested, request.signal) : null;
+    if (!request.isCurrent()) return;
+    if (access.requested === null && access.edit) return this.refresh();
+    if (!access.shared) throw new Error("You do not have access to this shared board.");
+    const id = access.requested ?? first;
+    if (!id) return this.view.notice("No boards have been shared with this account.");
+    const { snapshot, catalog } = await sharedDrawing(this.gateway.client, id, request.signal);
+    if (!request.isCurrent()) return;
+    if (!snapshot.drawing?.wiring) throw new Error("Ask the owner to share a new copy of this board.");
+    this.shared = { id, ...snapshot };
+    this.catalog = catalog;
+    this.view.enterShared();
+    this.openExample();
   }
-
   close() {
     this.#open = false;
     this.#scope.reset();
@@ -101,36 +94,30 @@ export class BoardSession {
   }
   async refresh(automatic = false) {
     if (!this.#open || this.shared || this.selection?.saving) return;
-    if (this.selection?.inspecting) {
-      this.#schedule();
-      return;
-    }
+    if (this.selection?.inspecting) return this.#schedule();
     clearTimeout(this.#timer);
-    const op = this.#inventory.begin();
     if (!automatic) this.view.refreshing(true);
-    try {
-      const inventory = await this.gateway.discover(op.signal);
-      if (!op.isCurrent()) return;
-      this.catalog = inventory.catalog;
-      this.activeRun = inventory.activeRunId;
-      this.boards = physicalBoards(inventory.targets, inventory.catalog.devices);
-      if (!this.selection?.virtual && !this.pending) await this.#reconcile(automatic);
-      if (!op.isCurrent()) return;
-      this.view.inventory();
-      if (!automatic || inventory.warning !== this.#warning) this.view.notice(inventory.warning, !!inventory.warning);
-      this.#warning = inventory.warning;
-    } catch (error) {
-      if (op.isCurrent()) {
+    return this.#inventory.run(
+      (signal) => this.gateway.discover(signal),
+      async ({ catalog, activeRunId, targets, warning }, op) => {
+        this.catalog = catalog;
+        this.activeRun = activeRunId;
+        this.boards = physicalBoards(targets, catalog.devices);
+        if (!this.selection?.virtual && !this.pending) await this.#reconcile(automatic);
+        if (!op.isCurrent()) return;
+        this.view.inventory();
+        if (!automatic || warning !== this.#warning) this.view.notice(warning, !!warning);
+        this.#warning = warning;
+      },
+      (error) => {
         this.#warning = error.message;
         this.failed(error);
-      }
-    } finally {
-      if (op.isCurrent()) {
+      },
+      () => {
         this.view.refreshing(false);
         this.#schedule();
-      }
-      op.finish();
-    }
+      },
+    );
   }
   async #reconcile(automatic) {
     const current = this.selection;
@@ -139,9 +126,8 @@ export class BoardSession {
     if (key === simulatorKey) return this.openExample();
     const target = this.boards.find((board) => board.key === key);
     if (!current) {
-      if (target) await this.#select(target, false);
-      else if (/^[a-f0-9]{16}$/.test(key))
-        await this.#select({ key, name: `Pico ${key}`, usb: null, wifi: null }, false);
+      if (target) return this.#select(target, false);
+      if (/^[a-f0-9]{16}$/.test(key)) return this.#select({ key, name: `Pico ${key}`, usb: null, wifi: null }, false);
       return;
     }
     const preserve = current.dirty;
@@ -165,10 +151,14 @@ export class BoardSession {
     this.view.render();
   }
 
-  async choose(target) {
-    if (this.selection?.saving || this.selection?.key === target.key || this.shared) return;
-    this.storage.select(target.key);
-    await this.#select(this.boards.find((item) => item.key === target.key) ?? target, true);
+  canLeave() {
+    return !this.selection?.unsavedChanges || confirm("Discard unsaved connection changes?");
+  }
+  choose(key) {
+    const target = this.boards.find((board) => board.key === key);
+    if (!target || this.selection?.saving || this.selection?.key === key || this.shared) return;
+    this.storage.select(key);
+    return this.#select(target, true);
   }
   async #select(target, fetchWifi) {
     this.view.leaveSelection();
@@ -185,63 +175,62 @@ export class BoardSession {
     const board = this.selection;
     if (board.virtual || board.saving) return;
     clearTimeout(this.#timer);
-    const request = this.#inspection.begin();
     const wifi = fetchWifi && board.wifi?.available;
     board.inspecting = Boolean(wifi || (!board.wifiReady && board.usbReady));
     board.inspectionError = "";
     this.view.render();
-    try {
-      if (wifi) {
-        const configuration = await this.gateway.wifi(board.wifi.id, request.signal);
-        if (!request.isCurrent()) return;
-        board.acceptWifi(configuration);
-      }
-      if (!board.wifiReady && board.usbReady) {
-        const installed = await this.gateway.inspect(board.target.usb.id, request.signal);
-        if (!request.isCurrent()) return;
-        board.acceptUsb(installed);
-      }
-      this.#observe(board, preserve);
-    } catch (error) {
-      if (request.isCurrent()) {
+    return this.#inspection.run(
+      async (signal) => {
+        if (wifi) {
+          const configuration = await this.gateway.wifi(board.wifi.id, signal);
+          if (signal.aborted) return;
+          board.acceptWifi(configuration);
+        }
+        if (!board.wifiReady && board.usbReady) return this.gateway.inspect(board.target.usb.id, signal);
+      },
+      (installation) => {
+        if (installation) board.acceptUsb(installation);
+        this.#observe(board, preserve);
+      },
+      (error) => {
         board.inspectionError = error.message;
         if (denied(error)) this.failed(error);
-      }
-    } finally {
-      if (request.isCurrent()) {
+      },
+      () => {
         board.inspecting = false;
         board.syncDraft();
         this.view.render();
         this.#schedule();
-      }
-      request.finish();
-    }
+      },
+    );
   }
 
-  async save() {
+  save() {
     const board = this.selection;
     if (!board?.canSave) return;
-    const request = this.#save.begin();
     this.#inventory.cancel();
     clearTimeout(this.#timer);
     this.view.beginSave();
-    try {
-      const saving = board.save(this.gateway, request.signal);
+    const render = () => {
       this.view.inventory();
       this.view.render();
-      await saving;
-    } catch (error) {
-      if (!request.isCurrent()) return;
-      this.view.saveFailed(error);
-      if (denied(error)) this.failed(error);
-    } finally {
-      if (request.isCurrent()) {
-        this.view.inventory();
-        this.view.render();
+    };
+    return this.#save.run(
+      (signal) => {
+        const saving = board.save(this.gateway, signal);
+        render();
+        return saving;
+      },
+      undefined,
+      (error) => {
+        this.view.saveFailed(error);
+        if (denied(error)) this.failed(error);
+      },
+      () => {
+        render();
         this.#schedule();
-      }
-      request.finish();
-    }
+      },
+    );
   }
   openExample(reset = false, display = false) {
     if (!this.catalog || this.pending) return;

@@ -1,21 +1,30 @@
 """Render the Pico W-2023 header and the pin assignments of a Pico image."""
 from html import escape
-from pico_catalog import Feature, FeatureCatalog, Radio
+from pico_catalog import DEFAULTS, Feature, FeatureCatalog, ImageError, Radio
 import json
 from pathlib import Path
 from string import Template
 
-# Header order runs down the left edge and up the right edge.
-HEADER = (
-    0, 1, "GND", 2, 3, 4, 5, "GND", 6, 7, 8, 9, "GND", 10, 11, 12, 13, "GND", 14, 15,
-    16, 17, "GND", 18, 19, 20, 21, "GND", 22, "RUN", 26, 27, "AGND", 28, "ADC_VREF",
-    "3V3", "3V3_EN", "GND", "VSYS", "VBUS",
-)
 FIXED = {
     "GND": "Ground · common return", "AGND": "Analog ground", "ADC_VREF": "Analog reference voltage",
     "RUN": "Pull low to reset", "3V3": "3.3 V supply output", "3V3_EN": "Pull low to disable 3.3 V",
     "VSYS": "Board supply input", "VBUS": "USB power · nominal 5 V",
 }
+
+def header_pins(values):
+    if not isinstance(values, list) or len(values) != 40:
+        raise ImageError("Expected the 40-pin Pico header")
+    seen = set()
+    for pin in values:
+        if isinstance(pin, str) and pin in FIXED:
+            continue
+        if type(pin) is not int or not 0 <= pin <= 28 or pin in seen:
+            raise ImageError("Invalid Pico header pin")
+        seen.add(pin)
+    return tuple(values)
+
+
+HEADER = header_pins(DEFAULTS["header"])
 # Copper traces on the W-2023 link the RP2040 to the onboard ESP8285.
 RADIO = {"tx": (0, "To Wi-Fi chip"), "rx": (1, "From Wi-Fi chip")}
 PINOUT_FILE = "pinout.html"

@@ -1,4 +1,4 @@
-import { HttpError, writeJSON, readBody } from "../http/message.js";
+import { HttpError, readBody } from "../http/message.js";
 import { Entry, Capability, type RequestContext, type Router } from "../http/router.js";
 import type { Principal } from "../access/principal.js";
 import { type Accounts } from "../accounts.js";
@@ -13,17 +13,23 @@ export class BoardShares {
     private readonly federation: Federation,
   ) {}
 
-  register(routes: Router) {
-    routes.post("/api/pico-boards", Entry.Owner, (context) => this.#shareBoard(context));
-    routes.get("/api/pico-boards", Capability.Pico, (context) => {
-      this.#boardList(context);
+  register(router: Router) {
+    const path = "/api/pico-boards";
+    const owner = router.json(Entry.Owner, path);
+    const reader = router.json(Capability.Pico, path, { noStore: true });
+    owner.post("", (context) => this.#shareBoard(context), 201);
+    owner.delete("/{id}", ({ params: [id = ""] }) => {
+      this.accounts.revokeBoard(id);
+      return { ok: true };
     });
-    routes.get("/api/pico-boards/{id}", Capability.Pico, (context) => {
-      this.#sharedBoard(context);
-    });
-    routes.post("/api/pico-boards/{id}/simulate", Capability.Pico, (context) => this.#simulateSharedBoard(context));
-    routes.delete("/api/pico-boards/{id}", Entry.Owner, (context) => {
-      this.#revokeBoard(context);
+    reader.get("", ({ principal }) => ({ boards: this.accounts.boards(boardUser(principal)) }));
+    const snapshot = ({ params: [id = ""], principal }: RequestContext) =>
+      this.accounts.board(id, boardUser(principal));
+    reader.get("/{id}", (ctx) => ({ snapshot: parseJson(snapshot(ctx)), catalog: wiringCatalog() }));
+    reader.post("/{id}/simulate", async (ctx) => {
+      snapshot(ctx);
+      const body = (await readBody(ctx.req)).exact("simulation");
+      return simulate(body.value("simulation"));
     });
   }
 
@@ -41,34 +47,10 @@ export class BoardShares {
     await simulate(simulation);
     const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport") });
     res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 201, this.accounts.shareBoard(node, username, snapshot));
+    return this.accounts.shareBoard(node, username, snapshot);
   }
-
-  #boardUser(principal: Principal | null) {
-    if (!principal?.session) throw new HttpError(403, "An account is required");
-    return principal.session.username;
-  }
-
-  #boardList({ res, principal }: RequestContext) {
-    res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 200, { boards: this.accounts.boards(this.#boardUser(principal)) });
-  }
-
-  #sharedBoard({ res, principal, params }: RequestContext) {
-    res.setHeader("Cache-Control", "no-store");
-    const snapshot = parseJson(this.accounts.board(params[0] ?? "", this.#boardUser(principal)));
-    writeJSON(res, 200, { snapshot, catalog: wiringCatalog() });
-  }
-
-  async #simulateSharedBoard({ req, res, principal, params }: RequestContext) {
-    this.accounts.board(params[0] ?? "", this.#boardUser(principal));
-    const body = (await readBody(req)).only("simulation").required("simulation");
-    res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 200, await simulate(body.value("simulation")));
-  }
-
-  #revokeBoard({ res, params }: RequestContext) {
-    this.accounts.revokeBoard(params[0] ?? "");
-    writeJSON(res, 200, { ok: true });
-  }
+}
+function boardUser(principal: Principal | null) {
+  if (!principal?.session) throw new HttpError(403, "An account is required");
+  return principal.session.username;
 }

@@ -39,7 +39,7 @@ export class BoardCanvas {
   constructor(session, activity, callbacks) {
     this.#session = session;
     this.#update = callbacks;
-    this.power = connectionsFor(this, () => this.selection);
+    this.power = connectionsFor(this);
     this.viewport = createViewport(this);
     this.draw = wireView(this, activity);
     this.menu = spliceMenu(this);
@@ -52,16 +52,19 @@ export class BoardCanvas {
       return { button, terminal };
     });
     this.#layout = new ResizeObserver(() => {
-      if (!this.diagram) return;
-      this.viewport.positionParts();
-      this.draw();
+      if (this.diagram) this.redraw();
     });
     this.#layout.observe(this.canvas);
-    for (const part of this.parts) {
-      this.viewport.bindMovement(part);
-      this.#layout.observe(part);
-    }
+    this.parts.forEach((part) => this.#observe(part));
     bindGestures(this);
+  }
+  #observe(part) {
+    this.viewport.bindMovement(part);
+    this.#layout.observe(part);
+  }
+  redraw() {
+    this.viewport.positionParts();
+    this.draw();
   }
   get selection() {
     return this.#session.selection;
@@ -132,8 +135,7 @@ export class BoardCanvas {
   insert(item) {
     const part = makePart(item, (part) => this.remove(part), this.selection.catalog.simulation.oled);
     $("extensions").append(part);
-    this.viewport.bindMovement(part);
-    this.#layout.observe(part);
+    this.#observe(part);
     return part;
   }
   remove(part) {
@@ -201,8 +203,7 @@ export class BoardCanvas {
     if (!this.selection || $("diagram-cell").hidden) return;
     this.load();
     renderTerminals(this);
-    this.viewport.positionParts();
-    this.draw();
+    this.redraw();
   }
   links() {
     const splices = new Map();
@@ -213,7 +214,7 @@ export class BoardCanvas {
     const links = [];
     for (const { button, terminal } of this.signalButtons) {
       if (!button.offsetWidth) continue;
-      const pin = this.pins.get(this.selection.draft.assigned(terminal));
+      const pin = this.pins.get(terminal.assigned(this.selection.wiring));
       if (!pin) continue;
       const line = terminal.signal;
       const junction = splices.get(line);

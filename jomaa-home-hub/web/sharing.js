@@ -68,22 +68,21 @@ class SharingDialog {
     this.result.hidden = true;
     this.message("");
   }
-  async update(action) {
-    const request = this.refresh.begin();
-    const active = () => request.isCurrent() && this.modal.open;
+  update(action) {
     this.create.disabled = true;
-    try {
-      const display = await action(request.signal);
-      if (!active()) return;
-      display();
-      const copies = await list(this.client, request.signal);
-      if (active()) this.access.replaceChildren(...copies.map((entry) => this.row(entry)));
-    } catch (error) {
-      if (active()) this.message(error.message);
-    } finally {
-      if (active()) this.create.disabled = false;
-      request.finish();
-    }
+    return this.refresh.run(
+      action,
+      async (display, { signal }) => {
+        if (!this.modal.open) return;
+        display();
+        const copies = await list(this.client, signal);
+        if (!signal.aborted && this.modal.open) this.access.replaceChildren(...copies.map((entry) => this.row(entry)));
+      },
+      (error) => this.message(error.message),
+      () => {
+        this.create.disabled = false;
+      },
+    );
   }
   open() {
     this.clear();
@@ -125,36 +124,29 @@ class SharingDialog {
   }
   async revoke(entry, row, button) {
     if (!confirm("Stop sharing this copy?")) return;
-    const task = this.requests.operation().begin();
     button.disabled = true;
-    try {
-      await this.client.request(path(entry.id), { signal: task.signal, method: "DELETE" });
-      if (!task.isCurrent()) return;
-      row.remove();
-      if (this.latest === entry.id) this.result.hidden = true;
-      this.message("Sharing revoked.");
-    } catch (error) {
-      if (task.isCurrent()) {
+    return this.requests.operation().run(
+      (signal) => this.client.request(path(entry.id), { signal, method: "DELETE" }),
+      () => {
+        row.remove();
+        if (this.latest === entry.id) this.result.hidden = true;
+        this.message("Sharing revoked.");
+      },
+      (error) => {
         button.disabled = false;
         this.message(error.message);
-      }
-    } finally {
-      task.finish();
-    }
+      },
+    );
   }
-  async copy() {
-    const task = this.copyLink.begin();
-    try {
-      await navigator.clipboard.writeText(this.link.value);
-      if (task.isCurrent()) this.message("Link copied.");
-    } catch {
-      if (task.isCurrent()) {
+  copy() {
+    return this.copyLink.run(
+      () => navigator.clipboard.writeText(this.link.value),
+      () => this.message("Link copied."),
+      () => {
         this.link.select();
         this.message("Select and copy the link.");
-      }
-    } finally {
-      task.finish();
-    }
+      },
+    );
   }
 }
 

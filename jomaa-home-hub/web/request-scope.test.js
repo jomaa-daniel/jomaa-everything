@@ -78,3 +78,39 @@ test("JSON transport routes the request and preserves HTTP status on a non-JSON 
     status: 403,
   });
 });
+
+test("superseded operations cannot publish a result, an error or a busy-state change", async () => {
+  const operation = new RequestScope().operation();
+  const stale = () => assert.fail("superseded request reached a callback");
+  const first = Promise.withResolvers(),
+    second = Promise.withResolvers();
+  const oldRead = operation.run(() => first.promise, stale, stale, stale);
+  const oldFailure = operation.run(() => second.promise, stale, stale, stale);
+  let completed = 0;
+  const current = operation.run(
+    async (signal, request) => {
+      assert.equal(signal, request.signal);
+      return 3;
+    },
+    (value) => value + 1,
+    undefined,
+    () => completed++,
+  );
+  first.resolve(1);
+  second.reject(new Error("obsolete"));
+  assert.deepEqual(await Promise.all([oldRead, oldFailure, current]), [undefined, undefined, 4]);
+  assert.equal(completed, 1);
+});
+
+test("an active operation propagates failures and releases its request", async () => {
+  const operation = new RequestScope().operation();
+  let handle;
+  await assert.rejects(
+    operation.run((signal, request) => {
+      handle = request;
+      throw new Error("failed");
+    }),
+    /failed/,
+  );
+  assert.equal(handle.isCurrent(), false);
+});

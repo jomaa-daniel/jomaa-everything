@@ -66,9 +66,10 @@ export class Api {
       new MatterRoutes(matter, hub, layout, organization),
       new ImageRoutes(picos, health),
       new BoardShares(accounts, federation),
+      new HealthHttp(health, catalog, log.with({ component: "device-health" })),
     ];
     for (const feature of features) feature.register(router);
-    new HealthHttp(health, catalog, log.with({ component: "device-health" })).register(router);
+
     this.handle = listener(new Dispatch(router, sessions, federation), log);
   }
 }

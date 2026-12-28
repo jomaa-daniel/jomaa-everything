@@ -1,5 +1,5 @@
 import { Capability, Entry, type RequestContext, type Router } from "../http/router.js";
-import { reportBody, writeJSON } from "../http/message.js";
+import { reportBody } from "../http/message.js";
 import { domain } from "../domain-settings.js";
 import { clientIP, isHTTPS, LoginLimiter } from "../limiter.js";
 import { settings } from "../settings.js";
@@ -40,105 +40,100 @@ export class HealthHttp {
   }
 
   register(router: Router) {
-    const reports = (
-      suffix: string,
-      commit: (id: string, body: Readonly<Record<string, unknown>>, ctx: RequestContext) => void,
-      limit?: number,
-    ) => {
-      router.post(member + suffix, Entry.Reporter, async (context) => {
+    const reports = router.json(Entry.Reporter, member);
+    const receive =
+      (
+        commit: (id: string, body: Readonly<Record<string, unknown>>, context: RequestContext) => object,
+        limit?: number,
+      ) =>
+      async (context: RequestContext) => {
         const id = this.#authenticate(context);
         const data = await reportBody(context.req, limit);
         context.signal.throwIfAborted();
-        commit(id, data, context);
-      });
-    };
-    reports("/health", (id, body, { res }) => {
-      const status = this.#store.record(id, body);
-      if (status.registered) this.log.info("health device registered", { deviceId: id });
-      writeJSON(res, status.registered ? 201 : 200, { ok: true, ...status });
-    });
-    reports("/configuration/report", (id, { debug, ...report }, { res }) => {
-      const command = this.#store.configurations.report(id, report);
-      const capture = this.#debug.report(id, debug, String(report["installId"]), command.revision);
-      writeJSON(res, 200, { ok: true, ...command, debug: capture });
-    });
-    reports("/fan/report", (id, data, { res }) => {
-      writeJSON(res, 200, this.#store.fan.record(id, data));
-    });
-    reports(
+        return commit(id, data, context);
+      };
+    reports.post(
+      "/health",
+      receive((id, body, { res }) => {
+        const status = this.#store.record(id, body);
+        if (status.registered) {
+          res.statusCode = 201;
+          this.log.info("health device registered", { deviceId: id });
+        }
+        return { ok: true, ...status };
+      }),
+    );
+    reports.post(
+      "/configuration/report",
+      receive((id, { debug, ...report }) => {
+        const command = this.#store.configurations.report(id, report);
+        const capture = this.#debug.report(id, debug, String(report["installId"]), command.revision);
+        return { ok: true, ...command, debug: capture };
+      }),
+    );
+    reports.post(
+      "/fan/report",
+      receive((id, data) => this.#store.fan.record(id, data)),
+    );
+    reports.post(
       "/i2c",
-      (id, data, { res }) => {
-        const { duplicate } = this.#store.i2c.record(id, data);
-        writeJSON(res, 200, { ok: true, duplicate });
-      },
-      settings.i2c.maxRequestBytes,
+      receive(
+        (id, data) => ({ ok: true, duplicate: this.#store.i2c.record(id, data).duplicate }),
+        settings.i2c.maxRequestBytes,
+      ),
     );
 
-    const granted = Capability.Devices;
-    router.get(devices, granted, async ({ res }) => {
-      writeJSON(res, 200, await this.catalog.diagnostics(this.#store));
-    });
-    router.get(devices + "/picos", granted, ({ res }) => {
-      writeJSON(res, 200, { ...wiringCatalog(), devices: this.#store.picos() });
-    });
-    router.post(devices + "/picos/simulate", granted, async ({ req, res }) => {
+    const collection = router.json(Capability.Devices, devices);
+    const device = router.json(Capability.Devices, member);
+    collection.get("", () => this.catalog.diagnostics(this.#store));
+    collection.get("/picos", () => ({ ...wiringCatalog(), devices: this.#store.picos() }));
+    collection.post("/picos/simulate", async ({ req }) => {
       if (!this.local) throw new HealthError(404, "not found");
-      writeJSON(res, 200, await simulate(await reportBody(req)));
+      return simulate(await reportBody(req));
     });
-    router.post(devices + "/enroll", granted, async (context) => {
-      secure(context);
-      writeJSON(context.res, 201, this.#store.enroll(await reportBody(context.req)));
-    });
-    router.get(member, granted, ({ params: [id = ""], res }) => {
-      writeJSON(res, 200, { device: this.#store.get(id) });
-    });
-    router.patch(member, granted, async ({ req, res, params: [id = ""] }) => {
-      writeJSON(res, 200, { device: this.#store.update(id, await reportBody(req)) });
-    });
-    router.get(member + "/logs", granted, ({ params: [id = ""], res, url }) => {
-      const q = url.searchParams;
-      writeJSON(
-        res,
-        200,
-        this.#store.logs(
-          id,
-          Number(q.get("limit") ?? domain.health.logLimit),
-          q.has("before") ? Number(q.get("before")) : undefined,
-        ),
-      );
-    });
-    router.post(member + "/revoke", granted, ({ params: [id = ""], res }) => {
-      writeJSON(res, 200, { device: this.#store.revoke(id) });
+    collection.post(
+      "/enroll",
+      async (ctx) => {
+        secure(ctx);
+        return this.#store.enroll(await reportBody(ctx.req));
+      },
+      201,
+    );
+    device.get("", ({ params: [id = ""] }) => ({ device: this.#store.get(id) }));
+    device.patch("", async ({ req, params: [id = ""] }) => ({ device: this.#store.update(id, await reportBody(req)) }));
+    device.get("/logs", ({ url, params: [id = ""] }) => this.#store.logs(id, ...page(url, domain.health.logLimit)));
+    device.post("/revoke", ({ params: [id = ""] }) => {
+      const device = this.#store.revoke(id);
       this.log.info("health device revoked", { deviceId: id });
+      return { device };
     });
-    router.post(member + "/credential", granted, (context) => {
-      secure(context);
-      writeJSON(context.res, 200, this.#store.rotate(context.params[0] ?? ""));
+    device.post("/credential", (ctx) => {
+      secure(ctx);
+      return this.#store.rotate(ctx.params[0] ?? "");
     });
-    router.get(member + "/i2c", granted, ({ url, params: [id = ""], res }) => {
-      const q = url.searchParams;
-      const limit = Number(q.get("limit") ?? settings.i2c.historyLimit);
+    device.get("/i2c", ({ url, params: [id = ""] }) => {
+      const [limit, before] = page(url, settings.i2c.historyLimit);
       if (limit > settings.i2c.historyLimit) throw new HealthError(400, "limit too large");
-      writeJSON(res, 200, this.#store.i2c.logs(id, limit, q.has("before") ? Number(q.get("before")) : undefined));
+      return this.#store.i2c.logs(id, limit, before);
     });
-    router.get(member + "/i2c/events", granted, (c) => {
-      openCapture(this.#store.i2c, c.params[0] ?? "", c);
+    router.stream(member + "/i2c/events", Capability.Devices, (ctx) => {
+      openCapture(this.#store.i2c, ctx.params[0] ?? "", ctx);
     });
-    router.post(member + "/debug", granted, ({ res, params: [id = ""] }) => {
-      writeJSON(res, 200, this.#debug.view(id));
-    });
-    router.get(member + "/configuration", granted, ({ res, params: [id = ""] }) => {
-      writeJSON(res, 200, { configuration: this.#store.configurations.get(id) });
-    });
-    router.put(member + "/configuration", granted, async ({ req, res, params: [id = ""] }) => {
-      writeJSON(res, 202, { configuration: this.#store.configurations.write(id, await reportBody(req)) });
-    });
-    router.get(member + "/fan", granted, ({ res, params: [id = ""] }) => {
-      writeJSON(res, 200, { fan: this.#store.fan.get(id) });
-    });
-    router.put(member + "/fan", granted, async ({ req, res, params: [id = ""] }) => {
-      writeJSON(res, 202, { fan: this.#store.fan.write(id, await reportBody(req)) });
-    });
+    device.post("/debug", ({ params: [id = ""] }) => this.#debug.view(id));
+    device.get("/configuration", ({ params: [id = ""] }) => ({ configuration: this.#store.configurations.get(id) }));
+    device.put(
+      "/configuration",
+      async ({ req, params: [id = ""] }) => ({
+        configuration: this.#store.configurations.write(id, await reportBody(req)),
+      }),
+      202,
+    );
+    device.get("/fan", ({ params: [id = ""] }) => ({ fan: this.#store.fan.get(id) }));
+    device.put(
+      "/fan",
+      async ({ req, params: [id = ""] }) => ({ fan: this.#store.fan.write(id, await reportBody(req)) }),
+      202,
+    );
   }
 
   #authenticate({ req, params: [id = ""] }: RequestContext) {
@@ -154,4 +149,9 @@ export class HealthHttp {
       throw error;
     }
   }
+}
+
+function page({ searchParams }: URL, defaultLimit: number) {
+  const before = searchParams.get("before");
+  return [Number(searchParams.get("limit") ?? defaultLimit), before === null ? undefined : Number(before)] as const;
 }

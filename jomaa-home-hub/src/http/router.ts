@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Scope, Access } from "../accounts.js";
-import { HttpError } from "./message.js";
-
+import { HttpError, writeJSON } from "./message.js";
 import type { Principal } from "../access/principal.js";
 
 export interface RequestContext {
@@ -21,8 +20,9 @@ export enum Entry {
   Reporter,
 }
 export { ScopeId as Capability } from "../accounts.js";
-export type Requirement = Entry | Scope;
+type Requirement = Entry | Scope;
 type Endpoint = (context: RequestContext) => void | Promise<void>;
+type JsonHandler = (context: RequestContext) => object | Promise<object>;
 type Operation = { requires: Requirement; invoke: Endpoint; responseLimit: number | undefined };
 type Resource = { pattern: RegExp; methods: Map<string, Operation> };
 
@@ -52,20 +52,29 @@ export class Router {
     if (resource.methods.has(method)) throw new Error("Duplicate route " + method + " " + path);
     resource.methods.set(method, { requires, invoke, responseLimit });
   }
-  get(path: string, requires: Requirement, fn: Endpoint, limit?: number) {
-    this.#add("GET", path, requires, fn, limit);
+  stream(path: string, requires: Scope, invoke: Endpoint, limit?: number) {
+    this.#add("GET", path, requires, invoke, limit);
   }
-  post(path: string, requires: Requirement, fn: Endpoint) {
-    this.#add("POST", path, requires, fn);
-  }
-  put(path: string, requires: Requirement, fn: Endpoint) {
-    this.#add("PUT", path, requires, fn);
-  }
-  patch(path: string, requires: Requirement, fn: Endpoint) {
-    this.#add("PATCH", path, requires, fn);
-  }
-  delete(path: string, requires: Requirement, fn: Endpoint) {
-    this.#add("DELETE", path, requires, fn);
+
+  /** Bind the group's access rule before registering individual paths. */
+  json(requires: Requirement, prefix = "", options: { noStore?: boolean } = {}) {
+    const route =
+      (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE") =>
+      (path: string, handle: JsonHandler, status?: 200 | 201 | 202) => {
+        this.#add(method, prefix + path, requires, async (context) => {
+          const { res } = context;
+          if (options.noStore) res.setHeader("Cache-Control", "no-store");
+          const result = await handle(context);
+          writeJSON(res, status ?? res.statusCode, result);
+        });
+      };
+    return {
+      get: route("GET"),
+      post: route("POST"),
+      put: route("PUT"),
+      patch: route("PATCH"),
+      delete: route("DELETE"),
+    };
   }
 
   match(method: string, path: string) {

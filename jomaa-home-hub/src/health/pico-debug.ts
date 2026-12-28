@@ -29,8 +29,7 @@ class CaptureLease {
   }
   receive(value: unknown, inverted: () => boolean | null) {
     if (value !== undefined) {
-      const keys = ["session", "bootId", "samples"];
-      const fields = new Fields(value, "debug").only(...keys).required(...keys);
+      const fields = new Fields(value, "debug").exact("session", "bootId", "samples");
       if (fields.string("session") === this.token && fields.string("bootId") === this.boot)
         this.#window.append(fields.list("samples"), inverted());
     }

@@ -10,15 +10,10 @@ export const reachable = (board) => Boolean(board?.wifi?.available || board?.usb
 
 export class BoardSelection {
   #installed;
-  #board;
-  #preview;
+  #running;
   #imageChanged = false;
   #save = new WiringSave();
-  #simulating = false;
-  #catalog;
-  #target;
-  #activeRun;
-  #draft;
+  simulating = false;
   #stored;
   #storage;
   inspecting = false;
@@ -31,11 +26,12 @@ export class BoardSelection {
   }
   restoreDraft(storage) {
     this.#storage = storage;
-    this.#stored = storage.readDraft(this.key, this.catalog.defaults);
-    if (!this.#stored) return;
-    this.#draft = new WiringDraft(this.#stored.wiring);
+    const saved = storage.readDraft(this.key, this.catalog.defaults);
+    this.#stored = saved;
+    if (!saved) return;
+    this.draft = new WiringDraft(saved.wiring);
     this.#imageChanged = Boolean(
-      this.#stored.installId && this.configuration && this.#stored.installId !== this.configuration.installId,
+      saved.installId && this.configuration && saved.installId !== this.configuration.installId,
     );
   }
   syncDraft() {
@@ -64,65 +60,14 @@ export class BoardSelection {
     selection.discard();
     return selection;
   }
-  get catalog() {
-    return this.#catalog;
-  }
-  get target() {
-    return this.#target;
-  }
   get key() {
     return this.target.key;
   }
-  get draft() {
-    return this.#draft;
-  }
   get wiring() {
-    return this.#draft.value;
-  }
-  get wifi() {
-    return this.target.wifi;
-  }
-  get configuration() {
-    return this.wifi?.configuration;
-  }
-  get wifiReady() {
-    return Boolean(this.wifi?.available && this.configuration);
-  }
-  get usbBusy() {
-    return !this.wifiReady && this.target.usb?.available && this.#activeRun;
-  }
-  get usbReady() {
-    return Boolean(this.target.usb?.available && this.target.usb.mode === "runtime" && !this.#activeRun);
-  }
-  get #network() {
-    return this.wifiReady || !this.#installed ? this.configuration : null;
-  }
-  get #features() {
-    return this.#network?.features ?? this.#installed?.features;
-  }
-  get applied() {
-    return this.#network?.reportedWiring ?? this.#installed?.wiring;
-  }
-  get desired() {
-    return this.#network?.wiring ?? this.#installed?.wiring;
-  }
-  get needsFeature() {
-    return !!(this.#features && this.applied && !this.#board.hasWiring);
-  }
-  get hasBoardWiring() {
-    return !!(this.applied && this.#board.hasWiring);
-  }
-  get board() {
-    return this.#preview ?? this.#board;
-  }
-  get reportedBoard() {
-    return this.#board;
+    return this.draft.value;
   }
   get standalone() {
     return this.key === simulatorKey;
-  }
-  get simulating() {
-    return this.#simulating;
   }
   get virtual() {
     return this.standalone || this.simulating;
@@ -131,10 +76,7 @@ export class BoardSelection {
     return this.simulating && !this.hasBoardWiring && !this.#stored;
   }
   virtualPart(part) {
-    return this.simulating && !this.#board.supports(part);
-  }
-  get disconnected() {
-    return !this.standalone && !reachable(this.target);
+    return this.simulating && !this.reportedBoard.supports(part);
   }
   get dirty() {
     return Boolean(
@@ -156,7 +98,8 @@ export class BoardSelection {
     return this.live && this.editable && !pending(this.configuration);
   }
   get fan() {
-    return !this.virtual && (this.#board.supports(wiringParts.fan) || typeof this.wifi?.fanInverted === "boolean")
+    return !this.virtual &&
+      (this.reportedBoard.supports(wiringParts.fan) || typeof this.wifi?.fanInverted === "boolean")
       ? this.wifi
       : null;
   }
@@ -174,27 +117,40 @@ export class BoardSelection {
   }
 
   #resolveBoard() {
-    const transport = this.#network?.transport ?? this.#installed?.wifi?.transport ?? null;
-    this.#board = new PicoBoard(this.catalog, transport, this.#features ?? []);
+    const usb = this.#installed;
+    this.wifi = this.target.wifi;
+    this.configuration = this.wifi?.configuration;
+    this.wifiReady = Boolean(this.wifi?.available && this.configuration);
+    this.usbBusy = !this.wifiReady && this.#running;
+    const wifi = this.wifiReady || !usb ? this.configuration : null;
+    const features = wifi?.features ?? usb?.features;
+    const transport = wifi?.transport ?? usb?.wifi?.transport ?? null;
+    this.desired = wifi?.wiring ?? usb?.wiring;
+    this.applied = wifi?.reportedWiring ?? usb?.wiring;
+    const actual = new PicoBoard(this.catalog, transport, features ?? []);
+    this.reportedBoard = actual;
+    this.hasBoardWiring = !!this.applied && actual.hasWiring;
+    this.needsFeature = !!(features && this.applied && !actual.hasWiring);
     if (!this.hasBoardWiring && (this.disconnected || this.simulating)) {
-      this.#preview = new PicoBoard(this.catalog, this.#board.transport, allFeatures);
+      this.board = new PicoBoard(this.catalog, actual.transport, allFeatures);
     } else if (this.simulating) {
-      const features = new Set([...this.#features, ...virtualParts.map((part) => part.feature)]);
-      this.#preview = new PicoBoard(this.catalog, this.#board.transport, [...features]);
-    } else this.#preview = null;
+      const extra = virtualParts.filter((part) => !actual.supports(part)).map((part) => part.feature);
+      this.board = new PicoBoard(this.catalog, actual.transport, [...features, ...extra]);
+    } else this.board = actual;
   }
-
   update(target, catalog, activeRun) {
-    if (this.#target && this.dirty && this.configuration?.installId !== target.wifi?.configuration?.installId)
+    if (this.target && this.dirty && this.configuration?.installId !== target.wifi?.configuration?.installId)
       this.#imageChanged = true;
-    if (this.#target?.usb?.id !== target.usb?.id && target.usb?.available) this.#installed = null;
-    this.#target = target;
-    this.#catalog = catalog;
-    this.#activeRun = activeRun;
+    if (target.usb?.available && this.target?.usb?.id !== target.usb.id) this.#installed = null;
+    this.catalog = catalog;
+    this.target = target;
+    this.disconnected = !this.standalone && !reachable(target);
+    this.usbReady = Boolean(target.usb?.available && target.usb.mode === "runtime" && !activeRun);
+    this.#running = !!(target.usb?.available && activeRun);
     this.#resolveBoard();
   }
   acceptWifi(configuration) {
-    this.#target = { ...this.target, wifi: { ...this.wifi, configuration } };
+    this.target = { ...this.target, wifi: { ...this.wifi, configuration } };
     this.#resolveBoard();
   }
   acceptUsb(installation) {
@@ -208,12 +164,12 @@ export class BoardSelection {
     return confirmed;
   }
   discard() {
-    this.#draft = new WiringDraft(this.desired ?? this.catalog.defaults);
+    this.draft = new WiringDraft(this.desired ?? this.catalog.defaults);
     this.#imageChanged = false;
     this.syncDraft();
   }
   restoreSimulation(wiring) {
-    if (this.virtualDrawing) this.#draft = new WiringDraft(wiring ?? this.catalog.defaults);
+    if (this.virtualDrawing) this.draft = new WiringDraft(wiring ?? this.catalog.defaults);
   }
   edited() {
     if (this.dirty) this.#save.edited();
@@ -243,7 +199,7 @@ export class BoardSelection {
     }
   }
   startSimulation() {
-    this.#simulating = true;
+    this.simulating = true;
     this.#resolveBoard();
   }
   stopSimulation() {
@@ -252,10 +208,11 @@ export class BoardSelection {
       const next = structuredClone(this.wiring);
       if (this.virtualPart(wiringParts.strip)) next.strip = this.desired.strip;
       if (this.virtualPart(wiringParts.button)) delete next.button;
-      if (next.encoder.target && !this.#board.validButtonTarget(next, next.encoder.target)) delete next.encoder.target;
-      this.#draft = new WiringDraft(next);
+      if (next.encoder.target && !this.reportedBoard.validButtonTarget(next, next.encoder.target))
+        delete next.encoder.target;
+      this.draft = new WiringDraft(next);
     }
-    this.#simulating = false;
+    this.simulating = false;
     this.#resolveBoard();
     this.syncDraft();
   }

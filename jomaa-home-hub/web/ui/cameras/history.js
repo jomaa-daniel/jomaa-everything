@@ -64,25 +64,24 @@ export class CameraHistory {
     if (history.result?.state === historyReady && history.result.before > 0)
       return this.change(history.cameraId, history.result.before);
   }
-  async load() {
+  load() {
     if (!this.canBrowse()) return;
     const { history } = this.#current();
-    const read = this.#operation.begin();
     this.#emit({ history: { ...history, loading: true, error: null } });
-    try {
-      const result = await this.#gateway.readHistory(history.cameraId, history.before, { signal: read.signal });
-      if (!read.isCurrent()) return;
-      const available = result.state === historyReady;
-      this.#emit({
-        history: { ...history, result, available, error: null, loading: false },
-        ...(!available && { recording: null, recordingError: null }),
-      });
-    } catch (error) {
-      if (read.isCurrent() && !this.#expire(error))
-        this.#emit({ history: { ...history, result: null, error: error.message, loading: false } });
-    } finally {
-      read.finish();
-    }
+    return this.#operation.run(
+      (signal) => this.#gateway.readHistory(history.cameraId, history.before, { signal }),
+      (result) => {
+        const available = result.state === historyReady;
+        this.#emit({
+          history: { ...history, result, available, error: null, loading: false },
+          ...(!available && { recording: null, recordingError: null }),
+        });
+      },
+      (error) => {
+        if (!this.#expire(error))
+          this.#emit({ history: { ...history, result: null, error: error.message, loading: false } });
+      },
+    );
   }
   playClip(id, kind) {
     if (!this.canPlay()) return;

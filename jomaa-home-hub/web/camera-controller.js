@@ -1,3 +1,4 @@
+import { accessDenied } from "./json-client.js";
 import { CameraHistory, emptyHistory } from "./ui/cameras/history.js";
 export const CameraPhase = Object.freeze({
   inactive: "inactive",
@@ -76,7 +77,7 @@ export class CameraController {
     this.#replaceSession({ phase: CameraPhase.signedOut, notice });
   }
   #denied(error) {
-    if (error.status !== 401 && error.status !== 403) return false;
+    if (!accessDenied(error)) return false;
     this.#signedOut(error.message);
     return true;
   }
@@ -89,69 +90,56 @@ export class CameraController {
     const { history, kind } = this.#state;
     this.#replaceSession({ kind, history: emptyHistory(history.cameraId, history.before) });
   }
-  async signIn(credentials) {
+  signIn(credentials) {
     if (this.#state.phase !== CameraPhase.signedOut || this.#state.authBusy) return;
-    const request = this.#access.begin();
     this.#update({ authBusy: true });
-    try {
-      await this.#gateway.signIn(credentials, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      this.#update({ authBusy: false, notice: "", phase: CameraPhase.checking });
-      await this.refresh();
-    } catch (error) {
-      if (request.isCurrent()) this.#update({ notice: error.message, authBusy: false });
-    } finally {
-      request.finish();
-    }
+    return this.#access.run(
+      (signal) => this.#gateway.signIn(credentials, { signal }),
+      () => {
+        this.#update({ authBusy: false, notice: "", phase: CameraPhase.checking });
+        return this.refresh();
+      },
+      (error) => this.#update({ notice: error.message, authBusy: false }),
+    );
   }
-  async signOut() {
+  signOut() {
     if (!this.#ready()) return;
     this.#scope.reset();
     this.#cancelPolling();
-    const request = this.#access.begin();
     this.#update({ authBusy: true, history: { ...this.#state.history, loading: false } });
-    try {
-      await this.#gateway.signOut({ signal: request.signal });
-      if (request.isCurrent()) this.#signedOut();
-    } catch (error) {
-      if (request.isCurrent() && !this.#denied(error)) {
+    return this.#access.run(
+      (signal) => this.#gateway.signOut({ signal }),
+      () => this.#signedOut(),
+      (error) => {
+        if (this.#denied(error)) return;
         this.#update({ notice: error.message, authBusy: false });
         this.#schedule();
-      }
-    } finally {
-      request.finish();
-    }
+      },
+    );
   }
-  async refresh(refreshHistory = true) {
+  refresh(refreshHistory = true) {
     if ([CameraPhase.inactive, CameraPhase.signedOut].includes(this.#state.phase) || this.#state.authBusy) return;
     this.#cancelPolling();
-    const request = this.#inventory.begin();
-    const options = { signal: request.signal };
-    try {
-      const session = await this.#gateway.readSession(options);
-      if (!request.isCurrent()) return;
-      if (!session.scopes.includes(cameraAccess))
-        return this.#signedOut("Your account does not have access to Cameras. Ask the hub owner to grant it.");
-      const inventory = await this.#gateway.readInventory(options);
-      if (!request.isCurrent()) return;
-      this.#update({
-        phase: CameraPhase.ready,
-        notice: "",
-        owner: session.owner,
-        inventory,
-        ...this.#history.reconcile(inventory),
-      });
-      if (refreshHistory || !this.#state.history.loading) void this.#history.load();
-    } catch (error) {
-      if (request.isCurrent() && !this.#denied(error))
-        this.#update({
-          notice: error.message,
-          phase: this.#state.inventory ? CameraPhase.ready : CameraPhase.unavailable,
-        });
-    } finally {
-      if (request.isCurrent()) this.#schedule();
-      request.finish();
-    }
+    return this.#inventory.run(
+      (signal) => this.#gateway.readSession({ signal }),
+      async ({ scopes, owner }, request) => {
+        if (!scopes.includes(cameraAccess))
+          return this.#signedOut("Your account does not have access to Cameras. Ask the hub owner to grant it.");
+        const inventory = await this.#gateway.readInventory({ signal: request.signal });
+        if (!request.isCurrent()) return;
+        this.#update({ phase: CameraPhase.ready, notice: "", owner, inventory, ...this.#history.reconcile(inventory) });
+        if (refreshHistory || !this.#state.history.loading) void this.#history.load();
+        this.#schedule();
+      },
+      (error) => {
+        if (!this.#denied(error))
+          this.#update({
+            notice: error.message,
+            phase: this.#state.inventory ? CameraPhase.ready : CameraPhase.unavailable,
+          });
+        this.#schedule();
+      },
+    );
   }
   selectCamera(id) {
     if (id !== this.#state.history.cameraId) return this.#history.change(id, null);

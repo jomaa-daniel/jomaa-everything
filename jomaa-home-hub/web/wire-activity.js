@@ -1,76 +1,59 @@
 export const Input = Object.freeze({ attribute: "in" });
 export const Output = Object.freeze({ attribute: "out" });
 
-class Trace {
-  #paths = new Map();
-  constructor(base, signal, gpio) {
-    this.base = base;
-    this.signal = signal;
-    this.gpio = gpio;
-  }
-  show(direction, enabled) {
-    const current = this.#paths.get(direction);
-    if (!enabled) {
-      current?.remove();
-      this.#paths.delete(direction);
-      return;
-    }
-    if (current) return;
-    const overlay = document.createElementNS(this.base.namespaceURI, "path");
-    overlay.setAttribute("d", this.base.getAttribute("d"));
-    overlay.setAttribute("class", "flow signal-flow");
-    overlay.dataset.direction = direction.attribute;
-    overlay.setAttribute("aria-hidden", "true");
-    this.base.after(overlay);
-    this.#paths.set(direction, overlay);
-  }
-}
-
+/** Preserve unexpired observations across redraws, but keep paths only for the current frame. */
 export function wireActivity(svg) {
-  const traces = new WeakMap();
-  const signals = new Map();
-  let timer;
+  let active = [],
+    timer;
+  const paths = new WeakMap();
   function paint() {
     clearTimeout(timer);
     const now = performance.now();
-    let wake = Infinity;
-    for (const [signal, channels] of signals) {
-      for (const [gpio, directions] of channels) {
-        for (const [direction, deadline] of directions) {
-          if (deadline <= now) directions.delete(direction);
-          else wake = Math.min(wake, deadline);
-        }
-        if (!directions.size) channels.delete(gpio);
-      }
-      if (!channels.size) signals.delete(signal);
-    }
+    active = active.filter((sample) => sample.expires > now);
     for (const path of svg.querySelectorAll("path")) {
-      const trace = traces.get(path);
+      const trace = paths.get(path);
       if (!trace) continue;
-      const active = signals.get(trace.signal)?.get(trace.gpio);
-      for (const direction of [Output, Input]) trace.show(direction, active?.has(direction));
+      const live = active.filter((sample) => sample.signal === trace.signal && sample.gpio === trace.gpio);
+      for (const direction of [Output, Input]) {
+        const visible = live.some((sample) => sample.direction === direction);
+        const overlay = trace.paths.get(direction);
+        if (visible === !!overlay) continue;
+        if (overlay) {
+          overlay.remove();
+          trace.paths.delete(direction);
+        } else {
+          const pulse = document.createElementNS(path.namespaceURI, "path");
+          pulse.setAttribute("d", path.getAttribute("d"));
+          pulse.setAttribute("class", "flow signal-flow");
+          pulse.dataset.direction = direction.attribute;
+          pulse.setAttribute("aria-hidden", "true");
+          path.after(pulse);
+          trace.paths.set(direction, pulse);
+        }
+      }
     }
-    if (Number.isFinite(wake)) timer = setTimeout(paint, wake - now);
+    if (active.length) timer = setTimeout(paint, Math.min(...active.map((item) => item.expires)) - now);
   }
   return {
     paint,
     bind(path, signal, gpio) {
-      if (Number.isInteger(gpio)) traces.set(path, new Trace(path, signal, gpio));
+      if (Number.isInteger(gpio)) paths.set(path, { signal, gpio, paths: new Map() });
     },
     confirm(observations, duration) {
       if (duration <= 0 || !observations.length) return;
-      const deadline = performance.now() + duration;
+      const expires = performance.now() + duration;
       for (const [signal, gpio, direction] of observations) {
         if (!Number.isInteger(gpio)) continue;
-        if (!signals.has(signal)) signals.set(signal, new Map());
-        const channels = signals.get(signal);
-        if (!channels.has(gpio)) channels.set(gpio, new Map());
-        channels.get(gpio).set(direction, deadline);
+        const existing = active.find(
+          (item) => item.signal === signal && item.gpio === gpio && item.direction === direction,
+        );
+        if (existing) existing.expires = expires;
+        else active.push({ signal, gpio, direction, expires });
       }
       paint();
     },
     clear() {
-      signals.clear();
+      active = [];
       paint();
     },
   };
