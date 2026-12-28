@@ -500,6 +500,20 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator('[data-source="38"]').click();
   await page.getByRole("button", { name: "Turn counterclockwise" }).click();
   await page.locator("#encoder-fields .sim-output", { hasText: "Position -1" }).waitFor();
+  const encoder = page.locator("#encoder-fields");
+  const clickSwitch = encoder.getByRole("button", { name: "Click SW" });
+  assert.ok(await clickSwitch.isDisabled());
+  assert.deepEqual(
+    (await encoder.locator(".terminal").allTextContents()).map((text) => text.trim()),
+    ["GND", "+", "SW", "DT", "CLK"],
+  );
+  await encoder.locator('[data-signal="sw"]').click();
+  assert.ok(await page.locator('[data-gpio="18"]').isDisabled());
+  await page.locator('[data-gpio="26"]').click();
+  await clickSwitch.click();
+  await encoder.locator(".sim-output", { hasText: "Position -1 · SW 1 click" }).waitFor();
+  await page.locator("#pin-value-26", { hasText: "Level 1" }).waitFor();
+  await page.locator('path[data-wire="sw"] + .signal-flow[data-direction="in"]').waitFor({ state: "attached" });
   await page.locator("#add-strip").click();
   await page.locator('[data-signal="data"]').click();
   await page.locator('[data-gpio="20"]').click();
@@ -518,6 +532,16 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await supply.locator('[data-port$="-common-ground"]').click();
   await page.locator('[data-source="28"]').click();
   await page.locator("#strip-reading", { hasText: "37 pixels · #d72946" }).waitFor();
+  await encoder.locator(".grip").click();
+  const action = encoder.getByRole("combobox", { name: "Encoder SW action" });
+  assert.equal(await action.inputValue(), "");
+  await action.selectOption({ label: "WS2815 RGB strip" });
+  await encoder.getByRole("button", { name: "Done" }).click();
+  await clickSwitch.click();
+  await page.locator("#strip-reading", { hasText: "37 pixels · #000000" }).waitFor();
+  await clickSwitch.click();
+  await page.locator("#strip-reading", { hasText: "37 pixels · #d72946" }).waitFor();
+  await encoder.locator(".sim-output", { hasText: "Position -1 · SW 2 clicks" }).waitFor();
   await page.locator("#add-button").click();
   await page.locator('[data-signal="gpio"]').click();
   await page.locator('[data-gpio="21"]').click();
@@ -554,7 +578,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(queued.wiring.sensor.sda, 8);
   assert.equal(queued.reportedWiring.sensor.sda, 4);
   assert.equal(queued.wiring.fan.pwm, 22);
-  assert.deepEqual(queued.wiring.encoder, { enabled: true, clk: 18, dt: 19 });
+  assert.deepEqual(queued.wiring.encoder, { enabled: true, clk: 18, dt: 19, sw: 26, target: "strip" });
   assert.deepEqual(queued.wiring.strip, { enabled: true, data: 20, pixels: 37, color: "#d72946" });
   assert.deepEqual(queued.wiring.button, { gpio: 21, target: "strip" });
   assert.equal(queued.reportedWiring.fan.enabled, false);
@@ -574,6 +598,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
   assert.equal(await page.locator('[data-gpio="18"]').getAttribute("data-wire"), "clk");
   assert.equal(await page.locator('[data-gpio="19"]').getAttribute("data-wire"), "dt");
+  assert.equal(await page.locator('[data-gpio="26"]').getAttribute("data-wire"), "sw");
   assert.equal(await page.locator('[data-gpio="20"]').getAttribute("data-wire"), "data");
   await buttonPart.locator(".grip").click();
   assert.equal(await target.inputValue(), "strip");
@@ -642,6 +667,7 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
   const wiring = wifi.files.connections.wiring;
   wiring.fan.enabled = true;
   wiring.encoder.enabled = true;
+  wiring.encoder.sw = 26;
   const queued = fixture.store().configurations.write(wifiId, wiring);
   wifi.apply({ revision: queued.revision, wiring });
   await wifi.report();
@@ -655,8 +681,8 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
   await wifi.report();
   assert.ok(wifi.debugSession);
   await wifi.report(queued.revision, [
-    [0, 50, 408, 25.5, null, 0, 25000, 0, 1, { position: -3, clk: 1, dt: 1 }],
-    [1, 100, 409, 25.5625, null, 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
+    [0, 50, 408, 25.5, null, 0, 25000, 0, 1, { position: -3, clk: 1, dt: 1, sw: 1, clicks: 0 }],
+    [1, 100, 409, 25.5625, null, 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1, sw: 0, clicks: 0 }],
   ]);
   await page.locator("#debug-temperature", { hasText: "25.56" }).waitFor();
   const tachPulse = page.locator('path[data-wire="tach"] + .signal-flow[data-direction="in"]');
@@ -669,20 +695,24 @@ test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples with
   assert.match(await page.locator("#debug-rpm").innerText(), /1200 RPM/);
   assert.match(await page.locator("#debug-duty").innerText(), /100% duty/);
   assert.equal(await page.locator("#debug-encoder-position").innerText(), "Position -2");
-  assert.equal(await page.locator("#debug-encoder-levels").innerText(), "CLK 0 / DT 1");
+  assert.equal(await page.locator("#debug-encoder-levels").innerText(), "CLK 0 / DT 1 / SW 0 · 0 clicks");
+  assert.match(await page.locator("#debug-encoder-pins").innerText(), /SW GP26/);
+  await page.locator('path[data-wire="sw"] + .signal-flow[data-direction="in"]').waitFor({ state: "attached" });
   await page.locator("#debug-details summary").click();
   await page.locator("#debug-rows tr").nth(1).waitFor();
   assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
   const directory = process.env["PICO_SCREENSHOT_DIR"];
   if (directory) await page.locator("#debug-panel").screenshot({ path: join(directory, "live-phone.png") });
   await wifi.report(queued.revision, [
-    [2, 150, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
+    [2, 150, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1, sw: 1, clicks: 1 }],
   ]);
   await page.locator("#debug-temperature", { hasText: "No response" }).waitFor();
+  await page.locator("#debug-encoder-levels", { hasText: "SW 1 · 1 click" }).waitFor();
+  await page.locator('path[data-wire="sw"] + .signal-flow').waitFor({ state: "detached" });
   await clockPulse.waitFor({ state: "detached" });
   await tachPulse.waitFor({ state: "detached" });
   await wifi.report(queued.revision, [
-    [3, 200, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1 }],
+    [3, 200, null, null, "No response", 0, 25000, 2, 0, { position: -2, clk: 0, dt: 1, sw: 1, clicks: 1 }],
   ]);
   await page.locator("#debug-stats", { hasText: "4 samples" }).waitFor();
   assert.equal(await page.locator(".signal-flow").count(), 0);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, type Locator } from "playwright-core";
+import { simulate } from "../health/pico-simulator.js";
 import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { configurationMock } from "./pico-configuration-mock.js";
 import { MockBrowser } from "./mock-browser.js";
@@ -184,6 +185,82 @@ test("Pico wiring board shows imaged features, saved connections and applies onl
   }
 });
 
+test("Disconnected Pico edits survive reload and wait for an explicit save on reconnect", async (t) => {
+  let online = false;
+  const site = await MockBrowser.open({
+    path: "/debug",
+    viewport: { width: 1440, height: 1000 },
+    modules: [configurationMock({ officeOnline: () => online, officeUsb: () => false })],
+  });
+  t.after(() => site.close());
+  site.network.use({
+    name: "Pico simulator",
+    routes: [
+      {
+        method: "POST",
+        path: "/api/devices/picos/simulate",
+        respond: async ({ body }) => ({ json: await simulate(body) }),
+      },
+    ],
+  });
+  const { page } = site;
+  const office = page.locator('[data-target="0123456789abcdef"]');
+  const writes = () => site.network.requests.filter((request) => request.method === "PUT");
+  const pin = page.locator('[data-gpio="22"]');
+  const save = page.getByRole("button", { name: "Save connections", exact: true });
+  await office.click();
+  await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
+  assert.ok(await page.locator("#debug-toggle").isHidden());
+  await page.locator("#add-fan").click();
+  await page.locator('[data-signal="pwm"]').dragTo(pin);
+  await page.locator('[data-add="supply"]').click();
+  await page.locator('[data-port="fan-power"]').click();
+  await page.locator('.extra[data-kind="supply"] [data-source][data-kind="external"]').click();
+  await page.locator("#selection-status", { hasText: "Draft saved in this browser" }).waitFor();
+  assert.equal(await pin.getAttribute("data-wire"), "pwm");
+  assert.ok(await save.isDisabled());
+  await page.evaluate('document.getElementById("wiring-form").requestSubmit()');
+  await page.getByRole("button", { name: "Refresh devices" }).click();
+  await page.locator('[data-target="1111111111111111"]').click();
+  assert.ok(await page.locator("#fan-fields").isHidden());
+  await office.click();
+  await page.reload();
+  await page.locator('[data-gpio="22"][data-wire="pwm"]').waitFor();
+  assert.equal(await page.locator("#wire-traces .power-wire").count(), 1);
+  assert.ok(await save.isDisabled());
+  await page.getByRole("button", { name: "Simulate board", exact: true }).click();
+  await page.locator("#sim-reading", { hasText: "No response" }).waitFor();
+  const sensorPins = await page.locator("#sensor-fields .terminal").allTextContents();
+  assert.deepEqual(
+    sensorPins.map((label) => label.trim()),
+    ["VDD", "GND", "SCL", "SDA"],
+  );
+  assert.equal(await pin.getAttribute("data-wire"), "pwm");
+  await page.getByRole("button", { name: "Stop simulation", exact: true }).click();
+  await page.locator("#selection-status", { hasText: "Draft saved in this browser" }).waitFor();
+  assert.equal(await pin.getAttribute("data-wire"), "pwm");
+  const directory = process.env["PICO_SCREENSHOT_DIR"];
+  if (directory) await page.screenshot({ path: directory + "/offline-wiring-draft.png", fullPage: true });
+  online = true;
+  await page.locator("#save:enabled").waitFor();
+  assert.equal(await pin.getAttribute("data-wire"), "pwm");
+  assert.equal(writes().length, 0);
+  await save.click();
+  await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
+  assert.deepEqual(
+    writes().map((request) => request.url.pathname),
+    ["/api/devices/office-pico/configuration"],
+  );
+  online = false;
+  await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
+  await pin.click();
+  await page.locator("#discard").click();
+  await page.reload();
+  await page.locator('[data-gpio="22"][data-wire="pwm"]').waitFor();
+  assert.ok(await page.locator("#discard").isHidden());
+  assert.equal(writes().length, 1);
+});
+
 test("A USB swap updates both boards without refreshing or discarding the selected board's draft", async (t) => {
   let swapped = false;
   const site = await MockBrowser.open({
@@ -207,6 +284,11 @@ test("A USB swap updates both boards without refreshing or discarding the select
   assert.equal(await office.getAttribute("aria-pressed"), "true");
   assert.equal(await replacement.getAttribute("aria-pressed"), "false");
   assert.equal(await pin.getAttribute("data-wire"), "sda");
+  assert.ok(await page.locator("#save").isDisabled());
+  await page.locator("#add-fan").click();
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator('[data-gpio="22"]').click();
+  assert.equal(await page.locator('[data-gpio="22"]').getAttribute("data-wire"), "pwm");
   assert.ok(await page.locator("#save").isDisabled());
   await page.getByRole("button", { name: "Discard draft" }).click();
   await replacement.click();

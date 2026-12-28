@@ -152,7 +152,7 @@ document.addEventListener("click", (event) => {
     event.ctrlKey ||
     event.metaKey ||
     event.shiftKey ||
-    !session.selection?.dirty
+    !session.selection?.unsavedChanges
   )
     return;
   const destination = new URL(link.href, location.href);
@@ -161,7 +161,7 @@ document.addEventListener("click", (event) => {
   if (!leaving) event.preventDefault();
 });
 window.addEventListener("beforeunload", (event) => {
-  if (session.selection?.dirty && !leaving) {
+  if (session.selection?.unsavedChanges && !leaving) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -182,7 +182,7 @@ bindAccess(
     open: (access, failed, request) => session.open(access, failed, request),
     close: () => session.close(),
     forget: () => session.forget(),
-    canLeave: () => !session.selection?.dirty || confirm("Discard unsaved connection changes and sign out?"),
+    canLeave: () => !session.selection?.unsavedChanges || confirm("Discard unsaved connection changes and sign out?"),
   },
   $("prototype-link"),
 );
