@@ -1,10 +1,10 @@
-import type { Report, Result, Status } from "./checks.ts";
+import { Status, type Report, type Result } from "./report.ts";
 
-const labels: Record<Status, string> = { ok: "Working", warn: "Degraded", fail: "Failing" };
-const headlines: Record<Status, string> = {
-  ok: "Everything on jomaa.org is reachable",
-  warn: "jomaa.org is up; some devices are not answering",
-  fail: "Part of jomaa.org is not working",
+export const reportPath = "/checks.json";
+const presentation: Record<Status, { label: string; headline: string }> = {
+  [Status.Working]: { label: "Working", headline: "Everything on jomaa.org is reachable" },
+  [Status.Degraded]: { label: "Degraded", headline: "Some devices on jomaa.org are not answering" },
+  [Status.Failed]: { label: "Failing", headline: "Part of jomaa.org is not working" },
 };
 
 function escape(value: string): string {
@@ -13,37 +13,45 @@ function escape(value: string): string {
 
 function row(r: Result): string {
   return `<tr class="${r.status}">
-  <td><span class="dot" aria-hidden="true"></span><span class="sr">${labels[r.status]}</span></td>
+  <td><span class="dot" aria-hidden="true"></span><span class="sr">${presentation[r.status].label}</span></td>
   <td><a href="${escape(r.url)}">${escape(r.name)}</a></td>
   <td>${escape(r.detail)}</td>
   <td class="ms">${r.ms} ms</td>
 </tr>`;
 }
 
-/** The status page for one report. */
-export function renderPage(report: Report, ttlSeconds: number): string {
-  const groups = new Map<string, Result[]>();
-  for (const r of report.results) groups.set(r.group, [...(groups.get(r.group) ?? []), r]);
-  const counts = (status: Status) => report.results.filter((r) => r.status === status).length;
-  const checked = new Date(report.checkedAt).toISOString().replace("T", " ").slice(0, 19);
-  const sections = [...groups]
-    .map(
-      ([group, results]) => `<section>
-<h2>${escape(group)}</h2>
+function section([name, results]: [string, Result[]]) {
+  return `<section>
+<h2>${escape(name)}</h2>
 <table>
 <tbody>
 ${results.map(row).join("\n")}
 </tbody>
 </table>
-</section>`,
-    )
-    .join("\n");
+</section>`;
+}
+
+function summarize(results: Result[]) {
+  const groups = new Map<string, Result[]>();
+  const counts = { [Status.Working]: 0, [Status.Degraded]: 0, [Status.Failed]: 0 };
+  for (const result of results) {
+    counts[result.status]++;
+    const group = groups.get(result.group);
+    if (group) group.push(result);
+    else groups.set(result.group, [result]);
+  }
+  return { counts, sections: [...groups].map(section).join("\n") };
+}
+
+export function renderPage(report: Report, ttlSeconds: number): string {
+  const { counts, sections } = summarize(report.results);
+  const checked = new Date(report.checkedAt).toISOString().replace("T", " ").slice(0, 19);
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${labels[report.status]} · jomaa.org health</title>
+<title>${presentation[report.status].label} · jomaa.org health</title>
 <style>
 :root { color-scheme: light dark; --ok: #1a7f37; --warn: #b7791f; --fail: #cf222e; --muted: #6e7781; --line: #d0d7de55; }
 * { box-sizing: border-box; }
@@ -68,12 +76,12 @@ footer { margin-top: 2rem; color: var(--muted); font-size: 0.85rem; }
 <body>
 <header>
 <div>
-<h1>${headlines[report.status]}</h1>
-<p>${counts("ok")} working · ${counts("warn")} degraded · ${counts("fail")} failing</p>
+<h1>${presentation[report.status].headline}</h1>
+<p>${counts[Status.Working]} working · ${counts[Status.Degraded]} degraded · ${counts[Status.Failed]} failing</p>
 </div>
 </header>
 ${sections}
-<footer>Checked ${checked} UTC from Cloudflare. Results are reused for ${ttlSeconds} s; reload after that to check again. Machine-readable: <a href="/checks.json">/checks.json</a>.</footer>
+<footer>Checked ${checked} UTC from Cloudflare. Reload after ${ttlSeconds} s to check again. Download <a href="${reportPath}">${reportPath}</a>.</footer>
 </body>
 </html>
 `;

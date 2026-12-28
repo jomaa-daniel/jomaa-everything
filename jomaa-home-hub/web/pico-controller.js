@@ -1,3 +1,7 @@
+import { RunMonitor, active, belongsTo, withRun } from "./ui/imaging/runs.js";
+import { Panel, BootMode, canEdit, canFlash, choose, flashOptions, imageSelection } from "./ui/imaging/selection.js";
+export { Panel, BootMode, usesWifi, canFlash, selectedFeatures, missingFeatureChoice } from "./ui/imaging/selection.js";
+
 const initialState = () => ({
   signedIn: false,
   targets: [],
@@ -9,88 +13,38 @@ const initialState = () => ({
   panel: null,
 });
 
-function active(run) {
-  return run?.status === "queued" || run?.status === "running";
-}
-
-function belongsTo(run, target) {
-  return run.targetId === target.id || run.runtimeTargetId === target.id;
-}
-
-function withRun(target, run) {
-  if (!belongsTo(run, target)) return target;
-  const { id, createdAt, status, features } = run;
-  const entry = { id, createdAt, status, features };
-  const history = target.history.some((previous) => previous.id === id)
-    ? target.history.map((previous) => (previous.id === id ? entry : previous))
-    : [entry, ...target.history];
-  return { ...target, history };
-}
-
-function choose(features, selected, id, checked) {
-  const next = new Set(selected);
-  const visit = (key) => {
-    const feature = features.find((candidate) => candidate.id === key);
-    if (!feature || next.has(key) === checked) return;
-    if (checked) {
-      next.add(key);
-      feature.requires.forEach(visit);
-    } else {
-      next.delete(key);
-      for (const dependent of features) {
-        const alternatives = dependent.requiresAny;
-        if (
-          dependent.requires.includes(key) ||
-          (alternatives?.includes(key) && !alternatives.some((id) => next.has(id)))
-        )
-          visit(dependent.id);
-      }
-    }
-  };
-  visit(id);
-  return next;
-}
-
-export function selectedFeatures(panel) {
-  return panel.features.filter((feature) => panel.selected.has(feature.id));
-}
-
-export function missingFeatureChoice(panel) {
-  return selectedFeatures(panel).find(
-    ({ requiresAny }) => requiresAny?.length && !requiresAny.some((id) => panel.selected.has(id)),
-  );
-}
-
-function canEdit({ panel, submitting, activeRunId }) {
-  return panel?.phase === "ready" && !submitting && activeRunId === null;
-}
-
-export function canFlash(state) {
-  const { panel } = state;
-  return (
-    canEdit(state) &&
-    panel.selected.size > 0 &&
-    !missingFeatureChoice(panel) &&
-    state.targets.some((target) => target.id === panel.target.id && target.available)
-  );
-}
-
 /** Tracks USB inventory, selected-board settings, and the host run for one browser session. */
 export class PicoController {
   #state = initialState();
-  #watchedRun = null;
+  #monitor;
+  #inventory;
+  #inspection;
+  #flash;
   #lastObservedRun = null;
-  #cancelTimer = null;
+
   #gateway;
   #requests;
-  #schedule;
+
   #publish;
   #denied;
 
   constructor({ gateway, requests, schedule, publish, denied }) {
     this.#gateway = gateway;
     this.#requests = requests;
-    this.#schedule = schedule;
+    this.#inventory = requests.operation();
+    this.#inspection = requests.operation();
+    this.#flash = requests.operation();
+    this.#monitor = new RunMonitor({
+      schedule,
+      requests,
+      read: (id, signal) => gateway.run(id, signal),
+      delay: () => this.#state.pollMilliseconds,
+      receive: (run) => {
+        this.#observe(run);
+        if (!active(run)) void this.refresh();
+      },
+      fail: (id, error) => this.#pollFailed(id, error),
+    });
     this.#publish = publish;
     this.#denied = denied;
   }
@@ -122,7 +76,7 @@ export class PicoController {
       void this.refresh();
       return;
     }
-    this.#watch(null);
+    this.#monitor.watch(null);
     this.#lastObservedRun = null;
     this.#requests.reset();
     this.#update(initialState());
@@ -130,7 +84,7 @@ export class PicoController {
 
   async refresh() {
     if (!this.#state.signedIn) return;
-    const read = this.#requests.begin("inventory");
+    const read = this.#inventory.begin();
     const lastObserved = this.#lastObservedRun;
     this.#update({ loading: true, inventoryError: null });
     try {
@@ -149,7 +103,7 @@ export class PicoController {
         loading: false,
         panel: target ? { ...currentPanel, target } : currentPanel,
       });
-      this.#watch(activeRunId);
+      this.#monitor.watch(activeRunId);
     } catch (error) {
       if (read.isCurrent() && !this.#handleDenial(error))
         this.#update({ loading: false, inventoryError: error.message });
@@ -159,7 +113,7 @@ export class PicoController {
   }
 
   close() {
-    this.#requests.cancel("inspection");
+    this.#inspection.cancel();
     this.#update({ panel: null });
   }
 
@@ -168,11 +122,11 @@ export class PicoController {
       this.#state.targets.find((item) => item.id === targetId) ??
       (this.#state.panel?.target.id === targetId ? this.#state.panel.target : null);
     if (!this.#state.signedIn || !target) return;
-    const read = this.#requests.begin("inspection");
+    const read = this.#inspection.begin();
     this.#update({
       panel: {
         target,
-        phase: "loading",
+        phase: Panel.loading,
         message: "",
         features: [],
         selected: new Set(),
@@ -200,7 +154,7 @@ export class PicoController {
       const current = this.#state.panel;
       if (active(current.run)) {
         this.#panel({
-          phase: "ready",
+          phase: Panel.ready,
           selected: new Set(current.run.features),
           transport: current.run.wifiTransport ?? catalog.defaultWifiTransport,
         });
@@ -209,35 +163,18 @@ export class PicoController {
 
       if (!this.#state.targets.some((item) => item.id === targetId && item.available)) {
         this.#panel({
-          phase: "unavailable",
+          phase: Panel.unavailable,
           message: current.target.unavailableReason ?? "This Pico is no longer connected. Use Refresh USB to check.",
         });
         return;
       }
-      const installed = current.target.mode === "runtime" ? await this.#gateway.inspect(targetId, read.signal) : null;
+      const installed =
+        current.target.mode === BootMode.runtime ? await this.#gateway.inspect(targetId, read.signal) : null;
       if (!read.isCurrent()) return;
       const run = this.#state.panel.run;
-      const enabled = (feature) =>
-        active(run)
-          ? run.features.includes(feature.id)
-          : installed
-            ? installed.features.includes(feature.id)
-            : feature.default;
-      const features = catalog.features;
-      const selected = features.reduce(
-        (previous, feature) => (enabled(feature) ? choose(features, previous, feature.id, true) : previous),
-        new Set(),
-      );
-      this.#panel({
-        phase: "ready",
-        selected,
-        savedWifi: installed?.wifi ?? null,
-        reuseWifi: Boolean(installed?.wifi),
-        ssid: installed?.wifi?.ssid ?? "",
-        transport: (active(run) ? run.wifiTransport : installed?.wifi?.transport) ?? catalog.defaultWifiTransport,
-      });
+      this.#panel(imageSelection(catalog, installed, active(run) ? run : null));
     } catch (error) {
-      if (read.isCurrent() && !this.#handleDenial(error)) this.#panel({ phase: "error", message: error.message });
+      if (read.isCurrent() && !this.#handleDenial(error)) this.#panel({ phase: Panel.error, message: error.message });
     } finally {
       read.finish();
     }
@@ -256,21 +193,11 @@ export class PicoController {
     if (!canFlash(this.#state)) return;
     const panel = this.#state.panel;
     const targetId = panel.target.id;
-    const request = this.#requests.begin("flash");
-    let wifi = null;
-    if (panel.selected.has("wifi")) {
-      wifi =
-        panel.reuseWifi && panel.savedWifi
-          ? { ...panel.savedWifi, password: null }
-          : { ssid: panel.ssid, password, transport: panel.transport };
-    }
+    const request = this.#flash.begin();
+    const options = flashOptions(panel, password);
     this.#update({ submitting: true, panel: { ...panel, message: "" } });
     try {
-      const run = await this.#gateway.flash(
-        targetId,
-        { features: selectedFeatures(panel).map((item) => item.id), wifi },
-        request.signal,
-      );
+      const run = await this.#gateway.flash(targetId, options, request.signal);
       if (!request.isCurrent()) return;
       this.#acknowledgeFlash(run);
     } catch (error) {
@@ -288,7 +215,7 @@ export class PicoController {
     const alreadyListed = this.#state.targets.some((target) => target.history.some((entry) => entry.id === run.id));
     if (alreadyListed) {
       this.#update({ activeRunId: run.id });
-      this.#watch(run.id);
+      this.#monitor.watch(run.id);
     } else {
       this.#observe(run);
     }
@@ -314,49 +241,19 @@ export class PicoController {
           }
         : panel,
     });
-    this.#watch(activeRunId);
+    this.#monitor.watch(activeRunId);
   }
 
-  #watch(id) {
-    if (this.#watchedRun === id) return;
-    this.#cancelTimer?.();
-    this.#cancelTimer = null;
-    this.#requests.cancel("poll");
-    this.#watchedRun = id;
-    if (id !== null) this.#schedulePoll(id);
-  }
-
-  #schedulePoll(id) {
-    this.#cancelTimer = this.#schedule(() => {
-      this.#cancelTimer = null;
-      void this.#poll(id);
-    }, this.#state.pollMilliseconds);
-  }
-
-  async #poll(id) {
-    const request = this.#requests.begin("poll");
-    try {
-      const run = await this.#gateway.run(id, request.signal);
-      if (!request.isCurrent()) return;
-      this.#observe(run);
-      if (active(run)) this.#schedulePoll(id);
-      else void this.refresh();
-    } catch (error) {
-      if (!request.isCurrent() || this.#handleDenial(error)) return;
-      if (error.status === 404) {
-        this.#watch(null);
-        const panel = this.#state.panel;
-        this.#update({
-          activeRunId: null,
-          panel: panel?.run?.id === id ? { ...panel, run: null, pollError: null, message: error.message } : panel,
-        });
-        void this.refresh();
-      } else {
-        if (this.#state.panel?.run?.id === id) this.#panel({ pollError: error.message });
-        this.#schedulePoll(id);
-      }
-    } finally {
-      request.finish();
-    }
+  #pollFailed(id, error) {
+    if (this.#handleDenial(error)) return;
+    const panel = this.#state.panel;
+    if (error.status === 404) {
+      this.#monitor.watch(null);
+      this.#update({
+        activeRunId: null,
+        panel: panel?.run?.id === id ? { ...panel, run: null, pollError: null, message: error.message } : panel,
+      });
+      void this.refresh();
+    } else if (panel?.run?.id === id) this.#panel({ pollError: error.message });
   }
 }

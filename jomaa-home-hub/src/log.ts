@@ -1,47 +1,53 @@
-// A small structured logger: one "level=INFO msg=... key=value" line per entry
-// on stderr, which systemd's journal keeps.
-
 export type Attrs = Record<string, unknown>;
-
 export interface Log {
-  info(msg: string, attrs: Attrs): void;
-  warn(msg: string, attrs: Attrs): void;
-  error(msg: string, attrs: Attrs): void;
+  info(message: string, attrs: Attrs): void;
+  warn(message: string, attrs: Attrs): void;
+  error(message: string, attrs: Attrs): void;
   with(attrs: Attrs): Log;
 }
 
-function format(v: unknown): string {
-  const s =
-    v instanceof Error
-      ? v.message
-      : typeof v === "string"
-        ? v
-        : JSON.stringify(v, (_, x: unknown) => (typeof x === "bigint" ? x.toString() : x));
-  return /^[^\s"=]+$/.test(s) ? s : JSON.stringify(s);
+enum Level {
+  Info = "INFO",
+  Warn = "WARN",
+  Error = "ERROR",
 }
 
-/** A logger that writes lines with base attached to each. */
+function quoted(value: unknown) {
+  const text =
+    value instanceof Error
+      ? value.message
+      : typeof value === "string"
+        ? value
+        : JSON.stringify(value, (_key, v: unknown) => (typeof v === "bigint" ? String(v) : v));
+  return /^[^\s"=]+$/.test(text) ? text : JSON.stringify(text);
+}
+
+class Journal implements Log {
+  constructor(
+    private readonly base: Attrs,
+    private readonly write: (line: string) => void,
+  ) {}
+  with(attrs: Attrs): Log {
+    return new Journal({ ...this.base, ...attrs }, this.write);
+  }
+  info(msg: string, attrs: Attrs) {
+    this.emit(Level.Info, msg, attrs);
+  }
+  warn(msg: string, attrs: Attrs) {
+    this.emit(Level.Warn, msg, attrs);
+  }
+  error(msg: string, attrs: Attrs) {
+    this.emit(Level.Error, msg, attrs);
+  }
+  private emit(level: Level, message: string, attrs: Attrs) {
+    const fields = Object.entries({ ...this.base, ...attrs }).map(([key, value]) => key + "=" + quoted(value));
+    this.write([`time=${new Date().toISOString()}`, `level=${level}`, `msg=${quoted(message)}`, ...fields].join(" "));
+  }
+}
 export function newLog(base: Attrs, write: (line: string) => void): Log {
-  const emit = (level: string, msg: string, attrs: Attrs) => {
-    const fields = Object.entries({ ...base, ...attrs }).map(([k, v]) => `${k}=${format(v)}`);
-    write([`time=${new Date().toISOString()}`, `level=${level}`, `msg=${format(msg)}`, ...fields].join(" "));
-  };
-  return {
-    info: (msg, attrs) => {
-      emit("INFO", msg, attrs);
-    },
-    warn: (msg, attrs) => {
-      emit("WARN", msg, attrs);
-    },
-    error: (msg, attrs) => {
-      emit("ERROR", msg, attrs);
-    },
-    with: (attrs) => newLog({ ...base, ...attrs }, write),
-  };
+  return new Journal(base, write);
 }
-
-/** Logs to stderr. */
-export const stderrLog: Log = newLog({}, (line) => process.stderr.write(line + "\n"));
-
-/** A logger that drops everything, for tests. */
-export const silentLog: Log = newLog({}, () => undefined);
+export const stderrLog = newLog({}, (line) => {
+  process.stderr.write(line + "\n");
+});
+export const silentLog = newLog({}, () => undefined);

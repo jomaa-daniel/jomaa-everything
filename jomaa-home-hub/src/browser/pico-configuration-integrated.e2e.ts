@@ -438,6 +438,7 @@ test("Browser saves USB wiring through the real backend and preserves installed 
   });
   assert.equal(invalidBus.status(), 400);
   assert.equal(usb.configureCalls, 1);
+  assert.deepEqual(usb.files.connections.wiring, desired);
   await page.goto("about:blank");
   fixture.restartBackend();
   await page.goto(origin + "/debug");
@@ -473,6 +474,18 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await page.locator('[data-signal="pwm"]').click();
   assert.ok(await page.locator('[data-gpio="4"]').isEnabled());
   assert.ok(await page.locator('[data-gpio="6"]').isDisabled());
+  const before = fixture.store().configurations.get(wifiId);
+  assert.ok(before);
+  const reserved = await page.request.put(origin + `/api/devices/${wifiId}/configuration`, {
+    data: {
+      ...before.wiring,
+      sensor: { ...before.wiring.sensor, sda: 8 },
+      fan: { ...before.wiring.fan, enabled: true, pwm: 6 },
+    },
+  });
+  assert.equal(reserved.status(), 400);
+  assert.match(await reserved.text(), /raw I²C logging pins/);
+  assert.deepEqual(fixture.store().configurations.get(wifiId), before);
   await page.locator('[data-gpio="22"]').click();
   await page.locator("#open-simulator").click();
   await page.locator("#add-encoder").click();
@@ -575,6 +588,7 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   await wifi.report(command.revision);
   assert.equal(fixture.store().configurations.get(wifiId)?.appliedRevision, 0);
   assert.match((await page.locator("#apply-status").textContent()) ?? "", /Saving to Pico/);
+  await page.evaluate("document.getElementById('apply-status').textContent = 'Waiting for confirmation'");
   wifi.apply(command);
   await wifi.report();
   await page.locator("#apply-status", { hasText: "Saved" }).waitFor();
@@ -624,6 +638,27 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
         entry.path === `/api/devices/${wifiId}/configuration` && entry.method === "PUT" && entry.status === 202,
     ),
   );
+});
+
+test("A replacement image cannot acknowledge a save for the previous installation", async (t) => {
+  const fixture = await openFixture(t, { width: 1440, height: 1000 });
+  const { page, wifi } = fixture;
+  await page.locator(`[data-target="${wifiUniqueId}"]`).click();
+  await page.locator("#sensor-fields").waitFor();
+  await page.locator('[data-signal="sda"]').click();
+  await page.locator('[data-signal="sda"]').click();
+  await page.locator('[data-gpio="8"]').click();
+  await page.locator("#save").click();
+  await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
+  const queued = fixture.store().configurations.get(wifiId);
+  assert.ok(queued);
+  wifi.files.write("image.json", { ...wifi.files.image, installId: "f".repeat(32) });
+  wifi.apply(queued);
+  await wifi.report();
+  await page.locator("#refresh").click();
+  await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#apply-status").textContent(), "");
+  assert.equal(await page.locator('[data-gpio="8"]').getAttribute("data-wire"), "sda");
 });
 
 test("Live debugging shows buffered MCP9808, PWM and rotary encoder samples without changing wiring", async (t) => {

@@ -1,9 +1,6 @@
-// The environment files the owner edits on the Secrets page. Only the listed
-// files are read or written. A file in the release is a symlink to the real
-// file in the checkout; saving replaces the real file and keeps the link.
-import { randomBytes } from "node:crypto";
-import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { replaceFile } from "./secrets/atomic-write.js";
+import { readFile, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import {
   applyEnvChanges,
   EnvError,
@@ -126,21 +123,6 @@ export class EnvFiles {
       if (missing(err)) throw new SecretsError(404, `${file} does not exist`);
       throw err;
     }
-    const mode = (await stat(target)).mode & 0o7777;
-    const temp = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}.tmp`);
-    try {
-      const handle = await open(temp, "wx", mode);
-      try {
-        await handle.chmod(mode);
-        await handle.writeFile(text, "utf8");
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await rename(temp, target);
-    } catch (err) {
-      await rm(temp, { force: true });
-      throw err;
-    }
+    await replaceFile(target, text);
   }
 }

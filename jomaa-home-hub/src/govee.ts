@@ -1,3 +1,5 @@
+import { transfer } from "./bounded-response.js";
+import { domain } from "./domain-settings.js";
 // Drives Govee lights through Govee's cloud API (https://developer.govee.com).
 import { randomUUID } from "node:crypto";
 import type { GoveeDeviceConfig } from "./config.js";
@@ -5,7 +7,7 @@ import {
   allFeatures,
   kelvinAtPct,
   pctFromKelvin,
-  turnsOff,
+  applicable,
   type Command,
   type Device,
   type Features,
@@ -14,12 +16,17 @@ import {
 import { Fields, JsonShapeError, parseJson } from "./json.js";
 
 /** Govee's public API. */
-export const defaultBaseURL = "https://openapi.api.govee.com";
+export const defaultBaseURL = domain.govee.baseURL;
 
 const capOnOff = "devices.capabilities.on_off";
 const capRange = "devices.capabilities.range";
 const capColor = "devices.capabilities.color_setting";
-const requestTimeoutMs = 10_000;
+const requestTimeoutMs = domain.govee.timeoutMs;
+const endpoint = { state: "/router/api/v1/device/state", control: "/router/api/v1/device/control" } as const;
+const power = { type: capOnOff, instance: "powerSwitch" };
+const dim = { type: capRange, instance: "brightness" };
+const white = { type: capColor, instance: "colorTemperatureK" };
+const rgb = { type: capColor, instance: "colorRgb" };
 
 /** Which light a request is about. */
 interface Target {
@@ -51,7 +58,16 @@ export class GoveeClient {
     } catch (err) {
       throw new Error(`govee ${path}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
-    const raw = (await res.text()).slice(0, 1 << 20);
+    const chunks: Uint8Array[] = [];
+    await transfer(
+      res,
+      domain.govee.maxBytes,
+      () => new Error("Govee response too large"),
+      (chunk) => {
+        chunks.push(chunk);
+      },
+    );
+    const raw = Buffer.concat(chunks).toString("utf8");
     if (res.status !== 200) {
       throw new Error(`govee ${path}: HTTP ${res.status}: ${raw.trim()}`);
     }
@@ -100,57 +116,51 @@ export class GoveeLight implements Device {
 
   /** Reads the cloud's connection flag independently of the power setting. */
   async connection(signal: AbortSignal): Promise<boolean | null> {
-    const payload = await this.#client.post("/router/api/v1/device/state", this.#target, signal);
+    const payload = await this.#client.post(endpoint.state, this.#target, signal);
     return stateValues(payload).online;
   }
 
-  async #control(type: string, instance: string, value: number, signal: AbortSignal): Promise<void> {
-    await this.#client.post(
-      "/router/api/v1/device/control",
-      { ...this.#target, capability: { type, instance, value } },
-      signal,
-    );
+  async #control(capability: Omit<Control["capability"], "value">, value: number, signal: AbortSignal): Promise<void> {
+    await this.#client.post(endpoint.control, { ...this.#target, capability: { ...capability, value } }, signal);
   }
 
   /**
    * Sends each changed field as its own Govee call, power first. Govee's API
    * takes one capability per request.
    */
-  async apply(cmd: Command, signal: AbortSignal): Promise<void> {
+  async apply(command: Command, signal: AbortSignal): Promise<void> {
+    const cmd = applicable(command, this.features());
     if (cmd.on !== null) {
-      await this.#control(capOnOff, "powerSwitch", cmd.on ? 1 : 0, signal);
-    }
-    if (turnsOff(cmd)) {
-      return;
+      await this.#control(power, cmd.on ? 1 : 0, signal);
     }
     if (cmd.brightness !== null) {
-      await this.#control(capRange, "brightness", cmd.brightness, signal);
+      await this.#control(dim, cmd.brightness, signal);
     }
     if (cmd.colorTemperaturePct !== null) {
       const k = kelvinAtPct(this.#minK, this.#maxK, cmd.colorTemperaturePct);
-      await this.#control(capColor, "colorTemperatureK", k, signal);
+      await this.#control(white, k, signal);
     }
     if (cmd.color !== null) {
-      await this.#control(capColor, "colorRgb", cmd.color.toInt(), signal);
+      await this.#control(rgb, cmd.color.toInt(), signal);
     }
   }
 
   /** Asks Govee for the light's current state. */
   async state(signal: AbortSignal): Promise<State> {
-    const payload = await this.#client.post("/router/api/v1/device/state", this.#target, signal);
+    const payload = await this.#client.post(endpoint.state, this.#target, signal);
     const { online, values } = stateValues(payload);
     if (online === false) throw new Error("Device is offline.");
-    const power = values.get("powerSwitch");
-    if (power === undefined) {
+    const powered = values.get(power.instance);
+    if (powered === undefined) {
       throw new Error(`govee state for ${this.id}: no powerSwitch value`);
     }
-    const brightness = values.get("brightness");
+    const brightness = values.get(dim.instance);
     if (brightness === undefined) {
       throw new Error(`govee state for ${this.id}: no brightness value`);
     }
-    const k = values.get("colorTemperatureK") ?? 0;
+    const k = values.get(white.instance) ?? 0;
     return {
-      on: power === 1,
+      on: powered === 1,
       brightness: Math.trunc(brightness),
       colorTemperaturePct: k > 0 ? pctFromKelvin(this.#minK, this.#maxK, Math.trunc(k)) : 0,
     };

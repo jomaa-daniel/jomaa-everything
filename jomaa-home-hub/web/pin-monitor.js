@@ -1,4 +1,6 @@
-import { readSettings, reachesHeader } from "/manage/circuit.js";
+import { readSettings } from "/manage/circuit.js";
+import { reachesHeader } from "./ui/board/power.js";
+import { Signal, pinBus } from "/debug/pico-pins.js";
 
 const element = (tag, text = "") => {
   const node = document.createElement(tag);
@@ -169,7 +171,6 @@ export function renderMonitor({
   outputs,
   gpioFor,
   powerTarget,
-  pinBus,
   rawText,
   readOnly,
   run,
@@ -213,7 +214,7 @@ export function renderMonitor({
   const channels = new Map();
   if (wiring.encoder.enabled) {
     const reading = result.encoder;
-    for (const pin of ["clk", "dt"]) {
+    for (const pin of [Signal.Clk, Signal.Dt]) {
       signal(
         wiring.encoder[pin],
         "IN",
@@ -266,8 +267,8 @@ export function renderMonitor({
     if (driven.includes(part)) continue;
     const main = part.id === "fan-fields";
     const fault = part.querySelector(".sim-output")?.textContent;
-    signal(main ? wiring.fan.pwm : gpioFor(port(part, "pwm")), "OUT", "Fan PWM", fault, "—");
-    signal(main ? wiring.fan.tach : gpioFor(port(part, "tach")), "IN", "Fan tach", "No pulses", "—");
+    signal(main ? wiring.fan.pwm : gpioFor(port(part, Signal.Pwm)), "OUT", "Fan PWM", fault, "—");
+    signal(main ? wiring.fan.tach : gpioFor(port(part, Signal.Tach)), "IN", "Fan tach", "No pulses", "—");
   }
   const powered = (part) =>
     reachesHeader(port(part, "3V3"), powerTarget) && reachesHeader(port(part, "GND"), powerTarget);
@@ -287,8 +288,8 @@ export function renderMonitor({
       );
     }
     if (part.dataset.kind === "oled") {
-      const sda = gpioFor(port(part, "sda")),
-        scl = gpioFor(port(part, "scl"));
+      const sda = gpioFor(port(part, Signal.Sda)),
+        scl = gpioFor(port(part, Signal.Scl));
       const address = readSettings(part).address;
       const fault = !powered(part)
         ? "Connect 3V3 and GND"

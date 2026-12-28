@@ -1,40 +1,68 @@
+import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { assetFiles, pageFiles, panelFiles } from "../dist/browser-assets/catalog.js";
 import { picoHeader } from "../dist/pico-wiring.js";
 
-cpSync(new URL("../web", import.meta.url), new URL("../dist/web", import.meta.url), {
-  recursive: true,
-  filter: (source) => !source.endsWith(".test.js"),
+const hub = new URL("../", import.meta.url);
+const panel = new URL("../jomaa-static-pages/device-panel/", hub);
+const output = new URL("dist/web/", hub);
+mkdirSync(output, { recursive: true });
+const read = (url) => JSON.parse(readFileSync(url, "utf8"));
+const externals = {
+  name: "public-assets",
+  setup(plugin) {
+    plugin.onResolve({ filter: /^[/]/ }, ({ path, kind }) => {
+      if (kind === "entry-point") return;
+      if (!Object.hasOwn(assetFiles, path)) throw new Error("Unregistered browser import " + path);
+      return { path, external: true };
+    });
+  },
+};
+const files = new Set([...Object.values(pageFiles), ...Object.values(assetFiles)].map(([file]) => file));
+const generated = new Map([
+  [
+    "prototype-config.js",
+    `export const layout = ${JSON.stringify(read(new URL("prototype-board.json", hub)))};\nexport const header = ${JSON.stringify(picoHeader)};\n`,
+  ],
+  ["lights-config.mjs", `export default ${JSON.stringify(read(new URL("config.json", panel)))};\n`],
+]);
+const player = spawnSync("python3", [fileURLToPath(new URL("../jomaa-cameras/build.py", hub)), "--player"], {
+  stdio: "inherit",
 });
-
-const prototypeLayout = JSON.parse(readFileSync(new URL("../prototype-board.json", import.meta.url), "utf8"));
-writeFileSync(
-  new URL("../dist/web/prototype-config.js", import.meta.url),
-  `export const layout = ${JSON.stringify(prototypeLayout)};
-export const header = ${JSON.stringify(picoHeader)};
-`,
-);
-
-const panel = new URL("../../jomaa-static-pages/device-panel/", import.meta.url);
-for (const [source, target] of [
-  ["index.html", "lights.html"],
-  ["app.js", "lights.js"],
-  ["controller.mjs", "lights-controller.mjs"],
-  ["hub-gateway.mjs", "lights-hub-gateway.mjs"],
-  ["style.css", "lights.css"],
-]) {
-  cpSync(new URL(source, panel), new URL("../dist/web/" + target, import.meta.url));
-}
-const lightsConfig = JSON.parse(readFileSync(new URL("config.json", panel), "utf8"));
-writeFileSync(
-  new URL("../dist/web/lights-config.mjs", import.meta.url),
-  `export default ${JSON.stringify(lightsConfig)};\n`,
-);
-
-const player = spawnSync(
-  "python3",
-  [fileURLToPath(new URL("../../jomaa-cameras/build.py", import.meta.url)), "--player"],
-  { stdio: "inherit" },
-);
 if (player.status !== 0) process.exit(player.status ?? 1);
+const vendor = read(new URL("../jomaa-cameras/config.json", hub)).player.assets.map((asset) =>
+  asset.file.split("/").at(-1),
+);
+const entries = {};
+for (const file of files) {
+  const destination = new URL(file, output);
+  if (vendor.includes(file)) continue;
+  if (generated.has(file)) {
+    writeFileSync(destination, generated.get(file));
+    continue;
+  }
+  const input = Object.hasOwn(panelFiles, file)
+    ? new URL(panelFiles[file], panel)
+    : new URL(file === "pico-pins.js" ? "dist/" + file : "web/" + file, hub);
+  if (!file.endsWith(".js") && !file.endsWith(".mjs")) {
+    copyFileSync(input, destination);
+    continue;
+  }
+  entries[file] = fileURLToPath(input);
+}
+for (const extension of [".js", ".mjs"]) {
+  const entryPoints = Object.entries(entries)
+    .filter(([file]) => file.endsWith(extension))
+    .map(([file, input]) => ({ in: input, out: file.slice(0, -extension.length) }));
+  await build({
+    entryPoints,
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    outdir: fileURLToPath(output),
+    outExtension: { ".js": extension },
+    plugins: [externals],
+  });
+}

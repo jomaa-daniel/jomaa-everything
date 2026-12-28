@@ -823,6 +823,29 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   assert.ok(await p.locator("#save").isDisabled());
 });
 
+test("An unknown signal in a stored splice leaves the Pico wiring usable without a write", async (t) => {
+  const site = await MockBrowser.open({ modules: [configurationMock()], path: "/debug" });
+  t.after(() => site.close());
+  const { page } = site;
+  await page.locator('[data-target="0123456789abcdef"]').click();
+  await page.locator('[data-splice="sda"]').press("Enter");
+  await page.locator("[data-mode=parallel]").click();
+  await page.locator("[data-trunk=sda]").waitFor();
+  await page.evaluate(`(() => {
+    const key = Object.keys(localStorage).find(key => key.includes('diagram'));
+    const drawing = JSON.parse(localStorage.getItem(key));
+    drawing.items[0].signal = "unknown-signal";
+    localStorage.setItem(key, JSON.stringify(drawing));
+  })()`);
+  await page.reload();
+  await page.locator("#sensor-fields").waitFor();
+  assert.equal(await page.locator("[data-trunk]").count(), 0);
+  assert.equal(await page.locator('[data-gpio="4"]').getAttribute("data-wire"), "sda");
+  await page.locator('[data-signal="sda"]').click();
+  assert.ok(await page.locator("#discard").isVisible());
+  assert.equal(site.network.requests.filter(({ method }) => method === "PUT").length, 0);
+});
+
 test("Parts stay within reach while editing an incomplete circuit", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],

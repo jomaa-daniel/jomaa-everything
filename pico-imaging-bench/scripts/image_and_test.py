@@ -8,29 +8,72 @@ import json
 from pathlib import Path
 import sys
 
-from common import BenchError, HubClient, private_json, provisioner, usb_json, usb_command, verify_reports, wait_for_port
-from flash_pico import FAMILIES, flash, validate_uf2, validate_volume
-from test_pico import progress
+from common import BenchError, HubClient, private_json, progress, provisioner, usb_json, usb_command, verify_reports, wait_for_port
+from flash_pico import Chip, FAMILIES, flash, validate_uf2, validate_volume
+from pico_board import ERASE_FILESYSTEM, Radio
 
 
-def fresh_filesystem(port: str, expected_uid: str | None, transport: str):
+def inspect_runtime(port, expected_uid, radio):
     code = """import machine, ssl, binascii, json, rp2, io, vfs
 assert hasattr(ssl, 'SSLContext') and hasattr(ssl, 'CERT_REQUIRED')
 assert hasattr(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), 'load_verify_locations')
 assert hasattr(vfs, 'VfsLfs2')
 print('JOMAA_BENCH:'+json.dumps({'uniqueId':binascii.hexlify(machine.unique_id()).decode()}))
 """
-    if transport == "native":
+    if radio is Radio.NATIVE:
         code += "import network; assert hasattr(network, 'WLAN')\n"
     else:
         code += "assert hasattr(machine, 'UART') and hasattr(io, 'IOBase')\n"
     info = usb_json(port, code)
     if expected_uid and info["uniqueId"] != expected_uid:
         raise BenchError("serial port belongs to a different device; filesystem was preserved")
-    # UF2 updates can preserve previous main.py and settings. Format the filesystem explicitly.
-    usb_command(port, "exec", "import vfs,rp2; vfs.umount('/'); bdev=rp2.Flash(); "
-                "vfs.VfsLfs2.mkfs(bdev,progsize=256); vfs.mount(vfs.VfsLfs2(bdev,progsize=256),'/')")
     return info
+
+
+def fresh_filesystem(port: str, expected_uid: str | None, transport: str):
+    info = inspect_runtime(port, expected_uid, Radio(transport))
+    usb_command(port, "exec", ERASE_FILESYSTEM)
+    return info
+
+
+def prepare(args, module):
+    args.run_dir.mkdir(parents=True, mode=0o700)
+    prepared = args.run_dir / "prepared"
+    prepare_args = ["--hub-url", args.hub_url, "--id", args.id, "--name", args.name, "--ssid", args.ssid,
+                    "--wifi-transport", args.wifi_transport, "--ca-cert", str(args.ca_cert),
+                    "--interval", str(args.interval), "--output", str(prepared)]
+    for flag, value in [("--wifi-password-file", args.wifi_password_file),
+                        ("--hub-password-file", args.hub_password_file), ("--credential-file", args.credential_file)]:
+        if value:
+            prepare_args += [flag, value]
+    if args.rotate:
+        prepare_args.append("--rotate")
+    if module.main(prepare_args):
+        raise BenchError("credential preparation failed; flashing was not started")
+    # Verify administrator access before erasing hardware, including when a UI credential is supplied.
+    client = HubClient(prepared, args.hub_password_file)
+    client.request("/api/devices/" + args.id)
+    # Rotation preserves the existing UI interval; use the requested bench interval for this run.
+    client.request("/api/devices/" + args.id, {"name": args.name, "intervalSeconds": args.interval}, method="PATCH")
+    config_file = prepared / "device_config.json"
+    config = json.loads(config_file.read_text())
+    config["interval_seconds"] = args.interval
+    config_file.write_text(json.dumps(config, indent=2) + "\n")
+    return prepared, client
+
+
+def install(args, module, metadata, prepared, client):
+    print("Flashing trusted firmware onto the selected BOOTSEL volume.", flush=True)
+    flash(args.uf2, args.sha256, args.bootsel_volume, args.chip)
+    wait_for_port(args.port)
+    device = fresh_filesystem(args.port, args.expected_uid, args.wifi_transport)
+    private_json(args.run_dir / "image.json", {**metadata, **device, "deviceId": args.id,
+                                               "wifiTransport": args.wifi_transport})
+    module.install(args.port, prepared)
+    print("Installed startup reporter. Waiting for new persisted reports.", flush=True)
+    result = verify_reports(client, args.id, 3, args.timeout, progress)
+    private_json(args.run_dir / "report.json", result)
+    print("PASS: %s is %s at %s; startup reporter installed and three reports persisted." % (args.id, result["status"], result["latest"]["ip"]))
 
 
 def main(argv=None):
@@ -38,10 +81,10 @@ def main(argv=None):
     parser.add_argument("--uf2", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--bootsel-volume", type=Path, required=True)
-    parser.add_argument("--chip", choices=FAMILIES, default="rp2040")
+    parser.add_argument("--chip", choices=FAMILIES, default=Chip.RP2040.code)
     parser.add_argument("--port", required=True, help="explicit serial path expected after flashing")
     parser.add_argument("--expected-uid", help="optional known board identity, checked before clearing its filesystem")
-    parser.add_argument("--wifi-transport", choices=("native", "esp8285"), default="native")
+    parser.add_argument("--wifi-transport", choices=[r.value for r in Radio], default=Radio.NATIVE.value)
     parser.add_argument("--hub-url", default="https://hub.jomaa.org")
     parser.add_argument("--id", required=True)
     parser.add_argument("--name", required=True)
@@ -74,39 +117,8 @@ def main(argv=None):
             return 0
         if importlib.util.find_spec("mpremote") is None:
             raise BenchError("run with the isolated USB tools Python from setup_tools.py")
-        args.run_dir.mkdir(parents=True, mode=0o700)
-        prepared = args.run_dir / "prepared"
-        prepare_args = ["--hub-url", args.hub_url, "--id", args.id, "--name", args.name, "--ssid", args.ssid,
-                        "--wifi-transport", args.wifi_transport, "--ca-cert", str(args.ca_cert),
-                        "--interval", str(args.interval), "--output", str(prepared)]
-        for flag, value in [("--wifi-password-file", args.wifi_password_file),
-                            ("--hub-password-file", args.hub_password_file), ("--credential-file", args.credential_file)]:
-            if value:
-                prepare_args += [flag, value]
-        if args.rotate:
-            prepare_args.append("--rotate")
-        if module.main(prepare_args):
-            raise BenchError("credential preparation failed; flashing was not started")
-        # Verify administrator access before erasing hardware, including when a UI credential is supplied.
-        client = HubClient(prepared, args.hub_password_file)
-        client.request("/api/devices/" + args.id)
-        # Rotation preserves the existing UI interval; use the requested bench interval for this run.
-        client.request("/api/devices/" + args.id, {"name": args.name, "intervalSeconds": args.interval}, method="PATCH")
-        config_file = prepared / "device_config.json"
-        config = json.loads(config_file.read_text())
-        config["interval_seconds"] = args.interval
-        config_file.write_text(json.dumps(config, indent=2) + "\n")
-        print("Flashing trusted firmware onto the selected BOOTSEL volume.", flush=True)
-        flash(args.uf2, args.sha256, args.bootsel_volume, args.chip)
-        wait_for_port(args.port)
-        device = fresh_filesystem(args.port, args.expected_uid, args.wifi_transport)
-        private_json(args.run_dir / "image.json", {**metadata, **device, "deviceId": args.id,
-                                                   "wifiTransport": args.wifi_transport})
-        module.install(args.port, prepared)
-        print("Installed startup reporter. Waiting for new persisted reports.", flush=True)
-        result = verify_reports(client, args.id, 3, args.timeout, progress)
-        private_json(args.run_dir / "report.json", result)
-        print("PASS: %s is %s at %s; startup reporter installed and three reports persisted." % (args.id, result["status"], result["latest"]["ip"]))
+        prepared, client = prepare(args, module)
+        install(args, module, metadata, prepared, client)
         return 0
     except Exception as error:
         print("Imaging failed: " + (str(error) if isinstance(error, BenchError) else type(error).__name__), file=sys.stderr)

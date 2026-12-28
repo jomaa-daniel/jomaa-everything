@@ -1,19 +1,52 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
-import { picoDeviceWiring, picoWiring, wiringFeatures, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
+import { isWifiTransport, PicoFeature, validFeatures, type WifiTransport } from "../pico-pins.js";
+import { configuredWiring, picoDeviceWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import { HealthError, type ManagedDevice } from "./store.js";
 
 interface Configuration {
   features: string[];
   installId: string;
   uniqueId: string;
-  transport: string;
+  transport: WifiTransport;
   revision: number;
   appliedRevision: number;
   wiring: PicoWiring;
   reportedWiring: PicoWiring;
   celsius: number | null;
   sensorError: string | null;
+}
+
+function readReport(f: Fields) {
+  const ids = f.list("features");
+  if (!validFeatures(ids, wiringCatalog().features)) throw new HealthError(400, "Invalid installed Pico features");
+  const features = [...ids];
+  if (!features.includes(PicoFeature.Health) || !features.includes(PicoFeature.Wifi))
+    throw new HealthError(400, "Wi-Fi configuration requires an imaged health reporter");
+  const installId = f.string("installId");
+  const uniqueId = f.string("uniqueId");
+  const transport = f.string("transport");
+  if (!isWifiTransport(transport)) throw new HealthError(400, "Invalid Pico transport");
+  const appliedRevision = f.int("appliedRevision");
+  const celsius = f.number("celsius");
+  const sensorError = f.string("sensorError");
+  if (
+    !installId ||
+    !/^[a-f0-9]{32}$/.test(installId) ||
+    !uniqueId ||
+    !/^[a-f0-9]{16}$/.test(uniqueId) ||
+    appliedRevision === null ||
+    appliedRevision < 0 ||
+    (f.value("celsius") !== null && (celsius === null || !Number.isFinite(celsius))) ||
+    (f.value("sensorError") !== null && (sensorError === null || sensorError.length > 240))
+  )
+    throw new HealthError(400, "Invalid Pico configuration report");
+  try {
+    const wiring = picoDeviceWiring(f.value("wiring"), transport, features);
+    return { features, installId, uniqueId, transport, appliedRevision, wiring, celsius, sensorError };
+  } catch {
+    throw new HealthError(400, "Invalid reported wiring");
+  }
 }
 
 export class PicoConfigurations {
@@ -28,12 +61,17 @@ export class PicoConfigurations {
   get(id: string): Configuration | null {
     this.device(id);
     const row = this.db.prepare("SELECT value FROM pico_configuration WHERE device_id=?").get(id);
-    const value = typeof row?.["value"] === "string" ? (parseJson(row["value"]) as Configuration) : null;
-    if (!value) return null;
+    if (!row) return null;
+    const value = row["value"];
+    if (typeof value !== "string") throw new Error("Invalid stored Pico configuration");
+    const fields = new Fields(parseJson(value), "stored Pico configuration");
+    const details = readReport(fields);
+    const revision = fields.int("revision");
+    if (revision === null || revision < details.appliedRevision) throw new Error("Invalid stored Pico revision");
     return {
-      ...value,
-      wiring: picoDeviceWiring(value.wiring, value.transport, value.features),
-      reportedWiring: picoDeviceWiring(value.reportedWiring, value.transport, value.features),
+      ...details,
+      revision,
+      reportedWiring: picoDeviceWiring(fields.value("reportedWiring"), details.transport, details.features),
     };
   }
   private save(id: string, value: Configuration) {
@@ -51,8 +89,7 @@ export class PicoConfigurations {
       throw new HealthError(409, "Install the current imaging firmware over USB to configure this Pico over Wi-Fi.");
     let wiring: PicoWiring;
     try {
-      wiring = picoWiring(value, current.transport, current.features);
-      wiringFeatures(current.features, wiring);
+      wiring = configuredWiring(value, current.transport, current.features);
     } catch (error) {
       throw new HealthError(400, error instanceof Error ? error.message : "Invalid wiring");
     }
@@ -71,45 +108,14 @@ export class PicoConfigurations {
         "celsius",
         "sensorError",
       );
-    const featureIds = f.list("features");
-    const catalog = wiringCatalog().features;
-    if (
-      featureIds.some((id) => typeof id !== "string" || !catalog.some((feature) => feature.id === id)) ||
-      new Set(featureIds).size !== featureIds.length
-    )
-      throw new HealthError(400, "Invalid installed Pico features");
-    const features = featureIds.filter((id): id is string => typeof id === "string");
-    if (!features.includes("health") || !features.includes("wifi"))
-      throw new HealthError(400, "Wi-Fi configuration requires an imaged health reporter");
-    const installId = f.string("installId");
-    const uniqueId = f.string("uniqueId");
-    const transport = f.string("transport");
-    const appliedRevision = f.int("appliedRevision");
-    const celsius = f.number("celsius");
-    const sensorError = f.string("sensorError");
-    if (
-      !installId ||
-      !/^[a-f0-9]{32}$/.test(installId) ||
-      !uniqueId ||
-      !/^[a-f0-9]{16}$/.test(uniqueId) ||
-      (transport !== "native" && transport !== "esp8285") ||
-      appliedRevision === null ||
-      appliedRevision < 0 ||
-      (f.value("celsius") !== null && (celsius === null || !Number.isFinite(celsius))) ||
-      (f.value("sensorError") !== null && (sensorError === null || sensorError.length > 240))
-    )
-      throw new HealthError(400, "Invalid Pico configuration report");
-    let wiring: PicoWiring;
-    try {
-      wiring = picoDeviceWiring(f.value("wiring"), transport, features);
-    } catch {
-      throw new HealthError(400, "Invalid reported wiring");
-    }
+    const details = readReport(f);
+    const { features, uniqueId, installId, appliedRevision, wiring } = details;
     const saved = this.get(id);
     const current = saved?.installId === installId ? saved : null;
     if (
       current &&
       (current.uniqueId !== uniqueId ||
+        current.transport !== details.transport ||
         appliedRevision > current.revision ||
         JSON.stringify(current.features) !== JSON.stringify(features))
     )
@@ -117,16 +123,11 @@ export class PicoConfigurations {
     const acknowledged =
       !current || (appliedRevision === current.revision && JSON.stringify(wiring) === JSON.stringify(current.wiring));
     const configuration = this.save(id, {
-      features,
-      installId,
-      uniqueId,
-      transport,
+      ...details,
       revision: current?.revision ?? appliedRevision,
       appliedRevision: acknowledged ? appliedRevision : current.appliedRevision,
       wiring: current?.wiring ?? wiring,
       reportedWiring: wiring,
-      celsius,
-      sensorError,
     });
     return { revision: configuration.revision, wiring: configuration.wiring };
   }

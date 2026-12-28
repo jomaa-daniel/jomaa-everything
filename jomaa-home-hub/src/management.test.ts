@@ -67,15 +67,21 @@ test("management edits categories, rooms and assignments without changing report
   health.enroll({ id: "pico-test", name: "Pico" });
   const hub = Hub.build(parseConfig(JSON.stringify(cfg)), new GoveeClient("test", "http://127.0.0.1:1"), matter);
   const accounts = new Accounts(":memory:");
-  const origin = await serve(
-    new Api(hub, matter, "management-test", accounts, new Clicks(":memory:"), silentLog, {
-      health,
-      layoutPath: path,
-      organization,
-      secrets: null,
-      picos: null,
-    }).handle,
-  );
+  const api = new Api(hub, matter, "management-test", accounts, new Clicks(":memory:"), silentLog, {
+    health,
+    layoutPath: path,
+    organization,
+    secrets: null,
+    picos: null,
+  });
+  let onRead: (() => void) | undefined;
+  const origin = await serve((req, res) => {
+    if (onRead) {
+      req.once("end", onRead);
+      onRead = undefined;
+    }
+    api.handle(req, res);
+  });
   const headers = {
     Authorization: `Bearer ${ownerSession(accounts, "management-test")}`,
     "Content-Type": "application/json",
@@ -149,14 +155,23 @@ test("management edits categories, rooms and assignments without changing report
     assert.equal((await save({ action: "device.rename", key: "target:lamp", name: "Desk Lamp" })).status, 200);
     assert.equal((await read()).devices.find((device) => device.key === "target:lamp")?.name, "Desk Lamp");
     assert.deepEqual(hub.directGroupsForTarget("lamp"), ["living-room"]);
+    // Start the delete when the server receives the assignment, while its layout write is pending.
+    const received = new Promise<void>((resolve) => {
+      onRead = resolve;
+    });
+    const assignment = { action: "device.assign", key: "matter:3", typeId: type.id, groupIds: [office.id] };
     const concurrent = await Promise.all([
-      save({ action: "device.assign", key: "matter:3", typeId: type.id, groupIds: [office.id] }),
-      save({ action: "type.delete", id: type.id }),
+      save(assignment),
+      received.then(() => save({ action: "type.delete", id: type.id })),
     ]);
     assert.deepEqual(
       concurrent.map((response) => response.status),
       [200, 200],
     );
+    assert.deepEqual(hub.groupsForMatter(3), ["Office"]);
+    assert.equal(organization.assignedType("matter:3"), null);
+    // A later request for the deleted type must fail before it changes the room.
+    assert.equal((await save({ ...assignment, groupIds: [] })).status, 400);
     assert.deepEqual(hub.groupsForMatter(3), ["Office"]);
     assert.equal(organization.assignedType("matter:3"), null);
     assert.equal((await save({ action: "group.rename", id: office.id, name: "Study" })).status, 200);

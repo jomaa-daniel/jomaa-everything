@@ -1,4 +1,4 @@
-import { GoveeLight } from "../govee.js";
+import type { GoveeLight } from "../govee.js";
 import type { Hub, DeviceTarget } from "../hub.js";
 import { settings } from "../settings.js";
 
@@ -19,32 +19,18 @@ export class Connectivity {
 
   async govee(): Promise<Array<DeviceTarget & ConnectionStatus>> {
     const signal = AbortSignal.timeout(settings.health.goveeStatusTimeoutSeconds * 1000);
-    const targets = this.hub.list().filter((target): target is DeviceTarget => target.kind === "govee");
-    const results = new Map<string, ConnectionStatus>();
-    let next = 0;
-    const worker = async () => {
-      while (next < targets.length) {
-        const target = targets[next++];
-        if (!target) return;
-        const device = this.hub.get(target.id);
-        if (!(device instanceof GoveeLight)) {
-          results.set(target.id, {
-            status: "unknown",
-            checkedAt: this.now(),
-            statusSource: "Govee cloud",
-            reason: "Connection checking is unavailable.",
-          });
-          continue;
-        }
-        results.set(target.id, await this.check(device, signal));
+    const bindings = this.hub.cloudLights();
+    const work = bindings.entries();
+    const results: Array<DeviceTarget & ConnectionStatus> = [];
+    const consume = async () => {
+      for (const [index, { device, target }] of work) {
+        results[index] = { ...target, ...(await this.check(device, signal)) };
       }
     };
-    await Promise.all(Array.from({ length: Math.min(targets.length, settings.health.goveeStatusConcurrency) }, worker));
-    return targets.map((target) => {
-      const result = results.get(target.id);
-      if (!result) throw new Error("Connection result is missing");
-      return { ...target, ...result };
-    });
+    await Promise.all(
+      Array.from({ length: Math.min(bindings.length, settings.health.goveeStatusConcurrency) }, consume),
+    );
+    return results;
   }
 
   private check(device: GoveeLight, signal: AbortSignal): Promise<ConnectionStatus> {

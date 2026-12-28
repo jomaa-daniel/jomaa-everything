@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { components, picoParts } from "./circuit.js";
+import { wiringGroups } from "../dist/pico-pins.js";
 import { picoHeader } from "../dist/pico-wiring.js";
 import {
   footprints,
@@ -38,7 +39,8 @@ test("prototype starter uses one PWM junction and independent tach returns", () 
 });
 
 test("every Pico Debug palette part can be added as a physical footprint or an external device", () => {
-  const sharedKinds = Object.keys(picoParts).concat(
+  assert.deepEqual(new Set(Object.keys(picoParts)), new Set(wiringGroups));
+  const sharedKinds = wiringGroups.concat(
     Object.entries(components)
       .filter(([, part]) => !part.inline)
       .map(([kind]) => kind),

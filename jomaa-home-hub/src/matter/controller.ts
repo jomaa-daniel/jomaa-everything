@@ -1,46 +1,23 @@
-// The hub's Matter controller. It runs the Open Home Foundation Matter server's
-// controller library (https://github.com/matter-js/matterjs-server) inside the
-// hub process, and the hub calls it directly. The
-// controller owns the Matter fabric: pairing, Thread and Wi-Fi credentials,
-// and device sessions, and keeps a live copy of every node's attributes.
 import "./preinit.js";
-// Registers vendor clusters; must load before the controller finalizes the cluster model.
-import "@matter-server/custom-clusters";
-import {
-  ConfigStorage,
-  Environment,
-  Logger,
-  LogLevel,
-  MatterController,
-  ServerError,
-} from "@matter-server/ws-controller";
-import { MatterError as MatterJsError, NodeConnectionState, NodeId, ObserverGroup } from "@matter/main";
+import { Fabric, type MatterOptions, type Running } from "./fabric.js";
+import { NodeId } from "@matter/main";
 import { DeviceClassification, Matter as MatterModel } from "@matter/main/model";
-import { ClusterId, EndpointNumber, ManualPairingCodeCodec, QrPairingCodeCodec } from "@matter/main/types";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Log } from "../log.js";
-import { MatterInventory, MatterMonitor, uptimeAttribute, uptimeSeconds } from "./inventory.js";
+import { ClusterId, EndpointNumber } from "@matter/main/types";
+import { domain } from "../domain-settings.js";
+import { call } from "./protocol.js";
+import { Pairing } from "./pairing.js";
 import {
   abortable,
   MatterError,
   MatterNotReadyError,
   summarize,
-  type CommissionableDevice,
-  type CommissionedNode,
   type MatterAdmin,
   type MatterNode,
   type MatterNodes,
   type NodeSummary,
 } from "./nodes.js";
-
-// The hub's vendor and fabric. Changing them means a new fabric (storage
-// "server-1-fff1" holds the current one), so every device must be re-paired.
-const vendorId = 0xfff1;
-const fabricId = 1;
-const maxNodeIdAttempts = 5;
-const credentialId = ConfigStorage.DEFAULT_CREDENTIAL_ID;
+export { selectedCommissioningRequest } from "./pairing.js";
+export type { MatterOptions } from "./fabric.js";
 
 function deviceTypeName(id: number): string | null {
   const type = MatterModel.deviceTypes.find((candidate) => candidate.id === id);
@@ -48,225 +25,64 @@ function deviceTypeName(id: number): string | null {
   return type?.name.replace(/([a-z0-9])([A-Z])/g, "$1 $2") ?? `Device type 0x${id.toString(16)}`;
 }
 
-export interface MatterOptions {
-  storagePath: string;
-  /** HCI id of the Bluetooth adapter for pairing new devices; null leaves Bluetooth off. */
-  bluetoothAdapter: number | null;
-  log: Log;
-}
-
-/** The library version, which the controller reports as its software version. */
-function controllerVersion(): string {
-  const entry = fileURLToPath(import.meta.resolve("@matter-server/ws-controller"));
-  const pkg = JSON.parse(readFileSync(join(dirname(entry), "../../package.json"), "utf8")) as { version: string };
-  return pkg.version;
-}
-
-function matterLogLevel(name: string): LogLevel {
-  switch (name.toLowerCase()) {
-    case "debug":
-      return LogLevel.DEBUG;
-    case "info":
-      return LogLevel.INFO;
-    case "warn":
-      return LogLevel.WARN;
-    case "error":
-      return LogLevel.ERROR;
-    default:
-      return LogLevel.NOTICE;
-  }
-}
-
-/** The parts of a started controller. */
-interface Running {
-  config: ConfigStorage;
-  controller: MatterController;
-  handler: MatterController["commandHandler"];
-}
-
-type CommissioningRequest = Parameters<MatterController["commandHandler"]["commissionNode"]>[0];
-type SelectedCommissioningRequest = Extract<CommissioningRequest, { passcode: number; longDiscriminator: number }>;
-
-/**
- * The embedded controller. Start it with run; until it has loaded the
- * commissioned nodes, calls fail with MatterNotReadyError.
- */
+/** One start loop owns retries. Shutdown waits for any partial start to settle. */
 export class Matter implements MatterNodes, MatterAdmin {
-  readonly #opts: MatterOptions;
-  readonly #env = Environment.default;
-  // Set as each part comes up, so a failed start can close what it opened.
-  #config: ConfigStorage | null = null;
-  #controller: MatterController | null = null;
-  #running: Running | null = null;
-  #starting: Promise<Running> | null = null;
   readonly #stopping = new AbortController();
-  readonly #registering = new Set<string>();
-  readonly #inventory: MatterInventory;
-  #monitor: MatterMonitor | null = null;
-  #observers = new ObserverGroup();
+  readonly #fabric: Fabric;
+  readonly #pairing: Pairing;
+  #running: Running | null = null;
+  #opening: Promise<void> | undefined;
+  #closing: Promise<void> | undefined;
 
-  #recordContact(nodeId: number, uptime?: number | null): void {
-    try {
-      this.#inventory.seen(nodeId, uptime);
-    } catch (err) {
-      this.#opts.log.warn("matter contact recording failed", { nodeId, err });
-    }
+  constructor(private readonly opts: MatterOptions) {
+    this.#fabric = new Fabric(opts);
+    this.#pairing = new Pairing(() => this.#require(), opts.log);
   }
-
-  constructor(opts: MatterOptions) {
-    this.#opts = opts;
-    this.#inventory = new MatterInventory(join(opts.storagePath, "inventory.sqlite"));
-    Logger.level = matterLogLevel(process.env["MATTER_LOG_LEVEL"] ?? "");
-    // The hub handles SIGINT and SIGTERM and stops the controller itself.
-    this.#env.vars.set("runtime.signals", false);
-    this.#env.vars.set("storage.path", opts.storagePath);
-    if (opts.bluetoothAdapter !== null) {
-      this.#env.vars.set("ble.enable", true);
-      this.#env.vars.set("ble.hci.id", opts.bluetoothAdapter);
-    }
-  }
-
-  get ready(): boolean {
+  get ready() {
     return this.#running !== null;
   }
-
-  /** Starts the controller, retrying with backoff until it runs or stop is called. */
-  async run(): Promise<void> {
-    const log = this.#opts.log;
-    let backoff = 1000;
-    while (!this.#stopped()) {
+  run() {
+    return (this.#opening ??= this.#open());
+  }
+  async #open() {
+    const { signal } = this.#stopping;
+    const { log } = this.opts;
+    let delay = domain.matter.initialRetryMs;
+    const stopping = () => signal.aborted;
+    while (!stopping()) {
       try {
-        this.#starting = this.#start();
-        const running = await this.#starting;
-        if (this.#stopped()) {
-          // stop() waited for this start and closes what it opened.
-          return;
-        }
+        const running = await this.#fabric.start();
+        if (stopping()) return;
+        this.#fabric.monitor(running);
         this.#running = running;
-        this.#monitor = new MatterMonitor(
-          {
-            nodes: () =>
-              running.handler.getNodeIds().map((id) => {
-                const data = running.handler.getNodeDetails(id);
-                const listed = data.attributes["0/51/65531"];
-                return {
-                  nodeId: Number(id),
-                  available: data.available,
-                  supportsUptime: uptimeAttribute in data.attributes || (Array.isArray(listed) && listed.includes(2)),
-                };
-              }),
-            hasNode: (nodeId) => running.handler.hasNode(NodeId(BigInt(nodeId))),
-            read: (nodeId, paths) => running.handler.handleReadAttributes(NodeId(BigInt(nodeId)), paths, true),
-          },
-          this.#inventory,
-          log,
-        );
-        this.#monitor.start();
         log.info("matter controller started", {
-          storage: this.#opts.storagePath,
+          storage: this.opts.storagePath,
           nodes: running.handler.getNodeIds().length,
         });
         return;
       } catch (err) {
-        if (this.#stopped()) {
-          return;
-        }
-        log.error("matter controller failed to start", { err, retry_in: `${backoff / 1000}s` });
-        await this.#teardown();
-        await sleep(backoff, this.#stopping.signal);
-        backoff = Math.min(backoff * 2, 30_000);
+        if (stopping()) return;
+        this.#running = null;
+        log.error("matter controller failed to start", { err, retry_in: `${delay / 1000}s` });
+        await this.#fabric.teardown();
+        if (stopping()) return;
+        await sleep(delay, signal);
+        delay = Math.min(delay * 2, domain.matter.maxRetryMs);
       }
     }
   }
-
-  /** Whether stop was called; read through a method because it changes while run awaits. */
-  #stopped(): boolean {
-    return this.#stopping.signal.aborted;
-  }
-
-  async #start(): Promise<Running> {
-    const config = await ConfigStorage.create(this.#env);
-    this.#config = config;
-    const controller = await MatterController.create(
-      this.#env,
-      config,
-      {
-        serverVersion: controllerVersion(),
-        bleProxyEnabled: false,
-        // The hub doesn't show Thread network diagnostics; pairing over Thread doesn't need them.
-        disableThreadDiagnostics: true,
-        otaUpload: { tempDir: join(this.#opts.storagePath, "ota-uploads") },
-      },
-      { vendorId, fabricId },
-    );
-    this.#controller = controller;
-    const handler = controller.commandHandler;
-    this.#observers.on(handler.events.nodeStateChanged, (id, state) => {
-      if (state === NodeConnectionState.Connected) {
-        this.#recordContact(Number(id));
-        this.#monitor?.refreshCapabilities(Number(id));
-      }
-    });
-    this.#observers.on(handler.events.attributeChanged, (id, data) => {
-      if (data.value === undefined) return;
-      const { endpointId, clusterId, attributeId } = data.path;
-      this.#recordContact(
-        Number(id),
-        `${endpointId}/${clusterId}/${attributeId}` === uptimeAttribute ? uptimeSeconds(data.value) : undefined,
-      );
-    });
-    this.#observers.on(handler.events.eventChanged, (id, data) => {
-      if (data.events.length) this.#recordContact(Number(id));
-    });
-    this.#observers.on(handler.events.nodeAdded, (id) => {
-      this.#recordContact(Number(id));
-      this.#monitor?.refreshCapabilities(Number(id));
-    });
-    this.#observers.on(handler.events.nodeStructureChanged, (id) => this.#monitor?.refreshCapabilities(Number(id)));
-    this.#observers.on(handler.events.nodeDecommissioned, (id) => {
-      try {
-        this.#inventory.remove(Number(id));
-      } catch (err) {
-        this.#opts.log.warn("matter inventory removal failed", { nodeId: Number(id), err });
-      }
-    });
-    await controller.otaUploads.cleanupOrphans();
-    // Starts the controller, loads each node's attributes and connects to them.
-    await controller.commandHandler.initializeNodes();
-    return { config, controller, handler: controller.commandHandler };
-  }
-
-  /** Stops the controller and flushes its storage. */
-  async stop(): Promise<void> {
+  stop() {
     this.#stopping.abort();
-    // Let a start in progress finish, so nothing it opens is left running.
-    await this.#starting?.catch(() => undefined);
-    await this.#teardown();
-    this.#inventory.close();
-    await this.#env.runtime.close();
-  }
-
-  async #teardown(): Promise<void> {
-    this.#monitor?.stop();
-    this.#monitor = null;
-    this.#observers.close();
-    this.#observers = new ObserverGroup();
     this.#running = null;
-    const log = this.#opts.log;
-    try {
-      await this.#controller?.stop();
-    } catch (err) {
-      log.warn("stopping the matter controller failed", { err });
-    }
-    try {
-      await this.#config?.close();
-    } catch (err) {
-      log.warn("closing matter config storage failed", { err });
-    }
-    this.#controller = null;
-    this.#config = null;
+    return (this.#closing ??= this.#close());
   }
-
+  async #close() {
+    try {
+      await this.#opening;
+    } finally {
+      await this.#fabric.close();
+    }
+  }
   /** The running controller's parts; throws until it has started. */
   #require(): Running {
     if (this.#running === null) {
@@ -290,7 +106,7 @@ export class Matter implements MatterNodes, MatterAdmin {
       available: d.available,
       isBridge: d.is_bridge,
       attributes: d.attributes,
-      ...this.#inventory.get(nodeId),
+      ...this.#fabric.inventory.get(nodeId),
     };
   }
 
@@ -309,28 +125,11 @@ export class Matter implements MatterNodes, MatterAdmin {
     return Promise.resolve().then(() => {
       const { handler } = this.#require();
       if (!handler.hasNode(NodeId(BigInt(nodeId)))) throw new MatterError("Matter node is not paired with this hub");
-      this.#inventory.rename(nodeId, name);
+      this.#fabric.inventory.rename(nodeId, name);
       const node = this.node(nodeId);
       if (node === null) throw new MatterError("Matter node is not paired with this hub");
       return summarize(node, deviceTypeName);
     });
-  }
-
-  /** Discovers commissioning advertisements over mDNS without Bluetooth. */
-  async discover(signal: AbortSignal): Promise<CommissionableDevice[]> {
-    const { handler } = this.#require();
-    const devices = await call(abortable(handler.handleDiscovery({}), signal));
-    return devices.map((device) => ({
-      instanceName: device.instanceName,
-      deviceName: device.deviceName,
-      vendorId: device.vendorId,
-      productId: device.productId,
-      deviceType: device.deviceType,
-      longDiscriminator: device.longDiscriminator,
-      commissioningMode: device.commissioningMode,
-      addresses: device.addresses ?? [],
-      port: device.port,
-    }));
   }
 
   /** Invokes a cluster command on one endpoint of a node. */
@@ -342,6 +141,7 @@ export class Matter implements MatterNodes, MatterAdmin {
     payload: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<void> {
+    signal.throwIfAborted();
     const { handler } = this.#require();
     await call(
       abortable(
@@ -355,168 +155,29 @@ export class Matter implements MatterNodes, MatterAdmin {
         signal,
       ),
     );
-    this.#recordContact(nodeId);
+    this.#fabric.recordContact(nodeId);
   }
 
-  /**
-   * Pairs a new device using its QR code ("MT:...") or manual pairing code.
-   * Set networkOnly for devices already on the network, so the controller
-   * doesn't try Bluetooth. Wi-Fi and Thread devices need credentials set first.
-   */
-  async commission(code: string, networkOnly: boolean, signal: AbortSignal): Promise<CommissionedNode> {
-    return this.#commission(code.startsWith("MT:") ? { qrCode: code } : { manualCode: code }, networkOnly, signal);
+  discover(signal: AbortSignal) {
+    return this.#pairing.discover(signal);
   }
-
-  /** Pairs the selected network advertisement with the supplied setup code. */
-  async register(code: string, instanceName: string, signal: AbortSignal): Promise<CommissionedNode> {
-    if (this.#registering.has(instanceName)) throw new MatterError("This device is already being paired.");
-    this.#registering.add(instanceName);
-    try {
-      const devices = await this.discover(signal);
-      const device = devices.find((candidate) => candidate.instanceName === instanceName);
-      if (device === undefined || device.commissioningMode === 0) {
-        throw new MatterError("This device is no longer accepting pairing. Enable pairing and scan again.");
-      }
-      const request = selectedCommissioningRequest(code, device);
-      return await this.#commission(request, true, signal);
-    } finally {
-      this.#registering.delete(instanceName);
-    }
+  register(code: string, instanceName: string, signal: AbortSignal) {
+    return this.#pairing.register(code, instanceName, signal);
   }
-
-  async #commission(
-    request: CommissioningRequest,
-    networkOnly: boolean,
-    signal: AbortSignal,
-  ): Promise<CommissionedNode> {
-    const { controller, config, handler } = this.#require();
-
-    // Only hand over stored credentials whose values are actually present.
-    const wifi = config.getWifiCredentials(credentialId);
-    const thread = config.getThreadCredentials(credentialId);
-    const useRadio = !networkOnly && handler.bleEnabled;
-    const credentials = {
-      ...(useRadio && wifi?.ssid && wifi.credentials
-        ? { wifiCredentials: { wifiSsid: wifi.ssid, wifiCredentials: wifi.credentials } }
-        : {}),
-      ...(useRadio && thread?.dataset
-        ? { threadCredentials: { networkName: "", operationalDataset: thread.dataset } }
-        : {}),
-    };
-
-    const pair = async (): Promise<NodeId> => {
-      // Attestation certificates must be loaded before pairing.
-      await controller.certificateService();
-      // The stored node id counter can drift from the fabric; on a conflict,
-      // take the next id.
-      for (let attempt = 1; ; attempt++) {
-        const nodeId = NodeId(await config.allocateNodeId((id) => handler.isNodeIdInUse(NodeId(id))));
-        try {
-          const { nodeId: paired } = await handler.commissionNode({
-            nodeId,
-            onNetworkOnly: networkOnly,
-            ...request,
-            ...credentials,
-          });
-          return paired;
-        } catch (err) {
-          if (attempt >= maxNodeIdAttempts || !isIdentityConflict(err)) {
-            throw err;
-          }
-          this.#opts.log.warn("matter node id already in use, retrying with the next", { nodeId: String(nodeId) });
-        }
-      }
-    };
-
-    const nodeId = await call(abortable(pair(), signal));
-    const d = handler.getNodeDetails(nodeId);
-    return { node_id: Number(nodeId), available: d.available, is_bridge: d.is_bridge };
+  commission(code: string, networkOnly: boolean, signal: AbortSignal) {
+    return this.#pairing.commission(code, networkOnly, signal);
   }
-
-  /** Sets the Wi-Fi network handed to devices during pairing. */
-  async setWiFiCredentials(ssid: string, password: string): Promise<void> {
-    const { config } = this.#require();
-    await call(config.setWifiCredentials(credentialId, ssid, password));
+  setWiFiCredentials(ssid: string, password: string) {
+    return this.#pairing.setWiFiCredentials(ssid, password);
   }
-
-  /** Sets the Thread network handed to devices during pairing. */
-  async setThreadDataset(dataset: string): Promise<void> {
-    const { config } = this.#require();
-    if (!/^[0-9a-fA-F]+$/.test(dataset) || dataset.length % 2 !== 0) {
-      throw new MatterError(
-        "Invalid Thread operational dataset: must be a non-empty hex string with even length (each byte is two hex characters)",
-      );
-    }
-    await call(config.setThreadCredentials(credentialId, dataset));
+  setThreadDataset(dataset: string) {
+    return this.#pairing.setThreadDataset(dataset);
   }
-
   /** Unpairs a node from the hub's Matter fabric. */
   async removeNode(nodeId: number, signal: AbortSignal): Promise<void> {
     const { handler } = this.#require();
     await call(abortable(handler.removeNode(NodeId(BigInt(nodeId))), signal));
   }
-}
-
-/** Decodes a setup code and restricts commissioning to the selected advertisement. */
-export function selectedCommissioningRequest(code: string, device: CommissionableDevice): SelectedCommissioningRequest {
-  let passcode: number;
-  let matches: boolean;
-  try {
-    if (code.startsWith("MT:")) {
-      const payloads = QrPairingCodeCodec.decode(code);
-      const payload = payloads[0];
-      if (payloads.length !== 1 || payload === undefined) {
-        throw new MatterError("Use the setup code for one device.");
-      }
-      passcode = payload.passcode;
-      matches =
-        payload.discriminator === device.longDiscriminator &&
-        (payload.vendorId === undefined || device.vendorId < 0 || payload.vendorId === device.vendorId) &&
-        (payload.productId === undefined || device.productId < 0 || payload.productId === device.productId);
-    } else {
-      const payload = ManualPairingCodeCodec.decode(code);
-      passcode = payload.passcode;
-      matches =
-        payload.shortDiscriminator === device.longDiscriminator >> 8 &&
-        (payload.vendorId === undefined || device.vendorId < 0 || payload.vendorId === device.vendorId) &&
-        (payload.productId === undefined || device.productId < 0 || payload.productId === device.productId);
-    }
-  } catch {
-    throw new MatterError("Invalid Matter setup code. Check the digits or paste the complete MT: QR payload.");
-  }
-  if (!matches) throw new MatterError("This setup code does not match the selected device.");
-  const ip = device.addresses[0];
-  return {
-    passcode,
-    longDiscriminator: device.longDiscriminator,
-    ...(ip === undefined ? {} : { knownAddress: { ip, port: device.port } }),
-  };
-}
-
-/**
- * Waits for a controller call, reporting what the controller rejected as a
- * MatterError. Aborts (the request ran out of time) pass through unchanged.
- */
-async function call<T>(p: Promise<T>): Promise<T> {
-  try {
-    return await p;
-  } catch (err) {
-    if (err instanceof DOMException || err instanceof MatterError) {
-      throw err;
-    }
-    const message = err instanceof ServerError || err instanceof Error ? err.message : String(err);
-    throw new MatterError(message, err);
-  }
-}
-
-/** Whether an error (or any error in its cause chain) is a matter.js node id collision. */
-function isIdentityConflict(error: unknown): boolean {
-  for (let current: unknown = error; current instanceof Error; current = current.cause) {
-    if (current instanceof MatterJsError && current.id === "identity-conflict") {
-      return true;
-    }
-  }
-  return false;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

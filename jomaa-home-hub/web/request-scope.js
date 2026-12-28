@@ -2,7 +2,16 @@
 export class RequestScope {
   #active = new Map();
 
-  begin(key) {
+  /** Each operation replaces only its own pending request. */
+  operation() {
+    const operation = {
+      begin: () => this.#begin(operation),
+      cancel: () => this.#cancel(operation),
+    };
+    return operation;
+  }
+
+  #begin(key) {
     const controller = new AbortController();
     const previous = this.#active.get(key);
     this.#active.set(key, controller);
@@ -17,7 +26,7 @@ export class RequestScope {
     };
   }
 
-  cancel(key) {
+  #cancel(key) {
     const controller = this.#active.get(key);
     this.#active.delete(key);
     controller?.abort();

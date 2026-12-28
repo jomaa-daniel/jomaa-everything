@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { PicoFeature, Radio } from "../pico-pins.js";
 import { PicoConfigurations } from "./pico-configuration.js";
 import { PicoDebug } from "./pico-debug.js";
 import { HealthStore } from "./store.js";
-import { picoWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
+import { configuredWiring, encoderReading, simulatedWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 
 const report = (wiring: PicoWiring = wiringCatalog().defaults, appliedRevision = 0) => ({
   features: ["wifi", "health", "mcp9808", "fan"],
@@ -19,24 +20,24 @@ const report = (wiring: PicoWiring = wiringCatalog().defaults, appliedRevision =
 
 test("Pico wiring rejects unavailable pins, wrong buses and collisions", () => {
   const wiring = wiringCatalog().defaults;
-  assert.deepEqual(picoWiring(wiring, "esp8285"), wiring);
+  assert.deepEqual(simulatedWiring(wiring, "esp8285"), wiring);
   assert.throws(
-    () => picoWiring({ ...wiring, sensor: { ...wiring.sensor, enabled: true, sda: 0, scl: 1 } }, "esp8285"),
+    () => simulatedWiring({ ...wiring, sensor: { ...wiring.sensor, enabled: true, sda: 0, scl: 1 } }, "esp8285"),
     /radio/,
   );
-  assert.throws(() => picoWiring({ ...wiring, sensor: { ...wiring.sensor, scl: 7 } }, "native"), /bus/);
-  assert.throws(() => picoWiring({ ...wiring, fan: { enabled: true, pwm: 23, tach: null } }, "native"), /header/);
+  assert.throws(() => simulatedWiring({ ...wiring, sensor: { ...wiring.sensor, scl: 7 } }, "native"), /bus/);
+  assert.throws(() => simulatedWiring({ ...wiring, fan: { enabled: true, pwm: 23, tach: null } }, "native"), /header/);
   assert.throws(
     () =>
-      picoWiring(
+      simulatedWiring(
         { ...wiring, sensor: { ...wiring.sensor, enabled: true }, fan: { enabled: true, pwm: 4, tach: 14 } },
         "native",
       ),
     /separate/,
   );
-  assert.throws(() => picoWiring({ ...wiring, fan: { enabled: true, pwm: 15, tach: 15 } }, "native"), /separate/);
+  assert.throws(() => simulatedWiring({ ...wiring, fan: { enabled: true, pwm: 15, tach: 15 } }, "native"), /separate/);
   assert.deepEqual(
-    picoWiring(
+    simulatedWiring(
       { ...wiring, sensor: { ...wiring.sensor, sda: 8, scl: 17 }, fan: { enabled: true, pwm: 22, tach: null } },
       "native",
     ).fan,
@@ -49,20 +50,20 @@ test("Raw capture shares the sensor's controller and reserves the other controll
   const features = ["i2c", "mcp9808", "fan"];
   const sensor = { ...defaults.sensor, enabled: true };
   const wiring = { ...defaults, sensor };
-  assert.deepEqual(picoWiring(wiring, "esp8285", features), wiring);
+  assert.deepEqual(configuredWiring(wiring, "esp8285", features), wiring);
 
   const moved = {
     ...wiring,
     sensor: { ...sensor, sda: 8, scl: 9 },
     fan: { ...defaults.fan, enabled: true, pwm: 4 },
   };
-  assert.deepEqual(picoWiring(moved, "esp8285", features), moved);
+  assert.deepEqual(configuredWiring(moved, "esp8285", features), moved);
   assert.throws(
-    () => picoWiring({ ...moved, fan: { ...moved.fan, pwm: 6 } }, "esp8285", features),
+    () => configuredWiring({ ...moved, fan: { ...moved.fan, pwm: 6 } }, "esp8285", features),
     /raw I²C logging pins/,
   );
   assert.throws(
-    () => picoWiring({ ...moved, sensor: { ...moved.sensor, enabled: false } }, "esp8285", features),
+    () => configuredWiring({ ...moved, sensor: { ...moved.sensor, enabled: false } }, "esp8285", features),
     /raw I²C logging pins/,
   );
 });
@@ -89,6 +90,10 @@ test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins"
     const queued = store.configurations.write("pico-test", desired);
     assert.equal(queued.revision, 1);
     assert.equal(queued.appliedRevision, 0);
+    for (const invalid of [{ transport: "unknown-radio" }, { features: [...initial.features, "unknown-function"] }]) {
+      assert.throws(() => store.configurations.report("pico-test", { ...initial, ...invalid }), /transport|features/i);
+      assert.deepEqual(store.configurations.get("pico-test"), queued);
+    }
     assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 1, wiring: desired });
     store.configurations.report("pico-test", report(initial.wiring, 1));
     assert.equal(store.configurations.get("pico-test")?.appliedRevision, 0);
@@ -171,6 +176,20 @@ test("Fan and sensor wiring and live samples work without encoder or strip field
   assert.deepEqual(configurations.report(id, current), { revision: revision + 1, wiring: next.wiring });
   configurations.report(id, { ...current, appliedRevision: revision + 1, wiring: next.wiring });
   assert.equal(configurations.get(id)?.appliedRevision, revision + 1);
+
+  const persisted = db.prepare("SELECT value FROM pico_configuration WHERE device_id = ?").get(id)?.["value"];
+  assert.equal(typeof persisted, "string");
+  for (const [field, invalid] of [
+    ["transport", "unknown-radio"],
+    ["features", [...features, "unknown-function"]],
+  ] as const) {
+    const update = db.prepare("UPDATE pico_configuration SET value = ? WHERE device_id = ?");
+    const corrupted = JSON.stringify({ ...configurations.get(id), [field]: invalid });
+    update.run(corrupted, id);
+    assert.throws(() => configurations.write(id, defaults), /transport|features/i);
+    assert.equal(db.prepare("SELECT value FROM pico_configuration WHERE device_id = ?").get(id)?.["value"], corrupted);
+    update.run(String(persisted), id);
+  }
 });
 
 test("Reported image features limit Wi-Fi configuration without changing the installed image", () => {
@@ -206,5 +225,35 @@ test("Reported image features limit Wi-Fi configuration without changing the ins
     );
   } finally {
     store.close();
+  }
+});
+
+test("The encoder switch can monitor clicks or target an enabled output without a standalone button", () => {
+  const defaults = wiringCatalog().defaults;
+  const encoder = { ...defaults.encoder, enabled: true };
+  const features = [PicoFeature.Encoder, PicoFeature.Strip];
+  const configure = (control: object) =>
+    configuredWiring(
+      { ...defaults, encoder: { ...encoder, ...control }, strip: { ...defaults.strip, enabled: true } },
+      Radio.Esp8285,
+      features,
+    ).encoder;
+  assert.deepEqual(configure({}), encoder);
+  assert.deepEqual(configure({ sw: 19 }), { ...encoder, sw: 19 });
+  assert.deepEqual(configure({ sw: 19, target: "strip" }), { ...encoder, sw: 19, target: "strip" });
+  assert.throws(() => configure({ target: "strip" }), /Connect SW/);
+  assert.throws(() => configure({ sw: encoder.clk }), /separate/);
+  assert.throws(() => configure({ sw: 0 }), /radio/);
+  assert.throws(() => configure({ sw: 19, target: "fan" }), /enabled button target/);
+  assert.throws(() => configure({ sw: 19, target: "unknown" }), /enabled button target/);
+});
+
+test("A switch reading includes both its input level and its count of debounced releases", () => {
+  const rotation = { clk: 0, dt: 1, position: -3 };
+  assert.deepEqual(encoderReading(rotation), rotation);
+  const pressed = { ...rotation, sw: 0, clicks: 3 };
+  assert.deepEqual(encoderReading(pressed), pressed);
+  for (const invalid of [{ sw: 0 }, { clicks: 0 }, { sw: 2, clicks: 0 }, { sw: 1, clicks: -1 }]) {
+    assert.throws(() => encoderReading({ ...rotation, ...invalid }), /switch reading/);
   }
 });

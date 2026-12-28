@@ -4,27 +4,14 @@ import { RequestScope } from "/home/request-scope.js";
 import { CameraController } from "/cameras/controller.js";
 import { CameraView } from "/cameras/view.js";
 
-const json = createJsonClient();
-const camerasPath = "/api/cameras";
-const cameraPath = (id) => `${camerasPath}/${encodeURIComponent(id)}`;
+import { cameraGateway } from "./ui/cameras/gateway.js";
 const view = new CameraView({
   createPlayer: (video, options) => videojs(video, options),
   playClip: (id, kind) => controller.playClip(id, kind),
 });
 
 const controller = new CameraController({
-  gateway: {
-    readSession: (options) => json.request("/api/session", options),
-    readInventory: (options) => json.request(camerasPath, options),
-    readHistory: (id, before, options) =>
-      json.request(
-        cameraPath(id) + "/history" + (before === null ? "" : `?before=${encodeURIComponent(before)}`),
-        options,
-      ),
-    signIn: (body, options) => json.request("/api/login", { ...options, method: "POST", body }),
-    signOut: (options) => json.request("/api/logout", { ...options, method: "POST", body: {} }),
-    recordingUrl: (id, start, end) => `${cameraPath(id)}/recordings/${start}/${end}/clip.mp4`,
-  },
+  gateway: cameraGateway(createJsonClient()),
   clock: {
     setTimeout: (callback, delay) => window.setTimeout(callback, delay),
     clearTimeout: (timer) => window.clearTimeout(timer),

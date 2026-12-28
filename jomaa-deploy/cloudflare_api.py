@@ -39,6 +39,11 @@ class Cloudflare:
                 raise CloudflareError(f"{method} {path}: HTTP {e.code}") from e
         except (urllib.error.URLError, OSError) as e:
             raise CloudflareError(f"can't reach the Cloudflare API: {e}") from e
+
+        return self.result(method, path, payload)
+
+    @staticmethod
+    def result(method: str, path: str, payload: dict):
         if not payload.get("success", False):
             messages = "; ".join(f"{x.get('code')}: {x.get('message')}" for x in payload.get("errors", [])) or "unknown error"
             raise CloudflareError(f"{method} {path}: {messages}")

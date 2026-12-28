@@ -14,15 +14,19 @@ class WS2815:
         self.timing = tuple(settings["bitTimingNanoseconds"])
         self.reset_us = settings["resetMicroseconds"]
         self.color = None
-        self.configured_color = wiring["color"]
         self.paused = False
-        self.set_color(self.configured_color)
+        self.set_color(wiring["color"])
 
     def toggle_pause(self):
         self.paused = not self.paused
-        self.set_color(OFF_COLOR if self.paused else self.configured_color)
+        self._apply()
 
     def set_color(self, color):
+        self.configured_color = color
+        self._apply()
+
+    def _apply(self):
+        color = OFF_COLOR if self.paused else self.configured_color
         if color == self.color:
             return
         red, green, blue = (int(color[index:index + 2], 16) for index in (1, 3, 5))

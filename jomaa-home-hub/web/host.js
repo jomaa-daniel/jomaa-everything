@@ -1,17 +1,30 @@
-// Shows the owner the server's name and IPv4 addresses on the home page.
-const section = document.getElementById("host");
-const response = await fetch("/api/host", { headers: { Accept: "application/json" } });
-if (response.ok) {
-  /** @type {{ hostname: string, addresses: { interface: string, address: string }[] }} */
-  const host = await response.json();
-  document.getElementById("host-name").textContent = host.hostname;
-  const list = document.getElementById("host-addresses");
-  for (const { interface: name, address } of host.addresses) {
-    const item = document.createElement("li");
-    const value = document.createElement("code");
-    value.textContent = address;
-    item.append(value, ` ${name}`);
-    list.append(item);
+import { createJsonClient } from "./json-client.js";
+import { $, element } from "./ui/dom.js";
+import { RequestScope } from "./request-scope.js";
+
+const host = new RequestScope().operation();
+async function showHost() {
+  const request = host.begin();
+  try {
+    const { hostname, addresses } = await createJsonClient().request("/api/host", { signal: request.signal });
+    if (!request.isCurrent()) return;
+    $("host-name").textContent = hostname;
+    $("host-addresses").replaceChildren(
+      ...addresses.map(({ address, interface: name }) => {
+        const row = element("li");
+        row.append(element("code", address), " " + name);
+        return row;
+      }),
+    );
+    $("host").hidden = false;
+  } catch {
+    if (request.isCurrent()) $("host").hidden = true;
+  } finally {
+    request.finish();
   }
-  section.hidden = false;
 }
+window.addEventListener("pagehide", () => host.cancel());
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) void showHost();
+});
+void showHost();

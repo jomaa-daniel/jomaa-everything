@@ -1,7 +1,3 @@
-// The one interface every controllable thing in the hub implements, whether it
-// is a single Govee bulb, a Matter light, or a room that fans commands out to
-// its members.
-
 /**
  * What a light reports back. brightness and colorTemperaturePct are both
  * 0-100. colorTemperaturePct runs from the device's warmest white (0) to its
@@ -67,12 +63,16 @@ export function validate(c: Command): void {
   }
 }
 
-/**
- * Whether the command switches the light off. Drivers skip level and color
- * changes in that case so a correction can't relight a lamp.
- */
-export function turnsOff(c: Command): boolean {
-  return c.on === false;
+/** Power-off takes precedence. Only send fields implemented by this device. */
+export function applicable(command: Command, capabilities: Features): Command {
+  const { on, brightness, colorTemperaturePct, color } = command;
+  if (on === false) return { ...noChange, on };
+  return {
+    on,
+    brightness: capabilities.brightness ? brightness : null,
+    colorTemperaturePct: capabilities.colorTemperature ? colorTemperaturePct : null,
+    color: capabilities.color ? color : null,
+  };
 }
 
 /** A color, written in JSON as "#rrggbb". */

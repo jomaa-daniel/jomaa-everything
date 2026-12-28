@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { Fields, parseJson } from "../json.js";
-import { imageConfigFile, imageSettings, wifiTransports } from "../picos.js";
-import { picoWiring, type PicoWiring } from "../pico-wiring.js";
+import { imageConfigFile, imageSettings } from "../picos.js";
+import { isWifiTransport } from "../pico-pins.js";
+import { simulatedWiring, type PicoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
 import { HealthError } from "./store.js";
 
@@ -23,7 +24,7 @@ const command = simulator.list("command").filter((arg): arg is string => typeof 
 const run = promisify(execFile);
 let jobs = 0;
 
-export async function simulate(value: unknown) {
+function simulationRequest(value: unknown) {
   const input = new Fields(value, "simulation").only(
     "wiring",
     "transport",
@@ -72,12 +73,11 @@ export async function simulate(value: unknown) {
   )
     throw new HealthError(400, "Invalid simulator inputs");
   const transport = input.string("transport");
-  if (!wifiTransports.some((value) => value === transport))
-    throw new HealthError(400, "Invalid virtual board transport");
+  if (!isWifiTransport(transport)) throw new HealthError(400, "Invalid virtual board transport");
   let wiring: PicoWiring;
   let fans;
   try {
-    wiring = picoWiring(input.value("wiring"), transport);
+    wiring = simulatedWiring(input.value("wiring"), transport);
     if (encoderClicks && (!encoderPowered || !wiring.encoder.enabled || wiring.encoder.sw === undefined))
       throw new Error("Power the rotary encoder and connect SW before clicking");
     if (buttonClicks && !wiring.button) throw new Error("Connect a momentary button before clicking");
@@ -90,7 +90,7 @@ export async function simulate(value: unknown) {
       const ratedVolts = f.number("ratedVolts");
       if (supplyVolts === null || ratedVolts === null || ratedVolts <= 0 || supplyVolts < 0 || supplyVolts > ratedVolts)
         throw new Error("Invalid fan supply");
-      const { fan } = picoWiring(
+      const { fan } = simulatedWiring(
         { ...wiring, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
         transport,
       );
@@ -103,6 +103,24 @@ export async function simulate(value: unknown) {
   } catch (error) {
     throw new HealthError(400, error instanceof Error ? error.message : "Invalid pins");
   }
+  return {
+    wiring,
+    transport,
+    temperature,
+    percent,
+    automatic,
+    pwmInverted,
+    sensorPowered,
+    fans,
+    encoderPowered,
+    encoderSteps,
+    encoderClicks,
+    buttonClicks,
+  };
+}
+
+export async function simulate(value: unknown) {
+  const input = simulationRequest(value);
   const [program, ...args] = command;
   if (!program) throw new HealthError(503, "Simulator unavailable");
   if (jobs >= maxConcurrent) throw new HealthError(429, "Simulator busy. Try again.");
@@ -116,24 +134,7 @@ export async function simulate(value: unknown) {
       env: { PATH: process.env["PATH"] },
       encoding: "utf8",
     });
-    job.child.stdin
-      ?.on("error", () => {})
-      .end(
-        JSON.stringify({
-          wiring,
-          transport,
-          temperature,
-          percent,
-          automatic,
-          pwmInverted,
-          sensorPowered,
-          fans,
-          encoderPowered,
-          encoderSteps,
-          encoderClicks,
-          buttonClicks,
-        }),
-      );
+    job.child.stdin?.on("error", () => {}).end(JSON.stringify(input));
     return parseJson((await job).stdout);
   } catch {
     throw new HealthError(503, "The virtual Pico could not complete this run");

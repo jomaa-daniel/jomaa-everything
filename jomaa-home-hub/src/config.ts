@@ -1,5 +1,4 @@
-// Loads the hub's device and room layout from a JSON file. Secrets (the hub
-// password, the Govee API key) come from the environment, never from this file.
+import { domain } from "./domain-settings.js";
 import { readFileSync } from "node:fs";
 import { Fields, JsonShapeError, parseJson } from "./json.js";
 
@@ -10,13 +9,14 @@ export interface Config {
   rooms: RoomConfig[];
 }
 
-export type Driver = DeviceConfig["driver"];
+export const Driver = { Govee: "govee", Matter: "matter" } as const;
+export type Driver = (typeof Driver)[keyof typeof Driver];
 
 /** One light. driver picks which fields apply. */
 export type DeviceConfig = GoveeDeviceConfig | MatterDeviceConfig;
 
 export interface GoveeDeviceConfig {
-  driver: "govee";
+  driver: typeof Driver.Govee;
   id: string;
   name: string;
   sku: string;
@@ -27,13 +27,13 @@ export interface GoveeDeviceConfig {
 }
 
 export interface MatterDeviceConfig {
-  driver: "matter";
+  driver: typeof Driver.Matter;
   id: string;
   name: string;
   nodeId: number;
-  /** Defaults to 1. */
+  /** Defaults to the Matter endpoint setting. */
   endpoint: number;
-  /** The white range to assume when the device doesn't report one; defaults to 2700-6500K. */
+  /** The white range to assume when the device doesn't report one. */
   minKelvin: number;
   maxKelvin: number;
 }
@@ -60,7 +60,7 @@ export function parseConfig(raw: string): Config {
   try {
     const top = new Fields(parseJson(raw), "config");
     const c: Config = {
-      listen: top.string("listen") ?? ":8080",
+      listen: top.string("listen") ?? domain.listen,
       devices: top.list("devices").map(parseDevice),
       rooms: top.list("rooms").map(parseRoom),
     };
@@ -81,7 +81,7 @@ function parseDevice(raw: unknown, i: number): DeviceConfig {
   const name = f.string("name") ?? "";
   const driver = f.string("driver") ?? "";
   switch (driver) {
-    case "govee": {
+    case Driver.Govee: {
       const sku = f.string("sku") ?? "";
       const device = f.string("device") ?? "";
       const minKelvin = f.int("minKelvin") ?? 0;
@@ -94,7 +94,7 @@ function parseDevice(raw: unknown, i: number): DeviceConfig {
       }
       return { driver, id, name, sku, device, minKelvin, maxKelvin };
     }
-    case "matter": {
+    case Driver.Matter: {
       const nodeId = f.int("nodeId") ?? 0;
       if (nodeId <= 0) {
         throw new JsonShapeError(`matter device ${JSON.stringify(id)} needs nodeId`);
@@ -104,9 +104,9 @@ function parseDevice(raw: unknown, i: number): DeviceConfig {
         id,
         name,
         nodeId,
-        endpoint: f.int("endpoint") || 1,
-        minKelvin: f.int("minKelvin") || 2700,
-        maxKelvin: f.int("maxKelvin") || 6500,
+        endpoint: f.int("endpoint") || domain.matter.endpoint,
+        minKelvin: f.int("minKelvin") || domain.matter.minKelvin,
+        maxKelvin: f.int("maxKelvin") || domain.matter.maxKelvin,
       };
     }
     default:

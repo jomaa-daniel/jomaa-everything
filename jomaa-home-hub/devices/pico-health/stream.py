@@ -44,6 +44,55 @@ class CaptureBuffer:
         return frame
 
 
+class BusSampler:
+    """The bus that hosts the temperature sensor also uses its controller and lock."""
+    def __init__(self, bus, factory, sensor, settings):
+        self.id = bus["id"]
+        self.registers = bus["registers"]
+        self.length = settings["readBytes"]
+        self.interval = settings["scanMilliseconds"]
+        self.scanned = -self.interval
+        self.addresses = []
+        if sensor is not None and self.id == sensor.bus_id:
+            self.sensor = sensor
+            self.controller, self.lock = sensor.bus, sensor.lock
+        else:
+            self.sensor = None
+            self.controller, self.lock = factory(bus), _thread.allocate_lock()
+
+    def _read(self, address):
+        if self.sensor is not None and address == self.sensor.address:
+            return self.sensor.capture()
+        register = self.registers.get(hex(address))
+        with self.lock:
+            if register is None:
+                return self.controller.readfrom(address, self.length)
+            return self.controller.readfrom_mem(address, register, self.length)
+
+    def sample(self, elapsed_us, buffer):
+        data = bytearray()
+        dropped = 0
+        now = elapsed_us // 1000
+        if now - self.scanned >= self.interval:
+            try:
+                with self.lock:
+                    self.addresses = self.controller.scan()
+            except OSError:
+                self.addresses = []
+                data.extend(bytes((0, READ_ERROR_LENGTH >> 8, READ_ERROR_LENGTH & 255, SCAN_ERROR)))
+                dropped += 1
+            self.scanned = now
+        for address in self.addresses:
+            try:
+                raw = self._read(address)
+                data.extend(bytes((address, len(raw) >> 8, len(raw) & 255)))
+                data.extend(raw)
+            except OSError:
+                data.extend(bytes((address, READ_ERROR_LENGTH >> 8, READ_ERROR_LENGTH & 255, READ_ERROR)))
+                dropped += 1
+        buffer.append(self.id, elapsed_us, data, dropped)
+
+
 class I2CCapture:
     def __init__(self, settings, factory=None, sensor=None):
         if factory is None:
@@ -53,45 +102,13 @@ class I2CCapture:
                            freq=settings["frequencyHz"], timeout=settings["timeoutUs"])
         self.settings = settings
         self.buffer = CaptureBuffer(settings)
-        self.buses = []
-        for bus in settings["buses"]:
-            shared = sensor if sensor is not None and bus["id"] == sensor.bus_id else None
-            i2c, lock = (shared.bus, shared.lock) if shared is not None else (factory(bus), _thread.allocate_lock())
-            self.buses.append((bus, i2c, lock, shared))
-        self.addresses = {bus["id"]: [] for bus in settings["buses"]}
-        self.scanned = {bus["id"]: -settings["scanMilliseconds"] for bus in settings["buses"]}
+        self.buses = [BusSampler(bus, factory, sensor, settings) for bus in settings["buses"]]
         self.running = False
         self.stopped = True
 
     def sample(self, elapsed_us):
-        for bus, i2c, lock, sensor in self.buses:
-            bus_id = bus["id"]
-            data = bytearray()
-            dropped = 0
-            if elapsed_us // 1000 - self.scanned[bus_id] >= self.settings["scanMilliseconds"]:
-                try:
-                    with lock:
-                        self.addresses[bus_id] = i2c.scan()
-                except OSError:
-                    self.addresses[bus_id] = []
-                    data.extend(bytes((0, READ_ERROR_LENGTH >> 8, READ_ERROR_LENGTH & 255, SCAN_ERROR)))
-                    dropped += 1
-                self.scanned[bus_id] = elapsed_us // 1000
-            for address in self.addresses[bus_id]:
-                try:
-                    if sensor is not None and address == sensor.address:
-                        raw = sensor.capture()
-                    else:
-                        register = bus["registers"].get(hex(address))
-                        length = self.settings["readBytes"]
-                        with lock:
-                            raw = i2c.readfrom(address, length) if register is None else i2c.readfrom_mem(address, register, length)
-                    data.extend(bytes((address, len(raw) >> 8, len(raw) & 255)))
-                    data.extend(raw)
-                except OSError:
-                    data.extend(bytes((address, READ_ERROR_LENGTH >> 8, READ_ERROR_LENGTH & 255, READ_ERROR)))
-                    dropped += 1
-            self.buffer.append(bus_id, elapsed_us, data, dropped)
+        for bus in self.buses:
+            bus.sample(elapsed_us, self.buffer)
 
     def start(self):
         self.running = True

@@ -10,39 +10,12 @@ import re
 import socket
 import ssl
 import sys
-import urllib.error
-import urllib.request
 import uuid
 
-from common import BENCH, HUB, BenchError, private_json, provisioner, verify_reports
+from common import BENCH, HUB, Hub, BenchError, private_json, progress, provisioner, verify_reports
 from image_and_test import fresh_filesystem
+from pico_board import Radio
 import setup_wifi as wifi
-from test_pico import progress
-
-
-class Hub:
-    def __init__(self, origin, certificate, password):
-        self.origin = origin.rstrip("/")
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(certificate))
-        self.opener = urllib.request.build_opener(provisioner().NoRedirect,
-                                                  urllib.request.HTTPSHandler(context=context))
-        self.token = None
-        self.token = self.request("/api/login", {"password": password})["token"]
-
-    def request(self, path, body=None, method=None):
-        headers = {"User-Agent": "jomaa-home-hub/pico-imaging-bench", "Content-Type": "application/json"}
-        if self.token:
-            headers["Authorization"] = "Bearer " + self.token
-        request = urllib.request.Request(self.origin + path,
-                                         None if body is None else json.dumps(body).encode(), headers, method=method)
-        try:
-            with self.opener.open(request, timeout=20) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as error:
-            raise BenchError("hub rejected setup request (HTTP %d)" % error.code) from None
-        except urllib.error.URLError:
-            raise BenchError("cannot reach the hub over verified HTTPS") from None
 
 
 def trusted_root(origin):
@@ -121,12 +94,79 @@ def prepare(module, output, device_id, origin, config, issued, root):
     module.prepare_firmware(output, settings["wifi_transport"])
 
 
+def connect_hub(module, args):
+    root = module.certificate(args.ca_cert) if args.ca_cert else trusted_root(args.hub_url)
+    password_file = args.hub_password_file
+    if password_file is None and (HUB / ".env").exists():
+        password_file = HUB / ".env"
+    client = Hub(args.hub_url, root, hub_password(password_file))
+    return client, root
+
+
+def wifi_settings(args, module, installed, env, existing):
+    config = installed
+    source_uid = None
+    if args.ssid is not None:
+        config = {"wifi_ssid": args.ssid,
+                  "wifi_password": module.secret(args.wifi_password_file, "Wi-Fi password: ")}
+    elif not config.get("wifi_ssid") or not isinstance(config.get("wifi_password"), str):
+        config, source_uid = wifi.get_wifi(env, existing, args.wifi_transport)
+    config = {**config, "transport": args.wifi_transport}
+    if (not isinstance(config.get("wifi_ssid"), str) or not isinstance(config.get("wifi_password"), str)
+            or not 1 <= len(config["wifi_ssid"].encode()) <= 32 or len(config["wifi_password"].encode()) > 64):
+        raise BenchError("invalid Wi-Fi settings")
+    return config, source_uid
+
+
+def register(args, client, installed, uid):
+    device_id = args.id or installed.get("id") or "pico-" + uid
+    if not isinstance(device_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", device_id):
+        raise BenchError("installed device ID is invalid; supply --id")
+    inventory = client.request("/api/devices")["devices"]
+    enrolled = next((device for device in inventory if device["id"] == device_id), None)
+    name = args.name or (enrolled["name"] if enrolled else "Pico " + uid)
+    issued = credentials(client, device_id, name, args.interval, installed, args.rotate)
+    issued["device"] = client.request("/api/devices/" + device_id,
+                                     {"name": name, "intervalSeconds": args.interval}, method="PATCH")["device"]
+    return device_id, issued
+
+
+def install(args, run, module):
+    target = wifi.Selection(args)
+    run.mkdir(parents=True, mode=0o700)
+    client, root = connect_hub(module, args)
+    print("Hub authenticated over verified HTTPS. Preparing USB tools.", flush=True)
+    env = wifi.install_tools(run / "tools")
+    target.inspect(env)
+    installed = inspect_target(env, target.port, target.uid) if target.port else {"config": {}, "startup": None}
+    config, source_uid = wifi_settings(args, module, installed["config"], env, target.sources)
+    if not target.keep_firmware:
+        target.reimage(run, wifi.verified_download(), source_uid)
+    uid = target.uid
+    device_id, issued = register(args, client, installed["config"], uid)
+    prepare(module, run / "prepared", device_id, args.hub_url, config, issued, root)
+    if installed["startup"] is not None:
+        module.private_write(run / "startup-before.py", installed["startup"].encode())
+    private_json(run / "image.json", {"uniqueId": uid, "deviceId": device_id,
+                                      "wifiTransport": args.wifi_transport,
+                                      "firmwareSha256": None if target.keep_firmware else wifi.FIRMWARE_SHA256})
+    if not target.keep_firmware:
+        fresh_filesystem(target.port, uid, args.wifi_transport)
+    print("Installing startup heartbeat reporter for %s." % device_id, flush=True)
+    module.install(target.port, run / "prepared", env=env)
+    print("Waiting for three new persisted heartbeats.", flush=True)
+    result = verify_reports(client, device_id, 3, args.timeout, progress)
+    private_json(run / "report.json", result)
+    print("PASS: %s is %s at %s; three heartbeats persisted. Files: %s" %
+          (device_id, result["status"], result["latest"]["ip"], run))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--target-port", help="reimage a connected MicroPython Pico")
     selection.add_argument("--configure-port", help="install health reporting using installed MicroPython")
-    parser.add_argument("--wifi-transport", choices=("esp8285", "native"), default="esp8285")
+    parser.add_argument("--wifi-transport", choices=[r.value for r in Radio], default=Radio.EXTERNAL.value)
     parser.add_argument("--ssid", help="Wi-Fi network; defaults to target or source Pico settings, then a prompt")
     parser.add_argument("--wifi-password-file", help="private file containing the Wi-Fi password")
     parser.add_argument("--hub-url", default="https://hub.jomaa.org")
@@ -160,78 +200,7 @@ def main(argv=None):
             print("Plan: verify tools and TLS, obtain Wi-Fi, enroll through Add Device, install startup reporting, verify three persisted heartbeats.")
             print("Add --execute to configure the selected Pico; flashing erases its filesystem.")
             return 0
-        selected = args.target_port or args.configure_port
-        bootsel_selection = None if selected else wifi.find_bootsel()
-        if args.target_port and wifi.bootsel_volumes():
-            raise BenchError("disconnect other BOOTSEL Picos before using --target-port")
-        run.mkdir(parents=True, mode=0o700)
-        root = module.certificate(args.ca_cert) if args.ca_cert else trusted_root(args.hub_url)
-        password_file = args.hub_password_file
-        if password_file is None and (HUB / ".env").exists():
-            password_file = HUB / ".env"
-        client = Hub(args.hub_url, root, hub_password(password_file))
-        print("Hub authenticated over verified HTTPS. Preparing USB tools.", flush=True)
-        env = wifi.install_tools(run / "tools")
-        existing = wifi.ports()
-        for port in existing.values():
-            wifi.require_serial_access(port)
-        target = {"uid": None, "config": {}, "startup": None}
-        if selected:
-            uid = wifi.target_identity(env, selected, existing)
-            target = inspect_target(env, selected, uid)
-            del existing[uid]
-        config = target["config"]
-        source_uid = None
-        if args.ssid is not None:
-            config = {"wifi_ssid": args.ssid,
-                      "wifi_password": module.secret(args.wifi_password_file, "Wi-Fi password: ")}
-        elif not config.get("wifi_ssid") or not isinstance(config.get("wifi_password"), str):
-            config, source_uid = wifi.get_wifi(env, existing, args.wifi_transport)
-        config = {**config, "transport": args.wifi_transport}
-        if (not isinstance(config.get("wifi_ssid"), str) or not isinstance(config.get("wifi_password"), str)
-                or not 1 <= len(config["wifi_ssid"].encode()) <= 32 or len(config["wifi_password"].encode()) > 64):
-            raise BenchError("invalid Wi-Fi settings")
-        if not args.configure_port:
-            payload = wifi.download(wifi.FIRMWARE_URL)
-            wifi.validate_firmware(payload)
-            device, mounted = wifi.enter_bootsel(selected) if selected else bootsel_selection
-            volume, mounted_here = wifi.mount_bootsel(device, mounted, run)
-            try:
-                print("Flashing verified MicroPython firmware.", flush=True)
-                wifi.flash(volume, payload)
-            finally:
-                if mounted_here:
-                    wifi.unmount_bootsel(device, volume)
-            uid, selected = wifi.returning_port(existing)
-            if target["uid"] and uid != target["uid"]:
-                raise BenchError("returning Pico is not the selected target; its filesystem was preserved")
-            if uid == source_uid:
-                raise BenchError("returning Pico is the Wi-Fi source; its filesystem was preserved")
-        uid = target["uid"] if args.configure_port else uid
-        device_id = args.id or target["config"].get("id") or "pico-" + uid
-        if not isinstance(device_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", device_id):
-            raise BenchError("installed device ID is invalid; supply --id")
-        inventory = client.request("/api/devices")["devices"]
-        enrolled = next((device for device in inventory if device["id"] == device_id), None)
-        name = args.name or (enrolled["name"] if enrolled else "Pico " + uid)
-        issued = credentials(client, device_id, name, args.interval, target["config"], args.rotate)
-        issued["device"] = client.request("/api/devices/" + device_id,
-                                         {"name": name, "intervalSeconds": args.interval}, method="PATCH")["device"]
-        prepare(module, run / "prepared", device_id, args.hub_url, config, issued, root)
-        if target["startup"] is not None:
-            module.private_write(run / "startup-before.py", target["startup"].encode())
-        private_json(run / "image.json", {"uniqueId": uid, "deviceId": device_id,
-                                          "wifiTransport": args.wifi_transport,
-                                          "firmwareSha256": None if args.configure_port else wifi.FIRMWARE_SHA256})
-        if not args.configure_port:
-            fresh_filesystem(selected, uid, args.wifi_transport)
-        print("Installing startup heartbeat reporter for %s." % device_id, flush=True)
-        module.install(selected, run / "prepared", env=env)
-        print("Waiting for three new persisted heartbeats.", flush=True)
-        result = verify_reports(client, device_id, 3, args.timeout, progress)
-        private_json(run / "report.json", result)
-        print("PASS: %s is %s at %s; three heartbeats persisted. Files: %s" %
-              (device_id, result["status"], result["latest"]["ip"], run))
+        install(args, run, module)
         return 0
     except Exception as error:
         print("Pico setup failed: " + (str(error) if isinstance(error, (BenchError, wifi.SetupError))

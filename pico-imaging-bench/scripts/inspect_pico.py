@@ -38,14 +38,20 @@ r['esp8285Responsive']=b'\\r\\nOK\\r\\n' in response
 """
 
 
+def inspect(port, probe_esp8285):
+    code = CODE
+    if probe_esp8285:
+        code += ESP_PROBE
+    return usb_json(port, code + "print('JOMAA_BENCH:'+json.dumps(r))")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
     parser.add_argument("--probe-esp8285", action="store_true")
     args = parser.parse_args(argv)
     try:
-        code = CODE + (ESP_PROBE if args.probe_esp8285 else "") + "print('JOMAA_BENCH:'+json.dumps(r))"
-        print(json.dumps(usb_json(args.port, code), indent=2))
+        print(json.dumps(inspect(args.port, args.probe_esp8285), indent=2))
         return 0
     except Exception as error:
         print("Inspection failed (%s)." % type(error).__name__, file=sys.stderr)

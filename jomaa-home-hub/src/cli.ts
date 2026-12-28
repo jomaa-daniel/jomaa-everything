@@ -1,14 +1,12 @@
-// Command-line options. main.ts imports this first: matter.js also parses
-// process.argv when it loads, turning every --flag into a setting of its own,
-// so the hub reads its flags here and then hides them.
+import { runtime } from "./runtime-settings.js";
 import { parseArgs } from "node:util";
 import { catalog } from "./nodes.js";
 
 const usage = `Usage: node dist/main.js [options]
 
   --node ID                 installation ID from the shared node catalog
-  --config PATH             device and room layout (default config.json)
-  --matter-storage DIR      Matter fabric and pairing data (default data/matter)
+  --config PATH             device and room layout
+  --matter-storage DIR      Matter fabric and pairing data
   --bluetooth-adapter ID    HCI id of the adapter for Bluetooth pairing (default: off)
   --no-matter               run without the Matter controller (Govee-only homes, tests)`;
 
@@ -21,13 +19,13 @@ export interface CliOptions {
   matter: boolean;
 }
 
-export function parseCli(argv: string[]): CliOptions {
+export function parseCli(argv: string[]): CliOptions | null {
   const { values } = parseArgs({
     args: argv,
     options: {
       node: { type: "string", default: catalog.defaultNode },
-      config: { type: "string", default: "config.json" },
-      "matter-storage": { type: "string", default: "data/matter" },
+      config: { type: "string", default: runtime.layout },
+      "matter-storage": { type: "string", default: runtime.fabric },
       "bluetooth-adapter": { type: "string" },
       "no-matter": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -36,7 +34,7 @@ export function parseCli(argv: string[]): CliOptions {
   });
   if (values.help) {
     console.log(usage);
-    process.exit(0);
+    return null;
   }
   const adapter = values["bluetooth-adapter"] ?? "";
   if (adapter !== "" && !/^\d+$/.test(adapter)) {
@@ -50,6 +48,3 @@ export function parseCli(argv: string[]): CliOptions {
     matter: !values["no-matter"],
   };
 }
-
-export const cliOptions = parseCli(process.argv.slice(2));
-process.argv = process.argv.slice(0, 2);

@@ -11,7 +11,7 @@ export const hubPasswordKey = "HUB_PASSWORD";
 const entryPattern = /^([A-Z][A-Z0-9_]*)=(.*)$/;
 
 /** One line: a KEY=value entry, or any other line, kept as written. */
-export type EnvLine = { kind: "entry"; key: string; value: string } | { kind: "other"; text: string };
+export type EnvLine = { key: string; value: string } | { text: string };
 
 export interface EnvFile {
   lines: EnvLine[];
@@ -31,27 +31,26 @@ export function parseEnv(text: string): EnvFile {
   return {
     lines: body.split("\n").map((line): EnvLine => {
       const match = entryPattern.exec(line);
-      return match ? { kind: "entry", key: match[1] ?? "", value: match[2] ?? "" } : { kind: "other", text: line };
+      return match ? { key: match[1] ?? "", value: match[2] ?? "" } : { text: line };
     }),
     trailingNewline,
   };
 }
 
 export function serializeEnv(file: EnvFile): string {
-  const text = file.lines.map((line) => (line.kind === "entry" ? `${line.key}=${line.value}` : line.text)).join("\n");
+  const text = file.lines.map((line) => ("key" in line ? `${line.key}=${line.value}` : line.text)).join("\n");
   return file.trailingNewline ? text + "\n" : text;
 }
 
 /** Each key once, in the order it first appears. */
 export function envKeys(file: EnvFile): string[] {
-  return [...new Set(file.lines.flatMap((line) => (line.kind === "entry" ? [line.key] : [])))];
+  return [...new Set(file.lines.flatMap((line) => ("key" in line ? [line.key] : [])))];
 }
 
 /** A key's value as written, from its last entry, which is the one that takes effect; null when absent. */
 export function envValue(file: EnvFile, key: string): string | null {
-  let value: string | null = null;
-  for (const line of file.lines) if (line.kind === "entry" && line.key === key) value = line.value;
-  return value;
+  const entry = file.lines.findLast((line) => "key" in line && line.key === key);
+  return entry && "value" in entry ? entry.value : null;
 }
 
 /** The value a reader of the file sees: surrounding whitespace and quotes removed. */
@@ -73,11 +72,11 @@ export function applyEnvChanges(file: EnvFile, changes: readonly EnvChange[], hu
     if (!keyPattern.test(change.key)) throw new EnvError(`invalid key ${JSON.stringify(change.key)}`);
     if (seen.has(change.key)) throw new EnvError(`${change.key} is changed more than once`);
     seen.add(change.key);
-    const present = lines.some((line) => line.kind === "entry" && line.key === change.key);
+    const present = lines.some((line) => "key" in line && line.key === change.key);
     if ("delete" in change) {
       if (change.key === hubPasswordKey) throw new EnvError(`${hubPasswordKey} can't be deleted`);
       if (!present) throw new EnvError(`${change.key} is not in the file`);
-      lines = lines.filter((line) => !(line.kind === "entry" && line.key === change.key));
+      lines = lines.filter((line) => !("key" in line && line.key === change.key));
       continue;
     }
     if (/[\r\n]/.test(change.value)) throw new EnvError(`${change.key}: values may not contain line breaks`);
@@ -85,11 +84,9 @@ export function applyEnvChanges(file: EnvFile, changes: readonly EnvChange[], hu
       throw new EnvError(`${hubPasswordKey} must have at least ${hubPasswordMinLength} characters`);
     }
     if (present) {
-      lines = lines.map((line) =>
-        line.kind === "entry" && line.key === change.key ? { ...line, value: change.value } : line,
-      );
+      lines = lines.map((line) => ("key" in line && line.key === change.key ? { ...line, value: change.value } : line));
     } else {
-      lines.push({ kind: "entry", key: change.key, value: change.value });
+      lines.push({ key: change.key, value: change.value });
       trailingNewline = true;
     }
   }

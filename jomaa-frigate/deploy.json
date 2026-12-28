@@ -3,7 +3,8 @@
   "inputs": [
     "jomaa-deploy/config.json",
     "jomaa-deploy/settings.py",
-    "jomaa-deploy/container.py"
+    "jomaa-deploy/container.py",
+    "jomaa-cameras/camera_sources.py"
   ],
   "checks": [
     [

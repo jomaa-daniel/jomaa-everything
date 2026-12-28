@@ -1,103 +1,86 @@
-import { $, api, ApiError, notify } from "/home/accounts.js";
+import { $, notify } from "/home/accounts.js";
+import { createJsonClient } from "./json-client.js";
+import { RequestScope } from "./request-scope.js";
+import { JoinSession } from "./ui/accounts/join-session.js";
 
-const storageKey = "jomaa-invite";
-
-/** The invite token from the link's fragment, kept for this tab and removed from the address bar. */
-function inviteToken() {
-  const fromLink = location.hash.slice(1);
-  if (fromLink) {
-    sessionStorage.setItem(storageKey, fromLink);
-    history.replaceState(null, "", location.pathname);
-  }
-  return sessionStorage.getItem(storageKey) ?? "";
-}
-
+const signup = new JoinSession(createJsonClient(), new RequestScope());
+const form = $("join-form");
+const password = $("password");
+const confirmation = $("confirm");
 function invalid() {
-  sessionStorage.removeItem(storageKey);
-  $("join-form").hidden = true;
+  form.hidden = true;
   $("invalid").hidden = false;
 }
-
-const token = inviteToken();
-
+function failed(reason) {
+  if (reason.status === 404) invalid();
+  else notify(reason.message);
+}
 async function start() {
-  if (!token) return invalid();
-  $("page-loading").hidden = false;
   try {
-    const { passwordLength } = await api("/api/invites/check", "POST", { token });
-    $("password-min").textContent = passwordLength.min;
-    $("password").minLength = passwordLength.min;
-    $("password").maxLength = passwordLength.max;
-    $("join-form").hidden = false;
+    const result = await signup.check();
+    if (!result) return invalid();
+    const { min, max } = result.passwordLength;
+    $("password-min").textContent = min;
+    password.minLength = min;
+    password.maxLength = max;
+    form.hidden = false;
     $("username").focus();
   } catch (reason) {
-    if (reason instanceof ApiError && reason.status === 404) invalid();
-    else notify(reason.message);
+    failed(reason);
   } finally {
     $("page-loading").hidden = true;
   }
 }
-
+function complete({ account, destinations }) {
+  form.reset();
+  form.hidden = true;
+  $("done-username").textContent = account.username;
+  $("join-title").textContent = "Account created";
+  $("join-next").textContent = destinations.length
+    ? `Choose where to sign in as ${account.username}.`
+    : "Your account has no home access yet. Ask the hub owner to grant access.";
+  const choices = destinations.map((destination) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "primary-action";
+    button.textContent = "Sign in to " + destination.name;
+    button.onclick = async () => {
+      for (const action of choices) action.disabled = true;
+      try {
+        await signup.enter(destination);
+      } catch (reason) {
+        notify(reason.message);
+        for (const action of choices) action.disabled = false;
+      }
+    };
+    return button;
+  });
+  $("join-destinations").replaceChildren(...choices);
+  $("done").hidden = false;
+  notify("");
+}
 window.addEventListener("hashchange", () => location.reload());
-
-$("username").addEventListener("input", () => {
-  $("username").value = $("username").value.toLowerCase();
-});
-$("confirm").addEventListener("input", () => $("confirm").setCustomValidity(""));
-
-$("join-form").addEventListener("submit", async (event) => {
+window.addEventListener("pagehide", () => signup.close());
+$("username").oninput = (event) => {
+  event.target.value = event.target.value.toLowerCase();
+};
+confirmation.oninput = () => confirmation.setCustomValidity("");
+form.onsubmit = async (event) => {
   event.preventDefault();
-  if ($("password").value !== $("confirm").value) {
-    $("confirm").setCustomValidity("Passwords don't match.");
-    $("confirm").reportValidity();
+  if (password.value !== confirmation.value) {
+    confirmation.setCustomValidity("Passwords don't match.");
+    confirmation.reportValidity();
     return;
   }
   const button = event.submitter;
   button.disabled = true;
   try {
-    const password = $("password").value;
-    const { account, destinations } = await api("/api/join", "POST", {
-      token,
-      username: $("username").value,
-      password,
-    });
-    sessionStorage.removeItem(storageKey);
-    $("join-form").hidden = true;
-    $("password").value = "";
-    $("confirm").value = "";
-    $("done-username").textContent = account.username;
-    $("join-title").textContent = "Account created";
-    $("join-next").textContent = destinations.length
-      ? `Choose where to sign in as ${account.username}.`
-      : "Your account has no home access yet. Ask the hub owner to grant access.";
-    const credentials = { username: account.username, password };
-    const choices = destinations.map((destination) => {
-      const choice = document.createElement("button");
-      choice.type = "button";
-      choice.textContent = `Sign in to ${destination.name}`;
-      choice.className = "primary-action";
-      choice.addEventListener("click", async () => {
-        for (const action of choices) action.disabled = true;
-        try {
-          await api("/api/login", "POST", credentials);
-          credentials.password = "";
-          location.replace(destination.href);
-        } catch (reason) {
-          notify(reason.message);
-          for (const action of choices) action.disabled = false;
-        }
-      });
-      return choice;
-    });
-    $("join-destinations").replaceChildren(...choices);
-    $("done").hidden = false;
-    notify("");
+    const result = await signup.claim($("username").value, password.value);
+    if (result) complete(result);
   } catch (reason) {
-    if (reason instanceof ApiError && reason.status === 404) invalid();
-    notify(reason.message);
+    failed(reason);
   } finally {
     button.disabled = false;
   }
-});
-
-start();
+};
+void start();

@@ -1,3 +1,4 @@
+import { RequestScope } from "/home/request-scope.js";
 const $ = (id) => document.getElementById(id);
 const text = (tag, value) => Object.assign(document.createElement(tag), { textContent: value });
 
@@ -42,6 +43,9 @@ export function setupFanControl(client, devicesPath, failsSession, onReading) {
   const error = $("fan-error");
   let editor = null;
   let timer;
+  const scope = new RequestScope();
+  const reads = scope.operation();
+  const changes = scope.operation();
 
   function render() {
     const { fan, dirty, saving } = editor;
@@ -71,31 +75,30 @@ export function setupFanControl(client, devicesPath, failsSession, onReading) {
     }
   }
 
-  function stopRead(current) {
-    current.read?.abort();
-    current.read = null;
+  function stopRead() {
+    reads.cancel();
     clearTimeout(timer);
   }
 
   async function read() {
     const current = editor;
     if (!current || current.saving || document.hidden) return;
-    stopRead(current);
-    const readback = new AbortController();
-    current.read = readback;
+    stopRead();
+    const readback = reads.begin();
     try {
       const { fan } = await client.request(current.path, { signal: readback.signal });
-      if (readback.signal.aborted) return;
+      if (!readback.isCurrent()) return;
       current.fan = fan;
       render();
       onReading(fan);
     } catch (reason) {
-      if (readback.signal.aborted) return;
+      if (!readback.isCurrent()) return;
       if (failsSession(reason)) return;
       controls.disabled = true;
       status.textContent = reason.status === 404 ? "Waiting for a fan report" : "Could not read the Pico’s PWM";
     } finally {
-      if (!readback.signal.aborted) schedule();
+      if (readback.isCurrent()) schedule();
+      readback.finish();
     }
   }
 
@@ -115,12 +118,18 @@ export function setupFanControl(client, devicesPath, failsSession, onReading) {
     if (!current?.dirty || current.saving || !current.fan?.available || !percent.validity.valid) return;
     const percentSetting = percent.valueAsNumber;
     const focused = document.activeElement;
-    stopRead(current);
+    stopRead();
+    const request = changes.begin();
     current.saving = true;
     error.hidden = true;
     render();
     try {
-      const { fan } = await client.request(current.path, { method: "PUT", body: { percentSetting } });
+      const { fan } = await client.request(current.path, {
+        method: "PUT",
+        body: { percentSetting },
+        signal: request.signal,
+      });
+      if (!request.isCurrent()) return;
       current.fan = fan;
       current.dirty = false;
     } catch (reason) {
@@ -129,23 +138,25 @@ export function setupFanControl(client, devicesPath, failsSession, onReading) {
       error.textContent = reason.message;
       error.hidden = false;
     } finally {
-      if (current === editor) {
+      if (request.isCurrent()) {
         current.saving = false;
         render();
         if (focused === slider && document.activeElement === document.body) slider.focus({ preventScroll: true });
         schedule();
       }
+      request.finish();
     }
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && editor) stopRead(editor);
+    if (document.hidden && editor) stopRead();
     else void read();
   });
 
   return (id, discoveryPoll) => {
     if ((editor?.id ?? null) === id) return;
-    if (editor) stopRead(editor);
+    if (editor) stopRead();
+    scope.reset();
     editor = id
       ? {
           id,

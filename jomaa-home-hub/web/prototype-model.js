@@ -291,3 +291,127 @@ export function validateDrawing(drawing, config, library, nets) {
   }
   return drawing;
 }
+
+/** Validates the complete board before publishing any edit. */
+export class PrototypeBoard {
+  #drawing;
+  #signals = new Map();
+  constructor(config, header, catalog) {
+    this.config = config;
+    this.header = header;
+    this.library = footprints(config, header, catalog);
+    this.nets = signals(config);
+    this.labels = contactLabels(config);
+    this.reset();
+  }
+  get drawing() {
+    return this.#drawing;
+  }
+  get first() {
+    return this.#drawing.parts[0]?.id ?? null;
+  }
+  part(id) {
+    return this.#drawing.parts.find((part) => part.id === id);
+  }
+  signalAt(point) {
+    return this.#signals.get(pointKey(point));
+  }
+  replace(drawing) {
+    validateDrawing(drawing, this.config, this.library, this.nets);
+    this.#drawing = drawing;
+    this.#signals.clear();
+    for (const wire of drawing.wires) {
+      this.#signals.set(pointKey(wire.from), wire.signal);
+      this.#signals.set(pointKey(wire.to), wire.signal);
+    }
+  }
+  clear() {
+    this.replace({ parts: [], wires: [] });
+  }
+  reset() {
+    this.replace(starterDrawing(this.config, this.header));
+  }
+  #replacePart(replacement) {
+    const { parts, wires } = this.#drawing;
+    this.replace({ parts: parts.map((item) => (item.id === replacement.id ? replacement : item)), wires });
+  }
+  remove(id) {
+    const { parts, wires } = this.#drawing;
+    this.replace({
+      parts: parts.filter((item) => item.id !== id),
+      wires: wires.filter(({ from, to }) => from.part !== id && to.part !== id),
+    });
+  }
+  unmount(part) {
+    this.#replacePart({ id: part.id, type: part.type });
+  }
+  rotate(part) {
+    const turns = (part.turns + (part.type === kind.pico ? 2 : 1)) % 4;
+    this.#replacePart({ ...part, turns });
+  }
+  placement(part, x, y) {
+    const directions = onBoard(part) ? [part.turns] : [0, 1, 2, 3];
+    return directions.map((turns) => ({ ...part, x, y, turns })).find((candidate) => this.fits(candidate));
+  }
+  fits(candidate) {
+    return fits(candidate, this.#drawing.parts, this.config, this.library);
+  }
+  position(part, x, y) {
+    const placement = this.placement(part, x, y);
+    if (!placement) throw new Error("Parts overlap or extend beyond the holes.");
+    this.#replacePart(placement);
+  }
+  add(type, external) {
+    const part = { id: crypto.randomUUID(), type };
+    const { parts, wires } = this.#drawing;
+    if (external || !this.library[type].mountable) {
+      this.replace({ parts: [...parts, part], wires });
+      return part.id;
+    }
+    for (let y = 0; y < this.config.grid.rows; y++) {
+      for (let x = 0; x < this.config.grid.columns; x++) {
+        const next = this.placement(part, x, y);
+        if (!next) continue;
+        try {
+          this.replace({ parts: [...parts, next], wires });
+        } catch {
+          continue;
+        }
+        return part.id;
+      }
+    }
+    throw new Error("There is no open area for this footprint.");
+  }
+  connect(from, to, selectedSignal) {
+    const start = pointKey(from);
+    const end = pointKey(to);
+    const { wires, parts } = this.#drawing;
+    if (
+      wires.some((item) => {
+        const a = pointKey(item.from),
+          b = pointKey(item.to);
+        return (start === a && end === b) || (start === b && end === a);
+      })
+    )
+      throw new Error("Those pads are already connected.");
+    const signal = this.signalAt(from) ?? this.signalAt(to) ?? selectedSignal;
+    this.replace({ parts, wires: [...wires, { id: crypto.randomUUID(), signal, from, to }] });
+    return signal;
+  }
+  removeWire(id) {
+    this.replace({ ...this.#drawing, wires: this.#drawing.wires.filter((wire) => wire.id !== id) });
+  }
+  editWire(id, { label, color, voltage }) {
+    const { parts, wires } = this.#drawing;
+    const updated = wires.map((wire) => {
+      if (wire.id !== id) return wire;
+      const { signal, from, to } = wire;
+      const next = { id, signal, from, to };
+      if (label.trim()) next.label = label.trim();
+      if (color !== this.nets[signal].color) next.color = color;
+      if (voltage !== undefined) next.voltage = voltage;
+      return next;
+    });
+    this.replace({ parts, wires: updated });
+  }
+}

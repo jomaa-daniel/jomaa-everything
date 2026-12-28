@@ -196,99 +196,144 @@ def report_loop(config, tls, capture, telemetry=None, apply_wifi=False):
         client.close()
 
 
+class Connection:
+    """Keep the radio association independent of the TLS request lifetime."""
+    def __init__(self, config, radio, wlan, apply_wifi):
+        self.config = config
+        self.radio = radio
+        self.wlan = wlan
+        self.apply_wifi = apply_wifi
+        self.ip = None
+        self.connected = False
+        self.synchronized = False
+
+    def _join(self):
+        if self.radio:
+            self.radio.connect()
+            return
+        self.wlan.disconnect()
+        self.wlan.connect(self.config["wifi_ssid"], self.config["wifi_password"])
+        start = time.ticks_ms()
+        runtime = self.config["runtime"]
+        while not self.wlan.isconnected():
+            if time.ticks_diff(time.ticks_ms(), start) > runtime["joinTimeoutMilliseconds"]:
+                raise OSError("Wi-Fi connection timed out")
+            time.sleep_ms(runtime["joinPollMilliseconds"])
+
+    def ready(self):
+        if not self.connected:
+            if self.apply_wifi or not self.wlan.isconnected():
+                self._join()
+            self.ip = self.wlan.ifconfig()[0]
+            self.connected = True
+        if self.synchronized:
+            return
+        if self.radio:
+            self.radio.sync_clock()
+        else:
+            import ntptime
+            ntptime.host = self.config.get("ntp_host", "pool.ntp.org")
+            ntptime.settime()
+        self.synchronized = True
+
+
+class Heartbeat:
+    """Retain the exact sequence and payload through retries until acknowledged."""
+    def __init__(self, boot_id, runtime):
+        self.boot_id = boot_id
+        self.low_heap = runtime["lowHeapBytes"]
+        self.sequence = 0
+        self.uptime_ms = 0
+        self.pending = None
+        self.last_tick = self.due = time.ticks_ms()
+
+    def tick(self):
+        now = time.ticks_ms()
+        self.uptime_ms += time.ticks_diff(now, self.last_tick)
+        self.last_tick = now
+
+    def _snapshot(self, connection, capture):
+        self.tick()
+        gc.collect()
+        heap = gc.mem_free()
+        report = {"bootId": self.boot_id, "sequence": self.sequence, "firmware": FIRMWARE,
+                  "uptimeSeconds": self.uptime_ms // 1000, "freeHeapBytes": heap, "ip": connection.ip}
+        if heap < self.low_heap:
+            report["message"] = "Low free heap"
+        elif capture is not None and capture.stopped:
+            report["message"] = "I2C capture stopped"
+        report["status"] = "degraded" if "message" in report else "healthy"
+        try:
+            report["rssi"] = connection.wlan.status("rssi")
+        except (OSError, ValueError, AttributeError):
+            pass
+        return report
+
+    def send(self, client, connection, capture):
+        if self.pending is None:
+            if time.ticks_diff(time.ticks_ms(), self.due) < 0:
+                return False
+            self.pending = self._snapshot(connection, capture)
+        receipt = client.post(self.pending, "health")
+        interval = max(MIN_HEALTH_INTERVAL_SECONDS,
+                       min(MAX_HEALTH_INTERVAL_SECONDS, int(receipt["nextIntervalSeconds"])))
+        self.pending = None
+        self.sequence += 1
+        self.due = time.ticks_add(time.ticks_ms(), interval * 1000)
+        print("Health report acknowledged")
+        return True
+
+
+class CaptureUpload:
+    """Give each bus a turn without consuming another frame during a retry."""
+    def __init__(self, capture, runtime, heartbeat):
+        self.capture = capture
+        self.buses = [bus["id"] for bus in runtime["buses"]]
+        self.next_bus = 0
+        self.boot_id = heartbeat.boot_id
+        self.pending = None
+        self.due = heartbeat.due
+        self.interval = runtime["uploadMilliseconds"]
+
+    def send(self, client):
+        if self.pending is None:
+            if time.ticks_diff(time.ticks_ms(), self.due) < 0:
+                return False
+            for _ in self.buses:
+                bus = self.buses[self.next_bus]
+                self.next_bus = (self.next_bus + 1) % len(self.buses)
+                self.pending = self.capture.buffer.take(bus, self.boot_id)
+                if self.pending is not None:
+                    break
+        if self.pending is None:
+            return False
+        client.post(self.pending, "i2c")
+        self.pending = None
+        self.due = time.ticks_add(time.ticks_ms(), self.interval)
+        return True
+
+
 def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=False):
     runtime = config["runtime"]
     boot_id = telemetry.boot_id if telemetry is not None else binascii.hexlify(os.urandom(16)).decode()
-    sequence = 0
-    interval = config["interval_seconds"]
+    connection = Connection(config, radio, wlan, apply_wifi)
+    heartbeat = Heartbeat(boot_id, runtime)
+    uploads = CaptureUpload(capture, runtime, heartbeat) if capture is not None else None
     retry = runtime["retrySeconds"]
-    clock_ready = False
-    uptime_ms = 0
-    last_tick = time.ticks_ms()
-    pending = None
-    pending_capture = None
-    health_due = time.ticks_ms()
-    upload_due = health_due
-    bus_ids = [bus["id"] for bus in runtime["buses"]] if capture is not None else []
-    next_bus = 0
-    connected = False
-    ip = None
     while True:
         if telemetry is not None:
-            telemetry.tick(ip)
-        now = time.ticks_ms()
-        uptime_ms += time.ticks_diff(now, last_tick)
-        last_tick = now
+            telemetry.tick(connection.ip)
+        heartbeat.tick()
         try:
-            if not connected:
-                if apply_wifi or not wlan.isconnected():
-                    if radio:
-                        radio.connect()
-                    else:
-                        wlan.disconnect()
-                        wlan.connect(config["wifi_ssid"], config["wifi_password"])
-                        start = time.ticks_ms()
-                        while not wlan.isconnected():
-                            if time.ticks_diff(time.ticks_ms(), start) > runtime["joinTimeoutMilliseconds"]:
-                                raise OSError("Wi-Fi connection timed out")
-                            time.sleep_ms(runtime["joinPollMilliseconds"])
-                ip = wlan.ifconfig()[0]
-                connected = True
-            if not clock_ready:
-                if radio:
-                    radio.sync_clock()
-                else:
-                    import ntptime
-                    ntptime.host = config.get("ntp_host", "pool.ntp.org")
-                    ntptime.settime()
-                clock_ready = True
-            if pending is None and time.ticks_diff(time.ticks_ms(), health_due) >= 0:
-                now = time.ticks_ms()
-                uptime_ms += time.ticks_diff(now, last_tick)
-                last_tick = now
-                gc.collect()
-                heap = gc.mem_free()
-                pending = {"bootId": boot_id, "sequence": sequence, "firmware": FIRMWARE,
-                           "uptimeSeconds": uptime_ms // 1000, "freeHeapBytes": heap,
-                           "ip": ip,
-                           "status": "degraded" if heap < runtime["lowHeapBytes"] or
-                           (capture is not None and capture.stopped) else "healthy"}
-                try:
-                    pending["rssi"] = wlan.status("rssi")
-                except (OSError, ValueError, AttributeError):
-                    pass
-                if heap < runtime["lowHeapBytes"]:
-                    pending["message"] = "Low free heap"
-                elif capture is not None and capture.stopped:
-                    pending["message"] = "I2C capture stopped"
-            if pending is not None:
-                result = client.post(pending, "health")
-                interval = max(MIN_HEALTH_INTERVAL_SECONDS,
-                               min(MAX_HEALTH_INTERVAL_SECONDS, int(result["nextIntervalSeconds"])))
-                pending = None
-                sequence += 1
-                health_due = time.ticks_add(time.ticks_ms(), interval * 1000)
+            connection.ready()
+            if heartbeat.send(client, connection, capture):
                 retry = runtime["retrySeconds"]
-                print("Health report acknowledged")
             if telemetry is not None and telemetry.configuration is not None:
                 telemetry.configuration.exchange(client, telemetry)
             if telemetry is not None and telemetry.fan is not None:
                 telemetry.fan.exchange(client)
-            if capture is not None and (pending_capture is not None or time.ticks_diff(time.ticks_ms(), upload_due) >= 0):
-                if pending_capture is None:
-                    for _ in bus_ids:
-                        bus = bus_ids[next_bus]
-                        next_bus = (next_bus + 1) % len(bus_ids)
-                        pending_capture = capture.buffer.take(bus, boot_id)
-                        if pending_capture is not None:
-                            break
-                if pending_capture is not None:
-                    client.post(pending_capture, "i2c")
-                    pending_capture = None
-                    upload_due = time.ticks_add(time.ticks_ms(), runtime["uploadMilliseconds"])
-                    retry = runtime["retrySeconds"]
-                else:
-                    time.sleep_ms(runtime["idleMilliseconds"])
+            if uploads is not None and uploads.send(client):
+                retry = runtime["retrySeconds"]
             else:
                 time.sleep_ms(runtime["idleMilliseconds"])
         except Exception as error:
@@ -298,7 +343,7 @@ def send_loop(config, capture, radio, wlan, client, telemetry=None, apply_wifi=F
                 client.close()
             except OSError:
                 pass
-            connected = False
+            connection.connected = False
             time.sleep(retry)
             retry = min(runtime["retryMaxSeconds"], retry * 2)
 

@@ -5,10 +5,11 @@ import { RequestScope } from "./request-scope.js";
 
 test("replacement retires a request before abort listeners run", () => {
   const scope = new RequestScope();
-  const older = scope.begin("inventory");
-  const detail = scope.begin("detail");
+  const inventory = scope.operation();
+  const older = inventory.begin();
+  const detail = scope.operation().begin();
   older.signal.addEventListener("abort", () => assert.equal(older.isCurrent(), false));
-  const newer = scope.begin("inventory");
+  const newer = inventory.begin();
   older.finish();
   assert.equal(newer.isCurrent(), true);
   assert.equal(detail.isCurrent(), true);
@@ -17,9 +18,28 @@ test("replacement retires a request before abort listeners run", () => {
   assert.equal(detail.signal.aborted, true);
 });
 
+test("cancelling one operation preserves other requests and a replacement started by its abort listener", () => {
+  const scope = new RequestScope();
+  const inventory = scope.operation();
+  const current = inventory.begin();
+  const independent = scope.operation().begin();
+  let replacement;
+  current.signal.addEventListener("abort", () => {
+    assert.equal(current.isCurrent(), false);
+    replacement = inventory.begin();
+  });
+  inventory.cancel();
+  current.finish();
+  assert.ok(current.signal.aborted);
+  assert.ok(replacement.isCurrent());
+  assert.ok(independent.isCurrent());
+  assert.equal(independent.signal.aborted, false);
+});
+
 test("finishing releases ownership without aborting a completed request", () => {
   const scope = new RequestScope();
-  const finished = scope.begin("inventory");
+  const inventory = scope.operation();
+  const finished = inventory.begin();
   finished.finish();
   scope.reset();
   assert.equal(finished.isCurrent(), false);
@@ -28,12 +48,13 @@ test("finishing releases ownership without aborting a completed request", () => 
 
 test("reset retires old requests before listeners can start work in the next scope", () => {
   const scope = new RequestScope();
-  const oldInventory = scope.begin("inventory");
-  const oldDetails = scope.begin("details");
+  const inventory = scope.operation();
+  const oldInventory = inventory.begin();
+  const oldDetails = scope.operation().begin();
   let newInventory;
   oldInventory.signal.addEventListener("abort", () => {
     assert.equal(oldDetails.isCurrent(), false);
-    newInventory = scope.begin("inventory");
+    newInventory = inventory.begin();
   });
   scope.reset();
   oldInventory.finish();

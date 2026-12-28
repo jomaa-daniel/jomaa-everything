@@ -67,21 +67,16 @@ def wait_for_port(port: str, timeout=60):
         time.sleep(0.25)
 
 
-class HubClient:
-    def __init__(self, directory: Path, password_file: str | None):
+class Hub:
+    def __init__(self, origin, certificate, password, timeout=20):
         import ssl
-        module = provisioner()
-        self.config = settings(directory)
-        host, port = self.config["hub_host"], self.config["hub_port"]
-        self.origin = "https://%s%s" % (host, "" if port == 443 else ":%d" % port)
-        module.hub_origin(self.origin)
-        ca = module.certificate(directory / "health_ca.der")
+        self.origin = origin.rstrip("/")
+        self.timeout = timeout
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(ca))
-        self.opener = urllib.request.build_opener(module.NoRedirect,
+        context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(certificate))
+        self.opener = urllib.request.build_opener(provisioner().NoRedirect,
                                                   urllib.request.HTTPSHandler(context=context))
         self.token = None
-        password = module.secret(password_file, "Hub password for report verification: ")
         self.token = self.request("/api/login", {"password": password})["token"]
 
     def request(self, path: str, body=None, method=None):
@@ -91,7 +86,7 @@ class HubClient:
         request = urllib.request.Request(self.origin + path,
                                          None if body is None else json.dumps(body).encode(), headers, method=method)
         try:
-            with self.opener.open(request, timeout=15) as response:
+            with self.opener.open(request, timeout=self.timeout) as response:
                 result = json.load(response)
         except urllib.error.HTTPError as error:
             raise BenchError("hub rejected bench request (HTTP %d)" % error.code) from None
@@ -102,35 +97,58 @@ class HubClient:
         return result
 
 
+class HubClient(Hub):
+    def __init__(self, directory: Path, password_file: str | None):
+        module = provisioner()
+        self.config = settings(directory)
+        host, port = self.config["hub_host"], self.config["hub_port"]
+        origin = "https://%s%s" % (host, "" if port == 443 else ":%d" % port)
+        module.hub_origin(origin)
+        ca = module.certificate(directory / "health_ca.der")
+        password = module.secret(password_file, "Hub password for report verification: ")
+        super().__init__(origin, ca, password, timeout=15)
+
+
+class BootReports:
+    """Count distinct new heartbeats from the same boot as the current inventory record."""
+    def __init__(self, baseline):
+        self.last_id = max((entry["id"] for entry in baseline), default=0)
+        self.accepted = set()
+
+    def observe(self, logs, device):
+        for entry in logs:
+            if entry["id"] <= self.last_id:
+                continue
+            report = entry["heartbeat"]
+            if report.get("ip") in (None, "", "0.0.0.0") or report.get("freeHeapBytes", 0) <= 0:
+                continue
+            self.accepted.add((report["bootId"], report["sequence"]))
+        latest = device.get("latest") or {}
+        return sum(1 for boot, _ in self.accepted if boot == latest.get("bootId"))
+
+
+def progress(done, count):
+    print("Accepted new health reports: %d/%d" % (done, count), flush=True)
+
+
 def verify_reports(client, device_id: str, count=3, timeout=180, progress=None):
-    """Require new persisted reports, rather than accepting an already-online inventory row."""
     path = "/api/devices/" + device_id
-    old = client.request(path + "/logs?limit=20")["logs"]
-    baseline = max((entry["id"] for entry in old), default=0)
-    accepted = {}
-    last_count = 0
+    log_path = path + "/logs?limit=20"
+    reports = BootReports(client.request(log_path)["logs"])
     deadline = time.monotonic() + timeout
+    last_count = 0
     while True:
         result = client.request(path)
         device = result.get("device", result)
         if device["status"] == "revoked":
             raise BenchError("device credential is revoked")
-        logs = client.request(path + "/logs?limit=20")["logs"]
-        for entry in logs:
-            if entry["id"] <= baseline:
-                continue
-            report = entry["heartbeat"]
-            if report.get("ip") in (None, "", "0.0.0.0") or report.get("freeHeapBytes", 0) <= 0:
-                continue
-            accepted[(report["bootId"], report["sequence"])] = entry
-        latest = device.get("latest") or {}
-        current = [entry for (boot, sequence), entry in accepted.items() if boot == latest.get("bootId")]
-        if len(current) != last_count:
-            last_count = len(current)
+        current = reports.observe(client.request(log_path)["logs"], device)
+        if current != last_count:
+            last_count = current
             if progress:
-                progress(min(count, last_count), count)
-        if len(current) >= count and device["status"] in ("online", "degraded"):
-            return {"deviceId": device_id, "status": device["status"], "reportsAccepted": len(current),
+                progress(min(count, current), count)
+        if current >= count and device["status"] in ("online", "degraded"):
+            return {"deviceId": device_id, "status": device["status"], "reportsAccepted": current,
                     "latest": device["latest"], "lastSeen": device["lastSeen"]}
         if time.monotonic() >= deadline:
             raise BenchError("timed out waiting for new persisted health reports")

@@ -6,11 +6,17 @@ import argparse
 from pathlib import Path
 import sys
 
-from common import BenchError, HubClient, private_json, verify_reports
+from common import BenchError, HubClient, private_json, progress, verify_reports
 
 
-def progress(done, count):
-    print("Accepted new health reports: %d/%d" % (done, count), flush=True)
+def check(args):
+    if not 2 <= args.reports <= 20 or not 10 <= args.timeout <= 3600:
+        raise BenchError("reports must be 2–20 and timeout must be 10–3600 seconds")
+    client = HubClient(args.prepared, args.hub_password_file)
+    result = verify_reports(client, client.config["id"], args.reports, args.timeout, progress)
+    if args.report:
+        private_json(args.report, result)
+    return result
 
 
 def main(argv=None):
@@ -22,12 +28,7 @@ def main(argv=None):
     parser.add_argument("--report", type=Path, help="new private JSON result file")
     args = parser.parse_args(argv)
     try:
-        if not 2 <= args.reports <= 20 or not 10 <= args.timeout <= 3600:
-            raise BenchError("reports must be 2–20 and timeout must be 10–3600 seconds")
-        client = HubClient(args.prepared, args.hub_password_file)
-        result = verify_reports(client, client.config["id"], args.reports, args.timeout, progress)
-        if args.report:
-            private_json(args.report, result)
+        result = check(args)
         print("PASS: %s is %s at %s" % (result["deviceId"], result["status"], result["latest"]["ip"]))
         return 0
     except Exception as error:

@@ -1,17 +1,10 @@
-"""Bounded agent sessions and the child processes of a pipeline job.
-
-Every agent is a headless Claude Code session with one role: its premade
-prompt, its tools, the guard hook, a JSON Schema for its final response, and
-limits on budget, turns and wall-clock time. Every process a job starts goes
-through `CHILDREN`, so an interrupt stops all of them.
-"""
+"""Launch one bounded role session and collect its structured output."""
 from __future__ import annotations
 
 import json
 import os
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -19,22 +12,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from processes import CHILDREN, Children, Interrupted, PipelineError, child_env, kill, run_command
+from responses import schema, schema_errors
 from scope import CONFIG
 
 HERE = Path(__file__).resolve().parent
 PROMPTS = HERE / "prompts"
-SCHEMAS = HERE / "schemas"
 STRUCTURED_OUTPUT = "StructuredOutput"
-SCHEMA_ID = "jomaa-pipeline.{role}.v1"
-
-
-class PipelineError(Exception):
-    pass
-
-
-class Interrupted(PipelineError):
-    def __init__(self) -> None:
-        super().__init__("the job was interrupted")
 
 
 class AgentFailed(PipelineError):
@@ -50,112 +34,6 @@ class Session:
     session: str | None
     cost: float | None
 
-
-# Child processes.
-
-class Children:
-    """Every process a job starts, each in its own process group, so an interrupt can stop them all."""
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.running: set[subprocess.Popen] = set()
-        self.interrupted = threading.Event()
-
-    def start(self, argv: list[str], **kwargs) -> subprocess.Popen:
-        with self.lock:
-            if self.interrupted.is_set():
-                raise Interrupted()
-            process = subprocess.Popen(argv, start_new_session=True, **kwargs)
-            self.running.add(process)
-            return process
-
-    def finish(self, process: subprocess.Popen) -> None:
-        with self.lock:
-            self.running.discard(process)
-        if self.interrupted.is_set():
-            raise Interrupted()
-
-    def stop_all(self) -> None:
-        with self.lock:
-            self.interrupted.set()
-            running = list(self.running)
-        for process in running:
-            kill(process)
-
-    def reset(self) -> None:
-        self.interrupted.clear()
-
-
-def kill(process: subprocess.Popen) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
-CHILDREN = Children()
-
-
-def child_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in CONFIG["clearEnvironment"]}
-
-
-def run_command(argv: list[str], cwd: Path, timeout: float, capture: bool = False) -> tuple[int, str]:
-    """Run a command in its own process group; returns its exit code (-1 on timeout) and, if captured, stdout."""
-    try:
-        process = CHILDREN.start(argv, cwd=cwd, env=child_env(), stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-                                 stderr=None if capture else subprocess.DEVNULL, text=True)
-    except OSError as error:
-        return 127, str(error)
-    try:
-        out, _ = process.communicate(timeout=timeout)
-        code = process.returncode
-    except subprocess.TimeoutExpired:
-        kill(process)
-        out, _ = process.communicate()
-        code = -1
-    finally:
-        CHILDREN.finish(process)
-    return code, out or ""
-
-
-# Response schemas: a JSON Schema subset of type, const, enum, required,
-# properties, additionalProperties, items and minLength.
-
-TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int, "number": (int, float)}
-
-
-def schema(role: str) -> dict:
-    return json.loads((SCHEMAS / f"{role}.json").read_text())
-
-
-def schema_errors(value: object, spec: dict, where: str = "$") -> list[str]:
-    errors = []
-    expected = spec.get("type")
-    if expected and (not isinstance(value, TYPES[expected]) or (expected != "boolean" and isinstance(value, bool))):
-        return [f"{where} is not of type {expected}"]
-    if "const" in spec and value != spec["const"]:
-        errors.append(f"{where} is not {spec['const']!r}")
-    if "enum" in spec and value not in spec["enum"]:
-        errors.append(f"{where} is not one of {spec['enum']}")
-    if isinstance(value, str) and len(value) < spec.get("minLength", 0):
-        errors.append(f"{where} is shorter than {spec['minLength']}")
-    if isinstance(value, dict):
-        properties = spec.get("properties", {})
-        errors += [f"{where}.{key} is missing" for key in spec.get("required", []) if key not in value]
-        if spec.get("additionalProperties") is False:
-            errors += [f"{where}.{key} is not allowed" for key in value if key not in properties]
-        for key, item in value.items():
-            if key in properties:
-                errors += schema_errors(item, properties[key], f"{where}.{key}")
-    if isinstance(value, list) and "items" in spec:
-        for index, item in enumerate(value):
-            errors += schema_errors(item, spec["items"], f"{where}[{index}]")
-    return errors
-
-
-# Headless sessions.
 
 def claude() -> str:
     for candidate in CONFIG["claude"]:

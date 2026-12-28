@@ -5,102 +5,25 @@ from __future__ import annotations
 import argparse
 import contextlib
 import getpass
-import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import plistlib
-import struct
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
-import zipfile
+
+from pico_board import ERASE_FILESYSTEM, IDENTITY, Radio
+from pico_uf2 import Chip, Firmware, InvalidFirmware
+import usb_tools
 
 FIRMWARE_SETTINGS = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
 FIRMWARE_URL = FIRMWARE_SETTINGS["firmwareUrl"]
 FIRMWARE_SHA256 = FIRMWARE_SETTINGS["firmwareSha256"]
-PACKAGES = {"mpremote": "1.29.0", "pyserial": "3.5", "platformdirs": "4.14.5"}
-
-BOOT = r'''import json
-import time
-
-with open("wifi_config.json") as source:
-    config = json.load(source)
-
-try:
-    if config["transport"] == "esp8285":
-        from machine import UART
-        uart = UART(0, 115200, timeout=0, rxbuf=4096)
-
-        def command(value, timeout=5):
-            while uart.any():
-                uart.read()
-            uart.write(value + "\r\n")
-            response = b""
-            start = time.ticks_ms()
-            while time.ticks_diff(time.ticks_ms(), start) < timeout * 1000:
-                part = uart.read()
-                if part:
-                    response += part
-                    if b"\r\nOK\r\n" in response:
-                        return response
-                    if b"\r\nERROR\r\n" in response or b"\r\nFAIL\r\n" in response:
-                        raise OSError("radio command failed")
-                    if len(response) > 8192:
-                        raise OSError("radio response too large")
-                time.sleep_ms(10)
-            raise OSError("radio command timed out")
-
-        def quoted(value):
-            if any(c in value for c in ("\r", "\n", "\x00")):
-                raise ValueError("invalid Wi-Fi setting")
-            return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-        time.sleep_ms(1100)
-        uart.write(b"+++")
-        time.sleep_ms(1100)
-        uart.write(b"\r\n")
-        time.sleep_ms(100)
-        command("AT")
-        command("ATE0")
-        command("AT+CIPMODE=0")
-        try:
-            command("AT+CIPCLOSE", 3)
-        except OSError:
-            pass
-        command("AT+CWMODE_CUR=1")
-        join = "AT+CWJAP_CUR=%s,%s" % (quoted(config["wifi_ssid"]), quoted(config["wifi_password"]))
-        try:
-            command(join, 30)
-        except OSError:
-            command("AT+RST")
-            time.sleep(3)
-            command("ATE0")
-            command("AT+CWMODE_CUR=1")
-            command(join, 30)
-        response = command("AT+CIFSR").decode("utf-8", "replace")
-        address = ""
-        for line in response.splitlines():
-            if "STAIP," in line:
-                address = line.split("STAIP,", 1)[1].strip().strip('"')
-    else:
-        import network
-        wifi = network.WLAN(network.STA_IF)
-        wifi.active(True)
-        wifi.connect(config["wifi_ssid"], config["wifi_password"])
-        start = time.ticks_ms()
-        while not wifi.isconnected() and time.ticks_diff(time.ticks_ms(), start) < 30000:
-            time.sleep_ms(200)
-        address = wifi.ifconfig()[0] if wifi.isconnected() else ""
-    if not address or address == "0.0.0.0":
-        raise OSError("Wi-Fi has no address")
-    print("JOMAA_WIFI_READY:" + address)
-except Exception:
-    print("JOMAA_WIFI_FAILED")
-'''
+BOOT = Path(__file__).with_name("wifi_startup.py").read_text()
 
 
 class SetupError(Exception):
@@ -115,21 +38,10 @@ def download(url):
 
 def install_tools(target):
     target.mkdir(mode=0o700)
-    for package, version in PACKAGES.items():
-        metadata = json.loads(download("https://pypi.org/pypi/%s/%s/json" % (package, version)))
-        wheels = [item for item in metadata["urls"] if item["filename"].endswith("-none-any.whl")]
-        if len(wheels) != 1:
-            raise SetupError("could not find a portable wheel for " + package)
-        wheel = wheels[0]
-        payload = download(wheel["url"])
-        if hashlib.sha256(payload).hexdigest() != wheel["digests"]["sha256"]:
-            raise SetupError("USB tool download failed its SHA-256 check")
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            for member in archive.infolist():
-                name = Path(member.filename)
-                if name.is_absolute() or ".." in name.parts or ".data" in name.parts or (member.external_attr >> 16) & 0o170000 == 0o120000:
-                    raise SetupError("unsafe USB tool archive")
-            archive.extractall(target)
+    try:
+        usb_tools.install(target, download)
+    except ValueError as error:
+        raise SetupError(str(error)) from None
     sys.path.insert(0, str(target))
     env = os.environ.copy()
     env["PYTHONPATH"] = str(target)
@@ -137,24 +49,16 @@ def install_tools(target):
 
 
 def validate_firmware(payload):
-    if hashlib.sha256(payload).hexdigest() != FIRMWARE_SHA256:
-        raise SetupError("firmware failed its trusted SHA-256 check")
-    if not payload or len(payload) % 512:
-        raise SetupError("invalid firmware length")
-    count = len(payload) // 512
-    numbers, addresses = set(), []
-    for offset in range(0, len(payload), 512):
-        magic0, magic1, flags, address, size, number, total, family = struct.unpack_from("<8I", payload, offset)
-        end = struct.unpack_from("<I", payload, offset + 508)[0]
-        if ((magic0, magic1, end) != (0x0A324655, 0x9E5D5157, 0x0AB16F30) or flags != 0x2000
-                or family != 0xE48BFF56 or not 0 < size <= 476 or total != count or number >= count
-                or number in numbers or address < 0x10000000 or address + size > 0x11000000):
-            raise SetupError("invalid RP2040 firmware block")
-        numbers.add(number)
-        addresses.append((address, address + size))
-    addresses.sort()
-    if any(left[1] > right[0] for left, right in zip(addresses, addresses[1:])):
-        raise SetupError("overlapping firmware blocks")
+    try:
+        Firmware(payload, FIRMWARE_SHA256, Chip.RP2040)
+    except InvalidFirmware as error:
+        raise SetupError(str(error)) from None
+
+
+def verified_download():
+    payload = download(FIRMWARE_URL)
+    validate_firmware(payload)
+    return payload
 
 
 def command(args, **kwargs):
@@ -298,8 +202,7 @@ def target_identity(env, requested, existing):
     if len(matches) != 1:
         raise SetupError("selected port must identify one connected MicroPython Pico")
     uid, port = matches[0]
-    info = usb_json(env, requested, "import machine,binascii,json; "
-                    "print('JOMAA_SETUP:'+json.dumps({'uid':binascii.hexlify(machine.unique_id()).decode()}))")
+    info = usb_json(env, requested, IDENTITY)
     if info["uid"] != uid:
         raise SetupError("target serial identity does not match its MicroPython identity")
     return uid
@@ -337,12 +240,14 @@ def get_wifi(env, existing, transport):
     if len(existing) > 1:
         raise SetupError("connect at most one configured MicroPython Pico when copying Wi-Fi")
     if existing:
-        port = next(iter(existing.values()))
+        uid, port = next(iter(existing.items()))
         code = ("import os,json,machine,binascii; p='wifi_config.json' if 'wifi_config.json' in os.listdir() else 'device_config.json'; c=json.load(open(p)); "
                 "print('JOMAA_SETUP:'+json.dumps({'ssid':c['wifi_ssid'],'password':c['wifi_password'],"
                 "'uid':binascii.hexlify(machine.unique_id()).decode()}))")
         try:
             data = usb_json(env, port, code)
+            if data["uid"] != uid:
+                raise SetupError("Wi-Fi source identity changed; setup cancelled")
         finally:
             reset(env, port)
         print("Copied Wi-Fi settings from the existing Pico; it was restarted.", flush=True)
@@ -354,19 +259,10 @@ def get_wifi(env, existing, transport):
 
 
 def flash(volume, payload):
-    info = volume / "INFO_UF2.TXT"
-    if not info.is_file() or info.is_symlink():
-        raise SetupError("selected volume is not an RP2040 BOOTSEL volume")
-    description = info.read_text().upper()
-    if "RPI-RP2" not in description or "RP2350" in description:
-        raise SetupError("selected volume is not an RP2040 BOOTSEL volume")
-    destination = volume / "firmware.uf2"
-    if destination.is_symlink():
-        raise SetupError("invalid firmware destination")
-    with destination.open("wb") as output:
-        output.write(payload)
-        output.flush()
-        os.fsync(output.fileno())
+    try:
+        Firmware(payload, FIRMWARE_SHA256, Chip.RP2040).copy(volume)
+    except InvalidFirmware as error:
+        raise SetupError(str(error)) from None
 
 
 def returning_port(existing, timeout=60):
@@ -383,15 +279,12 @@ def returning_port(existing, timeout=60):
 
 
 def provision(env, port, source_uid, expected_uid, config, directory):
-    identity = "import machine,binascii,json; print('JOMAA_SETUP:'+json.dumps({'uid':binascii.hexlify(machine.unique_id()).decode()}))"
-    uid = usb_json(env, port, identity)["uid"]
+    uid = usb_json(env, port, IDENTITY)["uid"]
     if uid == source_uid:
         raise SetupError("target is the existing Pico; its files were preserved")
     if expected_uid is not None and uid != expected_uid:
         raise SetupError("returning Pico is not the selected target; its files were preserved")
-    erase = ("import vfs,rp2; vfs.umount('/'); bdev=rp2.Flash(); "
-             "vfs.VfsLfs2.mkfs(bdev,progsize=256); vfs.mount(vfs.VfsLfs2(bdev,progsize=256),'/')")
-    usb(env, port, "resume", "exec", erase)
+    usb(env, port, "resume", "exec", ERASE_FILESYSTEM)
     config_file = directory / "wifi_config.json"
     fd = os.open(config_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:
@@ -431,9 +324,47 @@ def wait_for_wifi(serial_number, timeout=120):
     raise SetupError("timed out waiting for Wi-Fi; check serial permissions and radio wiring")
 
 
+class Selection:
+    """Keep one target identity through tool setup, BOOTSEL and serial reappearance."""
+    def __init__(self, args):
+        self.port = args.target_port or args.configure_port
+        self.keep_firmware = bool(args.configure_port)
+        if self.port is None:
+            self.boot_volume = find_bootsel()
+        elif args.target_port and bootsel_volumes():
+            raise SetupError("disconnect other BOOTSEL Picos before using target-port")
+
+    def inspect(self, env):
+        self.sources = ports()
+        for port in self.sources.values():
+            require_serial_access(port)
+        self.uid = None
+        if self.port:
+            self.uid = target_identity(env, self.port, self.sources)
+            del self.sources[self.uid]
+
+    def reimage(self, directory, payload, source_uid):
+        if self.keep_firmware:
+            raise SetupError("selected operation preserves the installed MicroPython firmware")
+        device, mounted = enter_bootsel(self.port) if self.port else self.boot_volume
+        volume, mounted_here = mount_bootsel(device, mounted, directory)
+        try:
+            print("Flashing verified MicroPython firmware to %s." % volume, flush=True)
+            flash(volume, payload)
+        finally:
+            if mounted_here:
+                unmount_bootsel(device, volume)
+        uid, port = returning_port(self.sources)
+        if self.uid and uid != self.uid:
+            raise SetupError("returning Pico is not the selected target; its filesystem was preserved")
+        if uid == source_uid:
+            raise SetupError("returning Pico is the Wi-Fi source; its filesystem was preserved")
+        self.uid, self.port = uid, port
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wifi-transport", choices=("esp8285", "native"), default="esp8285")
+    parser.add_argument("--wifi-transport", choices=[r.value for r in Radio], default=Radio.EXTERNAL.value)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--target-port", help="connected MicroPython Pico to reboot into BOOTSEL and reimage")
     selection.add_argument("--configure-port", help="configure a connected Pico using its installed MicroPython firmware")
@@ -441,48 +372,27 @@ def main(argv=None):
     try:
         if sys.platform not in ("darwin", "linux"):
             raise SetupError("this script supports Linux and macOS")
-        selected = args.target_port or args.configure_port
-        if not selected:
-            device, mounted = find_bootsel()
-            print("Selected BOOTSEL device %s. Its Pico filesystem will be erased." % device, flush=True)
-        elif args.target_port and bootsel_volumes():
-            raise SetupError("disconnect other BOOTSEL Picos before using target-port")
+        target = Selection(args)
+        if target.port is None:
+            print("Selected BOOTSEL device %s. Its Pico filesystem will be erased." % target.boot_volume[0], flush=True)
         with tempfile.TemporaryDirectory(prefix="pico-setup-") as temporary:
             directory = Path(temporary)
             print("Downloading verified USB tools.", flush=True)
             env = install_tools(directory / "tools")
-            if not args.configure_port:
+            target.inspect(env)
+            if not target.keep_firmware:
                 print("Downloading and validating MicroPython firmware.", flush=True)
-                payload = download(FIRMWARE_URL)
-                validate_firmware(payload)
-            existing = ports()
-            for serial_port in existing.values():
-                require_serial_access(serial_port)
-            expected_uid = None
-            if selected:
-                expected_uid = target_identity(env, selected, existing)
-                del existing[expected_uid]
-            config, source_uid = get_wifi(env, existing, args.wifi_transport)
-            if args.target_port:
-                print("Reimaging selected Pico %s; its filesystem will be erased." % expected_uid, flush=True)
-                device, mounted = enter_bootsel(args.target_port)
-            if args.configure_port:
-                serial_number, port = expected_uid, args.configure_port
-                print("Configuring selected Pico %s; its filesystem will be erased." % expected_uid, flush=True)
-            else:
-                volume, mounted_here = mount_bootsel(device, mounted, directory)
-                try:
-                    print("Flashing %s." % volume, flush=True)
-                    flash(volume, payload)
-                finally:
-                    if mounted_here:
-                        unmount_bootsel(device, volume)
-                serial_number, port = returning_port(existing)
-                print("New Pico serial port: %s." % port, flush=True)
-            uid = provision(env, port, source_uid, expected_uid, config, directory)
+                payload = verified_download()
+            config, source_uid = get_wifi(env, target.sources, args.wifi_transport)
+            if target.port:
+                print("Configuring selected Pico %s; its filesystem will be erased." % target.uid, flush=True)
+            if not target.keep_firmware:
+                target.reimage(directory, payload, source_uid)
+                print("New Pico serial port: %s." % target.port, flush=True)
+            uid = provision(env, target.port, source_uid, target.uid, config, directory)
             print("Configured Pico %s; restarting." % uid, flush=True)
-            reset(env, port)
-            address = wait_for_wifi(serial_number)
+            reset(env, target.port)
+            address = wait_for_wifi(target.uid)
             print("Wi-Fi connected: %s (Pico %s)." % (address, uid))
         return 0
     except (SetupError, OSError, ValueError, subprocess.SubprocessError) as error:

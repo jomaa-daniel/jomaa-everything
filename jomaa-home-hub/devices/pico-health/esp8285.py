@@ -28,21 +28,19 @@ class TCPStream(io.IOBase):
         if time.ticks_diff(time.ticks_ms(), self.deadline) >= 0:
             raise OSError(110)
 
-    def readinto(self, buffer):
+    def _transfer(self, operation, data):
         while True:
             self._check()
-            count = self.radio.uart.readinto(buffer)
+            count = operation(data)
             if count:
                 return count
             time.sleep_ms(self.radio.config["runtime"]["tcpPollMilliseconds"])
 
+    def readinto(self, buffer):
+        return self._transfer(self.radio.uart.readinto, buffer)
+
     def write(self, data):
-        while True:
-            self._check()
-            count = self.radio.uart.write(data)
-            if count:
-                return count
-            time.sleep_ms(self.radio.config["runtime"]["tcpPollMilliseconds"])
+        return self._transfer(self.radio.uart.write, data)
 
     def ioctl(self, operation, argument):
         if operation == 3:  # MP_STREAM_POLL
@@ -57,6 +55,23 @@ class TCPStream(io.IOBase):
             self._closed = True
             self.radio.close_tcp()
 
+
+def parse_clock(response, runtime):
+    for line in response.splitlines():
+        if not line.startswith("+CIPSNTPTIME:"):
+            continue
+        parts = line.split(":", 1)[1].split()
+        if len(parts) != 5:
+            continue
+        try:
+            year, month, day = int(parts[4]), MONTHS.index(parts[1]) + 1, int(parts[2])
+            if not runtime["clockMinYear"] <= year <= runtime["clockMaxYear"]:
+                continue
+            hour, minute, second = [int(n) for n in parts[3].split(":")]
+            return (year, month, day, 0, hour, minute, second, 0)
+        except (ValueError, IndexError):
+            continue
+    return None
 
 class ESP8285:
     def __init__(self, config):
@@ -164,22 +179,14 @@ class ESP8285:
             response = self.command("AT+CIPSNTPTIME?").decode("utf-8", "replace")
         except OSError:
             return False
-        for line in response.splitlines():
-            if not line.startswith("+CIPSNTPTIME:"):
-                continue
-            parts = line.split(":", 1)[1].split()
-            if len(parts) != 5:
-                continue
-            try:
-                year, month, day = int(parts[4]), MONTHS.index(parts[1]) + 1, int(parts[2])
-                if not self.config["runtime"]["clockMinYear"] <= year <= self.config["runtime"]["clockMaxYear"]:
-                    continue
-                hour, minute, second = [int(n) for n in parts[3].split(":")]
-                RTC().datetime((year, month, day, 0, hour, minute, second, 0))
-                return True
-            except (ValueError, IndexError):
-                continue
-        return False
+        current = parse_clock(response, self.config["runtime"])
+        if current is None:
+            return False
+        try:
+            RTC().datetime(current)
+        except (ValueError, IndexError):
+            return False
+        return True
 
     def sync_clock(self):
         if self.read_clock():

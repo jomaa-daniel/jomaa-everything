@@ -1,13 +1,30 @@
-const FEATURES = ["brightness", "colorTemperature", "color"];
-
-const powerOnly = Object.freeze({
-  brightness: false,
-  colorTemperature: false,
-  color: false,
+export const Access = Object.freeze({
+  signedIn: "signedIn",
+  signedOut: "signedOut",
+  checking: "checking",
+  signingIn: "signingIn",
 });
-
-const observationRequest = "observation";
-const signInRequest = "sign-in";
+import {
+  deviceIds,
+  selectedDevices,
+  summarize,
+  refreshSelection,
+} from "./selection.mjs";
+import {
+  planCommands,
+  QueuedCommand,
+  settling,
+  completed,
+} from "./commands.mjs";
+import { describeError, isAuthError } from "./feedback.mjs";
+export {
+  selectedDevices,
+  describeSelection,
+  summarize,
+  deviceStatus,
+  roomTabs,
+} from "./selection.mjs";
+export { HUB_TIMEOUT, HUB_UNREACHABLE } from "./feedback.mjs";
 
 const noMessage = Object.freeze({ text: "", error: false });
 
@@ -31,170 +48,16 @@ function initialState(authentication, session) {
   };
 }
 
-const featuresOf = (targets, id) => targets.get(id)?.features ?? powerOnly;
-
-function deviceIds(targets, id, seen = new Set()) {
-  const target = targets.get(id);
-  if (target?.kind !== "room") return [id];
-  if (seen.has(id)) return [];
-  seen.add(id);
-  return target.members.flatMap((member) => deviceIds(targets, member, seen));
-}
-
-export function selectedDevices({ targets, selected }) {
-  return [...new Set(selected.flatMap((id) => deviceIds(targets, id)))];
-}
-
-function deviceCommand(changes, features) {
-  if (changes.on === false) return { on: false };
-  if (
-    (changes.color !== undefined && !features.color) ||
-    (changes.colorTemperaturePct !== undefined && !features.colorTemperature) ||
-    (changes.brightness !== undefined &&
-      !features.brightness &&
-      changes.brightness < 50)
-  )
-    return { on: false };
-  if (changes.brightness !== undefined && !features.brightness) {
-    const { brightness, ...rest } = changes;
-    if (rest.color === undefined && rest.colorTemperaturePct === undefined)
-      return null;
-    return rest;
-  }
-  return changes;
-}
-
-export function describeSelection(state) {
-  const chosen = state.selected.flatMap((id) => state.targets.get(id) ?? []);
-  if (!chosen.length) return null;
-  return {
-    name: chosen.map((target) => target.name).join(" + "),
-    deviceCount: selectedDevices(state).length,
-    features: Object.fromEntries(
-      FEATURES.map((feature) => [
-        feature,
-        chosen.some((target) => target.features[feature]),
-      ]),
-    ),
-  };
-}
-
-export function summarize({ devices, targets, failed }) {
-  const entries = Object.entries(devices ?? {})
-    .filter(([id]) => !Object.hasOwn(failed, id))
-    .map(([id, state]) => ({
-      state,
-      features: featuresOf(targets, id),
-    }));
-  const pick = (feature, field) => {
-    const capable = entries.filter((device) => device.features[feature]);
-    const lit = capable.filter((device) => device.state.on);
-    const values = [
-      ...new Set((lit.length ? lit : capable).map(({ state }) => state[field])),
-    ];
-    return { value: values[0] ?? null, mixed: values.length > 1 };
-  };
-  return {
-    total: entries.length,
-    on: entries.filter(({ state }) => state.on).length,
-    brightness: pick("brightness", "brightness"),
-    temperature: pick("colorTemperature", "colorTemperaturePct"),
-  };
-}
-
-function applyChanges(state, changes, features) {
-  if (!state) return undefined;
-  return {
-    on: changes.on ?? state.on,
-    brightness:
-      features.brightness && changes.brightness !== undefined
-        ? changes.brightness
-        : state.brightness,
-    colorTemperaturePct:
-      features.colorTemperature && changes.colorTemperaturePct !== undefined
-        ? changes.colorTemperaturePct
-        : state.colorTemperaturePct,
-  };
-}
-
-export function deviceStatus({ pending, failed, devices }, id) {
-  if (pending.has(id)) return "pending";
-  if (Object.hasOwn(failed, id)) return "offline";
-  if (!devices || !Object.hasOwn(devices, id)) return "unknown";
-  return devices[id].on ? "on" : "off";
-}
-
-function planCommands(state, changes) {
-  return selectedDevices(state).flatMap((id) => {
-    const features = featuresOf(state.targets, id);
-    const current = state.confirmed?.[id];
-    if (
-      changes.brightness !== undefined &&
-      changes.color === undefined &&
-      changes.colorTemperaturePct === undefined &&
-      changes.on !== false &&
-      features.brightness &&
-      !features.color &&
-      current?.on !== true
-    )
-      return [];
-    const command = deviceCommand(changes, features);
-    return command
-      ? [{ id, command, projected: applyChanges(current, command, features) }]
-      : [];
-  });
-}
-
-function mergeIntents(queued, current) {
-  if (current.changes.on === false) return current;
-  const changes = { ...queued.changes, ...current.changes };
-  if (current.changes.color !== undefined) delete changes.colorTemperaturePct;
-  if (current.changes.colorTemperaturePct !== undefined) delete changes.color;
-  return {
-    ...current,
-    changes,
-    swatch:
-      current.changes.color !== undefined ? current.swatch : queued.swatch,
-  };
-}
-
-export const HUB_TIMEOUT = "The hub took too long to respond.";
-export const HUB_UNREACHABLE = "Can't reach the hub. Check your connection.";
-const BAD_RESPONSE = "The hub sent an unexpected response.";
-
-function describeError(error) {
-  if (error?.name === "TimeoutError") return HUB_TIMEOUT;
-  if (error instanceof TypeError) return HUB_UNREACHABLE;
-  if (error?.name === "BadResponse" || error instanceof SyntaxError)
-    return BAD_RESPONSE;
-  if (typeof error?.status === "number") {
-    const text = error.message;
-    if (!text || text === "Request failed")
-      return `The hub answered with HTTP ${error.status}.`;
-    return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
-  }
-  return "Something went wrong.";
-}
-
-const isAuthError = (error) => error?.status === 401 || error?.status === 403;
-
-/**
- * @typedef {object} LightsGateway
- * @property {(options: {signal: AbortSignal}) => Promise<void>} prepare
- * @property {(credentials: object, options: {signal: AbortSignal}) => Promise<void>} signIn
- * @property {(options: {signal: AbortSignal}) => Promise<object[]>} targets
- * @property {(id: string, options: {signal: AbortSignal}) => Promise<{devices: object, failed: Record<string, string>}>} state
- * @property {(id: string, changes: object) => Promise<Record<string, string>>} command
- */
-
 /** Coordinates requests, confirmed observations, and optimistic device updates. */
 export class LightsController {
   #gateway;
   #requests;
-  #state = initialState("checking", 0);
+  #state = initialState(Access.checking, 0);
   #view = 0;
   #batch = null;
-  #queued = null;
+  #queue = new QueuedCommand();
+  #observation;
+  #signIn;
   #powerAfterRead = false;
   #listeners = new Set();
 
@@ -202,6 +65,8 @@ export class LightsController {
   constructor({ gateway, requests }) {
     this.#gateway = gateway;
     this.#requests = requests;
+    this.#observation = requests.operation();
+    this.#signIn = requests.operation();
   }
 
   get state() {
@@ -235,7 +100,7 @@ export class LightsController {
   #startSession(authentication, loginMessage = noMessage) {
     this.#requests.reset();
     this.#batch = null;
-    this.#takeQueue()?.resolve();
+    this.#queue.clear();
     this.#view++;
     this.#powerAfterRead = false;
     this.#update({
@@ -245,14 +110,14 @@ export class LightsController {
   }
 
   #expire(error) {
-    const wasSignedIn = this.#state.authentication === "signedIn";
+    const wasSignedIn = this.#state.authentication === Access.signedIn;
     const refusal =
       error.status === 403 &&
       error.message &&
       error.message !== "Request failed"
         ? error.message
         : null;
-    this.#startSession("signedOut", {
+    this.#startSession(Access.signedOut, {
       text:
         refusal ?? (wasSignedIn ? "Your session ended. Sign in again." : ""),
       error: refusal !== null,
@@ -260,11 +125,11 @@ export class LightsController {
   }
 
   async signIn(credentials) {
-    if (this.#state.authentication !== "signedOut") return false;
-    this.#requests.cancel(observationRequest);
-    const request = this.#requests.begin(signInRequest);
+    if (this.#state.authentication !== Access.signedOut) return false;
+    this.#observation.cancel();
+    const request = this.#signIn.begin();
     this.#update({
-      authentication: "signingIn",
+      authentication: Access.signingIn,
       loading: false,
       loginMessage: noMessage,
       reconnect: false,
@@ -273,13 +138,13 @@ export class LightsController {
       await this.#gateway.signIn(credentials, { signal: request.signal });
       if (!request.isCurrent()) return false;
       request.finish();
-      this.#startSession("signedIn");
+      this.#startSession(Access.signedIn);
       await this.refresh();
-      return this.#state.authentication === "signedIn";
+      return this.#state.authentication === Access.signedIn;
     } catch (error) {
       if (request.isCurrent())
         this.#update({
-          authentication: "signedOut",
+          authentication: Access.signedOut,
           loginMessage: { text: describeError(error), error: true },
         });
       return false;
@@ -289,9 +154,9 @@ export class LightsController {
   }
 
   async refresh(background = false) {
-    if (this.#state.authentication === "signingIn") return;
+    if (this.#state.authentication === Access.signingIn) return;
     if (background && (this.#state.loading || this.#batch)) return;
-    const request = this.#requests.begin(observationRequest);
+    const request = this.#observation.begin();
     const options = { signal: request.signal };
     this.#update({ loading: !background, reconnect: false });
     try {
@@ -303,16 +168,9 @@ export class LightsController {
       if (!request.isCurrent()) return;
       const targets = await this.#gateway.targets(options);
       if (!request.isCurrent()) return;
-      const inventory = new Map(targets.map((target) => [target.id, target]));
-      const initial =
-        targets.find((target) => target.kind === "room") ?? targets[0];
-      const selected = this.#state.targetsLoaded
-        ? this.#state.selected.filter((id) => inventory.has(id))
-        : initial
-          ? [initial.id]
-          : [];
+      const { inventory, selected } = refreshSelection(this.#state, targets);
       this.#update({
-        authentication: "signedIn",
+        authentication: Access.signedIn,
         targets: inventory,
         targetsLoaded: true,
         ...this.#changeSelection(selected),
@@ -326,13 +184,13 @@ export class LightsController {
   }
 
   async select(ids) {
-    if (this.#state.authentication !== "signedIn") return;
+    if (this.#state.authentication !== Access.signedIn) return;
     const selected = [...new Set(ids)].filter((id) =>
       this.#state.targets.has(id),
     );
     const change = this.#changeSelection(selected);
     if (!change) return;
-    const request = this.#requests.begin(observationRequest);
+    const request = this.#observation.begin();
     this.#update({ ...change, loading: selected.length > 0 });
     try {
       await this.#readSelection(request);
@@ -351,7 +209,7 @@ export class LightsController {
       return null;
     this.#view++;
     this.#powerAfterRead = false;
-    this.#takeQueue()?.resolve();
+    this.#queue.clear();
     return {
       selected,
       confirmed: null,
@@ -421,14 +279,14 @@ export class LightsController {
       return;
     }
     const reason = describeError(error);
-    if (this.#state.authentication === "signedIn") {
+    if (this.#state.authentication === Access.signedIn) {
       const failed = Object.fromEntries(
         selectedDevices(this.#state).map((id) => [id, reason]),
       );
       this.#update({ failed, stale: this.#state.confirmed !== null });
     } else {
       this.#update({
-        authentication: "signedOut",
+        authentication: Access.signedOut,
         loginMessage: { text: reason, error: true },
         reconnect: true,
       });
@@ -457,21 +315,14 @@ export class LightsController {
   /** Returns the active batch promise or the promise of the coalesced queued command. */
   command(changes, { swatch = null } = {}) {
     if (
-      this.#state.authentication !== "signedIn" ||
+      this.#state.authentication !== Access.signedIn ||
       !this.#state.selected.length ||
       this.#state.loading
     )
       return;
     const intent = { changes, swatch, view: this.#view };
-    if (this.#batch) {
-      if (this.#queued) {
-        this.#queued.intent = mergeIntents(this.#queued.intent, intent);
-      } else {
-        this.#queued = { intent, ...Promise.withResolvers() };
-      }
-      return this.#queued.promise;
-    }
-    this.#requests.cancel(observationRequest);
+    if (this.#batch) return this.#queue.put(intent);
+    this.#observation.cancel();
     return this.#startCommand(intent);
   }
 
@@ -515,47 +366,14 @@ export class LightsController {
       reason = describeError(error);
     }
     if (this.#batch !== batch || batch.view !== this.#view) return;
-    const pending = new Map(this.#state.pending);
-    pending.delete(id);
-    const change = { pending };
-    if (reason !== null) {
-      batch.failures++;
-      change.failed = { ...this.#state.failed, [id]: reason };
-    } else if (projected) {
-      change.confirmed = { ...this.#state.confirmed, [id]: projected };
-    }
-    this.#update(change);
-  }
-
-  #takeQueue() {
-    const queued = this.#queued;
-    this.#queued = null;
-    return queued;
+    this.#update(settling(this.#state, batch, id, reason, projected));
   }
 
   #finishCommand(batch) {
     if (this.#batch !== batch) return;
     this.#batch = null;
-    const queued = this.#takeQueue();
-    if (batch.view === this.#view) {
-      const { color, colorTemperaturePct } = batch.changes;
-      const change = {
-        announcement: batch.failures
-          ? `Done. ${batch.failures} not answering.`
-          : "Done.",
-      };
-      if (!batch.failures && color !== undefined) {
-        change.color = color;
-        change.swatch = batch.swatch;
-      }
-      if (!batch.failures && colorTemperaturePct !== undefined) {
-        change.color = null;
-        change.swatch = null;
-      }
-      this.#update(change);
-    } else {
-      this.#update({});
-    }
+    const queued = this.#queue.take();
+    this.#update(batch.view === this.#view ? completed(batch) : {});
     if (!queued) return;
     if (queued.intent.view === this.#view && !this.#batch) {
       this.#startCommand(queued.intent).then(queued.resolve, queued.reject);

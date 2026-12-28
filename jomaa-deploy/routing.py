@@ -1,6 +1,7 @@
 """Render native tunnel ingress and reconcile deployment-owned DNS records."""
 from __future__ import annotations
 
+from enum import StrEnum
 import json
 import re
 import subprocess
@@ -53,47 +54,59 @@ def prepare(binary: Path, path: Path, rules: list[dict], probes: list[tuple[str,
         temp.unlink(missing_ok=True)
 
 
+class Change(StrEnum):
+    FAILED = "failed"
+    CONFLICT = "conflict"
+    CREATED = "created"
+    UNCHANGED = "unchanged"
+    UPDATED = "updated"
+    DELETED = "deleted"
+    UNMANAGED = "unmanaged"
+    SKIPPED = "skipped"
+    OK = "ok"
+
+
 class DNS:
     """Reconcile each hostname's record on its own, so one host's problem leaves the others alone."""
 
     def __init__(self, cf, tunnel: str):
         self.cf = cf
-        self.target = f"{tunnel}.cfargotunnel.com"
+        self.target = tunnel + TUNNEL_SUFFIX
 
-    def reconcile(self, desired: set[str], previous: set[str]) -> dict[str, str]:
+    def reconcile(self, desired: set[str], previous: set[str]) -> dict[str, Change]:
         statuses = {}
         for host in sorted(desired | previous):
             try:
                 statuses[host] = self.apply(host, host in desired)
             except Exception as error:
                 print(f"DNS for {host} failed: {error}", file=sys.stderr, flush=True)
-                statuses[host] = "failed"
+                statuses[host] = Change.FAILED
         return statuses
 
-    def apply(self, host: str, wanted: bool) -> str:
+    def apply(self, host: str, wanted: bool) -> Change:
         zone = self.cf.find_zone(host)["id"]
         base = f"/zones/{zone}/dns_records"
         existing = self.cf.call("GET", base, query={"name": host})
         if wanted:
             if len(existing) > 1 or any(r["type"] != "CNAME" or r["content"] != self.target for r in existing):
                 print(f"DNS for {host} conflicts with this tunnel", file=sys.stderr, flush=True)
-                return "conflict"
+                return Change.CONFLICT
             body = {"type": "CNAME", "name": host, "content": self.target,
                     "proxied": True, "ttl": 1, "comment": DNS_COMMENT}
             if not existing:
                 self.cf.call("POST", base, body)
-                return "created"
+                return Change.CREATED
             if all(existing[0].get(k) == v for k, v in body.items()):
-                return "unchanged"
+                return Change.UNCHANGED
             self.cf.call("PUT", f"{base}/{existing[0]['id']}", body)
-            return "updated"
+            return Change.UPDATED
         owned = [r for r in existing
                  if r.get("comment") == DNS_COMMENT and r["type"] == "CNAME" and r["content"] == self.target]
         for record in owned:
             self.cf.call("DELETE", f"{base}/{record['id']}")
-        return "deleted" if owned else "unmanaged"
+        return Change.DELETED if owned else Change.UNMANAGED
 
-    def retire(self, zone_hosts: set[str], protected: set[str], enabled: set[str], page_size: int) -> dict[str, str]:
+    def retire(self, zone_hosts: set[str], protected: set[str], enabled: set[str], page_size: int) -> dict[str, Change]:
         """Delete managed tunnel records in the zones of zone_hosts whose tunnel no enabled installation runs.
 
         Records pointing at this tunnel, or at the tunnel behind an enabled node's hostname, stay, as does every
@@ -111,10 +124,10 @@ class DNS:
         for zone, record in stale:
             try:
                 self.cf.call("DELETE", f"/zones/{zone}/dns_records/{record['id']}")
-                statuses[record["name"]] = "deleted"
+                statuses[record["name"]] = Change.DELETED
             except Exception as error:
                 print(f"DNS for retired {record['name']} failed: {error}", file=sys.stderr, flush=True)
-                statuses[record["name"]] = "failed"
+                statuses[record["name"]] = Change.FAILED
         return statuses
 
     def managed(self, zone: str, page_size: int) -> list[dict]:

@@ -1,13 +1,14 @@
+import { pctToLevel, levelToPct, kelvinToMireds, miredsToKelvin, rgbToHueSat } from "./measurements.js";
+export { rgbToHueSat };
 import type { MatterDeviceConfig } from "../config.js";
 import {
   kelvinAtPct,
   noFeatures,
   pctFromKelvin,
-  turnsOff,
+  applicable,
   type Command,
   type Device,
   type Features,
-  type RGB,
   type State,
 } from "../device.js";
 import { MatterError, MatterNotReadyError, type MatterNode, type MatterNodes } from "./nodes.js";
@@ -23,8 +24,6 @@ const attrCurrentHue = 0; // ColorControl.CurrentHue
 const attrColorTempMireds = 7; // ColorControl.ColorTemperatureMireds
 const attrColorTempMinMired = 0x400b; // ColorControl.ColorTempPhysicalMinMireds
 const attrColorTempMaxMired = 0x400c; // ColorControl.ColorTempPhysicalMaxMireds
-
-const maxLevel = 254;
 
 /**
  * A Matter light (or plug) on one endpoint of a commissioned node. Commands go
@@ -109,9 +108,9 @@ export class MatterLight implements Device {
    * Sends power first, then level and color. Fields the device doesn't
    * support are skipped, so a room can mix bulbs and plugs.
    */
-  async apply(cmd: Command, signal: AbortSignal): Promise<void> {
+  async apply(command: Command, signal: AbortSignal): Promise<void> {
     const n = this.#node();
-    const f = this.features();
+    const cmd = applicable(command, this.features());
     const send = (cluster: number, name: string, payload: Record<string, unknown>) =>
       this.#matter.invoke(this.#nodeId, this.#endpoint, cluster, name, payload, signal);
     const opts = (p: Record<string, unknown>) => ({ ...p, transitionTime: 0, optionsMask: 0, optionsOverride: 0 });
@@ -119,18 +118,15 @@ export class MatterLight implements Device {
     if (cmd.on !== null) {
       await send(clusterOnOff, cmd.on ? "on" : "off", {});
     }
-    if (turnsOff(cmd)) {
-      return;
-    }
-    if (cmd.brightness !== null && f.brightness) {
+    if (cmd.brightness !== null) {
       await send(clusterLevelControl, "moveToLevelWithOnOff", opts({ level: pctToLevel(cmd.brightness) }));
     }
-    if (cmd.colorTemperaturePct !== null && f.colorTemperature) {
+    if (cmd.colorTemperaturePct !== null) {
       const [minK, maxK] = this.#kelvinRange(n);
       const mireds = kelvinToMireds(kelvinAtPct(minK, maxK, cmd.colorTemperaturePct));
       await send(clusterColorControl, "moveToColorTemperature", opts({ colorTemperatureMireds: mireds }));
     }
-    if (cmd.color !== null && f.color) {
+    if (cmd.color !== null) {
       const [hue, saturation] = rgbToHueSat(cmd.color);
       await send(clusterColorControl, "moveToHueAndSaturation", opts({ hue, saturation }));
     }
@@ -158,46 +154,4 @@ export class MatterLight implements Device {
       return s;
     });
   }
-}
-
-function pctToLevel(pct: number): number {
-  return Math.max(1, Math.round((pct * maxLevel) / 100));
-}
-
-function levelToPct(level: number): number {
-  return Math.round((level * 100) / maxLevel);
-}
-
-function kelvinToMireds(k: number): number {
-  return Math.round(1e6 / k);
-}
-
-function miredsToKelvin(m: number): number {
-  return Math.round(1e6 / m);
-}
-
-/** Converts to Matter's 0-254 hue and saturation scales. */
-export function rgbToHueSat(c: RGB): [hue: number, saturation: number] {
-  const r = c.r / 255;
-  const g = c.g / 255;
-  const b = c.b / 255;
-  const hi = Math.max(r, g, b);
-  const lo = Math.min(r, g, b);
-  const d = hi - lo;
-  let h: number;
-  if (d === 0) {
-    h = 0;
-  } else if (hi === r) {
-    h = ((g - b) / d) % 6;
-  } else if (hi === g) {
-    h = (b - r) / d + 2;
-  } else {
-    h = (r - g) / d + 4;
-  }
-  h *= 60;
-  if (h < 0) {
-    h += 360;
-  }
-  const s = hi > 0 ? d / hi : 0;
-  return [Math.round((h / 360) * 254), Math.round(s * 254)];
 }

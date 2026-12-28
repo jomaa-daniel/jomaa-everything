@@ -1,81 +1,35 @@
 import type { DatabaseSync } from "node:sqlite";
-import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { settings } from "../settings.js";
-import { HealthError } from "./store.js";
+import { transaction } from "../database.js";
+import { HealthError } from "./reporter.js";
+import { capture, condense, expand, integer, type CaptureLog } from "./capture.js";
+export { condense, expand, type Capture, type CaptureLog } from "./capture.js";
 
-export interface Capture {
-  bootId: string;
-  sequence: number;
-  bus: number;
-  startUs: number;
-  endUs: number;
-  data: string;
-  dropped: number;
-}
-
-export interface CaptureLog extends Capture {
-  id: number;
-  receivedAt: number;
-  firstSequence: number;
-  captures: number;
-  condensed: string;
-}
-
-function integer(value: unknown, name: string, min = 0): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min)
-    throw new HealthError(400, `${name} must be a whole number of at least ${min}`);
-  return value;
-}
-
-function capture(body: Record<string, unknown>): Capture {
-  const keys = ["bootId", "sequence", "bus", "startUs", "endUs", "data", "dropped"];
-  for (const key of Object.keys(body)) if (!keys.includes(key)) throw new HealthError(400, `unknown field: ${key}`);
-  if (typeof body["bootId"] !== "string" || !/^[a-f0-9]{16,64}$/.test(body["bootId"]))
-    throw new HealthError(400, "bootId must be hexadecimal");
-  const data = body["data"];
-  if (typeof data !== "string" || !/^(?:[a-f0-9]{2})*$/.test(data) || data.length > settings.i2c.maxDataBytes * 2)
-    throw new HealthError(400, "data must be bounded, lowercase hexadecimal bytes");
-  const bus = integer(body["bus"], "bus");
-  if (bus > 1) throw new HealthError(400, "bus must be 0 or 1");
-  const startUs = integer(body["startUs"], "startUs");
-  const endUs = integer(body["endUs"], "endUs");
-  if (endUs <= startUs) throw new HealthError(400, "endUs must exceed startUs");
-  return {
-    bootId: body["bootId"],
-    sequence: integer(body["sequence"], "sequence"),
-    bus,
-    startUs,
-    endUs,
-    data,
-    dropped: integer(body["dropped"], "dropped"),
-  };
-}
-
-/** Lossless string encodings retain zero bytes and condense captures with no bus activity. */
-export function condense(data: string, captures: number): string {
-  if (!data) return `empty:${captures}`;
-  const literal = "hex:" + data;
-  const compressed = "deflate:" + deflateRawSync(Buffer.from(data, "hex")).toString("base64");
-  const zero = /^0+$/.test(data) ? `zero:${data.length / 2}` : literal;
-  return [literal, compressed, zero].reduce((shortest, value) => (value.length < shortest.length ? value : shortest));
-}
-
-export function expand(value: string): string {
-  const [encoding, data] = value.split(":", 2);
-  if (encoding === "empty") return "";
-  if (encoding === "zero") return "00".repeat(Number(data));
-  if (encoding === "hex") return data ?? "";
-  if (encoding === "deflate")
-    return inflateRawSync(Buffer.from(data ?? "", "base64"), { maxOutputLength: settings.i2c.maxDataBytes }).toString(
-      "hex",
-    );
-  throw new Error("invalid stored capture encoding");
-}
-
-/** Raw captures use the health connection, with separate sequence tracking and live notifications. */
-export class I2CStore {
+class CaptureViewers {
   readonly #listeners = new Map<string, Set<(entry: CaptureLog) => void>>();
   #clients = 0;
+  subscribe(id: string, listener: (entry: CaptureLog) => void) {
+    if (this.#clients >= settings.i2c.maxLiveClients) throw new HealthError(503, "too many live viewers");
+    const observers = this.#listeners.get(id) ?? new Set<(entry: CaptureLog) => void>();
+    const forward = (entry: CaptureLog) => {
+      listener(entry);
+    };
+    observers.add(forward);
+    this.#listeners.set(id, observers);
+    this.#clients++;
+    return () => {
+      if (!observers.delete(forward)) return;
+      this.#clients--;
+      if (!observers.size) this.#listeners.delete(id);
+    };
+  }
+  publish(id: string, entry: CaptureLog) {
+    for (const observer of this.#listeners.get(id) ?? []) observer(entry);
+  }
+}
+/** Raw captures use the health connection, with separate sequence tracking and live notifications. */
+export class I2CStore {
+  readonly #viewers = new CaptureViewers();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -103,26 +57,25 @@ export class I2CStore {
   record(id: string, body: Record<string, unknown>): { duplicate: boolean; entry?: CaptureLog } {
     this.requireDevice(id);
     const value = capture(body);
-    const boot = this.db
-      .prepare("SELECT sequence,end_us FROM i2c_boots WHERE device_id=? AND boot_id=? AND bus=?")
-      .get(id, value.bootId, value.bus);
-    if (boot && value.sequence <= Number(boot["sequence"])) return { duplicate: true };
-    if (boot && value.startUs < Number(boot["end_us"])) throw new HealthError(400, "capture times overlap");
-    const previous = this.db
-      .prepare("SELECT * FROM i2c_logs WHERE device_id=? AND bus=? ORDER BY id DESC LIMIT 1")
-      .get(id, value.bus);
-    const merge =
-      previous &&
-      value.data === "" &&
-      value.dropped === 0 &&
-      previous["dropped"] === 0 &&
-      String(previous["condensed"]).startsWith("empty:") &&
-      previous["boot_id"] === value.bootId &&
-      Number(previous["sequence"]) + 1 === value.sequence &&
-      previous["end_us"] === value.startUs;
-    this.db.exec("BEGIN IMMEDIATE");
-    let rowId: number;
-    try {
+    const rowId = transaction(this.db, () => {
+      const boot = this.db
+        .prepare("SELECT sequence,end_us FROM i2c_boots WHERE device_id=? AND boot_id=? AND bus=?")
+        .get(id, value.bootId, value.bus);
+      if (boot && value.sequence <= Number(boot["sequence"])) return null;
+      if (boot && value.startUs < Number(boot["end_us"])) throw new HealthError(400, "capture times overlap");
+      const previous = this.db
+        .prepare("SELECT * FROM i2c_logs WHERE device_id=? AND bus=? ORDER BY id DESC LIMIT 1")
+        .get(id, value.bus);
+      const merge =
+        previous &&
+        value.data === "" &&
+        value.dropped === 0 &&
+        previous["dropped"] === 0 &&
+        String(previous["condensed"]).startsWith("empty:") &&
+        previous["boot_id"] === value.bootId &&
+        Number(previous["sequence"]) + 1 === value.sequence &&
+        previous["end_us"] === value.startUs;
+      let rowId: number;
       if (merge) {
         rowId = Number(previous["id"]);
         const captures = Number(previous["captures"]) + 1;
@@ -158,15 +111,13 @@ export class I2CStore {
         ON CONFLICT(device_id,boot_id,bus) DO UPDATE SET sequence=excluded.sequence,end_us=excluded.end_us`,
         )
         .run(id, value.bootId, value.bus, value.sequence, value.endUs);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+      return rowId;
+    });
+    if (rowId === null) return { duplicate: true };
     const row = this.db.prepare("SELECT * FROM i2c_logs WHERE id=?").get(rowId);
     if (!row) throw new Error("capture missing after commit");
     const entry = this.#entry(row);
-    for (const listener of this.#listeners.get(id) ?? []) listener(entry);
+    this.#viewers.publish(id, entry);
     return { duplicate: false, entry };
   }
 
@@ -189,15 +140,7 @@ export class I2CStore {
 
   subscribe(id: string, listener: (entry: CaptureLog) => void): () => void {
     this.requireDevice(id);
-    if (this.#clients >= settings.i2c.maxLiveClients) throw new HealthError(503, "too many live viewers");
-    const listeners = this.#listeners.get(id) ?? new Set();
-    this.#listeners.set(id, listeners);
-    listeners.add(listener);
-    this.#clients += 1;
-    return () => {
-      if (listeners.delete(listener)) this.#clients -= 1;
-      if (!listeners.size) this.#listeners.delete(id);
-    };
+    return this.#viewers.subscribe(id, listener);
   }
 
   prune(cutoff: number): void {

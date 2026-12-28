@@ -13,8 +13,8 @@
   </head>
   <body class="tui-page accounts-page">
     <header><a href="/home">Jomaa Home</a><button id="logout" hidden>Sign out</button></header>
-    <main>
-      <h1>Accounts and links</h1>
+    <main aria-labelledby="accounts-heading">
+      <h1 id="accounts-heading">Accounts and links</h1>
       <p class="muted">Select a row to inspect a link or manage an account. Access changes save immediately.</p>
       <p id="notice" role="status" aria-live="polite"></p>
       <div id="page-loading" class="loading-skeleton" role="status">
