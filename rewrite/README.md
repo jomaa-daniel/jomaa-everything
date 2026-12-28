@@ -38,3 +38,13 @@ The assembler reads tracked paths and uses the working copy of each file. It ref
 - Define management wire values and device keys in the [shared protocol](jomaa-home-hub/src/layout/protocol.ts). The browser bundles the same definitions the hub imports. Keep display text out of dispatch decisions.
 - Add page behavior in the [page modules](jomaa-home-hub/web/ui). The [asset catalog](jomaa-home-hub/src/browser-assets/catalog.ts) supplies entry points to the browser build and the server. The server follows their dependencies to generate versioned prefetch URLs.
 - Configure [runtime limits](jomaa-home-hub/config/runtime.md), [device settings](jomaa-home-hub/config/domain.md) and [client settings](jomaa-home-hub/config/client.md) in their respective files. Use the component's existing declaration for values it already owns.
+
+## Compare two builds
+
+Build the reference hub and the assembled hub with `npm ci` and `npm run build` in their respective `jomaa-home-hub` directories. From the assembled hub, run the command below with the path to the reference hub and a new output directory.
+
+```sh
+npm run test:parity -- --baseline "$REFERENCE_HUB" --output "$EVIDENCE"
+```
+
+Both builds run the reference Playwright suite. The comparison also checks screenshots, opens temporary stores in both directions and switches versions during a signed-in session and an offline wiring edit. Use `--baseline-only` or `--candidate-only` to run one side for diagnosis. The selector is available only in tests.
