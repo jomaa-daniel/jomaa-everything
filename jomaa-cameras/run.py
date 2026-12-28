@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run MediaMTX with camera sources from the hub's private environment."""
+"""Launch MediaMTX with private source overrides and a public-safe path map."""
 import copy
 import json
 import os
@@ -7,48 +7,43 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parent.parent
+from camera_sources import configured_sources, private_write
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "jomaa-deploy"))
 import settings
 
-CONFIG = json.loads((ROOT / "jomaa-cameras/config.json").read_text())
-DECLARATION = json.loads((ROOT / "jomaa-cameras/deploy.json").read_text())
-SOURCE_SCHEMES = ("rtsp", "rtsps", "http", "https", "rtmp", "srt")
+CONFIG = json.loads((HERE / "config.json").read_text())
+DECLARATION = json.loads((HERE / "deploy.json").read_text())
+
+
+def prepare(config, environment, origin):
+    server = copy.deepcopy(config["server"])
+    endpoint = urlsplit(origin)
+    server["metricsAddress"] = f"{endpoint.hostname}:{endpoint.port}"
+    server["paths"] = {}
+    sources = {}
+    for camera in configured_sources(config, environment):
+        server["paths"][camera.id] = {"source": "publisher"}
+        sources[f"MTX_PATHS_{camera.id.upper()}_SOURCE"] = camera.value
+    return server, sources
 
 
 def runtime_config(config, environment, origin):
-    server = copy.deepcopy(config["server"])
-    address = urlsplit(origin)
-    server["metricsAddress"] = f"{address.hostname}:{address.port}"
-    paths = {}
-    for camera in config["cameras"]:
-        source = environment.get(camera["sourceEnv"], "")
-        if not source:
-            continue
-        parsed = urlsplit(source)
-        if parsed.scheme not in SOURCE_SCHEMES or not parsed.hostname or parsed.fragment:
-            raise ValueError(f"Invalid source URL for {camera['id']}")
-        paths[camera["id"]] = {"source": "publisher"}
-    server["paths"] = paths
+    server, _ = prepare(config, environment, origin)
     return server
 
 
 def main():
     environment = {**os.environ, **settings.load_env(ROOT / settings.CONFIG["cloudflare"]["env"])}
-    runtime = runtime_config(CONFIG, environment, DECLARATION["origin"])
-    for camera in CONFIG["cameras"]:
-        source = environment.get(camera["sourceEnv"], "")
-        if source:
-            environment[f"MTX_PATHS_{camera['id'].upper()}_SOURCE"] = source
-    path = ROOT / CONFIG["mediaMtx"]["runtimeConfigFile"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as file:
-        json.dump(runtime, file)
-    path.chmod(0o600)
-    binary = ROOT / CONFIG["mediaMtx"]["binaryFile"]
+    runtime, overrides = prepare(CONFIG, environment, DECLARATION["origin"])
+    server = CONFIG["mediaMtx"]
+    path = ROOT / server["runtimeConfigFile"]
+    private_write(path, json.dumps(runtime))
+    binary = str(ROOT / server["binaryFile"])
     os.chdir(path.parent)
-    os.execve(str(binary), [str(binary), str(path)], environment)
+    os.execve(binary, [binary, str(path)], {**environment, **overrides})
 
 
 if __name__ == "__main__":

@@ -823,6 +823,29 @@ test("Series insertion preserves the path and a parallel splice adds another loa
   assert.ok(await p.locator("#save").isDisabled());
 });
 
+test("An unknown signal in a stored splice leaves the Pico wiring usable without a write", async (t) => {
+  const site = await MockBrowser.open({ modules: [configurationMock()], path: "/debug" });
+  t.after(() => site.close());
+  const { page } = site;
+  await page.locator('[data-target="0123456789abcdef"]').click();
+  await page.locator('[data-splice="sda"]').press("Enter");
+  await page.locator("[data-mode=parallel]").click();
+  await page.locator("[data-trunk=sda]").waitFor();
+  await page.evaluate(`(() => {
+    const key = Object.keys(localStorage).find(key => key.includes('diagram'));
+    const drawing = JSON.parse(localStorage.getItem(key));
+    drawing.items[0].signal = "unknown-signal";
+    localStorage.setItem(key, JSON.stringify(drawing));
+  })()`);
+  await page.reload();
+  await page.locator("#sensor-fields").waitFor();
+  assert.equal(await page.locator("[data-trunk]").count(), 0);
+  assert.equal(await page.locator('[data-gpio="4"]').getAttribute("data-wire"), "sda");
+  await page.locator('[data-signal="sda"]').click();
+  assert.ok(await page.locator("#discard").isVisible());
+  assert.equal(site.network.requests.filter(({ method }) => method === "PUT").length, 0);
+});
+
 test("Parts stay within reach while editing an incomplete circuit", async (t) => {
   const site = await MockBrowser.open({
     modules: [configurationMock()],
@@ -1331,4 +1354,33 @@ test("Zoom scales the full drawing around the viewport center without rearrangin
       );
     }
   }
+});
+
+test("an invalid stored Pico address cannot become a writable draft after reconnecting", async (t) => {
+  let online = false;
+  const site = await MockBrowser.open({
+    path: "/debug",
+    modules: [configurationMock({ officeOnline: () => online, officeUsb: () => false })],
+  });
+  t.after(() => site.close());
+  const { page } = site;
+  await page.locator('[data-target="0123456789abcdef"]').click();
+  await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
+  await page.locator("#add-fan").click();
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator('[data-gpio="22"]').click();
+  await page.locator("#selection-status", { hasText: "Draft saved in this browser" }).waitFor();
+  await page.evaluate(`(() => {
+ const key = Object.keys(localStorage).find(k=>k.includes('"draft"'));
+ const saved = JSON.parse(localStorage.getItem(key));
+ saved.wiring.sensor.address = 0;
+ localStorage.setItem(key,JSON.stringify(saved));
+ })()`);
+  online = true;
+  await page.reload();
+  await page.locator("#sensor-fields").waitFor();
+  await page.locator("#debug-toggle").waitFor();
+  assert.ok(await page.locator("#save").isDisabled());
+  assert.equal(await page.locator('[data-gpio="4"]').getAttribute("data-wire"), "sda");
+  assert.equal(site.network.requests.filter((x) => x.method === "PUT").length, 0);
 });

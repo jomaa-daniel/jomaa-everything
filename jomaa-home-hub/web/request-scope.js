@@ -1,31 +1,57 @@
-/** Owns replaceable requests for one feature. An abort and ownership loss occur together. */
+/** Each operation owns its current request. The scope retires all operations together. */
 export class RequestScope {
-  #active = new Map();
+  #active = new Set();
 
-  begin(key) {
-    const controller = new AbortController();
-    const previous = this.#active.get(key);
-    this.#active.set(key, controller);
-    previous?.abort();
-    const isCurrent = () => this.#active.get(key) === controller;
+  operation() {
+    let active;
+    const retire = () => {
+      const request = active;
+      active = undefined;
+      if (request) this.#active.delete(request);
+      return request;
+    };
+    const begin = () => {
+      const previous = retire();
+      const next = new AbortController();
+      active = next;
+      this.#active.add(next);
+      previous?.abort();
+      return {
+        signal: next.signal,
+        isCurrent: () => this.#active.has(next),
+        finish: () => {
+          if (active === next) retire();
+        },
+      };
+    };
     return {
-      signal: controller.signal,
-      isCurrent,
-      finish: () => {
-        if (isCurrent()) this.#active.delete(key);
+      begin,
+      cancel: () => retire()?.abort(),
+      /** Only the current operation may publish results, handle errors or update busy state. */
+      async run(send, accept, fail, settled) {
+        const request = begin();
+        try {
+          const value = await send(request.signal, request);
+          if (!request.isCurrent()) return;
+          const result = accept ? accept(value, request) : value;
+          return result?.then ? await result : result;
+        } catch (error) {
+          if (!request.isCurrent()) return;
+          if (!fail) throw error;
+          const result = fail(error);
+          return result?.then ? await result : result;
+        } finally {
+          const current = request.isCurrent();
+          request.finish();
+          if (current) settled?.();
+        }
       },
     };
   }
 
-  cancel(key) {
-    const controller = this.#active.get(key);
-    this.#active.delete(key);
-    controller?.abort();
-  }
-
   reset() {
-    const active = this.#active;
-    this.#active = new Map();
-    for (const controller of active.values()) controller.abort();
+    const outstanding = this.#active;
+    this.#active = new Set();
+    for (const item of outstanding) item.abort();
   }
 }

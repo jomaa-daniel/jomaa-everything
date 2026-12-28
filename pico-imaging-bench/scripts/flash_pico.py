@@ -3,74 +3,41 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import os
 from pathlib import Path
-import re
-import struct
 import sys
 
 from common import BenchError
+from pico_uf2 import Chip, Firmware, InvalidFirmware
 
-FAMILIES = {"rp2040": 0xE48BFF56, "rp2350": 0xE48BFF59}
+CHIPS = {chip.code: chip for chip in Chip}
+FAMILIES = {chip.code: chip.family for chip in Chip}
+
+
+def load(source, digest, chip):
+    try:
+        return Firmware(source.read_bytes(), digest, CHIPS[chip])
+    except InvalidFirmware as error:
+        raise BenchError(str(error)) from None
 
 
 def validate_uf2(source: Path, digest: str, chip: str):
-    if not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-        raise BenchError("provide the trusted firmware SHA-256 digest")
-    payload = source.read_bytes()
-    if hashlib.sha256(payload).hexdigest() != digest.lower():
-        raise BenchError("firmware SHA-256 does not match")
-    if not payload or len(payload) % 512:
-        raise BenchError("invalid UF2 length")
-    count = len(payload) // 512
-    addresses = []
-    blocks = set()
-    for offset in range(0, len(payload), 512):
-        magic0, magic1, flags, address, size, number, total, family = struct.unpack_from("<8I", payload, offset)
-        end = struct.unpack_from("<I", payload, offset + 508)[0]
-        if (magic0, magic1, end) != (0x0A324655, 0x9E5D5157, 0x0AB16F30):
-            raise BenchError("invalid UF2 magic")
-        if flags != 0x2000 or family != FAMILIES[chip]:
-            raise BenchError("UF2 is not ordinary flash firmware for the selected chip")
-        if not 0 < size <= 476 or total != count or number >= count or number in blocks:
-            raise BenchError("invalid UF2 block layout")
-        if address < 0x10000000 or address + size > 0x11000000:
-            raise BenchError("UF2 flash address is outside the supported Pico flash range")
-        blocks.add(number)
-        addresses.append((address, address + size))
-    addresses.sort()
-    if any(a[1] > b[0] for a, b in zip(addresses, addresses[1:])):
-        raise BenchError("overlapping UF2 flash blocks")
-    return {"sha256": digest.lower(), "chip": chip, "bytes": len(payload), "blocks": count}
+    return load(source, digest, chip).metadata()
 
 
 def validate_volume(volume: Path, chip: str):
-    info = volume / "INFO_UF2.TXT"
-    if not volume.is_dir() or not info.is_file() or info.is_symlink():
-        raise BenchError("selected directory is not a BOOTSEL volume with INFO_UF2.TXT")
-    text = info.read_text().upper()
-    expected = "RPI-RP2" in text and "RP2350" not in text if chip == "rp2040" else "RP2350" in text
-    if not expected:
-        raise BenchError("BOOTSEL volume does not match the selected chip")
+    try:
+        CHIPS[chip].validate_volume(volume)
+    except InvalidFirmware as error:
+        raise BenchError(str(error)) from None
 
 
 def flash(source: Path, digest: str, volume: Path, chip: str):
-    # Validate immediately before writing as well as during the plan stage.
-    result = validate_uf2(source, digest, chip)
-    validate_volume(volume, chip)
-    destination = volume / "firmware.uf2"
-    if destination.is_symlink():
-        raise BenchError("UF2 destination must not be a symlink")
-    with source.open("rb") as firmware, destination.open("wb") as output:
-        while True:
-            chunk = firmware.read(65536)
-            if not chunk:
-                break
-            output.write(chunk)
-        output.flush()
-        os.fsync(output.fileno())
-    return result
+    firmware = load(source, digest, chip)
+    try:
+        firmware.copy(volume)
+    except InvalidFirmware as error:
+        raise BenchError(str(error)) from None
+    return firmware.metadata()
 
 
 def main(argv=None):

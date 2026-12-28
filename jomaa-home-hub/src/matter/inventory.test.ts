@@ -151,3 +151,35 @@ test("stopping before a queued probe prevents a network read", async () => {
   assert.equal(store.get(3).lastSeen, null);
   store.close();
 });
+
+test("a completed probe from a removed node cannot overwrite a replacement using the same id", async (t) => {
+  const inventory = new MatterInventory(":memory:");
+  const reads: Array<(value: Readonly<Record<string, unknown>>) => void> = [];
+  const monitor = new MatterMonitor(
+    {
+      nodes: () => [{ nodeId: 3, available: true, supportsUptime: true }],
+      hasNode: () => true,
+      read: () =>
+        new Promise((resolve) => {
+          reads.push(resolve);
+        }),
+    },
+    inventory,
+    silentLog,
+  );
+  t.after(() => {
+    monitor.stop();
+    inventory.close();
+  });
+  const old = monitor.probe(3);
+  await Promise.resolve();
+  monitor.forget(3);
+  const current = monitor.probe(3);
+  await Promise.resolve();
+  assert.equal(reads.length, 2);
+  reads[1]?.({ [uptimeAttribute]: 1 });
+  await current;
+  reads[0]?.({ [uptimeAttribute]: 300 });
+  await old;
+  assert.equal(inventory.get(3).uptimeSeconds, 1);
+});

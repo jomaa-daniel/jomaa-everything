@@ -1,14 +1,15 @@
 """Build and check the Pico diagrams linked from the README."""
 from hashlib import sha256
-import json
 from pathlib import Path
 
-import images
+from image_settings import load_config
+from pico_bundle import stream_settings
+from pico_catalog import ROOT, Radio
 import pinout
 
 DIRECTORY = Path(__file__).with_suffix("")
 PREVIEW = DIRECTORY / "images.html"
-READMES = (DIRECTORY.parent / "README.md", images.ROOT / "README.md")
+READMES = (DIRECTORY.parent / "README.md", ROOT / "README.md")
 PIN_START = "<!-- pico-pins -->"
 PIN_END = "<!-- /pico-pins -->"
 
@@ -33,13 +34,12 @@ def with_pin_table(markdown, table):
 
 
 def documents():
-    config = images.load_config()
-    _, setup = images.helpers(config)
-    runtime = json.loads(setup.provisioner().STREAM_SETTINGS.read_text())
+    config = load_config()
+    runtime = stream_settings(config)
     selected = [feature["id"] for feature in config["features"]]
     sheets = {
         "hardware": pinout.render(),
-        "all-features": pinout.render(config, runtime, selected, "esp8285"),
+        "all-features": pinout.render(config, runtime, selected, Radio.EXTERNAL),
     }
     return sheets, pinout.render(config, runtime), pin_table(runtime, config["fan"])
 

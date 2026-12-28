@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { components, picoParts } from "./circuit.js";
+import { wiringGroups } from "../dist/pico-pins.js";
 import { picoHeader } from "../dist/pico-wiring.js";
 import {
+  PrototypeBoard,
   footprints,
   signals,
   starterDrawing,
@@ -38,7 +40,8 @@ test("prototype starter uses one PWM junction and independent tach returns", () 
 });
 
 test("every Pico Debug palette part can be added as a physical footprint or an external device", () => {
-  const sharedKinds = Object.keys(picoParts).concat(
+  assert.deepEqual(new Set(Object.keys(picoParts)), new Set(wiringGroups));
+  const sharedKinds = wiringGroups.concat(
     Object.entries(components)
       .filter(([, part]) => !part.inline)
       .map(([kind]) => kind),
@@ -86,4 +89,25 @@ test("prototype board configuration documents every setting", () => {
     }
   }
   verify(config);
+});
+
+test("a rejected jumper or footprint leaves the board and its assignments unchanged", () => {
+  const board = new PrototypeBoard(config, picoHeader, { ...components, ...picoParts });
+  const saved = structuredClone(board.drawing);
+  const fan = board.drawing.wires.find((wire) => wire.signal === net.pwm);
+  const ground = board.drawing.wires.find((wire) => wire.signal === net.ground);
+  const sensor = board.part("sensor");
+  const location = terminalPosition(sensor, board.library.sensor.pins[0], board.library);
+  assert.throws(() => board.connect(fan.to, fan.from, net.pwm), /already connected/);
+  assert.throws(() => board.connect(fan.to, ground.to, net.ground), /Different signals/);
+  assert.throws(() => board.position(sensor, 0, 0), /overlap/);
+  assert.deepEqual(board.drawing, saved);
+  assert.equal(board.signalAt(fan.to), net.pwm);
+  assert.equal(board.signalAt(ground.to), net.ground);
+  assert.equal(board.atHole(location).part, sensor);
+
+  board.unmount(sensor);
+  assert.equal(board.atHole(location)?.terminal, undefined);
+  board.replace(saved);
+  assert.equal(board.atHole(location).terminal.id, board.library.sensor.pins[0].id);
 });

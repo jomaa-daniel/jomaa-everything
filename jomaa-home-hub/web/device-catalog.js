@@ -1,109 +1,104 @@
+import { deviceSources, deviceSource } from "./ui/devices/actions.js";
+
 export const emptyFilter = "";
+export const emptyFilters = () => ({ capability: null, group: null, status: null });
+const options = (values) => (values.length ? values : [emptyFilter]);
+const facets = {
+  capability: (device) => options(device.capabilities),
+  group: (device) => options(device.groups),
+  status: (device) => (device.status ? [device.status] : []),
+};
 
-export function emptyFilters() {
-  return { capability: null, group: null, status: null };
+function reported(profile, device, id, details) {
+  return {
+    ...device,
+    key: profile.key(id),
+    source: profile.source,
+    profile,
+    reportedType: device.type,
+    typeId: device.assignedType?.id ?? null,
+    ...details,
+  };
 }
-
-function valuesOrEmpty(values) {
-  return values.length ? values : [emptyFilter];
-}
-
-function matchesFilter(values, filter) {
-  return filter === null || valuesOrEmpty(values).includes(filter);
-}
+const cloud = (device) => reported(deviceSources.govee, device, device.id, { connection: device });
+const matter = (device) =>
+  reported(deviceSources.matter, device, device.nodeId, {
+    name: device.label || device.product || `Matter device ${device.nodeId}`,
+    status: device.available ? "online" : "offline",
+  });
+const reporter = (device) =>
+  reported(deviceSources.health, device, device.id, {
+    reporterId: device.id,
+    reportedType: deviceSources.health.label,
+  });
+const inSearch = (device, term) =>
+  [
+    device.name,
+    device.key,
+    device.source,
+    device.reportedType,
+    device.assignedType?.name ?? "",
+    ...device.groups,
+    ...device.capabilities,
+  ]
+    .join(" ")
+    .toLowerCase()
+    .includes(term);
 
 export class DeviceCatalog {
   types = [];
   groups = [];
   devices = [];
   matterConnected;
-  #statuses = new Map();
-  #statusDetails = new Map();
-
-  load(catalog) {
-    const types = new Map(catalog.types.map((type) => [type.id, type]));
-    this.types = catalog.types;
-    this.groups = catalog.groups;
-    this.devices = catalog.devices.map((device) => ({
-      ...device,
-      groups: catalog.groups.filter((group) => device.groupIds.includes(group.id)).map((group) => group.name),
-      assignedType: types.get(device.typeId) ?? null,
-    }));
-    this.matterConnected = catalog.matterConnected;
+  #inventory = new Map();
+  #replace(result, devices) {
+    this.groups = result.groups;
+    this.matterConnected = result.matterConnected;
+    this.devices = devices;
+    this.#inventory = new Map(devices.map((device) => [device.key, device]));
   }
-
-  loadHealth(inventory) {
-    this.clearHealth();
-    const govee = inventory.goveeDevices.map((device) => {
-      const key = "target:" + device.id;
-      this.#statuses.set(key, device.status);
-      this.#statusDetails.set(key, device);
-      return { ...device, key, source: "govee", reportedType: device.type };
-    });
-    const matter = inventory.matterNodes.map((device) => {
-      const key = "matter:" + device.nodeId;
-      this.#statuses.set(key, device.available ? "online" : "offline");
-      return {
+  load(result) {
+    this.types = result.types;
+    const assigned = new Map(this.types.map((type) => [type.id, type]));
+    this.#replace(
+      result,
+      result.devices.map((device) => ({
         ...device,
-        key,
-        name: device.label || device.product || `Matter device ${device.nodeId}`,
-        source: "matter",
-        reportedType: device.type,
-      };
-    });
-    const reporters = inventory.devices.map((device) => {
-      const key = "health:" + device.id;
-      this.#statuses.set(key, device.status);
-      return { ...device, key, source: "health", reportedType: "Health reporter" };
-    });
-    this.groups = inventory.groups;
-    this.devices = [...govee, ...matter, ...reporters].map((device) => ({
-      ...device,
-      typeId: device.assignedType?.id ?? null,
-    }));
-    this.matterConnected = inventory.matterConnected;
+        profile: deviceSource(device.source),
+        groups: result.groups.filter((group) => device.groupIds.includes(group.id)).map((group) => group.name),
+        assignedType: assigned.get(device.typeId) ?? null,
+      })),
+    );
   }
-
+  loadHealth(result) {
+    this.#replace(result, [
+      ...result.goveeDevices.map(cloud),
+      ...result.matterNodes.map(matter),
+      ...result.devices.map(reporter),
+    ]);
+  }
   clearHealth() {
-    this.#statuses.clear();
-    this.#statusDetails.clear();
+    this.#replace(
+      this,
+      this.devices.map(({ status, connection, ...device }) => device),
+    );
   }
-
+  find(key) {
+    return this.#inventory.get(key);
+  }
   visible(search, filters) {
-    const query = search.toLowerCase();
-    return this.devices.filter((device) => {
-      const { name, key, source, reportedType, assignedType, groups, capabilities } = device;
-      return (
-        [name, key, source, reportedType, assignedType?.name ?? "", ...groups, ...capabilities]
-          .join(" ")
-          .toLowerCase()
-          .includes(query) &&
-        matchesFilter(capabilities, filters.capability) &&
-        matchesFilter(groups, filters.group) &&
-        (filters.status === null || this.status(key) === filters.status)
-      );
-    });
+    const term = search.toLowerCase();
+    const active = Object.entries(facets).filter(([field]) => filters[field] !== null);
+    return this.devices.filter(
+      (device) => inSearch(device, term) && active.every(([field, values]) => values(device).includes(filters[field])),
+    );
   }
-
   filterChoices() {
-    return {
-      capability: this.devices.flatMap((device) => valuesOrEmpty(device.capabilities)),
-      group: this.devices.flatMap((device) => valuesOrEmpty(device.groups)),
-      status: [...this.#statuses.values()],
-    };
+    return Object.fromEntries(Object.entries(facets).map(([field, values]) => [field, this.devices.flatMap(values)]));
   }
-
-  status(key) {
-    return this.#statuses.get(key);
-  }
-
-  statusDetail(key) {
-    return this.#statusDetails.get(key);
-  }
-
   statusCounts() {
     const counts = new Map();
-    for (const state of this.#statuses.values()) counts.set(state, (counts.get(state) || 0) + 1);
+    for (const { status } of this.devices) if (status) counts.set(status, (counts.get(status) ?? 0) + 1);
     return counts;
   }
 }

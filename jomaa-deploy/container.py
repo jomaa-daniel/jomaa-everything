@@ -28,16 +28,8 @@ def validate(config: dict) -> None:
             raise ValueError(f"container.{key} must be positive")
 
 
-def arguments(config: dict, mounts: dict[str, Path], environment_file: Path) -> list[str]:
-    """Run one removable container with loopback ports and explicitly granted mounts."""
-    validate(config)
-    args = [*config["command"], "run", "--rm", "--name", config["name"],
-            "--label", f"{MANAGED_LABEL}={config['name']}",
-            "--shm-size", config["sharedMemory"], "--cpus", str(config["cpus"]),
-            "--memory", config["memory"], "--env-file", str(environment_file)]
-    for port in config["ports"].values():
-        origin = urlsplit(port["origin"])
-        args.extend(["--publish", f"{origin.hostname}:{origin.port}:{port['containerPort']}"])
+def mounts_and_limits(config: dict, mounts: dict[str, Path]) -> list[str]:
+    args = []
     for target, source in mounts.items():
         if not target.startswith("/") or "," in target or "," in str(source):
             raise ValueError("invalid container mount")
@@ -48,7 +40,20 @@ def arguments(config: dict, mounts: dict[str, Path], environment_file: Path) -> 
         args.extend(["--tmpfs", f"{target}:size={size}"])
     for device in config["devices"]:
         args.extend(["--device", device])
-    return [*args, config["image"]]
+    return args
+
+
+def arguments(config: dict, mounts: dict[str, Path], environment_file: Path) -> list[str]:
+    """Run one removable container with loopback ports and explicitly granted mounts."""
+    validate(config)
+    args = [*config["command"], "run", "--rm", "--name", config["name"],
+            "--label", f"{MANAGED_LABEL}={config['name']}",
+            "--shm-size", config["sharedMemory"], "--cpus", str(config["cpus"]),
+            "--memory", config["memory"], "--env-file", str(environment_file)]
+    for port in config["ports"].values():
+        origin = urlsplit(port["origin"])
+        args.extend(["--publish", f"{origin.hostname}:{origin.port}:{port['containerPort']}"])
+    return [*args, *mounts_and_limits(config, mounts), config["image"]]
 
 
 def prepare(config: dict) -> None:

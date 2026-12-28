@@ -1,254 +1,172 @@
-const initialHistory = (cameraId = null, before = null) => ({
-  cameraId,
-  before,
-  loading: false,
-  available: null,
-  result: null,
-  error: null,
+import { permissions } from "./ui/access.js";
+import { ScopeId, refusal } from "../dist/access/protocol.js";
+import { accessDenied } from "./json-client.js";
+import { CameraHistory, allActivity, emptyHistory } from "./ui/cameras/history.js";
+export const CameraPhase = Object.freeze({
+  inactive: "inactive",
+  checking: "checking",
+  ready: "ready",
+  signedOut: "signed-out",
+  unavailable: "unavailable",
 });
 
-const initialState = () => ({
-  phase: "inactive",
-  notice: "",
-  authBusy: false,
-  inventory: null,
-  owner: false,
-  history: initialHistory(),
-  kind: "all",
-  recording: null,
-  recordingError: null,
-});
+function initialState() {
+  return {
+    phase: CameraPhase.inactive,
+    notice: "",
+    authBusy: false,
+    inventory: null,
+    owner: false,
+    history: emptyHistory(),
+    filter: allActivity,
+    recording: null,
+    recordingError: null,
+  };
+}
 
-const denied = (error) => error.status === 401 || error.status === 403;
-const signInNotice = "Sign in to view cameras.";
-
-/** Owns camera session, activity selection and polling for one page. */
 export class CameraController {
+  #state = initialState();
+  #history;
+  #scope;
+  #access;
+  #inventory;
   #gateway;
   #clock;
-  #requests;
   #render;
-  #timer = null;
-  #state = initialState();
-
+  #timer;
   constructor({ gateway, clock, requests, render }) {
     this.#gateway = gateway;
+    this.#scope = requests;
     this.#clock = clock;
-    this.#requests = requests;
     this.#render = render;
-  }
-
-  #change(fields) {
-    this.#state = { ...this.#state, ...fields };
-    this.#render({ ...this.#state, playbackAvailable: this.#canPlay() });
-  }
-
-  start() {
-    if (this.#state.phase !== "inactive") return;
-    this.#change({ phase: "checking" });
-    return this.refresh();
-  }
-
-  stop() {
-    const { history, kind } = this.#state;
-    this.#reset();
-    this.#change({ ...initialState(), history: initialHistory(history.cameraId, history.before), kind });
-  }
-
-  #reset() {
-    this.#requests.reset();
-    this.#stopPolling();
-  }
-
-  #stopPolling() {
-    if (this.#timer !== null) this.#clock.clearTimeout(this.#timer);
-    this.#timer = null;
-  }
-
-  #scheduleRefresh() {
-    if (this.#state.phase !== "ready" || this.#state.authBusy) return;
-    this.#timer = this.#clock.setTimeout(() => {
-      this.#timer = null;
-      void this.refresh(false);
-    }, this.#state.inventory.playback.refreshSeconds * 1000);
-  }
-
-  #signedOut(message = signInNotice) {
-    this.#reset();
-    this.#change({ ...initialState(), phase: "signed-out", notice: message });
-  }
-
-  async signIn(credentials) {
-    if (this.#state.phase !== "signed-out" || this.#state.authBusy) return;
-    const request = this.#requests.begin("auth");
-    this.#change({ authBusy: true });
-    try {
-      await this.#gateway.signIn(credentials, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      this.#change({ authBusy: false, phase: "checking", notice: "" });
-      await this.refresh();
-    } catch (error) {
-      if (request.isCurrent()) this.#change({ authBusy: false, notice: error.message });
-    } finally {
-      request.finish();
-    }
-  }
-
-  async signOut() {
-    if (this.#state.phase !== "ready" || this.#state.authBusy) return;
-    this.#reset();
-    const request = this.#requests.begin("auth");
-    this.#change({ authBusy: true, history: { ...this.#state.history, loading: false } });
-    try {
-      await this.#gateway.signOut({ signal: request.signal });
-      if (request.isCurrent()) this.#signedOut();
-    } catch (error) {
-      if (!request.isCurrent()) return;
-      if (denied(error)) this.#signedOut(error.message);
-      else {
-        this.#change({ authBusy: false, notice: error.message });
-        this.#scheduleRefresh();
-      }
-    } finally {
-      request.finish();
-    }
-  }
-
-  async refresh(refreshHistory = true) {
-    const { phase, authBusy } = this.#state;
-    if (phase === "inactive" || phase === "signed-out" || authBusy) return;
-    this.#stopPolling();
-    const request = this.#requests.begin("inventory");
-    const options = { signal: request.signal };
-    try {
-      const session = await this.#gateway.readSession(options);
-      if (!request.isCurrent()) return;
-      if (!session.scopes.includes("cameras")) {
-        this.#signedOut("Your account does not have access to Cameras. Ask the hub owner to grant it.");
-        return;
-      }
-      const inventory = await this.#gateway.readInventory(options);
-      if (!request.isCurrent()) return;
-      this.#receiveInventory(session.owner, inventory);
-      if (refreshHistory || !this.#state.history.loading) void this.#loadHistory();
-    } catch (error) {
-      if (!request.isCurrent()) return;
-      if (denied(error)) this.#signedOut(error.message);
-      else this.#change({ notice: error.message, phase: this.#state.inventory ? "ready" : "unavailable" });
-    } finally {
-      if (request.isCurrent()) this.#scheduleRefresh();
-      request.finish();
-    }
-  }
-
-  #receiveInventory(owner, inventory) {
-    const { history } = this.#state;
-    const selected = inventory.cameras.find(({ id }) => id === history.cameraId);
-    const cameraId = selected?.id ?? inventory.cameras[0]?.id ?? null;
-    const previous = this.#state.inventory?.cameras.find(({ id }) => id === history.cameraId);
-    const sourceChanged = previous && selected && previous.configured !== selected.configured;
-    const browsing = inventory.monitoring?.enabled && cameraId !== null;
-    const resetHistory = cameraId !== history.cameraId || sourceChanged || !browsing;
-    if (resetHistory) this.#requests.cancel("history");
-
-    this.#change({
-      phase: "ready",
-      notice: "",
-      owner,
-      inventory,
-      history: resetHistory ? initialHistory(cameraId) : history,
-      recording: resetHistory ? null : this.#state.recording,
-      recordingError: resetHistory ? null : this.#state.recordingError,
+    this.#inventory = requests.operation();
+    this.#access = requests.operation();
+    this.#history = new CameraHistory({
+      gateway,
+      clock,
+      requests,
+      read: () => ({ ...this.#state, canBrowse: this.#ready() }),
+      emit: (patch) => this.#update(patch),
+      expire: (error) => this.#denied(error),
     });
   }
-
-  #canBrowse() {
-    const { phase, authBusy, inventory, history } = this.#state;
-    return phase === "ready" && !authBusy && inventory.monitoring?.enabled && history.cameraId !== null;
+  #update(patch) {
+    this.#state = { ...this.#state, ...patch };
+    const { filter, ...state } = this.#state;
+    this.#render({
+      ...state,
+      kind: filter.value,
+      activity: this.#history.visible(),
+      playbackAvailable: this.#history.canPlay(),
+    });
   }
-
-  #canPlay() {
-    if (!this.#canBrowse() || this.#state.history.available === false) return false;
-    return this.#state.inventory.cameras.some(
-      ({ id, configured }) => id === this.#state.history.cameraId && configured,
+  #ready() {
+    return this.#state.phase === CameraPhase.ready && !this.#state.authBusy;
+  }
+  #cancelPolling() {
+    if (this.#timer !== undefined) this.#clock.clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+  #schedule() {
+    this.#cancelPolling();
+    if (!this.#ready()) return;
+    this.#timer = this.#clock.setTimeout(
+      () => this.refresh(false),
+      this.#state.inventory.playback.refreshSeconds * 1000,
     );
   }
-
-  selectCamera(cameraId) {
-    if (!this.#canBrowse() || !this.#state.inventory.cameras.some(({ id }) => id === cameraId)) return;
-    if (cameraId !== this.#state.history.cameraId) return this.#changeHistory(cameraId, null);
+  #replaceSession(patch) {
+    this.#scope.reset();
+    this.#cancelPolling();
+    this.#update({ ...initialState(), ...patch });
   }
-
+  #signedOut(notice = "Sign in to view cameras.") {
+    this.#replaceSession({ phase: CameraPhase.signedOut, notice });
+  }
+  #denied(error) {
+    if (!accessDenied(error)) return false;
+    this.#signedOut(error.message);
+    return true;
+  }
+  start() {
+    if (this.#state.phase !== CameraPhase.inactive) return;
+    this.#update({ phase: CameraPhase.checking });
+    return this.refresh();
+  }
+  stop() {
+    const { history, filter } = this.#state;
+    this.#replaceSession({ filter, history: emptyHistory(history.cameraId, history.before) });
+  }
+  signIn(credentials) {
+    if (this.#state.phase !== CameraPhase.signedOut || this.#state.authBusy) return;
+    this.#update({ authBusy: true });
+    return this.#access.run(
+      (signal) => this.#gateway.signIn(credentials, { signal }),
+      () => {
+        this.#update({ authBusy: false, notice: "", phase: CameraPhase.checking });
+        return this.refresh();
+      },
+      (error) => this.#update({ notice: error.message, authBusy: false }),
+    );
+  }
+  signOut() {
+    if (!this.#ready()) return;
+    this.#scope.reset();
+    this.#cancelPolling();
+    this.#update({ authBusy: true, history: { ...this.#state.history, loading: false } });
+    return this.#access.run(
+      (signal) => this.#gateway.signOut({ signal }),
+      () => this.#signedOut(),
+      (error) => {
+        if (this.#denied(error)) return;
+        this.#update({ notice: error.message, authBusy: false });
+        this.#schedule();
+      },
+    );
+  }
+  refresh(refreshHistory = true) {
+    if ([CameraPhase.inactive, CameraPhase.signedOut].includes(this.#state.phase) || this.#state.authBusy) return;
+    this.#cancelPolling();
+    return this.#inventory.run(
+      (signal) => this.#gateway.readSession({ signal }),
+      async (actor, request) => {
+        const { owner, cameras } = permissions(actor);
+        if (!cameras) return this.#signedOut(refusal(ScopeId.Cameras));
+        const inventory = await this.#gateway.readInventory({ signal: request.signal });
+        if (!request.isCurrent()) return;
+        this.#update({ phase: CameraPhase.ready, notice: "", owner, inventory, ...this.#history.reconcile(inventory) });
+        if (refreshHistory || !this.#state.history.loading) void this.#history.load();
+        this.#schedule();
+      },
+      (error) => {
+        if (!this.#denied(error))
+          this.#update({
+            notice: error.message,
+            phase: this.#state.inventory ? CameraPhase.ready : CameraPhase.unavailable,
+          });
+        this.#schedule();
+      },
+    );
+  }
+  selectCamera(id) {
+    if (id !== this.#state.history.cameraId) return this.#history.change(id, null);
+  }
   setKind(kind) {
-    if (this.#canBrowse()) this.#change({ kind });
+    this.#history.setKind(kind);
   }
-
   older() {
-    const { cameraId, result } = this.#state.history;
-    if (this.#canBrowse() && result?.state === "ready" && result.before > 0)
-      return this.#changeHistory(cameraId, result.before);
+    return this.#history.older();
   }
-
   latest() {
-    const { cameraId, before } = this.#state.history;
-    if (this.#canBrowse() && before !== null) return this.#changeHistory(cameraId, null);
+    return this.#history.change(this.#state.history.cameraId, null);
   }
-
-  #changeHistory(cameraId, before) {
-    this.#requests.cancel("history");
-    const sameCamera = cameraId === this.#state.history.cameraId;
-    const history = initialHistory(cameraId, before);
-    if (sameCamera) history.available = this.#state.history.available;
-    this.#change({ history, recording: sameCamera ? this.#state.recording : null, recordingError: null });
-    return this.#loadHistory();
-  }
-
-  async #loadHistory() {
-    if (!this.#canBrowse()) return;
-    const { history } = this.#state;
-    const request = this.#requests.begin("history");
-    this.#change({ history: { ...history, loading: true, error: null } });
-    try {
-      const result = await this.#gateway.readHistory(history.cameraId, history.before, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      const available = result.state === "ready";
-      this.#change({
-        history: { ...history, result, available, error: null, loading: false },
-        recording: available ? this.#state.recording : null,
-        recordingError: available ? this.#state.recordingError : null,
-      });
-    } catch (error) {
-      if (!request.isCurrent()) return;
-      if (denied(error)) this.#signedOut(error.message);
-      else this.#change({ history: { ...history, result: null, error: error.message, loading: false } });
-    } finally {
-      request.finish();
-    }
-  }
-
   playClip(id, kind) {
-    if (!this.#canPlay()) return;
-    const item = this.#state.history.result?.items.find((item) => item.id === id && item.kind === kind);
-    if (item?.clip)
-      this.#change({ recording: { src: item.clip, label: item.label, start: item.start }, recordingError: null });
+    this.#history.playClip(id, kind);
   }
-
   playRange(start, duration) {
-    if (!this.#canPlay()) return;
-    const end = start + duration;
-    if (!Number.isFinite(start) || end > this.#clock.now() / 1000) {
-      this.#change({ recordingError: "Choose a recording time in the past." });
-      return;
-    }
-    if (!Number.isFinite(duration) || duration <= 0 || duration > this.#state.inventory.monitoring.maxClipSeconds) {
-      this.#change({ recordingError: "Choose a clip length within the allowed range." });
-      return;
-    }
-    const src = this.#gateway.recordingUrl(this.#state.history.cameraId, start, end);
-    this.#change({ recording: { src, label: "Recording", start }, recordingError: null });
+    this.#history.playRange(start, duration);
   }
-
   closeRecording() {
-    this.#change({ recording: null });
+    this.#update({ recording: null });
   }
 }

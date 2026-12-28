@@ -439,14 +439,16 @@ class FirstRunTest(ModuleTestCase):
     def test_first_run_reuses_units_routes_dns_and_the_tunnel(self):
         checkout = Path(__file__).resolve().parent.parent
         for directory in self.REAL:
-            for name in ("deploy_module.py", "deploy.json"):
-                self.write(f"{directory}/{name}", (checkout / directory / name).read_text())
             declaration = json.loads((checkout / directory / "deploy.json").read_text())
             for dependency in declaration["inputs"]:
                 source = checkout / dependency
                 self.assertTrue(source.exists(), f"declared input missing: {dependency}")
                 fixture = dependency if source.is_file() else f"{dependency}/fixture.txt"
                 self.write(fixture, "fixture\n")
+        # A module declaration can itself be an input to a different module.
+        for directory in self.REAL:
+            for name in ("deploy_module.py", "deploy.json"):
+                self.write(f"{directory}/{name}", (checkout / directory / name).read_text())
         for path in ("jomaa-deploy/boot.py", "jomaa-deploy/settings.py", "jomaa-deploy/config.json",
                      "jomaa-static-pages/device-panel/index.html", "jomaa-static-pages/serve.py",
                      "jomaa-static-pages/sarah.jomaa.org/index.html"):
@@ -471,12 +473,13 @@ class FirstRunTest(ModuleTestCase):
         rules = [{"hostname": "hub.jomaa.org", "path": "^/deploy$", "service": "http://127.0.0.1:8091"},
                  {"hostname": "hub.jomaa.org", "service": "http://127.0.0.1:8080"},
                  {"hostname": "jomaa.org", "service": "http://127.0.0.1:8080", "path": hub["routes"][1]["path"]},
+                 {"hostname": hub["previewHostname"], "service": hub["origin"], "path": hub["routes"][1]["path"]},
                  {"hostname": "ssh.jomaa.org", "service": "ssh://127.0.0.1:2222"},
                  {"hostname": "sarah.jomaa.org", "service": "http://127.0.0.1:8090"},
                  {"service": "http_status:404"}]
         previous_tunnel = routing.render(TUNNEL_HEADER + "ingress:\n", rules)
         self.tunnel.write_text(previous_tunnel)
-        hosts = ("hub.jomaa.org", "jomaa.org", "ssh.jomaa.org", "sarah.jomaa.org")
+        hosts = ("hub.jomaa.org", "jomaa.org", hub["previewHostname"], "ssh.jomaa.org", "sarah.jomaa.org")
         self.cloudflare.records = {str(i): {"id": str(i), **cname(h)} for i, h in enumerate(hosts)}
         jobs = {f"check ({name})": "success" for name in ("hub", "static", "ssh", "tailnet", "health",
                                                           "pico-imaging-bench")}

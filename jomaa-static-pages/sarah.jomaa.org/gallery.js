@@ -1,85 +1,67 @@
 import { artworks } from "./artworks.js";
+import gestures from "./gallery.json" with { type: "json" };
+import { Lightbox, setArtwork } from "./lightbox.js";
 
-const gallery = document.querySelector(".gallery");
-const filters = document.querySelector(".filters");
-const dialog = document.querySelector(".lightbox");
-const image = dialog.querySelector("img");
-const title = dialog.querySelector("h3");
-const meta = dialog.querySelector(".meta");
-const description = dialog.querySelector(".description");
-
-let visible = artworks;
-let current = 0;
-
-function render(series) {
-  visible = series === "All" ? artworks : artworks.filter((art) => art.series === series);
-  gallery.replaceChildren(
-    ...visible.map((art, index) => {
-      const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("aria-label", `View ${art.title}, ${art.year}`);
-      const img = document.createElement("img");
-      img.src = `images/${art.file}`;
-      img.alt = `${art.title}: ${art.description}`;
-      img.width = art.width;
-      img.height = art.height;
-      img.loading = "lazy";
-      img.decoding = "async";
-      const caption = document.createElement("span");
-      caption.className = "caption";
-      caption.textContent = `${art.title} · ${art.year}`;
-      button.append(img, caption);
-      button.addEventListener("click", () => open(index));
-      item.append(button);
-      return item;
-    }),
-  );
-  for (const chip of filters.children) chip.setAttribute("aria-pressed", String(chip.textContent === series));
+function series(works) {
+  const groups = new Map();
+  for (const work of works) {
+    if (!groups.has(work.series)) groups.set(work.series, []);
+    groups.get(work.series).push(work);
+  }
+  return [
+    { label: "All", works },
+    ...Array.from(groups, ([label, works]) => ({ label, works })),
+  ];
 }
 
-function show(index) {
-  current = (index + visible.length) % visible.length;
-  const art = visible[current];
-  image.src = `images/${art.file}`;
-  image.alt = `${art.title}: ${art.description}`;
-  title.textContent = art.title;
-  meta.textContent = `${art.year} · ${art.medium} · ${art.size}`;
-  description.textContent = art.description;
+function thumbnail(art, open) {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-label", `View ${art.title}, ${art.year}`);
+  const image = document.createElement("img");
+  image.width = art.width;
+  image.height = art.height;
+  image.loading = "lazy";
+  image.decoding = "async";
+  setArtwork(image, art);
+  const caption = document.createElement("span");
+  caption.className = "caption";
+  caption.textContent = `${art.title} · ${art.year}`;
+  button.append(image, caption);
+  button.addEventListener("click", open);
+  item.append(button);
+  return item;
 }
 
-function open(index) {
-  show(index);
-  dialog.showModal();
+function mountGallery(filters, gallery, lightbox, groups) {
+  const controls = new Map();
+  function select(group) {
+    for (const [choice, button] of controls) {
+      button.setAttribute("aria-pressed", String(choice === group));
+    }
+    gallery.replaceChildren(
+      ...group.works.map((art, index) =>
+        thumbnail(art, () => lightbox.open(group.works, index)),
+      ),
+    );
+  }
+
+  for (const group of groups) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = group.label;
+    button.addEventListener("click", () => select(group));
+    controls.set(group, button);
+    filters.append(button);
+  }
+  select(groups[0]);
 }
 
-for (const series of ["All", ...new Set(artworks.map((art) => art.series))]) {
-  const chip = document.createElement("button");
-  chip.type = "button";
-  chip.textContent = series;
-  chip.addEventListener("click", () => render(series));
-  filters.append(chip);
-}
-render("All");
-
-dialog.querySelector(".close").addEventListener("click", () => dialog.close());
-dialog.querySelector(".prev").addEventListener("click", () => show(current - 1));
-dialog.querySelector(".next").addEventListener("click", () => show(current + 1));
-// Clicking the dark backdrop (the dialog itself, not its contents) closes it.
-dialog.addEventListener("click", (event) => {
-  if (event.target === dialog) dialog.close();
-});
-dialog.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowLeft") show(current - 1);
-  if (event.key === "ArrowRight") show(current + 1);
-});
-let touchX = null;
-dialog.addEventListener("touchstart", (event) => (touchX = event.touches[0].clientX), { passive: true });
-dialog.addEventListener("touchend", (event) => {
-  if (touchX === null) return;
-  const delta = event.changedTouches[0].clientX - touchX;
-  if (Math.abs(delta) > 50) show(current + (delta < 0 ? 1 : -1));
-  touchX = null;
-});
-
+mountGallery(
+  document.querySelector(".filters"),
+  document.querySelector(".gallery"),
+  new Lightbox(document.querySelector(".lightbox"), gestures),
+  series(artworks),
+);
 document.querySelector(".year").textContent = String(new Date().getFullYear());

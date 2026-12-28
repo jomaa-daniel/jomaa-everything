@@ -1,12 +1,93 @@
-"""Validate per-device Pico connections and read imaging defaults."""
+"""Pin assignment rules for an installed board, its image and the simulator."""
 from copy import deepcopy
+from dataclasses import dataclass
 import re
 import pinout
+from pico_catalog import Feature, Radio, CATALOG
 
-MODULE_FEATURES = {"sensor": "mcp9808", "fan": "fan", "encoder": "encoder", "strip": "ws2815"}
 RGB_COLOR = re.compile(r"#[0-9a-f]{6}")
-BUTTON_TARGETS = ("fan", "strip")
-BUTTON_TARGET_FEATURES = frozenset(MODULE_FEATURES[group] for group in BUTTON_TARGETS)
+
+
+def _pin(gpio):
+    if type(gpio) is not int or gpio not in pinout.HEADER:
+        raise ValueError("Choose Pico header GPIOs")
+    return gpio
+
+
+@dataclass(frozen=True)
+class Module:
+    group: str
+    feature: Feature
+    pins: tuple
+    settings: tuple = ()
+    can_pause: bool = False
+
+    def signals(self, part):
+        return self.pins
+
+    def keys(self, part):
+        return {"enabled", *self.signals(part), *self.settings}
+
+    def assigned(self, value):
+        part = value[self.group]
+        if not isinstance(part, dict) or set(part) != self.keys(part):
+            raise ValueError("Invalid wiring fields")
+        if type(part["enabled"]) is not bool:
+            raise ValueError("Enabled must be true or false")
+        for key in self.signals(part):
+            if self.feature is Feature.FAN and key == "tach" and part[key] is None:
+                continue
+            gpio = _pin(part[key])
+            if part["enabled"]:
+                yield gpio
+
+    def configure(self, connections, selected, installed):
+        enabled = self.feature in selected
+        previous = installed.get(self.group)
+        if enabled and previous and previous["enabled"]:
+            connections[self.group] = previous.copy()
+        connections[self.group]["enabled"] = enabled
+
+
+class Encoder(Module):
+    def signals(self, part):
+        return (*self.pins, "sw") if "sw" in part else self.pins
+
+    def keys(self, part):
+        fields = super().keys(part)
+        if "sw" in part and "target" in part:
+            fields.add("target")
+        return fields
+
+
+SENSOR = Module("sensor", Feature.SENSOR, ("sda", "scl"), ("bus", "address"))
+FAN = Module("fan", Feature.FAN, ("pwm", "tach"), can_pause=True)
+ENCODER = Encoder("encoder", Feature.ENCODER, ("clk", "dt"))
+STRIP = Module("strip", Feature.STRIP, ("data",), ("pixels", "color"), can_pause=True)
+MODULES = (SENSOR, FAN, ENCODER, STRIP)
+BUTTON_TARGET_FEATURES = frozenset(f.value for f in CATALOG.alternatives(Feature.BUTTON))
+MODULE_FEATURES = {part.group: part.feature.value for part in MODULES}
+BUTTON_TARGETS = tuple(part.group for part in MODULES if part.feature in CATALOG.alternatives(Feature.BUTTON))
+
+
+def active_features(value):
+    features = {part.feature for part in MODULES if value[part.group]["enabled"]}
+    if "button" in value:
+        features.add(Feature.BUTTON)
+    return features
+
+
+def check_target(control, wiring):
+    target = control["target"]
+    if target not in BUTTON_TARGETS or not wiring[target]["enabled"]:
+        raise ValueError("Choose an enabled button target")
+
+
+def checked_button(button, wiring):
+    if not isinstance(button, dict) or button.keys() != {"gpio", "target"}:
+        raise ValueError("Choose a Pico header GPIO for the button")
+    check_target(button, wiring)
+    return _pin(button["gpio"])
 
 
 def button_defaults(config, connections, installed=None):
@@ -35,59 +116,70 @@ def logging_buses(runtime, sensor):
             if sensor["enabled"] and bus["id"] == sensor["bus"] else bus for bus in runtime["buses"]]
 
 
+class Board:
+    def __init__(self, transport, runtime, max_pixels, features=()):
+        self.radio = Radio(transport)
+        self.runtime = runtime
+        self.max_pixels = max_pixels
+        self.selected = frozenset(Feature(name) for name in features)
+
+    def _check_reserved(self, assigned, sensor):
+        if len(set(assigned)) != len(assigned):
+            raise ValueError("Each connection needs a separate GPIO")
+        if self.radio is Radio.EXTERNAL:
+            uart = self.runtime["espUart"]
+            if uart["tx"] in assigned or uart["rx"] in assigned:
+                raise ValueError("Leave the ESP8285 radio pins clear")
+        if Feature.CAPTURE in self.selected:
+            for bus in self.runtime["buses"]:
+                if sensor["enabled"] and sensor["bus"] == bus["id"]:
+                    continue
+                if bus["sda"] in assigned or bus["scl"] in assigned:
+                    raise ValueError("Leave the raw I²C logging pins clear")
+
+    def validate(self, value):
+        if not isinstance(value, dict) or set(value) - {"button"} != {part.group for part in MODULES}:
+            raise ValueError("Supply all Pico module wiring")
+        assigned = [pin for part in MODULES for pin in part.assigned(value)]
+        if "target" in value[ENCODER.group]:
+            check_target(value[ENCODER.group], value)
+        if "button" in value:
+            assigned.append(checked_button(value["button"], value))
+        sensor = value[SENSOR.group]
+        strip = value[STRIP.group]
+        if (type(strip["pixels"]) is not int or not 1 <= strip["pixels"] <= self.max_pixels
+                or not isinstance(strip["color"], str) or not RGB_COLOR.fullmatch(strip["color"])):
+            raise ValueError("Choose a valid WS2815 pixel count and RGB color")
+        if (type(sensor["bus"]) is not int or sensor["bus"] not in (0, 1)
+                or type(sensor["address"]) is not int or not 0x18 <= sensor["address"] <= 0x1f):
+            raise ValueError("Choose a hardware I²C bus and an MCP9808 address from 0x18 to 0x1f")
+        if (sensor["sda"] % 2 or not sensor["scl"] % 2
+                or any(p // 2 % 2 != sensor["bus"] for p in (sensor["sda"], sensor["scl"]))):
+            raise ValueError("SDA and SCL must support the selected hardware I²C bus")
+        self._check_reserved(assigned, sensor)
+        return deepcopy(value)
+
+    def configure(self, value):
+        connections = self.validate(value)
+        if not active_features(connections).issubset(self.selected):
+            raise ValueError("Configure only functions imaged on this Pico")
+        return connections
+
+    def image(self, config, request, installed):
+        if "wiring" in request:
+            connections = request["wiring"]
+        else:
+            connections = defaults(config, self.runtime)
+            for part in MODULES:
+                part.configure(connections, self.selected, installed)
+            if Feature.BUTTON in self.selected:
+                connections["button"] = button_defaults(config, connections, installed.get("button"))
+        connections = self.validate(connections)
+        wired = {Feature.BUTTON, *(part.feature for part in MODULES)}
+        if active_features(connections) != self.selected & wired:
+            raise ValueError("Wiring must match the selected functions")
+        return connections
+
+
 def validate(value, transport, runtime, max_pixels, features=()):
-    fields = {"sensor": {"sda", "scl", "bus", "address"}, "fan": {"pwm", "tach"}, "encoder": {"clk", "dt"},
-              "strip": {"data", "pixels", "color"}}
-    if not isinstance(value, dict) or set(value) - {"button"} != fields.keys():
-        raise ValueError("Supply all Pico module wiring")
-    pins = {"sensor": ("sda", "scl"), "fan": ("pwm", "tach"), "encoder": ("clk", "dt"), "strip": ("data",)}
-    encoder = value["encoder"]
-    if isinstance(encoder, dict) and "sw" in encoder:
-        fields["encoder"].add("sw")
-        pins["encoder"] += ("sw",)
-        if "target" in encoder:
-            fields["encoder"].add("target")
-    used = []
-    for group, keys in fields.items():
-        module = value[group]
-        if not isinstance(module, dict) or set(module) != keys | {"enabled"}:
-            raise ValueError("Invalid wiring fields")
-        if type(module["enabled"]) is not bool:
-            raise ValueError("Enabled must be true or false")
-        for key in pins[group]:
-            gpio = module[key]
-            if key == "tach" and gpio is None:
-                continue
-            if type(gpio) is not int or gpio not in pinout.HEADER:
-                raise ValueError("Choose Pico header GPIOs")
-            if module["enabled"]:
-                used.append(gpio)
-    if "button" in value:
-        button = value["button"]
-        if (not isinstance(button, dict) or set(button) != {"gpio", "target"}
-                or type(button["gpio"]) is not int or button["gpio"] not in pinout.HEADER):
-            raise ValueError("Choose a Pico header GPIO for the button")
-        used.append(button["gpio"])
-    for control in (value.get("button", {}), encoder):
-        if "target" in control:
-            target = control["target"]
-            if target not in BUTTON_TARGETS or not value[target]["enabled"]:
-                raise ValueError("Choose an enabled button target")
-    sensor = value["sensor"]
-    strip = value["strip"]
-    if (type(strip["pixels"]) is not int or not 1 <= strip["pixels"] <= max_pixels
-            or not isinstance(strip["color"], str) or not RGB_COLOR.fullmatch(strip["color"])):
-        raise ValueError("Choose a valid WS2815 pixel count and RGB color")
-    if type(sensor["bus"]) is not int or sensor["bus"] not in (0, 1) or type(sensor["address"]) is not int or not 0x18 <= sensor["address"] <= 0x1f:
-        raise ValueError("Choose a hardware I²C bus and an MCP9808 address from 0x18 to 0x1f")
-    if sensor["sda"] % 2 or not sensor["scl"] % 2 or any(p // 2 % 2 != sensor["bus"] for p in (sensor["sda"], sensor["scl"])):
-        raise ValueError("SDA and SCL must support the selected hardware I²C bus")
-    if len(set(used)) != len(used):
-        raise ValueError("Each connection needs a separate GPIO")
-    if transport == "esp8285" and set(used) & {runtime["espUart"]["tx"], runtime["espUart"]["rx"]}:
-        raise ValueError("Leave the ESP8285 radio pins clear")
-    if "i2c" in features and any(
-            gpio in used for bus in runtime["buses"] if not sensor["enabled"] or bus["id"] != sensor["bus"]
-            for gpio in (bus["sda"], bus["scl"])):
-        raise ValueError("Leave the raw I²C logging pins clear")
-    return deepcopy(value)
+    return Board(transport, runtime, max_pixels, features).validate(value)

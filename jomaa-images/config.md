@@ -4,6 +4,7 @@
 
 | Setting | Meaning |
 | --- | --- |
+| `header` | Physical Pico pins in order down the left edge and up the right. Numbers identify GPIOs and strings name fixed pins. The imaging tools and browser use the same pin order. |
 | `command` | Interpreter and component entrypoint, run from the release root without a shell. |
 | `benchScripts` | Existing Pico tool directory relative to the release root. |
 | `hubDeploy` | Existing hub deployment declaration; its first route supplies the HTTPS hostname. |

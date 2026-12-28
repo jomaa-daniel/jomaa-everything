@@ -17,39 +17,75 @@ due = time.ticks_ms()
 sequence = 0
 with open("wiring.json") as source:
     wiring = json.load(source)["wiring"]
-sensor_celsius = None
-sensor_error = None
-sensor = None
-if wiring["sensor"]["enabled"]:
-    from mcp9808 import MCP9808
-    with open("sensor_runtime.json") as source:
-        sensor = MCP9808(wiring["sensor"], json.load(source))
+
+if "installedModules" in settings:
+    from pin_config import check_outputs
+    check_outputs(wiring, settings)
+
+
+def open_sensor():
+    if wiring["sensor"]["enabled"]:
+        from mcp9808 import MCP9808
+        with open("sensor_runtime.json") as source:
+            return MCP9808(wiring["sensor"], json.load(source))
+
+
+def open_fan():
+    if wiring["fan"]["enabled"]:
+        from fan import Fan
+        return Fan(boot_id, image["installId"], wiring["fan"])
+
+
+def switch_action(control):
+    if "target" in control:
+        return {"fan": lambda: fan.toggle_pause(), "strip": lambda: strip.toggle_pause()}[control["target"]]
+
+
+def open_encoder():
+    if wiring["encoder"]["enabled"]:
+        from rotary_encoder import RotaryEncoder
+        control = wiring["encoder"]
+        return RotaryEncoder(control, settings["button"], switch_action(control))
+
+
+def open_strip():
+    if wiring["strip"]["enabled"]:
+        from ws2815 import WS2815
+        return WS2815(wiring["strip"], settings["strip"])
+
+
+def open_button():
+    if "button" in wiring:
+        from momentary_button import MomentaryButton
+        selected = wiring["button"]
+        return MomentaryButton(selected["gpio"], settings["button"], switch_action(selected))
+
+
+sensor = open_sensor()
+fan = open_fan()
+strip = open_strip()
+encoder = open_encoder()
+button = open_button()
+sensor_celsius = sensor_error = None
 configuration = None
 if "health" in image["features"]:
     from pin_config import PinConfiguration
     configuration = PinConfiguration()
-fan = None
-if wiring["fan"]["enabled"]:
-    from fan import Fan
-    fan = Fan(boot_id, image["installId"], wiring["fan"])
-strip = None
-if wiring["strip"]["enabled"]:
-    from ws2815 import WS2815
-    strip = WS2815(wiring["strip"], settings["strip"])
-outputs = {"fan": fan, "strip": strip}
-encoder = None
-if wiring["encoder"]["enabled"]:
-    from rotary_encoder import RotaryEncoder
-    control = wiring["encoder"]
-    encoder = RotaryEncoder(control, settings["button"], outputs.get(control.get("target")))
-button = None
-if "button" in wiring:
-    from momentary_button import MomentaryButton
-    target = outputs[wiring["button"]["target"]]
-    button = MomentaryButton(wiring["button"]["gpio"], settings["button"], target.toggle_pause)
+
+
+def read_sensor():
+    global sensor_celsius, sensor_error
+    if sensor is not None and not (configuration and configuration.capturing):
+        try:
+            sensor_celsius = sensor.read()
+            sensor_error = None
+        except (OSError, ValueError):
+            sensor_celsius = None
+            sensor_error = "MCP9808 did not respond. Check wiring and address."
+
 
 def tick(ip=None):
-    global due, sequence, sensor_celsius, sensor_error
+    global due, sequence
     now = time.ticks_ms()
     if time.ticks_diff(now, due) < 0:
         return
@@ -61,13 +97,7 @@ def tick(ip=None):
         voltage = adc.read_u16() * settings["referenceVolts"] / 65535
         result["celsius"] = settings["referenceCelsius"] - \
             (voltage - settings["referenceSensorVolts"]) / settings["voltsPerCelsius"]
-    if sensor is not None and not (configuration and configuration.capturing):
-        try:
-            sensor_celsius = sensor.read()
-            sensor_error = None
-        except (OSError, ValueError):
-            sensor_celsius = None
-            sensor_error = "MCP9808 did not respond. Check wiring and address."
+    read_sensor()
     if sensor_celsius is not None: result["mcp9808"] = sensor_celsius
     if sensor_error is not None: result["sensorError"] = sensor_error
     if fan is not None:

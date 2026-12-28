@@ -117,3 +117,36 @@ test("the device catalog filters the unified inventory using search, groups, cap
     ],
   );
 });
+
+test("a malformed session cannot grant management through substring matching or a truthy owner", async () => {
+  for (const session of [
+    { owner: false, scopes: "not-manage" },
+    { owner: "false", scopes: [] },
+  ]) {
+    let reads = 0;
+    const controller = manage({
+      session: async () => session,
+      catalog: async () => {
+        reads++;
+        return empty;
+      },
+    });
+    await assert.rejects(controller.load(() => {}));
+    assert.equal(reads, 0);
+    assert.equal(controller.access.manage, false);
+  }
+});
+
+test("a health-only viewer cannot start a cloud device rename that requires management access", async () => {
+  const controller = manage({ session: async () => ({ owner: false, scopes: ["devices"] }) });
+  await controller.load(() => {});
+  controller.catalog.loadHealth({
+    groups: [],
+    devices: [],
+    matterNodes: [],
+    goveeDevices: [{ id: "lamp", name: "Lamp", groups: [], capabilities: ["Power"] }],
+  });
+  const [device] = controller.catalog.devices;
+  assert.equal(device.profile.canRename(controller.access), false);
+  assert.equal(device.profile.canRename({ health: false, manage: true }), true);
+});

@@ -72,7 +72,11 @@ const noMatter: MatterAdmin = {
   removeNode: () => Promise.reject(new MatterNotReadyError()),
 };
 
-async function setup(data: NodeCatalog = structuredClone(config)) {
+async function setup(
+  data: NodeCatalog = structuredClone(config),
+  options = { localHealth: true, foreignOrigin: false },
+) {
+  const remoteHealth = new HealthStore(":memory:");
   const localLamp = new Lamp();
   const remoteLamp = new Lamp();
   const make = (lamp: Lamp, federation: Federation, accounts: Accounts) => {
@@ -86,7 +90,7 @@ async function setup(data: NodeCatalog = structuredClone(config)) {
       new Clicks(":memory:"),
       silentLog,
       {
-        health: new HealthStore(":memory:"),
+        health: lamp === remoteLamp ? remoteHealth : options.localHealth ? new HealthStore(":memory:") : null,
         layoutPath: null,
         organization: new Organization(":memory:"),
         secrets: null,
@@ -98,11 +102,17 @@ async function setup(data: NodeCatalog = structuredClone(config)) {
   const remote = new Federation(data, "remote", { REMOTE_KEY: key });
   const remoteURL = await serve(make(remoteLamp, remote, new Accounts(":memory:")).handle);
   const forwarded: { url: string; init: RequestInit }[] = [];
+  const injectOrigin = options.foreignOrigin;
   const transport: typeof fetch = (url, init) => {
     const request = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const options = init ?? {};
     forwarded.push({ url: request, init: options });
     const path = new URL(request).pathname + new URL(request).search;
+    if (injectOrigin) {
+      const headers = new Headers(options.headers);
+      headers.set("Origin", "https://foreign.example");
+      return fetch(remoteURL + path, { ...options, headers });
+    }
     return fetch(remoteURL + path, options);
   };
   const accounts = new Accounts(":memory:");
@@ -134,7 +144,19 @@ async function setup(data: NodeCatalog = structuredClone(config)) {
     const login = await call("/api/login", "", "POST", { username: name, password: guestPassword });
     return ((await login.json()) as { token: string }).token;
   };
-  return { call, guest, accounts, remoteURL, gatewayURL, localLamp, remoteLamp, remote, forwarded, destinations };
+  return {
+    remoteHealth,
+    call,
+    guest,
+    accounts,
+    remoteURL,
+    gatewayURL,
+    localLamp,
+    remoteLamp,
+    remote,
+    forwarded,
+    destinations,
+  };
 }
 
 test("invites route Bob to one home and Sally to the other, with immediate revocation", async () => {
@@ -347,4 +369,85 @@ test("account routing is a configurable policy for any capability", async () => 
   assert.equal((await env.call("/api/manage", bob)).status, 200);
   assert.equal((await env.call("/api/manage?node=gateway", bob)).status, 400);
   assert.deepEqual(env.destinations.get("bob"), [{ href: "/manage", name: "Devices" }]);
+});
+
+test("gateway routes device reads independently of its local reporter store", async () => {
+  const data = structuredClone(config);
+  const remote = data.nodes[1];
+  assert.ok(remote);
+  remote.scopes = ["devices"];
+  const env = await setup(data, { localHealth: false, foreignOrigin: false });
+  const token = await env.guest("viewer", [{ node: "remote", scopes: ["devices"] }]);
+  const result = await env.call("/api/devices?node=remote", token);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("x-jomaa-node"), "remote");
+  assert.equal((await env.call("/api/devices?node=remote&node=remote", token, "PATCH", {})).status, 400);
+  assert.equal(env.forwarded.length, 1);
+});
+
+test("delegated writes still enforce the destination origin", async () => {
+  const data = structuredClone(config);
+  const remote = data.nodes[1];
+  assert.ok(remote);
+  remote.scopes = ["manage"];
+  const env = await setup(data, { localHealth: true, foreignOrigin: true });
+  const token = await env.guest("editor", [{ node: "remote", scopes: ["manage"] }]);
+  const res = await env.call("/api/manage?node=remote", token, "POST", { action: "type.create", name: "Room" });
+  assert.equal(res.status, 403);
+  assert.equal(env.forwarded.length, 1);
+});
+
+test("a malformed device request does not echo any request data", async () => {
+  const env = await setup();
+  const token = ownerSession(env.accounts, ownerPassword);
+  const response = await fetch(env.gatewayURL + "/api/devices/enroll", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: "sensitive-invalid-input",
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "invalid JSON" });
+});
+
+test("a gateway stops forwarding live captures after the grant is revoked", { timeout: 10000 }, async () => {
+  const data = structuredClone(config);
+  const remote = data.nodes[1];
+  assert.ok(remote);
+  remote.scopes = ["devices"];
+  const env = await setup(data);
+  const token = await env.guest("viewer", [{ node: "remote", scopes: ["devices"] }]);
+  env.remoteHealth.enroll({ id: "pico-test", name: "Pico" });
+  const response = await env.call("/api/devices/pico-test/i2c/events?node=remote", token);
+  assert.equal(response.status, 200);
+  assert.ok(response.body);
+  const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (!text.includes("event: snapshot")) {
+      const row = await reader.read();
+      assert.equal(row.done, false);
+      text += decoder.decode(row.value);
+    }
+    env.accounts.setGrants("viewer", []);
+    env.remoteHealth.i2c.record("pico-test", {
+      bootId: "abcdef0123456789",
+      sequence: 0,
+      bus: 0,
+      startUs: 0,
+      endUs: 1000000,
+      data: "ffeedd",
+      dropped: 0,
+    });
+    while (!text.includes("event: denied") && !text.includes("event: capture")) {
+      const row = await reader.read();
+      if (row.done) break;
+      text += decoder.decode(row.value);
+    }
+    assert.doesNotMatch(text, /ffeedd|event: capture/);
+    assert.match(text, /event: denied/);
+    assert.ok((await reader.read()).done);
+  } finally {
+    await reader.cancel();
+  }
 });

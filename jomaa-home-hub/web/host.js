@@ -1,17 +1,24 @@
-// Shows the owner the server's name and IPv4 addresses on the home page.
-const section = document.getElementById("host");
-const response = await fetch("/api/host", { headers: { Accept: "application/json" } });
-if (response.ok) {
-  /** @type {{ hostname: string, addresses: { interface: string, address: string }[] }} */
-  const host = await response.json();
-  document.getElementById("host-name").textContent = host.hostname;
-  const list = document.getElementById("host-addresses");
-  for (const { interface: name, address } of host.addresses) {
-    const item = document.createElement("li");
-    const value = document.createElement("code");
-    value.textContent = address;
-    item.append(value, ` ${name}`);
-    list.append(item);
-  }
-  section.hidden = false;
+import { createJsonClient } from "./json-client.js";
+import { $, element, mountPage } from "./ui/dom.js";
+import { RequestScope } from "./request-scope.js";
+
+const host = new RequestScope().operation();
+const client = createJsonClient();
+function showHost() {
+  return host.run(
+    (signal) => client.request("/api/host", { signal }),
+    ({ hostname, addresses }) => {
+      $("host-name").textContent = hostname;
+      $("host-addresses").replaceChildren(
+        ...addresses.map(({ address, interface: name }) => {
+          const row = element("li");
+          row.append(element("code", address), " " + name);
+          return row;
+        }),
+      );
+      $("host").hidden = false;
+    },
+    () => ($("host").hidden = true),
+  );
 }
+mountPage(showHost, host.cancel);

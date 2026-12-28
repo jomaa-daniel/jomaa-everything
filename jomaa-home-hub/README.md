@@ -1,5 +1,14 @@
 # jomaa-home-hub
 
+[Architecture tree](architecture-tree.svg) · [How the hub handles a request](architecture.svg)
+
+The deployed hub uses `--split-hosts`. Only the exact `previewHostname` in
+[deploy.json](deploy.json) selects the rewritten UI and API. It shares the public
+application paths and probes of the main site. All other hosts use the production
+UI and API. Responses identify the handler in `X-Hub-Version`. A preview login
+uses a separate browser cookie. **Both sites operate the same home.** Accounts,
+devices, stored data, the Matter controller and USB imaging queue are shared.
+
 One hub for every light in the house, Matter or Govee. Send a command to a room
 and it goes to every device in that room at once. A sync pass then checks each
 device and fixes any that didn't change.
@@ -467,6 +476,30 @@ repository permission set to read and write on the `repo` repository. When the
 command is missing, fails or prints nothing, the Redeploy button is disabled
 and the redeploy API answers 409 with the reason. The token is never shown or
 logged.
+
+## Compare two hub builds
+
+Use two clean checkouts. In each `jomaa-home-hub` directory run `npm ci` and
+`npm run build`. From the candidate hub, pass the absolute path of the other
+built hub and an unused output directory.
+
+```sh
+npm run test:parity -- --baseline "$REFERENCE_HUB" --output "$EVIDENCE"
+```
+
+The test runner executes the same reference Playwright suite against each
+build's API and browser assets. It loads the other build from its own checkout.
+Use `--baseline-only` or `--candidate-only` to isolate a failure. The selector
+exists only in the test process. Neither build needs a public hostname.
+
+The paired run compares desktop, phone, narrow and zoomed screenshots. It
+switches the running API and pages on one loopback origin, verifies that an
+owner session survives the switch and that logout still applies after switching
+back, and checks that an offline Pico draft survives both ways without a write.
+Separate tests reopen temporary SQLite files and a copy of the example layout
+in both directions. These tests never need a production database or device.
+A failed scenario or screenshot difference exits with an error. Inspect the
+matched files in `baseline` and `candidate` under the output directory.
 
 ## Browser check
 

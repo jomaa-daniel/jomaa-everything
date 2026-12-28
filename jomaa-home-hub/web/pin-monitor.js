@@ -1,349 +1,187 @@
-import { readSettings, reachesHeader } from "/manage/circuit.js";
+import { componentFor, rail, readSettings } from "/manage/circuit.js";
+import { reachesHeader } from "./ui/board/power.js";
+import { $, element } from "./ui/board/dom.js";
+import { DisplayBus } from "./ui/board/display.js";
+import { Signal } from "/debug/pico-pins.js";
 
-const element = (tag, text = "") => {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  return node;
-};
-const hex = (value) => "0x" + value.toString(16).toUpperCase().padStart(2, "0");
-const port = (part, kind) => part.querySelector(`[data-port][data-kind="${kind}"]`);
-
-const drafts = new WeakMap();
-
-export function clickCount(count) {
-  return `${count} ${count === 1 ? "click" : "clicks"}`;
-}
+const EMPTY = "—";
+const byte = (value) => "0x" + value.toString(16).toUpperCase().padStart(2, "0");
+export const clickCount = (count) => count + (count === 1 ? " click" : " clicks");
 
 export function clearMonitor(pins) {
-  for (const pin of pins.values()) {
-    delete pin.dataset.sample;
-    pin.removeAttribute("aria-describedby");
-  }
-  for (const display of document.querySelectorAll(".oled-pixels")) display.hidden = true;
-  for (const id of ["pin-values", "screen-controls"]) document.getElementById(id).replaceChildren();
-  document.getElementById("pin-transfers").hidden = true;
-}
-
-function action(label, send) {
-  const button = element("button", label);
-  button.type = "button";
-  button.onclick = send;
-  return button;
-}
-
-function fanCommand(container, fan, outputs, run) {
-  const form = element("form");
-  const gpio = fan.pwm;
-  const duty = outputs.pwm[gpio];
-  const name = "GP" + gpio + " · PWM";
-  form.setAttribute("aria-label", name);
-  const label = element("label", (duty === undefined ? "Override GP" : "Duty on GP") + gpio);
-  const field = element("input");
-  field.type = "number";
-  field.min = "0";
-  field.max = "100";
-  field.required = true;
-  field.placeholder = "0–100";
-  field.value = duty ?? "";
-  field.setAttribute("aria-label", "GP" + gpio + " duty percent");
-  const send = element("button", "Send");
-  const follow = action("Follow default", () => {
-    delete outputs.pwm[gpio];
-    run();
+  $("pin-values").replaceChildren();
+  $("screen-controls").replaceChildren();
+  $("pin-transfers").hidden = true;
+  document.querySelectorAll(".oled-pixels").forEach((display) => {
+    display.hidden = true;
   });
-  follow.hidden = duty === undefined;
-  label.append(field, " %");
-  form.append(label, send, follow);
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    outputs.pwm[gpio] = field.valueAsNumber;
-    run();
-  };
-  container.append(form);
+  pins.forEach((pin) => {
+    pin.removeAttribute("data-sample");
+    pin.removeAttribute("aria-describedby");
+  });
 }
 
-// Each display has its own monochrome framebuffer on the component drawing.
-function paint(display, text) {
-  const { width, height } = display;
-  const ctx = display.getContext("2d");
-  ctx.fillStyle = "#06101c";
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = "#91eeff";
-  ctx.font = "bold 12px monospace";
-  ctx.textBaseline = "top";
-  let fits = true;
-  let x = 3,
-    y = 2;
-  for (const char of text) {
-    const advance = ctx.measureText(char).width;
-    if (char === "\n" || x + advance > width) {
-      x = 3;
-      y += 15;
-    }
-    if (y + 12 > height) {
-      fits = false;
-      break;
-    }
-    if (char !== "\n") {
-      ctx.fillText(char, x, y);
-      x += advance;
-    }
+class Channel {
+  samples = [];
+  constructor(pin) {
+    this.pin = pin;
+    this.name = "GP" + pin;
   }
-  const frame = ctx.getImageData(0, 0, width, height);
-  for (let i = 0; i < frame.data.length; i += 4) {
-    const lit = frame.data[i + 2] >= 128;
-    frame.data[i] = lit ? 145 : 6;
-    frame.data[i + 1] = lit ? 238 : 16;
-    frame.data[i + 2] = lit ? 255 : 28;
+  add(direction, role, value, badge = EMPTY) {
+    this.samples.push({ direction, role, value, badge });
   }
-  ctx.putImageData(frame, 0, 0);
-  return fits;
+  #command({ outputs, run }) {
+    const { pwm } = outputs;
+    const value = pwm[this.pin];
+    const automatic = value === undefined;
+    const field = Object.assign(element("input"), {
+      type: "number",
+      min: 0,
+      max: 100,
+      placeholder: "0–100",
+      required: true,
+      value: value ?? "",
+    });
+    field.setAttribute("aria-label", this.name + " duty percent");
+    const label = element("label", (automatic ? "Override " : "Duty on ") + this.name);
+    label.append(field, " %");
+    const follow = Object.assign(element("button", "Follow default"), { type: "button", hidden: automatic });
+    follow.onclick = () => {
+      delete pwm[this.pin];
+      run();
+    };
+    const form = element("form");
+    form.setAttribute("aria-label", this.name + " · PWM");
+    form.append(label, element("button", "Send"), follow);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      pwm[this.pin] = field.valueAsNumber;
+      run();
+    };
+    return form;
+  }
+  #sample({ direction, role, value }) {
+    const row = Object.assign(element("div"), { className: "pin-sample" });
+    row.dataset.direction = direction;
+    for (const [tag, text] of [
+      ["b", this.name],
+      ["small", direction],
+      ["span", role],
+      ["strong", value],
+    ])
+      row.append(element(tag, text));
+    return row;
+  }
+  view(options) {
+    const group = Object.assign(element("div"), { id: "pin-value-" + this.pin });
+    group.append(...this.samples.map((entry) => this.#sample(entry)));
+    const button = options.pins.get(this.pin);
+    button.dataset.sample = this.samples.find((entry) => entry.badge !== EMPTY)?.badge ?? EMPTY;
+    button.setAttribute("aria-describedby", group.id);
+    if (this.canOverride && !options.readOnly) group.append(this.#command(options));
+    return group;
+  }
 }
 
-function screenCommand(container, part, model, route, fault, live, outputs, run, readOnly) {
-  const display = part.querySelector(".oled-pixels");
-  display.hidden = false;
-  const message = outputs.screens[part.id];
-  const text = message ?? live;
-  const fits = paint(display, fault ? "" : text);
-  const panel = element("section");
-  panel.className = "screen-command";
-  const heading = element("div");
-  heading.className = "screen-info";
-  heading.append(element("strong", model.model + " · " + route));
-  const status = element(
-    "small",
-    fault ||
-      (!fits
-        ? "Text clipped to display"
-        : message === undefined
-          ? "Live readings"
-          : text
-            ? "Text sent"
-            : "Screen cleared"),
-  );
-  status.setAttribute("role", "status");
-  heading.append(status);
-  if (fault) status.className = "warning";
-  const preview = element("canvas");
-  preview.width = display.width;
-  preview.height = display.height;
-  preview.getContext("2d").drawImage(display, 0, 0);
-  preview.setAttribute("aria-label", fault || text || "Blank screen");
-  panel.append(preview, heading);
-  container.append(panel);
-  if (readOnly) return;
-  const field = element("textarea");
-  field.setAttribute("aria-label", "Message for " + route);
-  field.placeholder = "Type a message";
-  field.value = drafts.get(part) ?? message ?? "";
-  field.oninput = () => drafts.set(part, field.value);
-  const send = (value) => {
-    drafts.delete(part);
-    if (value === undefined) delete outputs.screens[part.id];
-    else outputs.screens[part.id] = value;
-    run();
-  };
-  const buttons = element("div");
-  buttons.className = "screen-actions";
-  buttons.append(
-    action("Send text", () => send(field.value)),
-    action("Live readings", () => send(undefined)),
-    action("Clear", () => send("")),
-  );
-  if (fault) {
-    field.disabled = true;
-    for (const button of buttons.children) button.disabled = true;
+class Monitor {
+  #lines = new Map();
+  #displays = new DisplayBus();
+  constructor(options) {
+    this.options = options;
+    this.clock = options.model.i2cHz / 1000 + " kHz";
   }
-  panel.append(field, buttons);
+  channel(gpio) {
+    if (!Number.isInteger(gpio)) return;
+    if (!this.#lines.has(gpio)) this.#lines.set(gpio, new Channel(gpio));
+    return this.#lines.get(gpio);
+  }
+  input(gpio, ...reading) {
+    this.channel(gpio)?.add("IN", ...reading);
+  }
+  output(gpio, ...reading) {
+    this.channel(gpio)?.add("OUT", ...reading);
+  }
+  sensor({ address, sda, scl }) {
+    const { result, rawText } = this.options;
+    const device = " · MCP9808 " + byte(address);
+    if (result.raw === null) this.input(sda, "SDA" + device, "No response");
+    else this.input(sda, "SDA" + device, result.temperature + " °C · " + rawText(result), result.temperature + "°");
+    const active = sda !== null;
+    this.output(scl, "SCL" + device, active ? this.clock : "Connect SDA", active ? this.clock : undefined);
+  }
+  encoder(connection) {
+    const reading = this.options.result.encoder;
+    const line = (pin, detail) => {
+      const level = reading?.[pin];
+      const value = level === undefined ? "Waiting for encoder" : "Level " + level + " · " + detail();
+      this.input(connection[pin], "Encoder · " + pin.toUpperCase(), value, level?.toString());
+    };
+    for (const pin of [Signal.Clk, Signal.Dt]) line(pin, () => "position " + reading.position);
+    if (Number.isInteger(connection.sw)) line(Signal.Sw, () => clickCount(reading.clicks));
+  }
+  fan({ pwm, tach, signalPercent, hz, inverted, rpm }) {
+    const channel = this.channel(pwm);
+    if (channel && !channel.canOverride) {
+      channel.canOverride = true;
+      const label = signalPercent + "%";
+      const detail = [label, hz / 1000 + " kHz"];
+      if (inverted) detail.push("inverted");
+      if (this.options.outputs.pwm[pwm] !== undefined) detail.push("override");
+      this.output(pwm, "Fan PWM", detail.join(" · "), label);
+    }
+    if (tach) {
+      const description = rpm + " RPM · " + tach.pulses + " pulses / " + tach.elapsedMilliseconds + " ms";
+      this.input(tach.gpio, "Tach reading", description, rpm + " rpm");
+    }
+  }
+  #port(part, signal) {
+    return part.querySelector('[data-port][data-kind="' + signal + '"]');
+  }
+  #powered(part) {
+    return [rail.sensorSupply, rail.ground].every((line) =>
+      reachesHeader(this.#port(part, line), this.options.powerTarget),
+    );
+  }
+  display(part) {
+    const gpio = (signal) => this.options.gpioFor(this.#port(part, signal));
+    this.#displays.add(part, gpio(Signal.Sda), gpio(Signal.Scl), readSettings(part).address, this.#powered(part));
+  }
+  wiper(part) {
+    const gpio = this.options.gpioFor(this.#port(part, rail.analog));
+    const { position } = readSettings(part);
+    const volts = ((Number(position) * this.options.model.referenceVolts) / 100).toFixed(2) + " V";
+    const label = "ADC · Wiper";
+    if (this.#powered(part)) this.input(gpio, label, volts + " · " + position + "%", volts);
+    else this.input(gpio, label, "Connect 3V3 and GND");
+  }
+  render() {
+    const { wiring, result, parts, undriven } = this.options;
+    if (wiring.sensor.enabled) this.sensor(wiring.sensor);
+    if (wiring.encoder.enabled) this.encoder(wiring.encoder);
+    if (result.strip) {
+      const { gpio, color, pixels } = result.strip;
+      this.output(gpio, "WS2815 · DIN", pixels + " pixels · " + color, color);
+    }
+    result.fans.forEach((fan) => this.fan(fan));
+    for (const { pwm, tach, reason } of undriven) {
+      this.output(pwm, "Fan PWM", reason);
+      this.input(tach, "Fan tach", "No pulses");
+    }
+    for (const part of parts) if (!part.hidden) componentFor(part)?.sample?.(this, part);
+    $("screen-controls").replaceChildren(...this.#displays.render(this.options, this));
+    const rows = [...this.#lines.values()].sort((a, b) => a.pin - b.pin).map((channel) => channel.view(this.options));
+    if (!rows.length) rows.push(element("p", "Connect a component to a GPIO to see its signals."));
+    $("pin-values").replaceChildren(...rows);
+  }
 }
 
-export function renderMonitor({
-  result,
-  wiring,
-  active,
-  driven,
-  parts,
-  pins,
-  model,
-  outputs,
-  gpioFor,
-  powerTarget,
-  pinBus,
-  rawText,
-  readOnly,
-  run,
-}) {
-  const values = document.getElementById("pin-values");
-  const screens = document.getElementById("screen-controls");
-  const lines = new Map();
-  function signal(gpio, direction, role, value, badge) {
-    if (gpio === null) return;
-    if (!lines.has(gpio)) lines.set(gpio, []);
-    lines.get(gpio).push({ direction, role, value, badge });
-  }
-  const transfers = document.getElementById("pin-transfers");
-  transfers.hidden = !result.transfers.length;
-  transfers
-    .querySelector("div")
-    .replaceChildren(
-      ...result.transfers.map(({ address, register, bytes }) =>
-        element("code", hex(address) + " · reg " + hex(register) + " → " + bytes.map(hex).join(" ")),
-      ),
-    );
-  const clock = model.i2cHz / 1000 + " kHz";
-  const sensor = wiring.sensor;
-  if (sensor.enabled) {
-    const name = "MCP9808 " + hex(sensor.address);
-    signal(
-      sensor.sda,
-      "IN",
-      "SDA · " + name,
-      result.raw === null ? "No response" : result.temperature + " °C · " + rawText(result),
-      result.raw === null ? "—" : result.temperature + "°",
-    );
-    signal(
-      sensor.scl,
-      "OUT",
-      "SCL · " + name,
-      sensor.sda === null ? "Connect SDA" : clock,
-      sensor.sda === null ? "—" : clock,
-    );
-  }
-  const channels = new Map();
-  if (wiring.encoder.enabled) {
-    const reading = result.encoder;
-    for (const pin of ["clk", "dt"]) {
-      signal(
-        wiring.encoder[pin],
-        "IN",
-        "Encoder · " + pin.toUpperCase(),
-        reading ? `Level ${reading[pin]} · position ${reading.position}` : "Waiting for encoder",
-        reading ? String(reading[pin]) : "—",
-      );
-    }
-    if (Number.isInteger(wiring.encoder.sw))
-      signal(
-        wiring.encoder.sw,
-        "IN",
-        "Encoder · SW",
-        reading?.sw === undefined ? "Waiting for encoder" : `Level ${reading.sw} · ${clickCount(reading.clicks)}`,
-        reading?.sw === undefined ? "—" : String(reading.sw),
-      );
-  }
-  if (result.strip) {
-    const { gpio, pixels, color } = result.strip;
-    signal(gpio, "OUT", "WS2815 · DIN", `${pixels} pixels · ${color}`, color);
-  }
-  for (const fan of result.fans) {
-    if (!channels.has(fan.pwm)) {
-      channels.set(fan.pwm, fan);
-      signal(
-        fan.pwm,
-        "OUT",
-        "Fan PWM",
-        fan.signalPercent +
-          "% · " +
-          fan.hz / 1000 +
-          " kHz" +
-          (fan.inverted ? " · inverted" : "") +
-          (outputs.pwm[fan.pwm] !== undefined ? " · override" : ""),
-        fan.signalPercent + "%",
-      );
-    }
-    if (fan.tach) {
-      const t = fan.tach;
-      signal(
-        t.gpio,
-        "IN",
-        "Tach reading",
-        fan.rpm + " RPM · " + t.pulses + " pulses / " + t.elapsedMilliseconds + " ms",
-        fan.rpm + " rpm",
-      );
-    }
-  }
-  for (const part of active) {
-    if (driven.includes(part)) continue;
-    const main = part.id === "fan-fields";
-    const fault = part.querySelector(".sim-output")?.textContent;
-    signal(main ? wiring.fan.pwm : gpioFor(port(part, "pwm")), "OUT", "Fan PWM", fault, "—");
-    signal(main ? wiring.fan.tach : gpioFor(port(part, "tach")), "IN", "Fan tach", "No pulses", "—");
-  }
-  const powered = (part) =>
-    reachesHeader(port(part, "3V3"), powerTarget) && reachesHeader(port(part, "GND"), powerTarget);
-  const displays = [];
-  for (const part of parts) {
-    if (part.hidden) continue;
-    if (part.dataset.kind === "pot") {
-      const connected = powered(part);
-      const level = readSettings(part).position;
-      const volts = ((Number(level) * model.referenceVolts) / 100).toFixed(2) + " V";
-      signal(
-        gpioFor(port(part, "analog")),
-        "IN",
-        "ADC · Wiper",
-        connected ? volts + " · " + level + "%" : "Connect 3V3 and GND",
-        connected ? volts : "—",
-      );
-    }
-    if (part.dataset.kind === "oled") {
-      const sda = gpioFor(port(part, "sda")),
-        scl = gpioFor(port(part, "scl"));
-      const address = readSettings(part).address;
-      const fault = !powered(part)
-        ? "Connect 3V3 and GND"
-        : sda === null || scl === null
-          ? "Connect SDA and SCL"
-          : pinBus(sda) !== pinBus(scl)
-            ? "Use the same I²C bus"
-            : "";
-      displays.push({ part, sda, scl, address, fault });
-    }
-  }
-  const live = [
-    result.temperature === null ? "No sensor" : result.temperature + " °C",
-    ...result.fans.map((f) => "GP" + f.pwm + " " + f.percent + "% " + f.motorRpm + " RPM"),
-  ].join("\n");
-  for (const display of displays) {
-    const { part, sda, scl, address } = display;
-    const collision = displays.some(
-      (other) =>
-        other !== display && !other.fault && other.sda === sda && other.scl === scl && other.address === address,
-    );
-    const fault = display.fault || (collision ? "Address conflict · change one display address" : "");
-    const route =
-      (sda === null || scl === null ? "I²C" : "I²C" + pinBus(sda) + " GP" + sda + "/GP" + scl) + " · " + address;
-    screenCommand(screens, part, model.oled, route, fault, live, outputs, run, readOnly);
-    const text = outputs.screens[part.id];
-    signal(
-      sda,
-      "OUT",
-      "SDA · OLED " + address,
-      fault || (text === undefined ? "Live readings" : text || "Clear"),
-      fault ? "—" : "OLED",
-    );
-    signal(scl, "OUT", "SCL · OLED " + address, fault || clock, fault ? "—" : clock);
-  }
-  for (const [gpio, entries] of [...lines].sort(([a], [b]) => a - b)) {
-    const group = element("div");
-    group.id = "pin-value-" + gpio;
-    const pin = pins.get(gpio);
-    pin.dataset.sample = entries.find((entry) => entry.badge !== "—")?.badge ?? "—";
-    pin.setAttribute("aria-describedby", group.id);
-    for (const { direction, role, value } of entries) {
-      const row = element("div");
-      row.className = "pin-sample";
-      row.dataset.direction = direction;
-      row.append(
-        element("b", "GP" + gpio),
-        element("small", direction),
-        element("span", role),
-        element("strong", value),
-      );
-      group.append(row);
-    }
-    if (!readOnly && channels.has(gpio)) fanCommand(group, channels.get(gpio), outputs, run);
-    values.append(group);
-  }
-  if (!lines.size) values.append(element("p", "Connect a component to a GPIO to see its signals."));
+export function renderMonitor(options) {
+  const transfers = $("pin-transfers");
+  const log = options.result.transfers.map(({ address, register, bytes }) => {
+    const command = byte(address) + " · reg " + byte(register);
+    return element("code", command + " → " + bytes.map(byte).join(" "));
+  });
+  transfers.hidden = log.length === 0;
+  transfers.querySelector("div").replaceChildren(...log);
+  new Monitor(options).render();
 }

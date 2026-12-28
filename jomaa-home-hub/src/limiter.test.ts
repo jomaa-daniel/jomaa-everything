@@ -82,3 +82,15 @@ test("forwarded headers are only trusted from the local proxy", () => {
     "the tunnel's own HTTPS leg counted as the visitor's",
   );
 });
+
+test("a settled login cannot remove a second failure recorded at the same instant", () => {
+  const limiter = new LoginLimiter();
+  limiter.now = () => 1000;
+  const attempt = limiter.begin("browser");
+  assert.ok(attempt.ok);
+  for (let n = 0; n < limiter.global; n++) limiter.fail("client-" + String(n));
+  attempt.finish(true);
+  attempt.finish(true);
+  assert.equal(limiter.allow("client-1").ok, false);
+  assert.equal(limiter.allow("browser").ok, true);
+});

@@ -103,7 +103,7 @@ def setup_tunnel(data: Path, name: str) -> None:
     run(binary, "--config", str(config), "tunnel", "ingress", "validate")
 
 
-def provision(source: Path, env: dict[str, str], name: str) -> None:
+def require_tools() -> None:
     arch()
     for program in ("node", "npm", "systemctl", "loginctl"):
         if not shutil.which(program):
@@ -111,6 +111,9 @@ def provision(source: Path, env: dict[str, str], name: str) -> None:
     version = run("node", "--version", capture=True).strip().lstrip("v")
     if tuple(int(n) for n in version.split(".")[:2]) < (22, 13):
         raise ValueError("Node.js 22.13 or newer is required")
+
+
+def require_credentials(source: Path, env: dict[str, str]) -> None:
     minimum = CONFIG["hubPasswordMinLength"]
     if len(env.get("HUB_PASSWORD", "")) < minimum:
         raise ValueError(f"the public hub requires a HUB_PASSWORD of at least {minimum} characters")
@@ -119,5 +122,10 @@ def provision(source: Path, env: dict[str, str], name: str) -> None:
     config = json.loads((source / "jomaa-home-hub/config.json").read_text())
     if any(d.get("driver") == "govee" for d in config.get("devices", [])) and not env.get("GOVEE_API_KEY"):
         raise ValueError("config.json has Govee devices but GOVEE_API_KEY is not set")
+
+
+def provision(source: Path, env: dict[str, str], name: str) -> None:
+    require_tools()
+    require_credentials(source, env)
     setup_tunnel(source / CONFIG["tunnel"]["directory"], name)
     run("loginctl", "enable-linger", os.environ.get("USER") or str(os.getuid()))

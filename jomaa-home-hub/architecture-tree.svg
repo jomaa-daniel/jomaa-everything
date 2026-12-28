@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1170" viewBox="0 0 1680 1170" role="img" aria-labelledby="title description">
+<title id="title">Jomaa Home architecture tree</title>
+<desc id="description">The browser owns page state. Both runtimes use shared definitions. The hub authorizes each request, persists state and coordinates devices. Lines show ownership.</desc>
+<style>
+text{font-family:Inter,"DejaVu Sans",sans-serif;fill:#122d42}
+.heading{font-size:35px;font-weight:700;fill:white}
+.caption{font-size:18px;fill:#466176}
+.branch{font-size:27px;font-weight:bold;fill:white}
+.detail{font-size:18px;fill:white}
+.name{font-size:22px;font-weight:700}
+.owner{font-family:"DejaVu Sans Mono",monospace;font-size:18px}
+</style>
+<rect width="1680" height="1170" rx="25" fill="#f1f5f9"/>
+<text x="46" y="66" font-size="17" font-weight="bold" letter-spacing="2.6">ARCHITECTURE TREE</text>
+<text x="1634" y="66" text-anchor="end" class="caption">9 pages  /  76 HTTP routes</text>
+<rect x="580" y="28" width="520" height="86" rx="19" fill="#112f46"/>
+<text x="840" y="83" text-anchor="middle" class="heading">Jomaa Home</text>
+<path d="M840 114V178 M303 178V148H1377V178" stroke="#7693a5" stroke-width="3" fill="none"/>
+<g transform="translate(46 178)">
+<rect width="514" height="99" rx="18" fill="#164973"/>
+<text x="25" y="41" class="branch">Browser</text>
+<text x="25" y="73" class="detail">Page state and user actions</text>
+<path d="M22 99V854" stroke="#164973" stroke-width="3" fill="none"/>
+<g transform="translate(0 124)">
+<path d="M22 60H48" stroke="#164973" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#164973"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Accounts and Join</text>
+<text x="67" y="67" class="owner" style="fill:#164973">AccountDirectory · OwnerSession</text>
+<text x="67" y="98" class="caption">Keep edits tied to the selected account.</text></g>
+<g transform="translate(0 258)">
+<path d="M22 60H48" stroke="#164973" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#164973"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Devices and imaging</text>
+<text x="67" y="67" class="owner" style="fill:#164973">Workspace · PicoController</text>
+<text x="67" y="98" class="caption">Check edit rights and track USB work.</text></g>
+<g transform="translate(0 392)">
+<path d="M22 60H48" stroke="#164973" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#164973"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Cameras</text>
+<text x="67" y="67" class="owner" style="fill:#164973">CameraHistory · CameraView</text>
+<text x="67" y="98" class="caption">Play only visible, current activity.</text></g>
+<g transform="translate(0 526)">
+<path d="M22 60H48" stroke="#164973" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#164973"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Lights panel</text>
+<text x="67" y="67" class="owner" style="fill:#164973">LightsController</text>
+<text x="67" y="98" class="caption">Turn room selections into commands.</text></g>
+<g transform="translate(0 660)">
+<path d="M22 60H48" stroke="#164973" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#164973"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Pico Debug and Prototype</text>
+<text x="67" y="67" class="owner" style="fill:#164973">BoardSession · PrototypeBoard</text>
+<text x="67" y="98" class="caption">Keep drawings and wiring drafts local.</text></g>
+<g transform="translate(0 794)">
+<path d="M22 60H48" stroke="#164973" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#164973"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Home and Secrets</text>
+<text x="67" y="67" class="owner" style="fill:#164973">RequestScope</text>
+<text x="67" y="98" class="caption">Retire stale replies when selection changes.</text></g>
+</g>
+<g transform="translate(583 178)">
+<rect width="514" height="99" rx="18" fill="#006c63"/>
+<text x="25" y="41" class="branch">Shared rules</text>
+<text x="25" y="73" class="detail">Used by the browser and the hub</text>
+<path d="M22 99V854" stroke="#006c63" stroke-width="3" fill="none"/>
+<g transform="translate(0 124)">
+<path d="M22 60H48" stroke="#006c63" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#006c63"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Permissions and routing</text>
+<text x="67" y="67" class="owner" style="fill:#006c63">ScopeId · Routing</text>
+<text x="67" y="98" class="caption">Validate permissions and home selection.</text></g>
+<g transform="translate(0 258)">
+<path d="M22 60H48" stroke="#006c63" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#006c63"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Invitation lifecycle</text>
+<text x="67" y="67" class="owner" style="fill:#006c63">InviteStatus · sameAccount</text>
+<text x="67" y="98" class="caption">Match username and creation time.</text></g>
+<g transform="translate(0 392)">
+<path d="M22 60H48" stroke="#006c63" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#006c63"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Device management</text>
+<text x="67" y="67" class="owner" style="fill:#006c63">DeviceEdit · RoomEdit · TypeEdit</text>
+<text x="67" y="98" class="caption">Define the wire format for each edit.</text></g>
+<g transform="translate(0 526)">
+<path d="M22 60H48" stroke="#006c63" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#006c63"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Camera activity</text>
+<text x="67" y="67" class="owner" style="fill:#006c63">ActivityType · HistoryState</text>
+<text x="67" y="98" class="caption">Recognize events and playback states.</text></g>
+<g transform="translate(0 660)">
+<path d="M22 60H48" stroke="#006c63" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#006c63"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Lighting inventory</text>
+<text x="67" y="67" class="owner" style="fill:#006c63">Driver · roomKind</text>
+<text x="67" y="98" class="caption">Identify rooms and supported light types.</text></g>
+<g transform="translate(0 794)">
+<path d="M22 60H48" stroke="#006c63" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#006c63"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Pico features and pins</text>
+<text x="67" y="67" class="owner" style="fill:#006c63">FeaturePlan · PicoBoard</text>
+<text x="67" y="98" class="caption">Check dependencies and pin assignments.</text></g>
+</g>
+<g transform="translate(1120 178)">
+<rect width="514" height="99" rx="18" fill="#67438b"/>
+<text x="25" y="41" class="branch">Hub</text>
+<text x="25" y="73" class="detail">Authorization and persistent changes</text>
+<path d="M22 99V854" stroke="#67438b" stroke-width="3" fill="none"/>
+<g transform="translate(0 124)">
+<path d="M22 60H48" stroke="#67438b" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#67438b"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Requests and home access</text>
+<text x="67" y="67" class="owner" style="fill:#67438b">Router · Dispatch · Federation</text>
+<text x="67" y="98" class="caption">Check the caller before forwarding work.</text></g>
+<g transform="translate(0 258)">
+<path d="M22 60H48" stroke="#67438b" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#67438b"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Accounts and secrets</text>
+<text x="67" y="67" class="owner" style="fill:#67438b">Accounts · EnvFiles</text>
+<text x="67" y="98" class="caption">Commit grants and protect secret files.</text></g>
+<g transform="translate(0 392)">
+<path d="M22 60H48" stroke="#67438b" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#67438b"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Device layout</text>
+<text x="67" y="67" class="owner" style="fill:#67438b">DeviceCatalog · LayoutChanges</text>
+<text x="67" y="98" class="caption">Serialize edits before publishing a layout.</text></g>
+<g transform="translate(0 526)">
+<path d="M22 60H48" stroke="#67438b" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#67438b"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Video and recordings</text>
+<text x="67" y="67" class="owner" style="fill:#67438b">Cameras · CameraMonitoring</text>
+<text x="67" y="98" class="caption">Check camera identity and clip duration.</text></g>
+<g transform="translate(0 660)">
+<path d="M22 60H48" stroke="#67438b" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#67438b"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Lighting and rooms</text>
+<text x="67" y="67" class="owner" style="fill:#67438b">TargetGraph · Synchronizer</text>
+<text x="67" y="98" class="caption">Control Matter and Govee devices.</text></g>
+<g transform="translate(0 794)">
+<path d="M22 60H48" stroke="#67438b" stroke-width="3"/><circle cx="22" cy="60" r="5" fill="#67438b"/>
+<rect x="48" width="466" height="119" rx="14" fill="white" stroke="#cedce7"/>
+<text x="67" y="34" class="name">Health and Pico reports</text>
+<text x="67" y="67" class="owner" style="fill:#67438b">HealthStore · PicoConfigurations</text>
+<text x="67" y="98" class="caption">Keep acknowledged wiring and telemetry.</text></g>
+</g>
+<text x="840" y="1140" text-anchor="middle" class="caption">Each branch groups related responsibilities. The hub checks permissions again when an action reaches it.</text>
+</svg>

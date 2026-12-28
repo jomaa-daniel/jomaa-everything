@@ -1,20 +1,14 @@
-// Counts followed links to hub pages and, once the browser is idle, prefetches
-// the linked pages the visitor can open with their files, most-clicked first.
-
-/** The path of a same-origin link without a trailing slash, or null for other origins. */
-function pagePath(anchor) {
-  if (anchor.origin !== location.origin) return null;
-  return anchor.pathname.replace(/(.)\/$/, "$1");
-}
+import { createJsonClient } from "./json-client.js";
+import { linkedPaths, prefetchQueue, warm } from "./ui/shell/links.js";
 
 const here = location.pathname.replace(/(.)\/$/, "$1");
-
-function countClick(event) {
+function count(event) {
   if (event.type === "auxclick" && event.button !== 1) return;
-  const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-  const path = anchor === null ? null : pagePath(anchor);
-  if (path === null || path === here) return;
-  fetch("/api/clicks", {
+  const anchor = event.target.closest?.("a[href]");
+  if (!anchor) return;
+  const [path] = linkedPaths([anchor], here);
+  if (!path) return;
+  void fetch("/api/clicks", {
     method: "POST",
     keepalive: true,
     credentials: "same-origin",
@@ -22,62 +16,25 @@ function countClick(event) {
     body: JSON.stringify({ path }),
   }).catch(() => {});
 }
-
-const linkPrefetch = document.createElement("link").relList.supports("prefetch");
-
-/** Fetches one URL into the browser cache at low priority; settles when it finishes or fails. */
-function prefetch(url) {
-  if (!linkPrefetch) {
-    return fetch(url, { credentials: "same-origin", priority: "low" }).then(
-      (response) => response.arrayBuffer(),
-      () => {},
-    );
-  }
-  return new Promise((resolve) => {
-    const link = document.createElement("link");
-    link.rel = "prefetch";
-    link.href = url;
-    link.addEventListener("load", resolve, { once: true });
-    link.addEventListener("error", resolve, { once: true });
-    document.head.append(link);
-  });
-}
-
-async function prefetchLinkedPages() {
+async function start() {
   if (navigator.connection?.saveData) return;
-  const linked = new Set();
-  for (const anchor of document.querySelectorAll("a[href]")) {
-    const path = pagePath(anchor);
-    if (path !== null && path !== here) linked.add(path);
+  const targets = linkedPaths(document.links, here);
+  if (!targets.size) return;
+  const { pages, concurrency } = await createJsonClient().request("/api/prefetch");
+  const seen = new Set([here]);
+  for (const resource of performance.getEntriesByType("resource")) {
+    const url = new URL(resource.name);
+    if (url.origin === location.origin) seen.add(url.pathname + url.search);
   }
-  if (linked.size === 0) return;
-  const response = await fetch("/api/prefetch", { credentials: "same-origin", cache: "no-store" });
-  if (!response.ok) return;
-  const { concurrency, pages } = await response.json();
-  const loaded = new Set([here]);
-  for (const entry of performance.getEntriesByType("resource")) {
-    const url = new URL(entry.name);
-    if (url.origin === location.origin) loaded.add(url.pathname + url.search);
-  }
-  const queue = [];
-  for (const page of pages) {
-    if (!linked.has(page.path)) continue;
-    for (const url of [page.path, ...page.assets]) {
-      if (loaded.has(url)) continue;
-      loaded.add(url);
-      queue.push(url);
-    }
-  }
-  const worker = async () => {
-    for (let url = queue.shift(); url !== undefined; url = queue.shift()) await prefetch(url);
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+  const queue = prefetchQueue(targets, seen, pages);
+  await warm(queue, concurrency);
 }
-
-document.addEventListener("click", countClick);
-document.addEventListener("auxclick", countClick);
-
-const whenIdle = window.requestIdleCallback ?? ((callback) => setTimeout(callback, 0));
-const start = () => whenIdle(() => prefetchLinkedPages().catch(() => {}));
-if (document.readyState === "complete") start();
-else addEventListener("load", start, { once: true });
+document.addEventListener("click", count);
+document.addEventListener("auxclick", count);
+const idle = () => {
+  const run = () => void start().catch(() => {});
+  if (window.requestIdleCallback) window.requestIdleCallback(run);
+  else queueMicrotask(run);
+};
+if (document.readyState === "complete") idle();
+else window.addEventListener("load", idle, { once: true });

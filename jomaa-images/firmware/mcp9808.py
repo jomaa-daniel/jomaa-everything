@@ -9,6 +9,11 @@ MANUFACTURER_ID = 0x0054
 DEVICE_ID = 0x04
 
 
+def celsius(raw):
+    value = raw & 0x1fff
+    return (value & 0x0fff) / 16 - (256 if value & 0x1000 else 0)
+
+
 class MCP9808:
     def __init__(self, settings, runtime):
         self.address = settings["address"]
@@ -25,13 +30,15 @@ class MCP9808:
     def _ambient(self):
         return self.bus.readfrom_mem(self.address, AMBIENT_REGISTER, 2)
 
+    def _check_identity(self):
+        manufacturer = self.bus.readfrom_mem(self.address, MANUFACTURER_REGISTER, 2)
+        device = self.bus.readfrom_mem(self.address, DEVICE_REGISTER, 2)
+        if (manufacturer[0] << 8 | manufacturer[1]) != MANUFACTURER_ID or device[0] != DEVICE_ID:
+            raise ValueError("No MCP9808 at the selected address")
+
     def read(self):
         with self.lock:
-            manufacturer = self.bus.readfrom_mem(self.address, MANUFACTURER_REGISTER, 2)
-            device = self.bus.readfrom_mem(self.address, DEVICE_REGISTER, 2)
-            if (manufacturer[0] << 8 | manufacturer[1]) != MANUFACTURER_ID or device[0] != DEVICE_ID:
-                raise ValueError("No MCP9808 at the selected address")
+            self._check_identity()
             raw = self._ambient()
         self.raw = raw[0] << 8 | raw[1]
-        value = self.raw & 0x1fff
-        return (value & 0x0fff) / 16 - (256 if value & 0x1000 else 0)
+        return celsius(self.raw)

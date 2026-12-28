@@ -1,3 +1,15 @@
+.tui-page .prototype-nav:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+  text-decoration: none;
+}
+.tui-page .prototype-nav:hover {
+  border-color: var(--accent);
+}
 .heading,
 .toolbar,
 .guide,

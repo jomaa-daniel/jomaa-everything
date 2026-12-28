@@ -161,6 +161,50 @@ class FirmwareProtocolTests(unittest.TestCase):
             client.close()
             self.assertTrue(stream.closed)
 
+    def test_fragmented_chunks_with_extensions_and_close_are_consumed(self):
+        response = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\nConnection: Close\r\n\r\n"
+                    b'6;name=sensor\r\n{"ok":\r\n5\r\ntrue}\r\n0\r\nTrace: recorded\r\n\r\n')
+        stream = self.stream(response)
+        read = stream.read
+        stream.read = lambda size: read(min(size, 2))
+        self.assertEqual(self.send(stream), {"ok": True})
+        self.assertTrue(stream.closed)
+        head, body = stream.sent.split(b"\r\n\r\n", 1)
+        self.assertIn(b"Content-Length: %d" % len(body), head)
+        self.assertEqual(json.loads(body), {"test": "payload"})
+
+    def test_invalid_frames_close_the_connection_before_another_request(self):
+        maximum = json.loads(init_pico.STREAM_SETTINGS.read_text())["maxResponseBytes"]
+        for data in (b"\r\n", b"Content-Length: -1\r\n\r\n", b"Content-Length: 2\r\n\r\n{",
+                     b"Transfer-Encoding: chunked\r\n\r\n2\r\n{}XX",
+                     b"Transfer-Encoding: chunked\r\n\r\n0\r\nX: " + b"a" * maximum + b"\r\n\r\n",
+                     b"Transfer-Encoding: chunked\r\n\r\n1\r\n{\r\n%x\r\n" % maximum):
+            stream = self.stream(b"HTTP/1.1 200 OK\r\n" + data)
+            with self.subTest(frame=data[:48]), self.assertRaises(OSError):
+                self.send(stream)
+            self.assertTrue(stream.closed)
+
+    def test_radio_handles_fragmented_acknowledgement_and_bounds_complete_responses(self):
+        spec = importlib.util.spec_from_file_location("esp_protocol", init_pico.ESP_FIRMWARE)
+        transport = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"machine": unittest.mock.Mock()}):
+            spec.loader.exec_module(transport)
+        settings = json.loads(init_pico.STREAM_SETTINGS.read_text())
+        radio = transport.ESP8285({"runtime": settings})
+        radio.uart.any.return_value = 0
+        with patch.object(transport.time, "ticks_ms", return_value=0, create=True), \
+                patch.object(transport.time, "ticks_diff", return_value=0, create=True), \
+                patch.object(transport.time, "sleep_ms", create=True):
+            radio.uart.read.side_effect = [b"\r\nO", b"K\r\n"]
+            self.assertEqual(radio.command("AT"), b"\r\nOK\r\n")
+            radio.uart.read.side_effect = [b"private\r\nERROR\r\n"]
+            with self.assertRaises(OSError) as rejected:
+                radio.command("AT")
+            self.assertNotIn("private", str(rejected.exception))
+            radio.uart.read.side_effect = [b"x" * settings["maxResponseBytes"] + b"\r\nOK\r\n"]
+            with self.assertRaisesRegex(OSError, "radio response too large"):
+                radio.command("AT")
+
     def test_native_reporting_sets_the_clock_before_sending_health(self):
         class Stop(BaseException):
             pass

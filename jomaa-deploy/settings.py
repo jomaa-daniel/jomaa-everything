@@ -24,16 +24,21 @@ def site_map(deploy: Path) -> Path:
     return deploy / CONFIG["siteMap"]
 
 
-def load_env(path: Path) -> dict[str, str]:
-    """Values from an environment file, overridden by the process environment."""
+def file_values(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
     values = {}
-    if path.exists():
-        for raw in path.read_text().splitlines():
-            line = raw.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, _, value = line.partition("=")
-                values[key.strip()] = value.strip().strip("'\"")
-    return {**values, **os.environ}
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip("'\"")
+    return values
+
+
+def load_env(path: Path) -> dict[str, str]:
+    """Process environment entries override the file's entries."""
+    return {**file_values(path), **os.environ}
 
 
 def current_node() -> dict:

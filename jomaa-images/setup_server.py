@@ -5,11 +5,11 @@ import grp
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
-from images import CONFIG_FILE, discover, load_config
+from image_settings import CONFIG_FILE, load_config, validate_setup
+from pico_usb import Connection, discover
 
 HEADER = "Jomaa Pico USB access"
 MOUNT_ACTIONS = ("org.freedesktop.udisks2.filesystem-mount",
@@ -20,13 +20,7 @@ MOUNT_ACTIONS = ("org.freedesktop.udisks2.filesystem-mount",
 def policies(config):
     setup, usb = config["setup"], config["discovery"]
     group = setup["group"]
-    if not isinstance(group, str) or not re.fullmatch(r"[a-z_][a-z0-9_-]*", group):
-        raise ValueError("Invalid setup.group")
-    for key in ("udevRulesFile", "polkitRulesFile", "udevadm"):
-        if not isinstance(setup[key], str) or not Path(setup[key]).is_absolute():
-            raise ValueError("Setup paths must be absolute")
-    if Path(setup["udevRulesFile"]) == Path(setup["polkitRulesFile"]):
-        raise ValueError("The policy destinations must differ")
+    validate_setup(setup)
     tty = ('SUBSYSTEM=="tty", ATTRS{idVendor}==%s, ATTRS{idProduct}==%s, GROUP=%s, MODE="0660"\n' %
            tuple(json.dumps(value) for value in (usb["vendorId"], usb["runtimeProductId"], group)))
     block = ('SUBSYSTEM=="block", ATTRS{idVendor}==%s, ATTRS{idProduct}==%s, GROUP=%s, MODE="0660"\n' %
@@ -77,13 +71,20 @@ def apply(config):
             raise ValueError("A policy destination contains a different policy; inspect it before setup")
     for path, content in files.items():
         write_policy(path, content)
+    refresh_devices(config)
+
+
+def refresh_devices(config):
     command = config["setup"]["udevadm"]
     timeout = config["commandTimeoutSeconds"]
     subprocess.run([command, "control", "--reload-rules"], check=True, timeout=timeout)
     for target in discover(config, private=True):
-        node = Path(target["port"] if target["mode"] == "runtime" else target["device"]).resolve().name
-        directory = config["discovery"]["ttyDirectory" if target["mode"] == "runtime" else "blockDirectory"]
-        subprocess.run([command, "trigger", "--action=change", str(Path(directory) / node)], check=True, timeout=timeout)
+        if Connection.RUNTIME.matches(target):
+            directory, device = config["discovery"]["ttyDirectory"], target["port"]
+        else:
+            directory, device = config["discovery"]["blockDirectory"], target["device"]
+        node = Path(directory) / Path(device).resolve().name
+        subprocess.run([command, "trigger", "--action=change", str(node)], check=True, timeout=timeout)
 
 
 def main(argv=None):

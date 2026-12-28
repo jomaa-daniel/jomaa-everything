@@ -45,6 +45,35 @@ class Tachometer:
                 "pulses": count, "elapsedMilliseconds": elapsed}
 
 
+class DutySetting:
+    """Keep the last accepted command independent of a local pause."""
+    def __init__(self, settings):
+        self.percent = settings["startupPercent"]
+        self.inverted = settings["inverted"]
+        self.revision = None
+        self.paused = False
+
+    def duty(self):
+        percent = 0 if self.paused else self.percent
+        duty = (percent * MAX_DUTY + MAX_PERCENT // 2) // MAX_PERCENT
+        return MAX_DUTY - duty if self.inverted else duty
+
+    def update(self, command, pwm):
+        revision, percent = command["revision"], command["percentSetting"]
+        if (type(revision) is not int or revision < 0 or
+                (self.revision is not None and revision < self.revision) or
+                type(percent) is not int or not 0 <= percent <= MAX_PERCENT or
+                (revision == self.revision and percent != self.percent)):
+            raise ValueError("Invalid fan command")
+        interrupts = machine.disable_irq()
+        try:
+            self.percent = percent
+            pwm.duty_u16(self.duty())
+            self.revision = revision
+        finally:
+            machine.enable_irq(interrupts)
+
+
 class Fan:
     def __init__(self, boot_id, install_id, wiring=None):
         with open(SETTINGS_FILE) as source:
@@ -54,28 +83,25 @@ class Fan:
             self.settings["tachGpio"] = wiring["tach"]
         self.boot_id = boot_id
         self.install_id = install_id
-        self.revision = None
+        self.setting = DutySetting(self.settings)
         self.sequence = 0
         self.pending = None
         self.due = time.ticks_ms()
-        duty = self._duty(self.settings["startupPercent"])
         self.pwm = machine.PWM(machine.Pin(self.settings["gpio"]),
-                               freq=self.settings["frequencyHz"], duty_u16=duty)
-        self.percent = self.settings["startupPercent"]
-        self.paused = False
+                               freq=self.settings["frequencyHz"], duty_u16=self.setting.duty())
         gpio = self.settings["tachGpio"]
         self.tach = Tachometer(gpio, self.settings["pulsesPerRevolution"]) if gpio is not None else None
         self.measurement = None
 
-    def _duty(self, percent):
-        duty = (percent * MAX_DUTY + MAX_PERCENT // 2) // MAX_PERCENT
-        return MAX_DUTY - duty if self.settings["inverted"] else duty
+    @property
+    def revision(self):
+        return self.setting.revision
 
     def state(self):
         interrupts = machine.disable_irq()
         try:
             duty = self.pwm.duty_u16()
-            paused = self.paused
+            paused = self.setting.paused
         finally:
             machine.enable_irq(interrupts)
         logical = MAX_DUTY - duty if self.settings["inverted"] else duty
@@ -90,12 +116,9 @@ class Fan:
             report["tach"] = self.measurement
         return report
 
-    def apply(self):
-        self.pwm.duty_u16(self._duty(0 if self.paused else self.percent))
-
     def toggle_pause(self):
-        self.paused = not self.paused
-        self.apply()
+        self.setting.paused = not self.setting.paused
+        self.pwm.duty_u16(self.setting.duty())
 
     def exchange(self, client):
         if time.ticks_diff(time.ticks_ms(), self.due) < 0:
@@ -105,20 +128,7 @@ class Fan:
                 self.measurement = self.tach.sample()
             self.pending = self.state()
         response = client.post(self.pending, REPORT_ACTION)
-        command = response["command"]
-        revision, percent = command["revision"], command["percentSetting"]
-        if (type(revision) is not int or revision < 0 or
-                (self.revision is not None and revision < self.revision) or
-                type(percent) is not int or not 0 <= percent <= MAX_PERCENT or
-                (revision == self.revision and percent != self.percent)):
-            raise ValueError("Invalid fan command")
-        interrupts = machine.disable_irq()
-        try:
-            self.percent = percent
-            self.apply()
-        finally:
-            machine.enable_irq(interrupts)
-        self.revision = revision
+        self.setting.update(response["command"], self.pwm)
         self.pending = None
         self.sequence += 1
         self.due = time.ticks_add(time.ticks_ms(), self.settings["pollMilliseconds"])

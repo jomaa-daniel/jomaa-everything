@@ -65,6 +65,18 @@ class WiringTests(unittest.TestCase):
             with self.subTest(pin=pin), self.assertRaises(images.ImageError):
                 images.validate_request(request, self.config)
 
+    def test_encoder_switch_target_requires_a_pin_and_an_enabled_output(self):
+        self.wiring["encoder"]["enabled"] = True
+        self.wiring["strip"]["enabled"] = True
+        request = {"features": ["encoder", "ws2815"], "wifi": None, "wiring": self.wiring}
+        encoder = self.wiring["encoder"].copy()
+        for control in ({"target": "strip"}, {"sw": 19, "target": "fan"}, {"sw": 19, "target": "unknown"}):
+            self.wiring["encoder"] = {**encoder, **control}
+            with self.subTest(control=control), self.assertRaises(images.ImageError):
+                images.validate_request(request, self.config)
+        self.wiring["encoder"] = {**encoder, "sw": 19, "target": "strip"}
+        self.assertEqual(images.validate_request(request, self.config)["wiring"], self.wiring)
+
     def test_adding_button_retains_installed_fan_gpio_assignments(self):
         self.wiring["fan"].update(enabled=True, pwm=10, tach=9)
         request = {"features": ["health", "wifi", "fan", "button"],

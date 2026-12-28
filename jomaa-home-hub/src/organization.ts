@@ -1,125 +1,145 @@
-import { chmodSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { openStore, transaction } from "./database.js";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 export class OrganizationError extends Error {}
-
 export interface DeviceType {
   id: string;
   name: string;
   hue: number;
 }
 
-/** Editable device categories and membership for reporting-only devices. */
-export class Organization {
-  readonly #db: DatabaseSync;
-
-  constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const mask = process.umask(0o077);
-    try {
-      this.#db = new DatabaseSync(path);
-    } finally {
-      process.umask(mask);
-    }
-    if (path !== ":memory:") chmodSync(path, 0o600);
-    this.#db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
-      CREATE TABLE IF NOT EXISTS device_types (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, hue REAL NOT NULL UNIQUE);
+const schema = `      CREATE TABLE IF NOT EXISTS device_types (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, hue REAL NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS device_categories (device_key TEXT PRIMARY KEY, type_id TEXT REFERENCES device_types(id) ON DELETE SET NULL);
-      CREATE TABLE IF NOT EXISTS device_groups (device_key TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY(device_key, group_id));`);
-  }
+      CREATE TABLE IF NOT EXISTS device_groups (device_key TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY(device_key, group_id));`;
 
-  types(): DeviceType[] {
-    return this.#db.prepare("SELECT id, name, hue FROM device_types ORDER BY name").all() as unknown as DeviceType[];
-  }
+function decodeType(row: Record<string, SQLOutputValue>): DeviceType {
+  const id = row["id"],
+    name = row["name"],
+    hue = row["hue"];
+  if (typeof id !== "string" || typeof name !== "string" || typeof hue !== "number")
+    throw new OrganizationError("Invalid stored device type");
+  return { id, name, hue };
+}
 
-  createType(name: string): DeviceType {
-    name = this.#name(name);
-    const types = this.types();
-    if (types.some((type) => type.name.toLowerCase() === name.toLowerCase()))
+/** All names are unique ignoring case. Renaming keeps the original id and hue. */
+class DeviceTypes {
+  constructor(private readonly db: DatabaseSync) {}
+  all() {
+    return this.db.prepare("SELECT id,name,hue FROM device_types ORDER BY name").all().map(decodeType);
+  }
+  require(id: string) {
+    if (!this.db.prepare("SELECT 1 FROM device_types WHERE id=?").get(id))
+      throw new OrganizationError("Type not found");
+  }
+  #name(value: string, others: DeviceType[]) {
+    const name = value.trim();
+    if (!name || name.length > 80) throw new OrganizationError("Name must contain 1 to 80 characters");
+    if (others.some((type) => type.name.toLowerCase() === name.toLowerCase()))
       throw new OrganizationError("Type name already exists");
-    const base =
+    return name;
+  }
+  create(value: string) {
+    const types = this.all();
+    const name = this.#name(value, types);
+    const stem =
       name
         .toLowerCase()
         .normalize("NFKD")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "type";
-    let id = base;
-    for (let suffix = 2; types.some((type) => type.id === id); suffix++) id = `${base}-${suffix}`;
-    let hue = (types.length * 137.508) % 360;
-    while (types.some((type) => type.hue === hue)) hue = (hue + 137.508) % 360;
-    this.#db.prepare("INSERT INTO device_types VALUES (?, ?, ?)").run(id, name, hue);
+        .match(/[a-z0-9]+/g)
+        ?.join("-") || "type";
+    const ids = new Set(types.map((item) => item.id)),
+      palette = new Set(types.map((item) => item.hue));
+    let id = stem,
+      position = 2;
+    while (ids.has(id)) id = `${stem}-${position++}`;
+    const step = 137.508;
+    let hue = (types.length * step) % 360;
+    while (palette.has(hue)) hue = (hue + step) % 360;
+    this.db.prepare("INSERT INTO device_types VALUES (?, ?, ?)").run(id, name, hue);
     return { id, name, hue };
   }
 
-  renameType(id: string, name: string): void {
-    name = this.#name(name);
-    if (!this.types().some((type) => type.id === id)) throw new OrganizationError("Type not found");
-    if (this.types().some((type) => type.id !== id && type.name.toLowerCase() === name.toLowerCase()))
-      throw new OrganizationError("Type name already exists");
-    this.#db.prepare("UPDATE device_types SET name=? WHERE id=?").run(name, id);
-  }
-
-  deleteType(id: string): void {
-    if (!this.types().some((type) => type.id === id)) throw new OrganizationError("Type not found");
-    this.#db.prepare("DELETE FROM device_types WHERE id=?").run(id);
-  }
-
-  assignedType(key: string): DeviceType | null {
-    return (
-      (this.#db
-        .prepare(
-          `SELECT t.id, t.name, t.hue FROM device_categories c JOIN device_types t ON c.type_id=t.id WHERE c.device_key=?`,
-        )
-        .get(key) as unknown as DeviceType | undefined) ?? null
+  rename(id: string, value: string) {
+    this.require(id);
+    const name = this.#name(
+      value,
+      this.all().filter((type) => type.id !== id),
     );
+    this.db.prepare("UPDATE device_types SET name=? WHERE id=?").run(name, id);
   }
-
-  assign(key: string, typeId: string | null): void {
-    if (typeId !== null && !this.types().some((type) => type.id === typeId))
+  remove(id: string) {
+    if (!this.db.prepare("DELETE FROM device_types WHERE id=?").run(id).changes)
       throw new OrganizationError("Type not found");
-    this.#db
+  }
+}
+
+/** Type assignment and the membership of devices without controllable endpoints. */
+export class Organization {
+  readonly #db: DatabaseSync;
+  readonly #types: DeviceTypes;
+  constructor(path: string) {
+    this.#db = openStore(path, schema);
+    this.#types = new DeviceTypes(this.#db);
+  }
+  types() {
+    return this.#types.all();
+  }
+  createType(name: string) {
+    return transaction(this.#db, () => this.#types.create(name));
+  }
+  renameType(id: string, name: string) {
+    transaction(this.#db, () => {
+      this.#types.rename(id, name);
+    });
+  }
+  deleteType(id: string) {
+    this.#types.remove(id);
+  }
+
+  assignedType(key: string) {
+    const row = this.#db
       .prepare(
-        "INSERT INTO device_categories VALUES (?, ?) ON CONFLICT(device_key) DO UPDATE SET type_id=excluded.type_id",
+        `SELECT t.id,t.name,t.hue FROM device_categories c JOIN device_types t ON t.id=c.type_id WHERE c.device_key=?`,
       )
-      .run(key, typeId);
+      .get(key);
+    return row ? decodeType(row) : null;
   }
-
-  groups(key: string): string[] {
-    return this.#db
+  assign(key: string, typeId: string | null) {
+    transaction(this.#db, () => {
+      if (typeId !== null) this.#types.require(typeId);
+      this.#db
+        .prepare(
+          `INSERT INTO device_categories VALUES(?,?) ON CONFLICT(device_key) DO UPDATE SET type_id=excluded.type_id`,
+        )
+        .run(key, typeId);
+    });
+  }
+  groups(key: string) {
+    const rows = this.#db
       .prepare("SELECT group_id FROM device_groups WHERE device_key=? ORDER BY group_id")
-      .all(key)
-      .map((row) => String(row["group_id"]));
+      .iterate(key);
+    return Array.from(rows, (entry) => String(entry["group_id"]));
   }
-
-  assignGroups(key: string, ids: string[]): void {
-    this.#db.exec("BEGIN");
-    try {
-      this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key);
-      for (const id of new Set(ids)) this.#db.prepare("INSERT INTO device_groups VALUES (?, ?)").run(key, id);
-      this.#db.exec("COMMIT");
-    } catch (error) {
-      this.#db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  removeGroup(id: string): void {
-    this.#db.prepare("DELETE FROM device_groups WHERE group_id=?").run(id);
-  }
-
-  removeDevice(key: string): void {
-    this.#db.prepare("DELETE FROM device_categories WHERE device_key=?").run(key);
+  #clearGroups(key: string) {
     this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key);
   }
-
-  #name(value: string): string {
-    const name = value.trim();
-    if (!name || name.length > 80) throw new OrganizationError("Name must contain 1 to 80 characters");
-    return name;
+  assignGroups(key: string, ids: string[]) {
+    transaction(this.#db, () => {
+      this.#clearGroups(key);
+      const insert = this.#db.prepare("INSERT INTO device_groups VALUES (?,?)");
+      for (const id of new Set(ids)) insert.run(key, id);
+    });
   }
-
-  close(): void {
+  removeGroup(id: string) {
+    this.#db.prepare("DELETE FROM device_groups WHERE group_id=?").run(id);
+  }
+  removeDevice(key: string) {
+    transaction(this.#db, () => {
+      this.#db.prepare("DELETE FROM device_categories WHERE device_key=?").run(key);
+      this.#clearGroups(key);
+    });
+  }
+  close() {
     this.#db.close();
   }
 }

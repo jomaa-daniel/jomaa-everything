@@ -1,167 +1,209 @@
-const $ = (id) => document.getElementById(id);
-const text = (tag, value) => Object.assign(document.createElement(tag), { textContent: value });
+import { RequestScope } from "/home/request-scope.js";
+import { $, element } from "./ui/board/dom.js";
 
-function showHistory(fan) {
-  const samples = fan.recentDuty;
-  const average = samples.reduce((total, value) => total + value, 0) / samples.length;
-  const width = $("fan-history").viewBox.baseVal.width / samples.length;
-  const trace = samples.map((value, index) => `${index ? "V" : "M0 "}${100 - value}H${(index + 1) * width}`);
-  $("fan-trace").setAttribute("d", trace.join(""));
-  $("fan-stats").replaceChildren(
-    text("span", `${samples.length} ${samples.length === 1 ? "report" : "reports"}`),
-    text("span", `Min ${Math.min(...samples)}%`),
-    text("span", `Avg ${Math.round(average)}%`),
-    text("span", `Max ${Math.max(...samples)}%`),
-  );
-  const { gpio, frequencyHz, inverted, sequence, tach } = fan.report;
-  const reading = $("fan-tach");
-  if (fan.rpm === null) reading.textContent = fan.available ? "Tach · No reading" : "Tach · Unavailable";
-  else {
-    reading.replaceChildren(
-      text("strong", tach.pulses === 0 ? "Tach · No pulses" : `Tach · ${fan.rpm.toLocaleString()} RPM`),
-      text(
-        "span",
-        `GP${tach.gpio} · ${tach.pulses} pulses / ${tach.elapsedMilliseconds} ms · ${tach.pulsesPerRevolution} pulses/rev`,
-      ),
+function dutyHistory(samples) {
+  const trace = $("fan-trace");
+  const interval = $("fan-history").viewBox.baseVal.width / samples.length;
+  let path = "",
+    low = Infinity,
+    high = -Infinity,
+    total = 0,
+    index = 0;
+  for (const sample of samples) {
+    low = Math.min(low, sample);
+    high = Math.max(high, sample);
+    total += sample;
+    path += (index ? "V" : "M0 ") + (100 - sample) + "H" + ++index * interval;
+  }
+  trace.setAttribute("d", path);
+  const labels = [
+    index + (index === 1 ? " report" : " reports"),
+    "Min " + low + "%",
+    "Avg " + Math.round(total / index) + "%",
+    "Max " + high + "%",
+  ];
+  $("fan-stats").replaceChildren(...labels.map((label) => element("span", label)));
+}
+function tachometer({ rpm, available, report }) {
+  const node = $("fan-tach");
+  if (rpm === null) {
+    node.textContent = "Tach · " + (available ? "No reading" : "Unavailable");
+    return;
+  }
+  const { gpio, pulses, elapsedMilliseconds, pulsesPerRevolution } = report.tach;
+  const heading = pulses === 0 ? "No pulses" : rpm.toLocaleString() + " RPM";
+  const detail = [
+    "GP" + gpio,
+    pulses + " pulses / " + elapsedMilliseconds + " ms",
+    pulsesPerRevolution + " pulses/rev",
+  ];
+  node.replaceChildren(element("strong", "Tach · " + heading), element("span", detail.join(" · ")));
+}
+function history(fan) {
+  dutyHistory(fan.recentDuty);
+  tachometer(fan);
+  const { gpio, frequencyHz, inverted, sequence } = fan.report;
+  const facts = ["GP" + gpio, frequencyHz.toLocaleString() + " Hz", inverted ? "Inverted" : "Normal"];
+  $("fan-pin").replaceChildren(element("span", facts.join(" · ")), element("span", "#" + sequence));
+  $("fan-age").textContent = Math.floor(fan.ageMilliseconds / 1000) + " s ago";
+}
+function message({ fan, saving }) {
+  if (saving) return "Sending PWM setting…";
+  if (!fan) return "Waiting for a fan report";
+  const target = fan.percentSetting + "%";
+  if (!fan.available) return "Unavailable · Set " + target;
+  if (fan.report.pausedByButton) return "Paused by button · 0% PWM · Resume at " + target;
+  return "Reported " + fan.percentCurrent + "% · " + (fan.pending ? "Pending " : "Set ") + target;
+}
+class DutyEditor {
+  slider = $("fan-duty");
+  number = $("fan-percent");
+  submit = $("fan-set");
+  error = $("fan-error");
+  controls = $("fan-controls");
+  form = $("fan-form");
+  status = $("fan-status");
+
+  open(visible) {
+    this.form.hidden = !visible;
+    if (!visible) return;
+    this.error.hidden = true;
+    this.submit.hidden = true;
+    $("fan-trace").removeAttribute("d");
+    for (const field of [$("fan-stats"), $("fan-tach"), $("fan-pin"), $("fan-age")]) field.replaceChildren();
+  }
+  show(editor) {
+    const { fan, saving } = editor;
+    if (fan) {
+      if (!editor.dirty || this.number.valueAsNumber === fan.percentSetting) {
+        editor.dirty = false;
+        this.number.value = String(fan.percentSetting);
+        this.slider.value = this.number.value;
+        this.submit.hidden = true;
+      }
+      history(fan);
+    }
+    this.status.textContent = message(editor);
+    this.status.classList.toggle("pending", Boolean(fan?.pending || saving));
+    this.controls.disabled = !fan?.available || saving;
+  }
+  edit(editor, source) {
+    const immediate = source === this.slider;
+    if (immediate) this.number.value = this.slider.value;
+    const valid = this.number.validity.valid;
+    if (!immediate && valid) this.slider.value = this.number.value;
+    editor.dirty = this.number.valueAsNumber !== editor.fan.percentSetting;
+    this.submit.disabled = !valid;
+    this.submit.hidden = immediate || !editor.dirty;
+    this.error.hidden = true;
+  }
+  unavailable(error) {
+    this.controls.disabled = true;
+    this.status.textContent = error.status === 404 ? "Waiting for a fan report" : "Could not read the Pico’s PWM";
+  }
+  rejected(reason) {
+    this.submit.hidden = false;
+    this.error.textContent = reason.message;
+    this.error.hidden = false;
+  }
+}
+
+// A selected fan owns both requests and its next poll. Switching boards retires all three together.
+class Fan {
+  scope = new RequestScope();
+  reads = this.scope.operation();
+  updates = this.scope.operation();
+  saving = false;
+  dirty = false;
+  constructor(id, interval, view, api) {
+    this.id = id;
+    this.interval = interval;
+    this.view = view;
+    this.api = api;
+    this.path = api.devicesPath + "/" + encodeURIComponent(id) + "/fan";
+  }
+  pause() {
+    clearTimeout(this.timer);
+    this.reads.cancel();
+  }
+  close() {
+    this.pause();
+    this.scope.reset();
+  }
+  poll() {
+    clearTimeout(this.timer);
+    if (document.hidden || this.saving) return;
+    const delay = this.fan?.pollMilliseconds ?? this.interval;
+    this.timer = setTimeout(() => this.refresh(), delay);
+  }
+  refresh() {
+    if (document.hidden || this.saving) return;
+    this.pause();
+    return this.reads.run(
+      (signal) => this.api.client.request(this.path, { signal }),
+      ({ fan }) => {
+        this.fan = fan;
+        this.view.show(this);
+        this.api.onReading(fan);
+      },
+      (error) => {
+        if (!this.api.failsSession(error)) this.view.unavailable(error);
+      },
+      () => this.poll(),
     );
   }
-  $("fan-pin").replaceChildren(
-    text("span", `GP${gpio} · ${frequencyHz.toLocaleString()} Hz · ${inverted ? "Inverted" : "Normal"}`),
-    text("span", `#${sequence}`),
-  );
-  $("fan-age").textContent = `${Math.floor(fan.ageMilliseconds / 1000)} s ago`;
+  submit() {
+    const { number, slider } = this.view;
+    if (this.saving || !this.dirty || !this.fan?.available || !number.validity.valid) return;
+    this.pause();
+    const body = { percentSetting: number.valueAsNumber };
+    const restore = document.activeElement === slider;
+    this.saving = true;
+    this.view.error.hidden = true;
+    this.view.show(this);
+    return this.updates.run(
+      (signal) => this.api.client.request(this.path, { method: "PUT", body, signal }),
+      ({ fan }) => {
+        this.fan = fan;
+        this.dirty = false;
+      },
+      (error) => {
+        if (!this.api.failsSession(error)) this.view.rejected(error);
+      },
+      () => {
+        this.saving = false;
+        this.view.show(this);
+        if (restore && document.activeElement === document.body) slider.focus({ preventScroll: true });
+        this.poll();
+      },
+    );
+  }
 }
 
 export function setupFanControl(client, devicesPath, failsSession, onReading) {
-  const form = $("fan-form");
-  const controls = $("fan-controls");
-  const slider = $("fan-duty");
-  const percent = $("fan-percent");
-  const submit = $("fan-set");
-  const status = $("fan-status");
-  const error = $("fan-error");
-  let editor = null;
-  let timer;
-
-  function render() {
-    const { fan, dirty, saving } = editor;
-    if (fan && (!dirty || percent.valueAsNumber === fan.percentSetting)) {
-      editor.dirty = false;
-      slider.value = percent.value = fan.percentSetting;
-      submit.hidden = true;
-    }
-    controls.disabled = saving || !fan?.available;
-    status.classList.toggle("pending", Boolean(saving || fan?.pending));
-    status.textContent = saving
-      ? "Sending PWM setting…"
-      : !fan
-        ? "Waiting for a fan report"
-        : fan.available
-          ? fan.report.pausedByButton
-            ? `Paused by button · 0% PWM · Resume at ${fan.percentSetting}%`
-            : `Reported ${fan.percentCurrent}% · ${fan.pending ? "Pending" : "Set"} ${fan.percentSetting}%`
-          : `Unavailable · Set ${fan.percentSetting}%`;
-    if (fan) showHistory(fan);
-  }
-
-  function schedule() {
-    clearTimeout(timer);
-    if (editor && !editor.saving && !document.hidden) {
-      timer = setTimeout(read, editor.fan?.pollMilliseconds ?? editor.discoveryPoll);
-    }
-  }
-
-  function stopRead(current) {
-    current.read?.abort();
-    current.read = null;
-    clearTimeout(timer);
-  }
-
-  async function read() {
-    const current = editor;
-    if (!current || current.saving || document.hidden) return;
-    stopRead(current);
-    const readback = new AbortController();
-    current.read = readback;
-    try {
-      const { fan } = await client.request(current.path, { signal: readback.signal });
-      if (readback.signal.aborted) return;
-      current.fan = fan;
-      render();
-      onReading(fan);
-    } catch (reason) {
-      if (readback.signal.aborted) return;
-      if (failsSession(reason)) return;
-      controls.disabled = true;
-      status.textContent = reason.status === 404 ? "Waiting for a fan report" : "Could not read the Pico’s PWM";
-    } finally {
-      if (!readback.signal.aborted) schedule();
-    }
-  }
-
-  controls.addEventListener("input", ({ target }) => {
-    if (!editor?.fan) return;
-    if (target === slider) percent.value = slider.value;
-    else if (percent.validity.valid) slider.value = percent.value;
-    editor.dirty = percent.valueAsNumber !== editor.fan.percentSetting;
-    submit.hidden = target === slider || !editor.dirty;
-    submit.disabled = !percent.validity.valid;
-    error.hidden = true;
+  const view = new DutyEditor();
+  const api = { client, devicesPath, failsSession, onReading };
+  let selected = null;
+  view.controls.addEventListener("input", (event) => {
+    if (selected?.fan) view.edit(selected, event.target);
   });
-  slider.addEventListener("change", () => form.requestSubmit());
-  form.addEventListener("submit", async (event) => {
+  view.slider.addEventListener("change", () => view.form.requestSubmit());
+  view.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const current = editor;
-    if (!current?.dirty || current.saving || !current.fan?.available || !percent.validity.valid) return;
-    const percentSetting = percent.valueAsNumber;
-    const focused = document.activeElement;
-    stopRead(current);
-    current.saving = true;
-    error.hidden = true;
-    render();
-    try {
-      const { fan } = await client.request(current.path, { method: "PUT", body: { percentSetting } });
-      current.fan = fan;
-      current.dirty = false;
-    } catch (reason) {
-      if (current !== editor || failsSession(reason)) return;
-      submit.hidden = false;
-      error.textContent = reason.message;
-      error.hidden = false;
-    } finally {
-      if (current === editor) {
-        current.saving = false;
-        render();
-        if (focused === slider && document.activeElement === document.body) slider.focus({ preventScroll: true });
-        schedule();
-      }
-    }
+    void selected?.submit();
   });
-
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && editor) stopRead(editor);
-    else void read();
+    if (document.hidden) selected?.pause();
+    else void selected?.refresh();
   });
-
-  return (id, discoveryPoll) => {
-    if ((editor?.id ?? null) === id) return;
-    if (editor) stopRead(editor);
-    editor = id
-      ? {
-          id,
-          discoveryPoll,
-          path: `${devicesPath}/${encodeURIComponent(id)}/fan`,
-          fan: null,
-          dirty: false,
-          saving: false,
-        }
-      : null;
-    form.hidden = !editor;
-    if (!editor) return;
-    error.hidden = submit.hidden = true;
-    $("fan-trace").removeAttribute("d");
-    for (const id of ["fan-stats", "fan-tach", "fan-pin", "fan-age"]) $(id).replaceChildren();
-    render();
-    void read();
+  return (id, interval) => {
+    if ((selected?.id ?? null) === id) return;
+    selected?.close();
+    selected = id ? new Fan(id, interval, view, api) : null;
+    view.open(!!selected);
+    if (selected) {
+      view.show(selected);
+      void selected.refresh();
+    }
   };
 }

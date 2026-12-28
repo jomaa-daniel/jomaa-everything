@@ -1,4 +1,10 @@
 {
+  "header": [
+    0, 1, "GND", 2, 3, 4, 5, "GND", 6, 7,
+    8, 9, "GND", 10, 11, 12, 13, "GND", 14, 15,
+    16, 17, "GND", 18, 19, 20, 21, "GND", 22, "RUN",
+    26, 27, "AGND", 28, "ADC_VREF", "3V3", "3V3_EN", "GND", "VSYS", "VBUS"
+  ],
   "command": ["python3", "jomaa-images/images.py"],
   "benchScripts": "pico-imaging-bench/scripts",
   "hubDeploy": "jomaa-home-hub/deploy.json",

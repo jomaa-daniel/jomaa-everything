@@ -311,3 +311,43 @@ test("a camera's monitoring response can disable playback without changing the l
   controller.playRange(10, 10);
   assert.equal(snapshot().recording, null);
 });
+
+test("unknown history responses cannot present playable activity", async () => {
+  for (const page of [
+    { ...latestPage, state: "invalid" },
+    { ...latestPage, items: [{ ...clip, kind: "invalid" }] },
+  ]) {
+    const { controller, gateway, snapshot, receiveInventory } = setup();
+    await receiveInventory(controller.start());
+    gateway.take("history", ["front", null]).resolve(page);
+    await Promise.resolve();
+    assert.equal(snapshot().history.result, null);
+    assert.match(snapshot().history.error, /invalid/i);
+    assert.equal(snapshot().playbackAvailable, false);
+  }
+});
+
+test("a hidden activity cannot be started by a delayed play action", async () => {
+  const { controller, gateway, snapshot, receiveInventory } = setup();
+  await receiveInventory(controller.start());
+  gateway.take("history", ["front", null]).resolve(latestPage);
+  await Promise.resolve();
+  controller.setKind("object");
+  controller.playClip(clip.id, clip.kind);
+  assert.equal(snapshot().recording, null);
+  controller.setKind("motion");
+  controller.playClip(clip.id, clip.kind);
+  assert.equal(snapshot().recording.src, clip.clip);
+});
+
+test("a malformed permission refresh clears an already loaded stream", async () => {
+  const { controller, gateway, snapshot, receiveInventory } = setup();
+  await receiveInventory(controller.start());
+  gateway.take("history", ["front", null]).resolve(latestPage);
+  await Promise.resolve();
+  const pending = controller.refresh();
+  gateway.take("session").resolve({ owner: "false", scopes: [] });
+  await pending;
+  assert.equal(snapshot().inventory, null);
+  assert.equal(snapshot().phase, "signed-out");
+});

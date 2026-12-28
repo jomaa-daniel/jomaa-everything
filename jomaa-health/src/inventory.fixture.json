@@ -19,6 +19,12 @@
       "path": "^/(home(/.*)?|lights(/.*)?|api/(login|logout|manage|devices|targets(/.*)?|matter/discover))?$",
       "probes": ["/", "/home", "/home/style.css", "/lights", "/lights/app.js", "/api/manage", "/api/devices"]
     },
+    {
+      "hostname": "test.jomaa.org",
+      "service": "hub",
+      "path": "^/(home(/.*)?|lights(/.*)?|api/(login|logout|manage|devices|targets(/.*)?|matter/discover))?$",
+      "probes": ["/", "/home", "/home/style.css", "/lights", "/lights/app.js", "/api/manage", "/api/devices"]
+    },
     { "hostname": "ssh.jomaa.org", "service": "ssh", "path": null, "probes": null }
   ],
   "nodes": [

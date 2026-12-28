@@ -15,22 +15,22 @@ class MomentaryButton:
         self.pin.irq(trigger=machine.Pin.IRQ_FALLING | machine.Pin.IRQ_RISING,
                      handler=self.edge, hard=False)
 
+    def _wait(self, milliseconds):
+        self.timer.init(period=milliseconds, mode=machine.Timer.ONE_SHOT, callback=self.settle, hard=False)
+
     def edge(self, pin):
         level = pin.value()
-        if level == self.candidate:
-            return
-        self.candidate = level
-        self.since = time.ticks_ms()
-        self.timer.init(period=self.debounce, mode=machine.Timer.ONE_SHOT,
-                        callback=self.settle, hard=False)
+        if level != self.candidate:
+            self.candidate = level
+            self.since = time.ticks_ms()
+            self._wait(self.debounce)
 
     def settle(self, timer):
         if self.pin.value() != self.candidate or self.candidate == self.stable:
             return
         remaining = self.debounce - time.ticks_diff(time.ticks_ms(), self.since)
         if remaining > 0:
-            timer.init(period=remaining, mode=machine.Timer.ONE_SHOT,
-                       callback=self.settle, hard=False)
+            self._wait(remaining)
             return
         self.stable = self.candidate
         if self.stable == 0:

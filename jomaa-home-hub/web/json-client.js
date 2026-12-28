@@ -1,27 +1,40 @@
 export class HttpError extends Error {
   constructor(status, message) {
-    super(message);
+    const detail = typeof message === "string" && message ? message : undefined;
+    super(detail ?? "Request failed");
+    this.detail = detail;
     this.status = status;
   }
 }
 
-export function createJsonClient({ fetch: fetchImpl = globalThis.fetch, route = (path) => path } = {}) {
+async function responseBody(response, method) {
+  if (response.ok) {
+    if (response.status === 204 || method === "HEAD") return;
+    return response.json();
+  }
+  const payload = await response.json().catch(() => undefined);
+  throw new HttpError(response.status, payload?.error);
+}
+
+export function createJsonClient({ fetch: send = globalThis.fetch, route = (path) => path } = {}) {
+  async function request(path, { method = "GET", body, signal } = {}) {
+    const options = { method, credentials: "same-origin", cache: "no-store", signal };
+    if (body !== undefined) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+    return responseBody(await send(route(path), options), method);
+  }
+  const get = (path, signal) => request(path, { signal });
+  const post = (path, body, signal) => request(path, { method: "POST", body, signal });
   return {
-    async request(path, { method = "GET", body, signal } = {}) {
-      const response = await fetchImpl(route(path), {
-        method,
-        credentials: "same-origin",
-        cache: "no-store",
-        signal,
-        headers: body === undefined ? {} : { "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!response.ok) {
-        const result = await response.json().catch(() => undefined);
-        throw new HttpError(response.status, result?.error || "Request failed");
-      }
-      if (response.status === 204 || method === "HEAD") return undefined;
-      return response.json();
-    },
+    request,
+    get,
+    post,
+    patch: (path, body, signal) => request(path, { method: "PATCH", body, signal }),
+    session: (signal) => get("/api/session", signal),
+    login: (body, signal) => post("/api/login", body, signal),
+    logout: (signal) => post("/api/logout", {}, signal),
   };
 }
+export const accessDenied = (error) => error.status === 401 || error.status === 403;
