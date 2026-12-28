@@ -1,5 +1,5 @@
 import { positive, section, fileName } from "./schema.js";
-import { isScope, scopes, type Scope } from "../accounts.js";
+import { isScope, scopes, routingPolicy, type Scope } from "../access/protocol.js";
 import { Fields, isObject, parseJson } from "../json.js";
 
 export interface NodeConfig {
@@ -20,7 +20,7 @@ export interface NodeConfig {
 export interface NodeCatalog {
   defaultNode: string;
   identityFile: string;
-  routing: Record<Scope, "account" | "request">;
+  routing: Record<Scope, ReturnType<typeof routingPolicy>>;
   transport: ReturnType<typeof readTransport>;
   nodes: NodeConfig[];
 }
@@ -42,8 +42,6 @@ const nodeKeys = [
 const nodeID = /^[a-z0-9][a-z0-9-]*$/;
 const envName = /^[A-Z][A-Z0-9_]*$/;
 const hostname = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
-
-export const Routing = { Account: "account", Request: "request" } as const;
 
 function names(input: unknown, section: string) {
   const values = new Set<string>();
@@ -132,11 +130,7 @@ function verifyHomes(nodes: NodeConfig[], defaultNode: string) {
 
 function parseRouting(raw: unknown): NodeCatalog["routing"] {
   const rules = new Fields(raw, "routing").exact(...scopes.map(({ id }) => id));
-  const values = scopes.map(({ id }) => {
-    const policy = rules.string(id);
-    if (policy !== Routing.Account && policy !== Routing.Request) throw new Error("invalid routing policy for " + id);
-    return [id, policy] as const;
-  });
+  const values = scopes.map(({ id }) => [id, routingPolicy(rules.string(id))] as const);
   return Object.fromEntries(values) as NodeCatalog["routing"];
 }
 const readTransport = section({

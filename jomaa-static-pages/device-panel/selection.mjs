@@ -1,3 +1,4 @@
+import { roomMembers } from "./decoders.mjs";
 const powerOnly = Object.freeze({
   brightness: false,
   colorTemperature: false,
@@ -15,7 +16,8 @@ function expand(targets, selected) {
     if (visited.has(id)) continue;
     visited.add(id);
     const target = targets.get(id);
-    if (isRoom(target)) pending.push(...target.members.toReversed());
+    const members = target && roomMembers(target);
+    if (members) pending.push(...members.toReversed());
     else devices.push(id);
   }
   return devices;
@@ -86,11 +88,12 @@ export function deviceStatus(state, id) {
 }
 
 export { featuresOf, deviceIds };
-const isRoom = (target) => target?.kind === "room";
+function selectable(targets) {
+  const rooms = targets.filter(roomMembers);
+  return rooms.length ? rooms : targets;
+}
 export function roomTabs(targets) {
-  const all = [...targets.values()];
-  const rooms = all.filter(isRoom);
-  return (rooms.length ? rooms : all).map(({ id, name }) => ({
+  return selectable([...targets.values()]).map(({ id, name }) => ({
     key: id,
     name,
     ids: [id],
@@ -98,7 +101,7 @@ export function roomTabs(targets) {
 }
 export function refreshSelection(state, targets) {
   const inventory = new Map(targets.map((target) => [target.id, target]));
-  const initial = targets.find(isRoom) ?? targets[0];
+  const initial = selectable(targets)[0];
   const selected = state.targetsLoaded
     ? state.selected.filter((id) => inventory.has(id))
     : initial

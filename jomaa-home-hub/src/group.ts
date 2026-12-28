@@ -27,6 +27,9 @@ export class Group implements Device {
     readonly name: string,
     readonly members: readonly Device[],
   ) {}
+  leaves() {
+    return this.members.flatMap(leaves);
+  }
   async apply(command: Command, signal: AbortSignal): Promise<void> {
     const error = await this.#across((member) => member.apply(command, signal));
     if (error) throw error;
@@ -73,8 +76,7 @@ export function failures(id: string, err: unknown): Record<string, string> {
 }
 
 export function leaves(device: Device): Device[] {
-  if (device instanceof Group) return device.members.flatMap(leaves);
-  return [device];
+  return device.leaves?.() ?? [device];
 }
 
 export function summarize(room: Group, states: Readonly<Record<string, State>>): State | null {

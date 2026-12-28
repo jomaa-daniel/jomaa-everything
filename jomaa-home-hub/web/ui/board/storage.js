@@ -36,10 +36,9 @@ export class BoardStorage {
     return JSON.stringify([this.#key, "draft", board]);
   }
 
-  readDraft(board, defaults) {
+  readDraft(board) {
     const saved = this.load(this.draftKey(board));
     if (!saved?.wiring || (saved.installId !== undefined && typeof saved.installId !== "string")) return null;
-    if (!Object.keys(defaults).every((key) => typeof saved.wiring[key]?.enabled === "boolean")) return null;
     return saved;
   }
 

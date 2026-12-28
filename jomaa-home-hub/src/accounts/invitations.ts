@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import {
   AccountError,
+  canEditInvitation,
   dayMs,
   InviteStatus,
   inviteLifetimeMs,
@@ -76,7 +77,7 @@ export class Invitations {
 
   setInviteExpiration(id: string, expiresAt: number): Invite {
     const invite = this.invite(id);
-    if (invite.status === InviteStatus.Used || invite.status === InviteStatus.Revoked)
+    if (!canEditInvitation(invite.status))
       throw new AccountError(409, "Used or revoked links cannot change expiration");
     if (
       !Number.isSafeInteger(expiresAt) ||
@@ -90,8 +91,7 @@ export class Invitations {
 
   setInviteGrants(id: string, grants: Grant[]) {
     const current = this.invite(id);
-    if (current.status === InviteStatus.Used || current.status === InviteStatus.Revoked)
-      throw new AccountError(409, "Used or revoked links cannot change access");
+    if (!canEditInvitation(current.status)) throw new AccountError(409, "Used or revoked links cannot change access");
     this.#grants.replace(id, grants);
     return this.invite(id);
   }

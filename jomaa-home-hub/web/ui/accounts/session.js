@@ -26,7 +26,7 @@ export class OwnerSession {
         if (request.isCurrent()) return this.#client.session(signal);
       },
       async (session, request) => {
-        if (!session.owner) return this.#view.restricted();
+        if (session.owner !== true) return this.#view.restricted();
         this.#page = page;
         await page.load();
         if (request.isCurrent()) this.#view.ready();

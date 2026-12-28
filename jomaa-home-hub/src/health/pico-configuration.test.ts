@@ -101,6 +101,12 @@ test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins"
     const applied = store.configurations.get("pico-test");
     assert.equal(applied?.appliedRevision, 1);
     assert.equal(applied.celsius, -5.25);
+    assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 1, wiring: desired });
+    assert.deepEqual(
+      store.configurations.get("pico-test"),
+      applied,
+      "a delayed report cannot replace acknowledged wiring or telemetry",
+    );
     assert.throws(() => store.configurations.report("pico-test", report(desired, 2)), /revision/);
     store.configurations.report("pico-test", { ...initial, installId: "b".repeat(32) });
     assert.equal(store.configurations.get("pico-test")?.revision, 0);

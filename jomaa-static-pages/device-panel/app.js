@@ -1,3 +1,4 @@
+import { ScopeId } from "../../jomaa-home-hub/dist/access/protocol.js";
 import haptics from "./haptics.json" with { type: "json" };
 import { nodeURL, refreshNodePicker } from "/home/nodes.js";
 import { createJsonClient } from "/home/json-client.js";
@@ -10,7 +11,7 @@ const controller = new LightsController({
   gateway: createLightsGateway({
     client: createJsonClient({ route: nodeURL }),
     requestTimeoutSeconds: config.requestTimeoutSeconds,
-    refreshPicker: (options) => refreshNodePicker(["lights"], options),
+    refreshPicker: (options) => refreshNodePicker([ScopeId.Lights], options),
   }),
   requests: new RequestScope(),
 });

@@ -5,14 +5,13 @@ import {
   PicoBoard,
   Signal,
   type WifiTransport,
-  sensorAddresses,
+  validSensorAddress,
+  validStripColor,
   sensorPinsMatch,
   validPixelCount,
   wiringGroups,
   wiringParts,
 } from "./pico-pins.js";
-
-const rgbColor = /^#[0-9a-f]{6}$/;
 
 export function picoDeviceWiring(
   value: unknown,
@@ -39,7 +38,7 @@ export function picoDeviceWiring(
 function stripSettings(fields: Fields, maxPixels: number) {
   const pixels = fields.int("pixels");
   const color = fields.string("color");
-  if (pixels === null || !validPixelCount(pixels, maxPixels) || !color || !rgbColor.test(color))
+  if (pixels === null || !validPixelCount(pixels, maxPixels) || !validStripColor(color))
     throw new Error("Choose a valid WS2815 pixel count and RGB color");
   return { pixels, color };
 }
@@ -122,7 +121,7 @@ function readWiring(value: unknown, board: PicoBoard): PicoWiring {
   const pin = (f: Fields, key: Signal) => headerPin(f.int(key), `${key} must be a Pico header GPIO`);
   const bus = sensor.int("bus");
   const address = sensor.int("address");
-  if ((bus !== 0 && bus !== 1) || address === null || !sensorAddresses.includes(address))
+  if ((bus !== 0 && bus !== 1) || !validSensorAddress(address))
     throw new Error("Select I²C0 or I²C1 and an MCP9808 address from 0x18 to 0x1f");
   const result: PicoWiring = {
     sensor: { enabled: enabled(sensor), bus, sda: pin(sensor, Signal.Sda), scl: pin(sensor, Signal.Scl), address },

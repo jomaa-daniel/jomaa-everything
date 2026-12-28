@@ -1,6 +1,6 @@
 # jomaa-home-hub
 
-[Browser and hub architecture](architecture.svg)
+[Architecture tree](architecture-tree.svg) · [How the hub handles a request](architecture.svg)
 
 One hub for every light in the house, Matter or Govee. Send a command to a room
 and it goes to every device in that room at once. A sync pass then checks each

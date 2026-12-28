@@ -12,7 +12,8 @@ export class CameraView {
     this.#activity = new HistoryView(playClip);
     this.#recording = new RecordingView(createPlayer);
   }
-  render({ phase, authBusy, playbackAvailable, inventory, owner, history, kind, recordingError, recording, notice }) {
+  render(state) {
+    const { phase, authBusy, playbackAvailable, inventory, owner, recording, notice } = state;
     const ready = phase === CameraPhase.ready;
     $("page-loading").hidden = phase !== CameraPhase.checking;
     $("content").hidden = $("logout").hidden = !ready;
@@ -22,7 +23,7 @@ export class CameraView {
     $("recording-form").querySelector("button").disabled = !playbackAvailable;
     notify(notice);
     this.#live.render(inventory, owner);
-    this.#activity.render(inventory, history, kind, recordingError);
+    this.#activity.render(state);
     this.#recording.render(recording, inventory?.playback);
   }
 }

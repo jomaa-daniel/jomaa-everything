@@ -26,9 +26,9 @@ export class BoardSelection {
   }
   restoreDraft(storage) {
     this.#storage = storage;
-    const saved = storage.readDraft(this.key, this.catalog.defaults);
+    const saved = storage.readDraft(this.key);
+    if (!WiringDraft.restorable(saved?.wiring, this.catalog)) return;
     this.#stored = saved;
-    if (!saved) return;
     this.draft = new WiringDraft(saved.wiring);
     this.#imageChanged = Boolean(
       saved.installId && this.configuration && saved.installId !== this.configuration.installId,

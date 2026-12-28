@@ -1,10 +1,7 @@
 import { isObject } from "../json.js";
 import { CameraError, type MonitoringConfig } from "./config.js";
 import { RecordingService, eventPath, motionPath, eventID } from "./recordings.js";
-enum ActivityType {
-  Object = "object",
-  Motion = "motion",
-}
+import { ActivityType, HistoryState } from "./protocol.js";
 export function number(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
@@ -97,7 +94,7 @@ export class ActivityHistory {
     items.sort((a, b) => b.start - a.start);
     const visible = items.slice(0, this.config.history.limit);
     return {
-      state: "ready",
+      state: HistoryState.Ready,
       items: visible,
       before: visible.length ? (visible.at(-1)?.start ?? start) - 0.001 : start,
     };

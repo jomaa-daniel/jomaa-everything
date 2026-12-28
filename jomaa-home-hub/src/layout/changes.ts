@@ -9,7 +9,7 @@ import { HttpError } from "../http/message.js";
 
 import { RoomEdit, DeviceEdit } from "./protocol.js";
 
-function roomName(value: string) {
+function displayName(value: string) {
   const name = value.trim();
   if (!name || name.length > 80) throw new HttpError(400, "Name must contain 1 to 80 characters");
   return name;
@@ -32,7 +32,7 @@ export class LayoutChanges {
     this.#tail = task.catch(() => {});
     return task;
   }
-  manage(change: (org: Organization) => void | Promise<void>) {
+  #manage(change: (org: Organization) => void | Promise<void>) {
     const org = this.organization;
     if (!org || !this.path) throw new HttpError(503, "Management is unavailable");
     return this.#serialize(async () => {
@@ -55,42 +55,67 @@ export class LayoutChanges {
       throw new HttpError(409, "Group changes could not be saved. Refresh and try again.");
     }
   }
-  createRoom(value: string) {
-    return this.#publish(editLayout(this.#path(), { action: RoomEdit.Create, name: roomName(value) }));
+  createType(name: string) {
+    return this.#manage((org) => {
+      org.createType(name);
+    });
   }
-  renameRoom(id: string | null, value: string) {
-    return this.#publish(editLayout(this.#path(), { action: RoomEdit.Rename, id, name: roomName(value) }));
+  renameType(id: string, name: string) {
+    return this.#manage((org) => {
+      org.renameType(id, name);
+    });
   }
-  async deleteRoom(org: Organization, id: string | null) {
-    await this.#publish(editLayout(this.#path(), { action: RoomEdit.Delete, id }));
-    if (id) org.removeGroup(id);
+  deleteType(id: string) {
+    return this.#manage((org) => {
+      org.deleteType(id);
+    });
   }
-  rename(key: string, name: string) {
-    const id = this.catalog.lightId(key);
-    if (!id) throw new HttpError(400, "Govee device not found");
-    if (!name || name.length > 80) throw new HttpError(400, "Name must contain 1 to 80 characters");
-    return this.#publish(editLayout(this.#path(), { action: DeviceEdit.Rename, id, name }));
+  createRoom(name: string) {
+    return this.#manage(() =>
+      this.#publish(editLayout(this.#path(), { action: RoomEdit.Create, name: displayName(name) })),
+    );
   }
-  async assign(org: Organization, key: string, groups: string[] | undefined, typeId: string | null | undefined) {
-    const device = this.catalog.find(key);
-    if (!device) throw new HttpError(400, "Device not found");
-    if (groups === undefined && typeId === undefined) throw new HttpError(400, "No assignment changes supplied");
-    if (typeId !== undefined && typeId !== null && !org.types().some((t) => t.id === typeId))
-      throw new HttpError(400, "Type not found");
-    if (groups) {
-      this.#checkGroups(groups);
-      if (device.layout)
-        await this.#publish(
-          editLayout(this.#path(), {
-            action: MembershipEdit.Assign,
-            ...device.layout,
-            name: device.name,
-            groupIds: groups,
-          }),
-        );
-      else org.assignGroups(key, groups);
-    }
-    if (typeId !== undefined) org.assign(key, typeId);
+  renameRoom(id: string, name: string) {
+    return this.#manage(() =>
+      this.#publish(editLayout(this.#path(), { action: RoomEdit.Rename, id, name: displayName(name) })),
+    );
+  }
+  deleteRoom(id: string) {
+    return this.#manage(async (org) => {
+      await this.#publish(editLayout(this.#path(), { action: RoomEdit.Delete, id }));
+      org.removeGroup(id);
+    });
+  }
+  renameLight(key: string, name: string) {
+    return this.#manage(() => {
+      const id = this.catalog.lightId(key);
+      if (!id) throw new HttpError(400, "Govee device not found");
+      return this.#publish(editLayout(this.#path(), { action: DeviceEdit.Rename, id, name: displayName(name) }));
+    });
+  }
+
+  assign(key: string, groups: string[] | undefined, typeId: string | null | undefined) {
+    return this.#manage(async (org) => {
+      const device = this.catalog.find(key);
+      if (!device) throw new HttpError(400, "Device not found");
+      if (groups === undefined && typeId === undefined) throw new HttpError(400, "No assignment changes supplied");
+      if (typeId !== undefined && typeId !== null && !org.types().some((t) => t.id === typeId))
+        throw new HttpError(400, "Type not found");
+      if (groups) {
+        this.#checkGroups(groups);
+        if (device.layout)
+          await this.#publish(
+            editLayout(this.#path(), {
+              action: MembershipEdit.Assign,
+              ...device.layout,
+              name: device.name,
+              groupIds: groups,
+            }),
+          );
+        else org.assignGroups(key, groups);
+      }
+      if (typeId !== undefined) org.assign(key, typeId);
+    });
   }
   assignNode(nodeId: number, groupId: string | null) {
     return this.#serialize(async () => {

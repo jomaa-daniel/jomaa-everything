@@ -1,6 +1,6 @@
 import { HttpError, readBody } from "../http/message.js";
 import { Entry, type RequestContext, type Router } from "../http/router.js";
-import { isScope, scopes, passwordLength, type Grant, type Accounts } from "../accounts.js";
+import { sameAccount, isScope, scopes, passwordLength, type Grant, type Accounts } from "../accounts.js";
 import { Fields } from "../json.js";
 import { type Federation, nodeQuery } from "../federation.js";
 import { type Log } from "../log.js";
@@ -27,7 +27,7 @@ export class AccountRoutes {
     invites.get("/{id}", ({ params: [id = ""] }) => {
       const invite = people.invite(id);
       const candidate = invite.account && people.account(invite.account.username);
-      const account = candidate?.createdAt === invite.account?.createdAt ? candidate : null;
+      const account = sameAccount(invite.account, candidate) ? candidate : null;
       return { invite, account, activity: people.inviteActivity(id) };
     });
     invites.post("", async (context) => people.createInvite(await this.#grants(context)), 201);

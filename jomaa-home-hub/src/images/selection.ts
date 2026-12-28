@@ -1,5 +1,6 @@
 import { Fields } from "../json.js";
-import { isWifiTransport, PicoFeature, validFeatures } from "../pico-pins.js";
+import { FeaturePlan } from "./feature-plan.js";
+import { isWifiTransport } from "../pico-pins.js";
 import { imageWiring, type PicoWiring } from "../pico-wiring.js";
 import {
   PicoError,
@@ -11,21 +12,10 @@ import {
 } from "./types.js";
 export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
   const f = new Fields(value, "image request").only("features", "wifi", "wiring").required("features", "wifi");
-  const features = f.list("features");
-  if (!features.length || !validFeatures(features, catalog))
-    throw new PicoError(400, "Select supported features without duplicates");
-  const selected = new Set(features);
-  const ordered: string[] = [];
-  for (const { id, label, requires, requiresAny } of catalog) {
-    if (!selected.has(id)) continue;
-    const supports = (dependency: string) => selected.has(dependency);
-    if (!requires.every(supports)) throw new PicoError(400, `Select required features for ${label}`);
-    if (requiresAny?.length && !requiresAny.some(supports)) throw new PicoError(400, `Select an output for ${label}`);
-    ordered.push(id);
-  }
+  const plan = new FeaturePlan(catalog, f.value("features"));
+  const ordered = plan.forFlash();
   const supplied = f.value("wifi");
-  if (selected.has(PicoFeature.Wifi) !== (supplied !== null))
-    throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
+  if (plan.usesWifi !== (supplied !== null)) throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
   const wifi = supplied === null ? null : wifiSettings(supplied);
   if (!f.has("wiring")) return { features: ordered, wifi };
   let wiring: PicoWiring;

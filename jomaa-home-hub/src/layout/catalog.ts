@@ -7,7 +7,6 @@ import { settings } from "../settings.js";
 import { HttpError } from "../http/message.js";
 
 import { Reporter, MatterDevice, CloudLight, type DeviceSource } from "./protocol.js";
-import { roomKind } from "../lights/targets.js";
 type HealthReport = ReturnType<HealthStore["list"]>[number];
 type Membership = { nodeId: number | null; endpoints: number[]; targetIds: string[] };
 export type Resource = {
@@ -41,7 +40,7 @@ export class DeviceCatalog {
   }
 
   rooms() {
-    return this.hub.list().filter((target) => target.kind === roomKind);
+    return this.hub.rooms();
   }
 
   #light(target: DeviceTarget): Resource {

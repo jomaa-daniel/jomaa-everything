@@ -313,3 +313,13 @@ test("a transient status failure retries once per interval and clears after the 
   assert.equal(controller.state.panel.run.status, "running");
   assert.equal(f.timers.size, 1);
 });
+
+test("a malformed installed feature list never enables flashing by substring", async () => {
+  const f = fixture();
+  await load(f, [target("A")]);
+  for (const features of ["not-wifi", ["wifi", "unknown"], ["health", "health"]]) {
+    await open(f, "A", { features, wifi: null });
+    assert.equal(canFlash(f.controller.state), false);
+    assert.match(f.controller.state.panel.message, /features/i);
+  }
+});

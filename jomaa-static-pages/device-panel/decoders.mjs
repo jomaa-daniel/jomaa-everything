@@ -1,3 +1,7 @@
+import {
+  roomKind,
+  lightKinds,
+} from "../../jomaa-home-hub/dist/lights/protocol.js";
 class BadResponse extends SyntaxError {
   name = "BadResponse";
 }
@@ -23,11 +27,18 @@ function number(value) {
   return value;
 }
 
+export function roomMembers(target) {
+  if (target.kind === roomKind) {
+    expect(Array.isArray(target.members));
+    return target.members;
+  }
+  expect(lightKinds.has(target.kind));
+  return null;
+}
 function inventoryItem(item) {
-  const { id, name, kind, members, features } = record(item);
+  const { id, name, kind, features } = record(item);
   const capabilities = record(features);
-  const children = kind === "room" ? members : [];
-  expect(Array.isArray(children));
+  const children = roomMembers(item) ?? [];
   return {
     id: text(id),
     name: text(name),
@@ -43,7 +54,21 @@ function inventoryItem(item) {
 export function parseTargets(payload) {
   const { targets } = record(payload);
   expect(Array.isArray(targets));
-  return targets.map(inventoryItem);
+  const inventory = targets.map(inventoryItem);
+  const lookup = new Map(inventory.map((target) => [target.id, target]));
+  expect(inventory.length === lookup.size);
+  const visiting = new Set(),
+    done = new Set();
+  function visit(target) {
+    expect(target && !visiting.has(target));
+    if (done.has(target)) return;
+    visiting.add(target);
+    for (const child of target.members) visit(lookup.get(child));
+    visiting.delete(target);
+    done.add(target);
+  }
+  inventory.forEach(visit);
+  return inventory;
 }
 function entries(map, decode) {
   return Object.fromEntries(

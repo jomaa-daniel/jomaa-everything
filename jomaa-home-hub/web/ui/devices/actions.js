@@ -35,7 +35,7 @@ export const deviceSources = {
   [CloudLight.source]: {
     ...CloudLight,
     label: "Govee",
-    canRename: (access) => access.manage || access.health,
+    canRename: (access) => access.manage,
     rename: (device, name) => change({ action: DeviceEdit.Rename, key: device.key, name }),
     inspect: (details, device) => details.govee(device),
   },

@@ -1,3 +1,4 @@
+import { HistoryState } from "./video/protocol.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CameraError, CameraSources, type CameraConfig, type MonitoringConfig } from "./video/config.js";
 import { RecordingService, eventPath } from "./video/recordings.js";
@@ -29,8 +30,8 @@ export class CameraMonitoring {
 
   #state(id: string) {
     const camera = this.#sources.lookup(id);
-    if (!this.config.enabled || !camera.monitored) return "disabled";
-    return camera.configured ? null : "unconfigured";
+    if (!this.config.enabled || !camera.monitored) return HistoryState.Disabled;
+    return camera.configured ? null : HistoryState.Unconfigured;
   }
   async history(id: string, before: string | null, signal: AbortSignal) {
     const state = this.#state(id);

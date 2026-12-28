@@ -1,5 +1,7 @@
+import { permissions } from "./ui/access.js";
+import { ScopeId, refusal } from "../dist/access/protocol.js";
 import { accessDenied } from "./json-client.js";
-import { CameraHistory, emptyHistory } from "./ui/cameras/history.js";
+import { CameraHistory, allActivity, emptyHistory } from "./ui/cameras/history.js";
 export const CameraPhase = Object.freeze({
   inactive: "inactive",
   checking: "checking",
@@ -7,7 +9,6 @@ export const CameraPhase = Object.freeze({
   signedOut: "signed-out",
   unavailable: "unavailable",
 });
-const cameraAccess = "cameras";
 
 function initialState() {
   return {
@@ -17,7 +18,7 @@ function initialState() {
     inventory: null,
     owner: false,
     history: emptyHistory(),
-    kind: "all",
+    filter: allActivity,
     recording: null,
     recordingError: null,
   };
@@ -51,7 +52,13 @@ export class CameraController {
   }
   #update(patch) {
     this.#state = { ...this.#state, ...patch };
-    this.#render({ ...this.#state, playbackAvailable: this.#history.canPlay() });
+    const { filter, ...state } = this.#state;
+    this.#render({
+      ...state,
+      kind: filter.value,
+      activity: this.#history.visible(),
+      playbackAvailable: this.#history.canPlay(),
+    });
   }
   #ready() {
     return this.#state.phase === CameraPhase.ready && !this.#state.authBusy;
@@ -87,8 +94,8 @@ export class CameraController {
     return this.refresh();
   }
   stop() {
-    const { history, kind } = this.#state;
-    this.#replaceSession({ kind, history: emptyHistory(history.cameraId, history.before) });
+    const { history, filter } = this.#state;
+    this.#replaceSession({ filter, history: emptyHistory(history.cameraId, history.before) });
   }
   signIn(credentials) {
     if (this.#state.phase !== CameraPhase.signedOut || this.#state.authBusy) return;
@@ -122,9 +129,9 @@ export class CameraController {
     this.#cancelPolling();
     return this.#inventory.run(
       (signal) => this.#gateway.readSession({ signal }),
-      async ({ scopes, owner }, request) => {
-        if (!scopes.includes(cameraAccess))
-          return this.#signedOut("Your account does not have access to Cameras. Ask the hub owner to grant it.");
+      async (actor, request) => {
+        const { owner, cameras } = permissions(actor);
+        if (!cameras) return this.#signedOut(refusal(ScopeId.Cameras));
         const inventory = await this.#gateway.readInventory({ signal: request.signal });
         if (!request.isCurrent()) return;
         this.#update({ phase: CameraPhase.ready, notice: "", owner, inventory, ...this.#history.reconcile(inventory) });
@@ -145,7 +152,7 @@ export class CameraController {
     if (id !== this.#state.history.cameraId) return this.#history.change(id, null);
   }
   setKind(kind) {
-    if (this.#history.canBrowse()) this.#update({ kind });
+    this.#history.setKind(kind);
   }
   older() {
     return this.#history.older();

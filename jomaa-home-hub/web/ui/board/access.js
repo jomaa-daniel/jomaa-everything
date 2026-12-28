@@ -1,4 +1,5 @@
 import { $, notice, denied } from "./dom.js";
+import { permissions } from "../access.js";
 import { RequestScope } from "/home/request-scope.js";
 
 export function bindAccess(client, page, link) {
@@ -35,8 +36,7 @@ export function bindAccess(client, page, link) {
       ({ owner, scopes, username }, request) => {
         $("login-section").hidden = true;
         $("logout").hidden = false;
-        const edit = owner || scopes.includes("devices"),
-          shared = owner || scopes.includes("pico");
+        const { health: edit, shared } = permissions({ owner, scopes });
         return page.open({ owner, username, node, requested, edit, shared }, failed, request);
       },
       (error) => failed(error, true),

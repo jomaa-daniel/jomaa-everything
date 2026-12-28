@@ -34,8 +34,10 @@ function part<T extends object>(
   select: (wiring: PicoWiring) => T | undefined,
   feature: PicoFeature,
   name: string,
-  ...signals: (`${Signal}` & keyof T)[]
+  required: (`${Signal}` & keyof T)[],
+  optional: (`${Signal}` & keyof T)[] = [],
 ) {
+  const signals = [...required, ...optional];
   function present(wiring: PicoWiring) {
     const value = select(wiring);
     return value && (!("enabled" in value) || value.enabled) ? value : undefined;
@@ -45,6 +47,10 @@ function part<T extends object>(
     name,
     signals,
     active: (wiring: PicoWiring) => !!present(wiring),
+    connected(wiring: PicoWiring) {
+      const value = present(wiring);
+      return !!value && required.every((key) => Number.isInteger(value[key]));
+    },
     pins(wiring: PicoWiring) {
       const connection = present(wiring);
       if (!connection) return [];
@@ -57,16 +63,28 @@ function part<T extends object>(
 }
 
 export const wiringParts = {
-  sensor: part((w: PicoWiring) => w.sensor, PicoFeature.Sensor, "MCP9808", Signal.Sda, Signal.Scl),
-  fan: part((w: PicoWiring) => w.fan, PicoFeature.Fan, "PWM control", Signal.Pwm, Signal.Tach),
-  encoder: part((w: PicoWiring) => w.encoder, PicoFeature.Encoder, "Rotary encoder", Signal.Clk, Signal.Dt, Signal.Sw),
-  strip: part((w: PicoWiring) => w.strip, PicoFeature.Strip, "WS2815", Signal.Data),
-  button: part((w: PicoWiring) => w.button, PicoFeature.Button, "Momentary button", Signal.Gpio),
+  sensor: part((w: PicoWiring) => w.sensor, PicoFeature.Sensor, "MCP9808", [Signal.Sda, Signal.Scl]),
+  fan: part((w: PicoWiring) => w.fan, PicoFeature.Fan, "PWM control", [Signal.Pwm], [Signal.Tach]),
+  encoder: part(
+    (w: PicoWiring) => w.encoder,
+    PicoFeature.Encoder,
+    "Rotary encoder",
+    [Signal.Clk, Signal.Dt],
+    [Signal.Sw],
+  ),
+  strip: part((w: PicoWiring) => w.strip, PicoFeature.Strip, "WS2815", [Signal.Data]),
+  button: part((w: PicoWiring) => w.button, PicoFeature.Button, "Momentary button", [Signal.Gpio]),
 } satisfies Record<keyof PicoWiring, unknown>;
 export const wiringGroups = Object.keys(wiringParts) as (keyof PicoWiring)[];
 
 export const sensorAddresses = Array.from({ length: 8 }, (_, index) => 0x18 + index);
 
+export function validSensorAddress(address: unknown): address is number {
+  return typeof address === "number" && sensorAddresses.includes(address);
+}
+export function validStripColor(color: unknown): color is string {
+  return typeof color === "string" && /^#[0-9a-f]{6}$/.test(color);
+}
 export function validPixelCount(pixels: number, maxPixels: number): boolean {
   return Number.isInteger(pixels) && pixels >= 1 && pixels <= maxPixels;
 }
@@ -86,8 +104,9 @@ export function sensorPinsMatch({ bus, sda, scl }: PicoWiring["sensor"]): boolea
 
 type Catalog = ReturnType<typeof wiringCatalog>;
 
-export function validFeatures(values: readonly unknown[], catalog: Catalog["features"]): values is readonly string[] {
+export function validFeatures(values: unknown, catalog: Catalog["features"]): values is readonly string[] {
   return (
+    Array.isArray(values) &&
     new Set(values).size === values.length &&
     values.every((value) => typeof value === "string" && catalog.some(({ id }) => id === value))
   );

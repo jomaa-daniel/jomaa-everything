@@ -66,13 +66,9 @@ function setupOptions(inventory, history) {
   if (maximum !== undefined && length.max !== String(maximum)) length.max = length.value = String(maximum);
 }
 
-const unavailable = {
-  unconfigured: "Connect this camera to see motion and recordings.",
-  disabled: "Motion detection and recording are disabled for this camera.",
-};
-function notice({ result, loading }, items) {
+function notice({ result, loading, message }, items) {
   if (!result) return loading ? "Loading activity…" : "";
-  if (Object.hasOwn(unavailable, result.state)) return unavailable[result.state];
+  if (message) return message;
   if (!result.items.length) return "No recorded activity in this time window.";
   if (!items.length) return "No matching activity in this page.";
   return "Motion and detected objects. Clips show retained footage; snapshots may expire.";
@@ -83,7 +79,7 @@ export class HistoryView {
   constructor(playClip) {
     this.play = playClip;
   }
-  render(inventory, history, kind, recordingError) {
+  render({ inventory, history, kind, activity: items, recordingError }) {
     const hidden = !inventory?.monitoring?.enabled || history.cameraId === null;
     $("history-jump").hidden = $("history-section").hidden = hidden;
     setupOptions(inventory, history);
@@ -95,9 +91,7 @@ export class HistoryView {
     latest.disabled = older.disabled = $("activity-list").hidden = initial;
     $("history-loading").hidden = !initial;
     latest.hidden = before === null;
-    older.hidden = !(result?.state === "ready" && result.before > 0);
-    const all = result?.items ?? [];
-    const items = kind === "all" ? all : all.filter((item) => item.kind === kind);
+    older.hidden = !(history.next > 0);
     const signature = JSON.stringify(items);
     if (signature !== this.#items) {
       drawList(items, this.play);

@@ -65,7 +65,7 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     }
     $("selected-name").textContent = device.name;
     $("selected-source").textContent = device.profile.label;
-    const canRename = device.profile.canRename(controller.access);
+    const { canRename } = workspace;
     const editingName = workspace.renaming?.key === device.key && canRename;
     $("selected-name").hidden = editingName;
     $("device-name").hidden = !editingName;
@@ -193,9 +193,9 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
   $("device-rename").onsubmit = async (event) => {
     event.preventDefault();
     const { device, renaming } = workspace;
-    if (!device || renaming?.key !== device.key || !device.profile.canRename(controller.access)) return;
     const name = $("device-name").value.trim();
-    if (await update(device.profile.rename(device, name), renaming)) {
+    const change = workspace.renameChange(name);
+    if (change && (await update(change, renaming))) {
       if (controller.stale) device.name = name;
       renderEditor();
       restoreFocus("edit-device-name");

@@ -114,3 +114,11 @@ test("an active operation propagates failures and releases its request", async (
   );
   assert.equal(handle.isCurrent(), false);
 });
+
+test("HTTP detail is independent of the transport's fallback text", async () => {
+  const messages = [undefined, "Request failed"];
+  for (const detail of messages) {
+    const client = createJsonClient({ fetch: async () => Response.json({ error: detail }, { status: 403 }) });
+    await assert.rejects(client.session(), { message: "Request failed", detail, status: 403 });
+  }
+});

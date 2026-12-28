@@ -1,3 +1,4 @@
+import { ScopeId } from "../dist/access/protocol.js";
 import { nodeURL, refreshNodePicker } from "/home/nodes.js";
 import { updateUIHints } from "/home/ui.js";
 import { createHealth } from "/manage/health.js";
@@ -11,7 +12,9 @@ import { Workspace } from "./ui/devices/workspace.js";
 import { mountDevices } from "./ui/devices/page.js";
 
 const client = createJsonClient({ route: nodeURL });
-const gateway = createDeviceGateway(client, (signal) => refreshNodePicker(["manage", "devices"], { signal }));
+const gateway = createDeviceGateway(client, (signal) =>
+  refreshNodePicker([ScopeId.Manage, ScopeId.Devices], { signal }),
+);
 const controller = new ManageController({
   gateway,
   operations: new RequestScope(),

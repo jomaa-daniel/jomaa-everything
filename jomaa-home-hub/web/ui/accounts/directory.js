@@ -1,19 +1,24 @@
+import { sameAccount, canEditInvitation, InviteStatus } from "../../../dist/access/protocol.js";
+import { assignedByAccount, grantedScopes } from "../access.js";
+
 /** Invitation identity and account creation time survive list refreshes independently. */
 export class AccountDirectory {
   constructor({ accounts, invites, scopes, nodes, routing }) {
     this.nodes = nodes;
     this.scopes = new Map(scopes.map((scope) => [scope.id, scope.name]));
-    const allowed = nodes.flatMap((node) => scopes.filter((scope) => node.scopes.includes(scope.id)));
-    this.options = [...new Set(allowed)].map((scope) => ({
-      scope,
-      homes: nodes.filter((node) => node.scopes.includes(scope.id)),
-      single: routing[scope.id] === "account",
-    }));
+    const options = new Map();
+    for (const node of nodes) {
+      const grants = grantedScopes(node.scopes);
+      for (const scope of scopes) {
+        if (!grants.has(scope.id)) continue;
+        if (!options.has(scope)) options.set(scope, { scope, homes: [], single: assignedByAccount(routing, scope.id) });
+        options.get(scope).homes.push(node);
+      }
+    }
+    this.options = [...options.values()];
     const unlinked = new Set(accounts);
     this.entries = invites.map((invite) => {
-      const account = accounts.find(
-        ({ username, createdAt }) => username === invite.account?.username && createdAt === invite.account.createdAt,
-      );
+      const account = accounts.find((entry) => sameAccount(invite.account, entry));
       if (account) unlinked.delete(account);
       return new DirectoryEntry(invite, account);
     });
@@ -25,14 +30,28 @@ export class AccountDirectory {
   }
 }
 
-const invitationStatus = Object.freeze({
-  pending: "Unused",
-  used: "Account created",
-  expired: "Expired",
-  revoked: "Revoked",
-});
+const lifecycle = new Map([
+  [InviteStatus.Pending, { label: () => "Unused" }],
+  [InviteStatus.Expired, { label: () => "Expired" }],
+  [InviteStatus.Revoked, { label: () => "Revoked" }],
+  [InviteStatus.Used, { label: (account) => (account ? "Account created" : "Account deleted") }],
+]);
 
 class DirectoryEntry {
+  #invite;
+  #state;
+  set invite(value) {
+    const state = value === null ? null : lifecycle.get(value?.status);
+    if (this.#invite && this.#invite.id !== value?.id) throw new Error("Invalid invitation identity");
+    if (this.#invite?.account && !sameAccount(this.#invite.account, value.account))
+      throw new Error("Invalid invitation account");
+    if (state === undefined) throw new Error("Invalid invitation state");
+    this.#invite = value;
+    this.#state = state;
+  }
+  get invite() {
+    return this.#invite;
+  }
   constructor(invite, account) {
     this.invite = invite;
     this.account = account;
@@ -43,14 +62,17 @@ class DirectoryEntry {
     return this.invite?.createdAt ?? this.account.createdAt;
   }
   get status() {
-    if (!this.invite) return "Active account";
-    if (this.invite.status === "used" && !this.account) return "Account deleted";
-    return invitationStatus[this.invite.status];
+    return this.#state?.label(this.account) ?? "Active account";
   }
   get canChangeInvitation() {
-    return this.invite?.status === "pending" || this.invite?.status === "expired";
+    return canEditInvitation(this.invite?.status);
+  }
+  updateAccount(account) {
+    if (!sameAccount(this.account, account)) throw new Error("Invalid account identity");
+    this.account = account;
   }
   applyDetails({ invite, account, activity }) {
+    if (account && !sameAccount(invite?.account, account)) throw new Error("Invalid invitation account");
     this.invite = invite;
     this.account = account;
     this.activity = activity;

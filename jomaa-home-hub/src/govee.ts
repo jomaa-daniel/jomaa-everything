@@ -33,9 +33,12 @@ const kinds = {
   [Instance.Rgb]: "devices.capabilities.color_setting",
 } as const;
 type Target = Pick<GoveeDeviceConfig, "sku" | "device">;
-type Control = Target & { capability: { type: string; instance: string; value: number } };
+type ControlInstance = keyof typeof kinds;
+type Control = Target & {
+  capability: { type: (typeof kinds)[ControlInstance]; instance: ControlInstance; value: number };
+};
 
-async function payloadOf(path: string, response: Response) {
+async function payloadOf(path: Endpoint, response: Response) {
   const bytes: Uint8Array[] = [];
   await transfer(
     response,
@@ -65,7 +68,7 @@ export class GoveeClient {
     readonly apiKey: string,
     readonly baseURL: string,
   ) {}
-  async post(path: string, payload: Target | Control, signal: AbortSignal) {
+  async post(path: Endpoint, payload: Target | Control, signal: AbortSignal) {
     const expires = AbortSignal.timeout(domain.govee.timeoutMs);
     const body = JSON.stringify({ requestId: randomUUID(), payload });
     const headers = { "Govee-API-Key": this.apiKey, "Content-Type": "application/json" };
@@ -147,8 +150,8 @@ export class GoveeLight implements Device {
     return (await this.#observe(signal)).read(this.config);
   }
   apply(command: Command, signal: AbortSignal) {
-    const send = async (instance: keyof typeof kinds, value: number) => {
-      const capability = { type: kinds[instance], instance, value };
+    const send = async (instance: ControlInstance, value: number) => {
+      const capability: Control["capability"] = { type: kinds[instance], instance, value };
       await this.client.post(Endpoint.Control, { ...this.#target, capability }, signal);
     };
     return applyLight(command, this.features(), {

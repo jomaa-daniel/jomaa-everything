@@ -1,3 +1,4 @@
+import { Driver } from "./lights/protocol.js";
 import { domain } from "./domain-settings.js";
 import { readFileSync } from "node:fs";
 import { Fields, JsonShapeError, parseJson } from "./json.js";
@@ -8,9 +9,6 @@ export interface Config {
   devices: DeviceConfig[];
   rooms: RoomConfig[];
 }
-
-export const Driver = { Govee: "govee", Matter: "matter" } as const;
-export type Driver = (typeof Driver)[keyof typeof Driver];
 
 /** One light. driver picks which fields apply. */
 export type DeviceConfig = GoveeDeviceConfig | MatterDeviceConfig;

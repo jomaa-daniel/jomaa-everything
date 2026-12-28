@@ -1,8 +1,5 @@
 import { accessDenied } from "./json-client.js";
-const permissions = ({ owner, scopes }) => ({
-  manage: Boolean(owner || scopes.includes("manage")),
-  health: Boolean(owner || scopes.includes("devices")),
-});
+import { permissions } from "./ui/access.js";
 
 export class ManageController {
   #scope;
@@ -52,18 +49,18 @@ export class ManageController {
         if (!request.isCurrent()) return;
         const actor = await this.#gateway.session(signal);
         if (!request.isCurrent()) return;
-        const access = permissions(actor);
-        if (!access.manage && !access.health)
+        const { manage, health } = permissions(actor);
+        if (!manage && !health)
           throw Object.assign(new Error("Your account has no device access. Ask the hub owner to grant it."), {
             status: 403,
             missingAccess: true,
           });
-        const result = access.manage ? await this.#gateway.catalog(signal) : null;
+        const result = manage ? await this.#gateway.catalog(signal) : null;
         if (!request.isCurrent()) return;
         if (result) this.#catalog.load(result);
         else if (this.#access.manage) this.#catalog = this.#createCatalog();
-        if (!access.health) this.#catalog.clearHealth();
-        this.#access = access;
+        if (!health) this.#catalog.clearHealth();
+        this.#access = { manage, health };
         await publish(request);
         return true;
       },

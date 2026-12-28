@@ -40,6 +40,8 @@ export interface Device {
   apply(cmd: Command, signal: AbortSignal): Promise<void>;
   state(signal: AbortSignal): Promise<State>;
   features(): Features;
+  /** A composite expands its own members. A single light already is a leaf. */
+  leaves?(): Device[];
 }
 
 /** A command rejected before anything was sent. */

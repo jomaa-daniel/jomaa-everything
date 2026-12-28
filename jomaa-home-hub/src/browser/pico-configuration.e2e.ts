@@ -1355,3 +1355,32 @@ test("Zoom scales the full drawing around the viewport center without rearrangin
     }
   }
 });
+
+test("an invalid stored Pico address cannot become a writable draft after reconnecting", async (t) => {
+  let online = false;
+  const site = await MockBrowser.open({
+    path: "/debug",
+    modules: [configurationMock({ officeOnline: () => online, officeUsb: () => false })],
+  });
+  t.after(() => site.close());
+  const { page } = site;
+  await page.locator('[data-target="0123456789abcdef"]').click();
+  await page.locator("#selection-status", { hasText: "Disconnected" }).waitFor();
+  await page.locator("#add-fan").click();
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator('[data-gpio="22"]').click();
+  await page.locator("#selection-status", { hasText: "Draft saved in this browser" }).waitFor();
+  await page.evaluate(`(() => {
+ const key = Object.keys(localStorage).find(k=>k.includes('"draft"'));
+ const saved = JSON.parse(localStorage.getItem(key));
+ saved.wiring.sensor.address = 0;
+ localStorage.setItem(key,JSON.stringify(saved));
+ })()`);
+  online = true;
+  await page.reload();
+  await page.locator("#sensor-fields").waitFor();
+  await page.locator("#debug-toggle").waitFor();
+  assert.ok(await page.locator("#save").isDisabled());
+  assert.equal(await page.locator('[data-gpio="4"]').getAttribute("data-wire"), "sda");
+  assert.equal(site.network.requests.filter((x) => x.method === "PUT").length, 0);
+});

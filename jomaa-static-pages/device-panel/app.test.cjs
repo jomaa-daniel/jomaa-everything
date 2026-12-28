@@ -623,3 +623,44 @@ test("every Lights browser setting is a documented positive integer", () => {
     assert.ok(doc.includes("`" + key + "`"), key);
   }
 });
+
+test("Lights refuses an unknown driver, ambiguous ID or invalid room before issuing a device request", async () => {
+  const { createLightsGateway } = await gatewayModule;
+  const cases = [
+    [{ ...targets[0], kind: "unrecognized" }],
+    [targets[0], targets[0]],
+    [room("orphan", ["missing"])],
+    [room("cycle", ["other"]), room("other", ["cycle"])],
+  ];
+  for (const inventory of cases) {
+    const gateway = createLightsGateway({
+      client: {
+        get: async () => ({ targets: inventory }),
+        request: async () => ({ targets: inventory }),
+      },
+      requestTimeoutSeconds: 10,
+      refreshPicker: () => {},
+    });
+    await assert.rejects(
+      gateway.targets({ signal: new AbortController().signal }),
+      { name: "BadResponse" },
+    );
+  }
+});
+
+test("a server refusal keeps its supplied message even if it matches the client fallback", async () => {
+  const { HttpError } = await clientModule;
+  for (const detail of [undefined, "Request failed"]) {
+    const { controller, gateway } = await panel();
+    const read = gateway.holdRead("room");
+    const refresh = controller.refresh(true);
+    await tick();
+    read.reject(new HttpError(403, detail));
+    await refresh;
+    assert.equal(
+      controller.state.loginMessage.text,
+      detail ?? "Your session ended. Sign in again.",
+    );
+    assert.equal(controller.state.loginMessage.error, !!detail);
+  }
+});

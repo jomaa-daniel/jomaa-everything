@@ -5,7 +5,12 @@ import {
   refreshSelection,
 } from "./selection.mjs";
 import { CommandBatch, QueuedCommand } from "./commands.mjs";
-import { describeError, isAuthError } from "./feedback.mjs";
+import {
+  serverDetail,
+  requestFailure,
+  reportedFailure,
+  isAuthError,
+} from "./feedback.mjs";
 export {
   selectedDevices,
   describeSelection,
@@ -52,7 +57,17 @@ function viewState(state, busy) {
   const { confirmed, pending, ...page } = state;
   const devices = confirmed === null ? null : { ...confirmed };
   if (devices) for (const [id, next] of pending) if (next) devices[id] = next;
-  return { ...page, busy, pending: new Set(pending.keys()), devices };
+  const failed = Object.fromEntries(
+    Object.entries(state.failed).map(([id, issue]) => [id, issue.text]),
+  );
+  return {
+    ...page,
+    busy,
+    pending: new Set(pending.keys()),
+    devices,
+    failed,
+    problem: (id) => state.failed[id]?.reason,
+  };
 }
 
 function observations(state, answers) {
@@ -63,9 +78,10 @@ function observations(state, answers) {
   for (const [index, answer] of answers.entries()) {
     if (answer.status === "fulfilled") {
       Object.assign(confirmed, answer.value.devices);
-      Object.assign(failed, answer.value.failed);
+      for (const [id, text] of Object.entries(answer.value.failed))
+        failed[id] = reportedFailure(text);
     } else {
-      const reason = describeError(answer.reason);
+      const reason = requestFailure(answer.reason);
       for (const id of deviceIds(state.targets, state.selected[index]))
         failed[id] = reason;
     }
@@ -111,17 +127,10 @@ export class LightsController {
     this.#publish(emptySession(access, this.#state.session + 1, message));
   }
   #deny(error) {
-    const refused =
-      error.status === 403 &&
-      error.message &&
-      error.message !== "Request failed";
+    const refused = error.status === 403 && serverDetail(error);
     const expired = this.#state.authentication === Access.signedIn;
     this.#replaceSession(Access.signedOut, {
-      text: refused
-        ? error.message
-        : expired
-          ? "Your session ended. Sign in again."
-          : "",
+      text: refused || (expired ? "Your session ended. Sign in again." : ""),
       error: !!refused,
     });
   }
@@ -139,7 +148,7 @@ export class LightsController {
       () => true,
       (error) =>
         this.#publish({
-          loginMessage: { error: true, text: describeError(error) },
+          loginMessage: { error: true, text: requestFailure(error).text },
           authentication: Access.signedOut,
         }),
     );
@@ -238,17 +247,17 @@ export class LightsController {
   }
   #unavailable(error) {
     if (isAuthError(error)) return this.#deny(error);
-    const text = describeError(error);
+    const problem = requestFailure(error);
     if (this.#state.authentication !== Access.signedIn) {
       this.#publish({
         reconnect: true,
-        loginMessage: { text, error: true },
+        loginMessage: { text: problem.text, error: true },
         authentication: Access.signedOut,
       });
       return;
     }
     const failed = Object.fromEntries(
-      selectedDevices(this.#state).map((id) => [id, text]),
+      selectedDevices(this.#state).map((id) => [id, problem]),
     );
     this.#publish({ failed, stale: !!this.#state.confirmed });
   }
@@ -280,13 +289,14 @@ export class LightsController {
     let problem = null;
     try {
       const failures = await this.#gateway.command(id, command);
-      problem = Object.hasOwn(failures, id)
+      const detail = Object.hasOwn(failures, id)
         ? failures[id]
         : (Object.values(failures)[0] ?? null);
+      if (detail !== null) problem = reportedFailure(detail);
     } catch (error) {
       if (this.#active !== batch) return;
       if (isAuthError(error)) return this.#deny(error);
-      problem = describeError(error);
+      problem = requestFailure(error);
     }
     if (
       batch === this.#active &&

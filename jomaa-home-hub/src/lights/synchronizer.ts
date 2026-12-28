@@ -24,11 +24,10 @@ function correction(device: Device, current: State, want: Desired) {
 export class Synchronizer {
   readonly #latest = new Map<string, number>();
   note(clientId: string, revision: number | null) {
-    const id = clientId || "default";
-    if (revision !== null && revision > (this.#latest.get(id) ?? 0)) this.#latest.set(id, revision);
-    return () => revision !== null && revision < (this.#latest.get(id) ?? 0);
+    if (revision !== null && revision > (this.#latest.get(clientId) ?? 0)) this.#latest.set(clientId, revision);
+    return () => revision !== null && revision < (this.#latest.get(clientId) ?? 0);
   }
-  async sync(target: Device, want: Desired, signal: AbortSignal): Promise<SyncResult> {
+  async sync(target: Device, want: Desired, signal: AbortSignal, current: () => boolean): Promise<SyncResult> {
     const stale = this.note(want.clientId, want.revision);
     const cancelled = (observed: Record<string, State>): SyncResult => ({
       synchronized: false,
@@ -53,7 +52,7 @@ export class Synchronizer {
         corrected[device.id] = fields;
       }
     }
-    if (fixes.size && stale()) return cancelled(observed);
+    if (!current() || (fixes.size && stale())) return cancelled(observed);
     await Promise.all(
       [...fixes].map(async ([device, command]) => {
         try {

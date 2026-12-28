@@ -1,11 +1,12 @@
-import type { Config, Driver } from "./config.js";
+import type { Config } from "./config.js";
+import type { Driver, roomKind, testKind } from "./lights/protocol.js";
 import { validate, type Device, type Features, type State, type Command } from "./device.js";
 import type { GoveeClient } from "./govee.js";
 import { failures, type Group } from "./group.js";
 import type { MatterNodes } from "./matter/nodes.js";
 import { observe } from "./lights/observation.js";
 import { Synchronizer } from "./lights/synchronizer.js";
-import { TargetGraph, type DeviceBinding, type roomKind } from "./lights/targets.js";
+import { TargetGraph, type DeviceBinding } from "./lights/targets.js";
 export { NotFoundError } from "./lights/targets.js";
 
 /** A device or room as the API lists it. */
@@ -24,7 +25,7 @@ export interface RoomTarget extends Omit<DeviceTarget, "kind"> {
 }
 
 /** Which driver runs a device; "test" for the stand-ins in tests. */
-export type Kind = Driver | "test";
+export type Kind = Driver | typeof testKind;
 
 /** A target's summary state plus each device's own state. */
 export interface StateResult {
@@ -83,6 +84,9 @@ export class Hub {
   list(): Target[] {
     return this.#graph.list();
   }
+  rooms() {
+    return this.#graph.rooms();
+  }
   cloudLights() {
     return this.#graph.cloudLights();
   }
@@ -120,6 +124,7 @@ export class Hub {
     }
   }
   async sync(id: string, want: Desired, signal: AbortSignal): Promise<SyncResult> {
-    return this.#sync.sync(this.#graph.require(id), want, signal);
+    const graph = this.#graph;
+    return this.#sync.sync(graph.require(id), want, signal, () => graph === this.#graph);
   }
 }

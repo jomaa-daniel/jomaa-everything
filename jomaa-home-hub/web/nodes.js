@@ -1,4 +1,5 @@
 import { createJsonClient } from "./json-client.js";
+import { assignedByAccount, grantedScopes } from "./ui/access.js";
 const homes = createJsonClient();
 const selectionKey = "node";
 
@@ -13,8 +14,14 @@ export function nodeURL(path) {
 
 class HomeChoices {
   constructor({ owner, nodes, routing }, scopes) {
-    this.homes = nodes.filter((node) => scopes.some((scope) => node.scopes.includes(scope)));
-    this.assigned = scopes.every((scope) => routing[scope] === "account");
+    if (typeof owner !== "boolean") throw new Error("Invalid home access");
+    this.homes = nodes.filter((node) => {
+      const grants = grantedScopes(node.scopes);
+      return scopes.some((scope) => grants.has(scope));
+    });
+    this.assigned = scopes
+      .map((scope) => (owner && !Object.hasOwn(routing, scope) ? false : assignedByAccount(routing, scope)))
+      .every(Boolean);
     this.owner = owner;
   }
   project(url) {

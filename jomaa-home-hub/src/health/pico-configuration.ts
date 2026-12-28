@@ -48,6 +48,8 @@ function reconcile(previous: Configuration | null, incoming: ReturnType<typeof r
   const { revision, wiring } = previous;
   if (!sameDevice || incoming.appliedRevision > revision || !isDeepStrictEqual(previous.features, incoming.features))
     throw new HealthError(409, "Pico configuration identity or revision does not match");
+  // A delayed retry can ask for the current command but cannot undo its acknowledgement.
+  if (incoming.appliedRevision < previous.appliedRevision) return previous;
   const applied = revision === incoming.appliedRevision && isDeepStrictEqual(reportedWiring, wiring);
   return {
     ...incoming,

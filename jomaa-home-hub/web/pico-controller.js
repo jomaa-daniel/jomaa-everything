@@ -1,6 +1,6 @@
 import { accessDenied } from "./json-client.js";
 import { monitorRuns, active, reportRun, updateInventory } from "./ui/imaging/runs.js";
-import { Panel, BootMode, canEdit, canFlash, choose, flashOptions, imageSelection } from "./ui/imaging/selection.js";
+import { Panel, BootMode, canEdit, canFlash, flashOptions, imageSelection } from "./ui/imaging/selection.js";
 export { Panel, BootMode, usesWifi, canFlash, selectedFeatures, missingFeatureChoice } from "./ui/imaging/selection.js";
 
 function initialState() {
@@ -160,8 +160,7 @@ export class PicoController {
   }
   select(id, checked) {
     if (!canEdit(this.state)) return;
-    const { features, selected } = this.state.panel;
-    this.#patchPanel({ selected: choose(features, selected, id, checked) });
+    this.#patchPanel({ selected: this.state.panel.selected.change(id, checked) });
   }
   setWifi({ ssid, transport, reuseWifi }) {
     if (canEdit(this.state)) this.#patchPanel({ ssid, transport, reuseWifi });

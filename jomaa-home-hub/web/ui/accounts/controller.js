@@ -111,7 +111,7 @@ export class AccountsController {
   }
   updateAccount(entry, grants) {
     return this.#write(entry, directoryApi.grantAccount(entry, grants), ({ account }) => {
-      entry.account = account;
+      entry.updateAccount(account);
       this.#view.saved(`Saved ${account.username}.`);
     });
   }

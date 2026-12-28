@@ -1,4 +1,13 @@
-const historyReady = "ready";
+import { ActivityType, HistoryState } from "../../../dist/video/protocol.js";
+const kinds = Object.values(ActivityType);
+export const allActivity = { value: "all", matches: () => true };
+const filters = [allActivity, ...kinds.map((value) => ({ value, matches: (item) => item.kind === value }))];
+const responses = new Map([
+  [HistoryState.Ready, ""],
+  [HistoryState.Unconfigured, "Connect this camera to see motion and recordings."],
+  [HistoryState.Disabled, "Motion detection and recording are disabled for this camera."],
+]);
+
 export const emptyHistory = (cameraId = null, before = null) => ({
   cameraId,
   before,
@@ -59,10 +68,17 @@ export class CameraHistory {
     this.#emit({ history, recording: same ? current.recording : null, recordingError: null });
     return this.load();
   }
+  setKind(value) {
+    const filter = filters.find((option) => option.value === value);
+    if (filter && this.canBrowse()) this.#emit({ filter });
+  }
+  visible() {
+    const { history, filter } = this.#current();
+    return history.result?.items.filter(filter.matches) ?? [];
+  }
   older() {
     const { history } = this.#current();
-    if (history.result?.state === historyReady && history.result.before > 0)
-      return this.change(history.cameraId, history.result.before);
+    if (history.next > 0) return this.change(history.cameraId, history.next);
   }
   load() {
     if (!this.canBrowse()) return;
@@ -71,21 +87,39 @@ export class CameraHistory {
     return this.#operation.run(
       (signal) => this.#gateway.readHistory(history.cameraId, history.before, { signal }),
       (result) => {
-        const available = result.state === historyReady;
+        const message = responses.get(result?.state);
+        const available = result?.state === HistoryState.Ready;
+        if (
+          message === undefined ||
+          !Array.isArray(result.items) ||
+          result.items.some((item) => !available || !kinds.includes(item?.kind))
+        ) {
+          this.#emit({
+            history: {
+              ...emptyHistory(history.cameraId, history.before),
+              available: false,
+              error: "Invalid camera history.",
+            },
+            recording: null,
+            recordingError: null,
+          });
+          return;
+        }
+        const next = available ? result.before : null;
         this.#emit({
-          history: { ...history, result, available, error: null, loading: false },
+          history: { ...history, result, available, next, message, error: null, loading: false },
           ...(!available && { recording: null, recordingError: null }),
         });
       },
       (error) => {
         if (!this.#expire(error))
-          this.#emit({ history: { ...history, result: null, error: error.message, loading: false } });
+          this.#emit({ history: { ...history, result: null, next: null, error: error.message, loading: false } });
       },
     );
   }
   playClip(id, kind) {
     if (!this.canPlay()) return;
-    const item = this.#current().history.result?.items.find((item) => item.id === id && item.kind === kind);
+    const item = this.visible().find((item) => item.id === id && item.kind === kind);
     if (item?.clip)
       this.#emit({ recording: { src: item.clip, label: item.label, start: item.start }, recordingError: null });
   }

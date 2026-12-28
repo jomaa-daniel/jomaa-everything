@@ -45,9 +45,15 @@ export class Workspace {
     this.editorOpen = false;
     this.renaming = null;
   }
+  get canRename() {
+    return !!this.device?.profile.canRename(this.owner.access);
+  }
   rename() {
-    if (this.owner.locked || !this.device?.profile.canRename(this.owner.access)) return;
-    this.renaming = { key: this.selected, value: this.device.name };
+    if (!this.owner.locked && this.canRename) this.renaming = { key: this.selected, value: this.device.name };
+  }
+  renameChange(name) {
+    if (this.owner.locked || !this.canRename || this.renaming?.key !== this.selected) return;
+    return this.device.profile.rename(this.device, name);
   }
   begin(collection, item) {
     if (this.owner.locked) return;

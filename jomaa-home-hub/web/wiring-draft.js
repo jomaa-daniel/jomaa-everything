@@ -4,6 +4,8 @@ import {
   sensorPinsMatch,
   supportsI2c,
   validPixelCount,
+  validSensorAddress,
+  validStripColor,
   wiringGroups,
   wiringParts,
 } from "/debug/pico-pins.js";
@@ -94,23 +96,22 @@ function addPart(wiring, group, board) {
   for (const terminal of terminals) if (terminal.group === group) terminal.disconnect(wiring);
 }
 
-function sensorConnected({ sensor }) {
-  return sensor.enabled && Number.isInteger(sensor.sda) && Number.isInteger(sensor.scl);
-}
-
 function draftProblem(wiring, board) {
   const { sensor, fan, encoder, strip, button } = wiring;
   const missing = board.missingFeature(wiring);
   if (missing) return missing + ".";
   const pins = board.pins(sensor);
+  if (!validSensorAddress(sensor.address)) return "Choose a valid MCP9808 address.";
+  if (!validStripColor(strip.color)) return "Choose a valid RGB color.";
   if (button && !board.validButtonTarget(wiring, button.target)) return "Choose an enabled button target.";
   if (button && !pins.available(button.gpio)) return "Connect the button to an available GPIO.";
   if (strip.enabled && !pins.available(strip.data)) return "Connect DIN to an available GPIO.";
   if (strip.enabled && !validPixelCount(strip.pixels, board.catalog.strip.maxPixels))
     return `Enter between 1 and ${board.catalog.strip.maxPixels} strip pixels.`;
-  if (sensor.enabled && !sensorConnected(wiring)) return "Connect both SDA and SCL to finish the temperature sensor.";
-  if (fan.enabled && !Number.isInteger(fan.pwm)) return "Connect PWM to finish the fan. Tach is optional.";
-  if (encoder.enabled && (!Number.isInteger(encoder.clk) || !Number.isInteger(encoder.dt)))
+  if (sensor.enabled && !wiringParts.sensor.connected(wiring))
+    return "Connect both SDA and SCL to finish the temperature sensor.";
+  if (fan.enabled && !wiringParts.fan.connected(wiring)) return "Connect PWM to finish the fan. Tach is optional.";
+  if (encoder.enabled && !wiringParts.encoder.connected(wiring))
     return "Connect both CLK and DT to finish the rotary encoder.";
   if (encoder.enabled && encoder.target && !board.validButtonTarget(wiring, encoder.target))
     return "Choose an enabled output for SW.";
@@ -135,12 +136,7 @@ function previewWiring(wiring, board, validPixels) {
   const ready = structuredClone(wiring);
   for (const group of wiringGroups) {
     const part = wiringParts[group];
-    const connected =
-      part.active(wiring) &&
-      part.signals.every(
-        (signal) => signal === Signal.Tach || signal === Signal.Sw || Number.isInteger(wiring[group][signal]),
-      );
-    if (!connected || (part === wiringParts.strip && !validPixels)) {
+    if (!part.connected(wiring) || (part === wiringParts.strip && !validPixels)) {
       if (Object.hasOwn(defaults, group)) ready[group] = defaults[group];
       else delete ready[group];
     }
@@ -153,11 +149,32 @@ function previewWiring(wiring, board, validPixels) {
 
 /** Editable connections for one board. Snapshots and previews never share live hardware state. */
 export class WiringDraft {
+  /** Draft pins may be disconnected. Unknown addresses, signals and outputs cannot be edited safely. */
+  static restorable(wiring, catalog) {
+    if (!wiring || !validSensorAddress(wiring.sensor?.address) || !validStripColor(wiring.strip?.color)) return false;
+    if (Object.keys(wiring).some((key) => !Object.hasOwn(wiringParts, key))) return false;
+    for (const group of Object.keys(catalog.defaults)) {
+      if (typeof wiring[group]?.enabled !== "boolean") return false;
+    }
+    for (const [group, part] of Object.entries(wiringParts)) {
+      const component = wiring[group];
+      if (component === undefined) continue;
+      if (!component || typeof component !== "object" || Array.isArray(component)) return false;
+      for (const signal of part.signals) {
+        const pin = component[signal];
+        if (pin === null || (signal === Signal.Sw && pin === undefined)) continue;
+        if (!Number.isInteger(pin) || !catalog.header.includes(pin)) return false;
+      }
+    }
+    if (wiring.button && !catalog.buttonTargets.includes(wiring.button.target)) return false;
+    const { sw, target } = wiring.encoder;
+    return target === undefined || (Number.isInteger(sw) && catalog.buttonTargets.includes(target));
+  }
   constructor(value) {
     this.value = structuredClone(value);
   }
   get sensorConnected() {
-    return sensorConnected(this.value);
+    return wiringParts.sensor.connected(this.value);
   }
   at(gpio) {
     return onPin(this.value, gpio);
@@ -189,13 +206,13 @@ export class WiringDraft {
     return true;
   }
   setAddress(address) {
-    this.value.sensor.address = address;
+    if (validSensorAddress(address)) this.value.sensor.address = address;
   }
   setPixels(pixels) {
     this.value.strip.pixels = pixels;
   }
   setColor(color) {
-    this.value.strip.color = color;
+    if (validStripColor(color)) this.value.strip.color = color;
   }
   matches(value) {
     return JSON.stringify(this.value) === JSON.stringify(value);

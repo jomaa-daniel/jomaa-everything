@@ -1,34 +1,15 @@
-import {
-  HUB_TIMEOUT,
-  HUB_UNREACHABLE,
-  Status,
-  selectedDevices,
-  deviceStatus,
-} from "/lights/controller.mjs";
+import { Status, selectedDevices, deviceStatus } from "/lights/controller.mjs";
 
-const networkIssues = new Map([
-  [HUB_TIMEOUT, "the hub took too long"],
-  [HUB_UNREACHABLE, "can't reach the hub"],
-]);
-function explanation(error) {
-  const status = /HTTP (\d+)/.exec(error)?.[1];
-  if (status) {
-    const code = Number(status);
-    if (code === 429) return "too many requests, try again shortly";
-    if (code === 401 || code === 403) return "access refused";
-  }
-  return networkIssues.get(error) ?? "not responding";
-}
 const span = (className, textContent = "") =>
   Object.assign(document.createElement("span"), { className, textContent });
 const dot = (state) => span("dot " + state);
-function problem({ name, status, error }) {
+function problem({ name, status, error, reason }) {
   const entry = document.createElement("li");
   entry.title = error;
   entry.append(
     dot(status),
     span("problem-name", name),
-    span("problem-reason", explanation(error)),
+    span("problem-reason", reason),
   );
   return entry;
 }
@@ -46,7 +27,8 @@ export function renderDevices(app, opened, descriptions) {
     const indicator = dot(status);
     indicator.title = name + ": " + (error ?? label);
     dots.push(indicator);
-    if (status === Status.offline) issues.push({ name, status, error });
+    if (status === Status.offline)
+      issues.push({ name, status, error, reason: app.problem(id) });
   }
   const display = document.getElementById("device-dots");
   display.replaceChildren(...dots);

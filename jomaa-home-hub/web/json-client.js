@@ -1,6 +1,8 @@
 export class HttpError extends Error {
   constructor(status, message) {
-    super(message);
+    const detail = typeof message === "string" && message ? message : undefined;
+    super(detail ?? "Request failed");
+    this.detail = detail;
     this.status = status;
   }
 }
@@ -11,7 +13,7 @@ async function responseBody(response, method) {
     return response.json();
   }
   const payload = await response.json().catch(() => undefined);
-  throw new HttpError(response.status, payload?.error || "Request failed");
+  throw new HttpError(response.status, payload?.error);
 }
 
 export function createJsonClient({ fetch: send = globalThis.fetch, route = (path) => path } = {}) {

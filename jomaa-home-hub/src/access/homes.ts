@@ -1,6 +1,7 @@
 import { Rejection } from "../rejection.js";
 import type { Grant, Scope } from "../accounts.js";
-import { Routing, type NodeCatalog, type NodeConfig } from "../nodes.js";
+import { assignedByAccount } from "./protocol.js";
+import type { NodeCatalog, NodeConfig } from "../nodes.js";
 
 export class NodeError extends Rejection {}
 
@@ -16,7 +17,7 @@ export class Homes {
     this.local = entry;
   }
   assignedByAccount(scope: Scope) {
-    return this.config.routing[scope] === Routing.Account;
+    return assignedByAccount(this.config.routing, scope);
   }
   #visible(grants: Grant[] | null, scope?: Scope) {
     const result = [];
