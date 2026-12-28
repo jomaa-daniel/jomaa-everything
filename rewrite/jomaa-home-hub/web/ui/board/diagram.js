@@ -41,12 +41,21 @@ export class Diagram {
   clickButton() {
     this.controls = { ...this.controls, buttonClicks: ((this.controls?.buttonClicks ?? 0) % 2) + 1 };
   }
+  resetSwitch() {
+    delete this.controls?.encoderClicks;
+  }
+  clickSwitch(limit) {
+    const count = this.controls?.encoderClicks ?? 0;
+    if (count < limit) this.controls = { ...this.controls, encoderClicks: count + 1 };
+  }
   rotate(turn, limit) {
+    if (!turn) this.resetSwitch();
     const next = (this.controls?.encoderSteps ?? 0) + turn;
     this.controls = { ...this.controls, encoderSteps: turn ? Math.max(-limit, Math.min(limit, next)) : 0 };
   }
   physicalPower(selection, ports) {
     const power = { ...this.power };
+    if (!selection.hasBoardWiring) return power;
     for (const group of virtualGroups)
       if (selection.virtualPart(wiringParts[group])) for (const port of ports(group)) delete power[port];
     return power;

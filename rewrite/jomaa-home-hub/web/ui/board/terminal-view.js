@@ -8,6 +8,7 @@ const signalLabels = {
   [Signal.Tach]: "PWM controller / tach",
   [Signal.Clk]: "Rotary encoder / CLK",
   [Signal.Dt]: "Rotary encoder / DT",
+  [Signal.Sw]: "Rotary encoder / SW",
   [Signal.Data]: "WS2815 / DIN",
   [Signal.Gpio]: "Momentary button / GPIO",
 };
@@ -39,6 +40,16 @@ export function createPins({ pins, sources }, catalog) {
     if (index < rows) $("left-pins").append(pin);
     else $("right-pins").prepend(pin);
   });
+}
+
+function renderTargets(select, targets, control, enabled, optional = false) {
+  const target = targets.includes(control.target) ? control.target : "";
+  const choices = optional || !target ? ["", ...targets] : targets;
+  const prompt = optional ? "Monitor only" : "Choose a target";
+  if (choices.length !== select.options.length || choices.some((value, i) => select.options[i].value !== value))
+    select.replaceChildren(...choices.map((value) => new Option(buttonTargetText[value]?.label ?? prompt, value)));
+  select.value = target;
+  select.disabled = !enabled || !targets.length;
 }
 
 export function renderTerminals(scene) {
@@ -82,19 +93,9 @@ export function renderTerminals(scene) {
   }
   $("encoder-controls").hidden = !selection.virtual || !!shared;
   $("press-button").hidden = !selection.virtual || !!shared;
-  if (wiring.button) {
-    const select = $("button-target");
-    const targets = board.buttonTargets(wiring);
-    const target = targets.includes(wiring.button.target) ? wiring.button.target : "";
-    const choices = target ? targets : ["", ...targets];
-    if (choices.length !== select.options.length || choices.some((value, i) => select.options[i].value !== value))
-      select.replaceChildren(
-        ...choices.map((value) => new Option(buttonTargetText[value]?.label ?? "Choose a target", value)),
-      );
-    select.value = target;
-    select.disabled = !enabled || !targets.length;
-  }
-
+  const targets = board.buttonTargets(wiring);
+  if (wiring.button) renderTargets($("button-target"), targets, wiring.button, enabled);
+  renderTargets($("encoder-target"), targets, wiring.encoder, enabled && Number.isInteger(wiring.encoder.sw), true);
   const pixels = Number.isFinite(wiring.strip.pixels) ? String(wiring.strip.pixels) : "";
   if ($("strip-pixels").value !== pixels) $("strip-pixels").value = pixels;
   $("strip-pixels").max = catalog.strip.maxPixels;

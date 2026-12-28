@@ -12,6 +12,10 @@ const port = (part, kind) => part.querySelector(`[data-port][data-kind="${kind}"
 
 const drafts = new WeakMap();
 
+export function clickCount(count) {
+  return `${count} ${count === 1 ? "click" : "clicks"}`;
+}
+
 export function clearMonitor(pins) {
   for (const pin of pins.values()) {
     delete pin.dataset.sample;
@@ -210,7 +214,7 @@ export function renderMonitor({
   const channels = new Map();
   if (wiring.encoder.enabled) {
     const reading = result.encoder;
-    for (const pin of ["clk", "dt"]) {
+    for (const pin of [Signal.Clk, Signal.Dt]) {
       signal(
         wiring.encoder[pin],
         "IN",
@@ -219,6 +223,14 @@ export function renderMonitor({
         reading ? String(reading[pin]) : "—",
       );
     }
+    if (Number.isInteger(wiring.encoder.sw))
+      signal(
+        wiring.encoder.sw,
+        "IN",
+        "Encoder · SW",
+        reading?.sw === undefined ? "Waiting for encoder" : `Level ${reading.sw} · ${clickCount(reading.clicks)}`,
+        reading?.sw === undefined ? "—" : String(reading.sw),
+      );
   }
   if (result.strip) {
     const { gpio, pixels, color } = result.strip;

@@ -1,7 +1,7 @@
 import { $, rawText, showStrip, setText } from "./dom.js";
 import { simOutput } from "./simulation-input.js";
 import { buttonTargetText } from "./terminal-view.js";
-import { renderMonitor } from "/manage/pin-monitor.js";
+import { renderMonitor, clickCount } from "/manage/pin-monitor.js";
 export function displayResults(scene, { body, active, driven, stripFault }, result, runSimulation) {
   const {
     selection,
@@ -22,7 +22,11 @@ export function displayResults(scene, { body, active, driven, stripFault }, resu
   setText("sim-command", result.percent + "% PWM");
   setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
   if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
-  if (result.encoder) simOutput($("encoder-fields"), `Position ${result.encoder.position}`);
+  if (result.encoder) {
+    const { clicks, position } = result.encoder;
+    const sw = clicks === undefined ? "" : ` · SW ${clickCount(clicks)}`;
+    simOutput($("encoder-fields"), `Position ${position}${sw}`);
+  }
   if (body.wiring.button && !$("press-button").disabled) {
     const text = buttonTargetText[body.wiring.button.target];
     simOutput($("button-fields"), result.buttonPaused ? text.paused : text.active);

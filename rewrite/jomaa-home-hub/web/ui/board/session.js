@@ -160,6 +160,7 @@ export class BoardSession {
     if (equal(previous, current.target) && wasUsb === current.usbReady) return;
     if (current.wifiReady) current.inspectionError = "";
     this.#observe(current, preserve);
+    current.syncDraft();
     this.view.render();
   }
 
@@ -171,8 +172,9 @@ export class BoardSession {
   async #select(target, fetchWifi) {
     this.view.leaveSelection();
     this.selection = new BoardSelection(target, this.catalog, this.activeRun);
+    this.selection.restoreDraft(this.storage);
     this.view.selected();
-    await this.inspect(false, fetchWifi);
+    await this.inspect(this.selection.draftSaved, fetchWifi);
   }
   #observe(selection, preserve) {
     if (selection.inspected(preserve) && selection.applied?.strip.enabled)
@@ -207,6 +209,7 @@ export class BoardSession {
     } finally {
       if (request.isCurrent()) {
         board.inspecting = false;
+        board.syncDraft();
         this.view.render();
         this.#schedule();
       }

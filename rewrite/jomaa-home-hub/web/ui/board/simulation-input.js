@@ -51,6 +51,8 @@ export function simulationInputs(scene, snapshot = false) {
     reachesHeader(canvas.querySelector('[data-port="encoder-power"]'), powerTarget) &&
     reachesHeader(canvas.querySelector('[data-port="encoder-ground"]'), powerTarget);
   const encoderSteps = diagram.controls?.encoderSteps ?? 0;
+  const switchConnected = encoderPowered && Number.isInteger(ready.encoder.sw);
+  const encoderClicks = switchConnected ? (diagram.controls?.encoderClicks ?? 0) : 0;
   const buttonConnected = ready.button && reachesHeader($("button-fields").querySelector("[data-port]"), powerTarget);
   if (!snapshot) {
     $("press-button").disabled = !buttonConnected;
@@ -64,6 +66,7 @@ export function simulationInputs(scene, snapshot = false) {
     }
   }
   if (!snapshot && wiring.encoder.enabled) {
+    $("encoder-click").disabled = !switchConnected || encoderClicks >= selection.catalog.simulation.maxEncoderSteps;
     for (const id of ["encoder-left", "encoder-right", "encoder-reset"]) $(id).disabled = !encoderPowered;
     if (!ready.encoder.enabled) simOutput($("encoder-fields"), "Connect CLK and DT");
     else if (!encoderPowered) simOutput($("encoder-fields"), "Connect + to 3V3 and GND to ground");
@@ -75,6 +78,7 @@ export function simulationInputs(scene, snapshot = false) {
     sensorPowered,
     encoderPowered: Boolean(encoderPowered),
     encoderSteps,
+    ...(switchConnected ? { encoderClicks } : {}),
     ...(buttonConnected ? { buttonClicks: diagram.controls?.buttonClicks ?? 0 } : {}),
     temperature: Number($("sim-temp").value),
     automatic: $("sim-mode").value === "auto",

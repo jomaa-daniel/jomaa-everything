@@ -113,6 +113,11 @@ export function simulator(scene, session, observations) {
     scene.diagram.clickButton();
     schedule();
   };
+  $("encoder-click").onclick = () => {
+    if (!scene.selection?.virtual || scene.selection.shared || $("encoder-click").disabled) return;
+    scene.diagram.clickSwitch(scene.selection.catalog.simulation.maxEncoderSteps);
+    schedule();
+  };
   for (const [id, turn] of [
     ["encoder-left", -1],
     ["encoder-right", 1],

@@ -21,7 +21,7 @@ class Terminal {
 
   assigned(wiring) {
     const part = wiring[this.group];
-    return this.part.active(wiring) ? part[this.signal] : null;
+    return this.part.active(wiring) ? (part[this.signal] ?? null) : null;
   }
 
   disconnect(wiring) {
@@ -61,10 +61,20 @@ class SensorTerminal extends Terminal {
   }
 }
 
+class EncoderSwitch extends Terminal {
+  disconnect({ encoder }) {
+    delete encoder.sw;
+    delete encoder.target;
+  }
+}
+
 export const terminals = wiringGroups.flatMap((group) => {
   const part = wiringParts[group];
-  const Type = part === wiringParts.sensor ? SensorTerminal : Terminal;
-  return part.signals.map((signal) => new Type(group, signal));
+  return part.signals.map((signal) => {
+    if (part === wiringParts.sensor) return new SensorTerminal(group, signal);
+    if (signal === Signal.Sw) return new EncoderSwitch(group, signal);
+    return new Terminal(group, signal);
+  });
 });
 const bySignal = new Map(terminals.map((terminal) => [terminal.signal, terminal]));
 export const terminalFor = (signal) => bySignal.get(signal);
@@ -102,17 +112,24 @@ function draftProblem(wiring, board) {
   if (fan.enabled && !Number.isInteger(fan.pwm)) return "Connect PWM to finish the fan. Tach is optional.";
   if (encoder.enabled && (!Number.isInteger(encoder.clk) || !Number.isInteger(encoder.dt)))
     return "Connect both CLK and DT to finish the rotary encoder.";
+  if (encoder.enabled && encoder.target && !board.validButtonTarget(wiring, encoder.target))
+    return "Choose an enabled output for SW.";
   if (sensor.enabled && (!sensorPinsMatch(sensor) || !pins.available(sensor.sda) || !pins.available(sensor.scl)))
     return "Choose SDA and SCL pins on the selected I²C bus.";
   if (fan.enabled && (!pins.available(fan.pwm) || (fan.tach !== null && !pins.available(fan.tach))))
     return "Choose available PWM and tach pins.";
-  if (encoder.enabled && (!pins.available(encoder.clk) || !pins.available(encoder.dt)))
+  if (
+    encoder.enabled &&
+    (!pins.available(encoder.clk) ||
+      !pins.available(encoder.dt) ||
+      (encoder.sw !== undefined && !pins.available(encoder.sw)))
+  )
     return "Choose available CLK and DT pins.";
   const conflict = pins.conflict(wiring);
   return conflict ? conflict + "." : "";
 }
 
-// The simulator receives only complete connections. A fan's tach input is optional.
+// The simulator receives only complete connections. Fan tach and the encoder switch are optional.
 function previewWiring(wiring, board, validPixels) {
   const defaults = board.catalog.defaults;
   const ready = structuredClone(wiring);
@@ -120,12 +137,15 @@ function previewWiring(wiring, board, validPixels) {
     const part = wiringParts[group];
     const connected =
       part.active(wiring) &&
-      part.signals.every((signal) => signal === Signal.Tach || Number.isInteger(wiring[group][signal]));
+      part.signals.every(
+        (signal) => signal === Signal.Tach || signal === Signal.Sw || Number.isInteger(wiring[group][signal]),
+      );
     if (!connected || (part === wiringParts.strip && !validPixels)) {
       if (Object.hasOwn(defaults, group)) ready[group] = defaults[group];
       else delete ready[group];
     }
   }
+  if (ready.encoder.target && !board.validButtonTarget(ready, ready.encoder.target)) delete ready.encoder.target;
   const targetReady = Boolean(wiring.button && board.validButtonTarget(ready, wiring.button.target));
   if (!targetReady) delete ready.button;
   return { ready, targetReady };
@@ -173,10 +193,20 @@ export class WiringDraft {
     if (Object.hasOwn(baseline, group) && wiringParts[group] !== wiringParts.button)
       this.#wiring[group] = { ...baseline[group], enabled: false };
     else delete this.#wiring[group];
+    if (wiringParts[group] === wiringParts.encoder) this.disconnect(terminalFor(Signal.Sw));
+    if (this.#wiring.encoder.target === group) delete this.#wiring.encoder.target;
   }
   retarget(board, target) {
     if (!this.button || !board.validButtonTarget(this.#wiring, target)) return false;
     this.button.target = target;
+    return true;
+  }
+  setSwitchTarget(board, target) {
+    const { encoder } = this.#wiring;
+    if (!encoder.enabled || !Number.isInteger(encoder.sw)) return false;
+    if (!target) delete encoder.target;
+    else if (board.validButtonTarget(this.#wiring, target)) encoder.target = target;
+    else return false;
     return true;
   }
   setAddress(address) {

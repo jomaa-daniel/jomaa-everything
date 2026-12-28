@@ -1,4 +1,5 @@
 import { $, element, rawText, setText } from "./dom.js";
+import { clickCount } from "/manage/pin-monitor.js";
 import { wiringParts } from "/debug/pico-pins.js";
 function plot(id, rows, read, low, high, style, bars = false) {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -51,9 +52,15 @@ export function showSamples(data, selection) {
       : "Not configured",
   );
   setText("debug-fan-pins", fan.enabled ? `PWM ${pin(fan.pwm)} / tach ${pin(fan.tach)}` : "Not configured");
-  setText("debug-encoder-pins", encoder.enabled ? `CLK ${pin(encoder.clk)} / DT ${pin(encoder.dt)}` : "Not configured");
+  const switchPin = encoder.sw === undefined ? "" : ` / SW ${pin(encoder.sw)}`;
+  setText(
+    "debug-encoder-pins",
+    encoder.enabled ? `CLK ${pin(encoder.clk)} / DT ${pin(encoder.dt)}${switchPin}` : "Not configured",
+  );
   setText("debug-encoder-position", encoder.enabled ? `Position ${last?.encoder?.position ?? "—"}` : "");
-  setText("debug-encoder-levels", last?.encoder ? `CLK ${last.encoder.clk} / DT ${last.encoder.dt}` : "");
+  const reading = last?.encoder;
+  const sw = reading?.sw === undefined ? "" : ` / SW ${reading.sw} · ${clickCount(reading.clicks)}`;
+  setText("debug-encoder-levels", reading ? `CLK ${reading.clk} / DT ${reading.dt}${sw}` : "");
   for (const id of ["debug-temperature", "debug-register", "debug-duty", "debug-rpm", "debug-stats"]) setText(id, "");
   $("fan-key").hidden = !fan.enabled || last?.edges == null;
   if (!last) return;
@@ -113,6 +120,8 @@ export function showSamples(data, selection) {
           row.level,
           row.encoder?.position,
           row.encoder ? `${row.encoder.clk} / ${row.encoder.dt}` : null,
+          row.encoder?.sw,
+          row.encoder?.clicks,
         ])
           tr.append(element("td", value ?? "—"));
         return tr;

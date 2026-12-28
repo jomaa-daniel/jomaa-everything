@@ -37,7 +37,7 @@ export function boardView(session) {
         button.onclick = () => {
           if (
             session.selection?.key === target.key ||
-            (session.selection?.dirty && !confirm("Discard unsaved connection changes?"))
+            (session.selection?.unsavedChanges && !confirm("Discard unsaved connection changes?"))
           )
             return;
           void session.choose(target);
@@ -54,7 +54,9 @@ export function boardView(session) {
     const message = board.standalone
       ? ""
       : !reachable(live)
-        ? "Disconnected"
+        ? board.draftSaved
+          ? "Disconnected · Draft saved in this browser. Reconnect to apply."
+          : "Disconnected"
         : board.simulating
           ? ""
           : board.inspecting
@@ -108,7 +110,9 @@ export function boardView(session) {
     $("share-board").hidden = !session.owner || !!board.shared || (!board.hasBoardWiring && !board.virtual);
     $("share-board").disabled = session.pending;
     $("save").hidden = board.simulating || (!board.dirty && !board.saving);
-    $("save").title = board.saveProblem || "Apply settings to this Pico";
+    $("save").title = board.disconnected
+      ? "Reconnect this Pico to apply the draft"
+      : board.saveProblem || "Apply settings to this Pico";
     $("save").disabled = !board.canSave;
     setText("save", board.saving ? "Saving…" : "Save connections");
     setText("apply-status", board.saveStatus);

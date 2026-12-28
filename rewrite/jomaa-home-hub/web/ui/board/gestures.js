@@ -44,6 +44,9 @@ export function bindGestures(scene) {
   $("button-target").onchange = edit((draft, { board }) => {
     if (draft.retarget(board, $("button-target").value)) scene.diagram.resetButton();
   });
+  $("encoder-target").onchange = edit((draft, { board }) => {
+    if (draft.setSwitchTarget(board, $("encoder-target").value)) scene.diagram.resetSwitch();
+  });
   $("sensor-address").replaceChildren(
     ...sensorAddresses.map((address) => new Option("0x" + address.toString(16), String(address))),
   );

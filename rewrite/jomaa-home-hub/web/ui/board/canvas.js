@@ -105,6 +105,7 @@ export class BoardCanvas {
     if (this.selection.virtual) this.#update.simulate();
   }
   changed() {
+    if (!Number.isInteger(this.selection.wiring.encoder.sw)) this.diagram.resetSwitch();
     this.selection.edited();
     this.#update.render();
   }
@@ -193,6 +194,7 @@ export class BoardCanvas {
   stopPreview() {
     if (!this.selection.virtualDrawing) this.diagram.power = this.diagram.physicalPower(this.selection, groupPorts);
     this.diagram.resetButton();
+    this.diagram.resetSwitch();
     this.selection.stopSimulation();
   }
   render() {

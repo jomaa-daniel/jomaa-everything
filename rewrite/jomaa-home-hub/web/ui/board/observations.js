@@ -60,9 +60,14 @@ export function wireObservations(selection, activity) {
       observed.push([Signal.Tach, fan.tach, Input]);
     if (encoder.enabled && last.encoder) {
       const levels = observedRows.flatMap(({ encoder }) => (encoder ? [encoder] : []));
-      for (const signal of wiringParts.encoder.signals)
+      for (const signal of [Signal.Clk, Signal.Dt])
         if (levels.some((level) => level[signal] !== last.encoder[signal]))
           observed.push([signal, encoder[signal], Input]);
+      if (
+        Number.isInteger(encoder.sw) &&
+        levels.some((level) => level.sw !== last.encoder.sw || level.clicks !== last.encoder.clicks)
+      )
+        observed.push([Signal.Sw, encoder.sw, Input]);
     }
     confirmActivity(observed, data.ageMilliseconds);
   }
@@ -81,6 +86,7 @@ export function wireObservations(selection, activity) {
     }
     if (result.encoder && body.encoderSteps)
       observed.push([Signal.Clk, body.wiring.encoder.clk, Input], [Signal.Dt, body.wiring.encoder.dt, Input]);
+    if (result.encoder?.clicks) observed.push([Signal.Sw, body.wiring.encoder.sw, Input]);
     if (body.buttonClicks) observed.push([Signal.Gpio, body.wiring.button.gpio, Input]);
     if (result.strip) observed.push([Signal.Data, result.strip.gpio, Output]);
     confirmActivity(observed);

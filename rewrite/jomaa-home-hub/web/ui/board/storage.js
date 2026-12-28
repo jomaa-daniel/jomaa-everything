@@ -26,6 +26,29 @@ export class BoardStorage {
     }
   }
 
+  draftKey(board) {
+    return JSON.stringify([this.#key, "draft", board]);
+  }
+
+  readDraft(board, defaults) {
+    const saved = this.load(this.draftKey(board));
+    if (!saved?.wiring || (saved.installId !== undefined && typeof saved.installId !== "string")) return null;
+    if (!Object.keys(defaults).every((key) => typeof saved.wiring[key]?.enabled === "boolean")) return null;
+    return saved;
+  }
+
+  writeDraft(board, snapshot) {
+    try {
+      const key = this.draftKey(board);
+      if (snapshot) localStorage.setItem(key, JSON.stringify(snapshot));
+      else localStorage.removeItem(key);
+      return true;
+    } catch {
+      this.notify("This browser cannot save the wiring draft.", true);
+      return false;
+    }
+  }
+
   drawingKey(board, simulated) {
     return JSON.stringify([this.#key, "diagram", board, ...(simulated ? [simulatorKey] : [])]);
   }
