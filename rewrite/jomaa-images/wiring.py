@@ -22,14 +22,19 @@ class Module:
     settings: tuple = ()
     can_pause: bool = False
 
+    def signals(self, part):
+        return self.pins
+
+    def keys(self, part):
+        return {"enabled", *self.signals(part), *self.settings}
+
     def assigned(self, value):
         part = value[self.group]
-        keys = {"enabled", *self.pins, *self.settings}
-        if not isinstance(part, dict) or set(part) != keys:
+        if not isinstance(part, dict) or set(part) != self.keys(part):
             raise ValueError("Invalid wiring fields")
         if type(part["enabled"]) is not bool:
             raise ValueError("Enabled must be true or false")
-        for key in self.pins:
+        for key in self.signals(part):
             if self.feature is Feature.FAN and key == "tach" and part[key] is None:
                 continue
             gpio = _pin(part[key])
@@ -44,9 +49,20 @@ class Module:
         connections[self.group]["enabled"] = enabled
 
 
+class Encoder(Module):
+    def signals(self, part):
+        return (*self.pins, "sw") if "sw" in part else self.pins
+
+    def keys(self, part):
+        fields = super().keys(part)
+        if "sw" in part and "target" in part:
+            fields.add("target")
+        return fields
+
+
 SENSOR = Module("sensor", Feature.SENSOR, ("sda", "scl"), ("bus", "address"))
 FAN = Module("fan", Feature.FAN, ("pwm", "tach"), can_pause=True)
-ENCODER = Module("encoder", Feature.ENCODER, ("clk", "dt"))
+ENCODER = Encoder("encoder", Feature.ENCODER, ("clk", "dt"))
 STRIP = Module("strip", Feature.STRIP, ("data",), ("pixels", "color"), can_pause=True)
 MODULES = (SENSOR, FAN, ENCODER, STRIP)
 BUTTON_TARGET_FEATURES = frozenset(f.value for f in CATALOG.alternatives(Feature.BUTTON))
@@ -61,12 +77,16 @@ def active_features(value):
     return features
 
 
+def check_target(control, wiring):
+    target = control["target"]
+    if target not in BUTTON_TARGETS or not wiring[target]["enabled"]:
+        raise ValueError("Choose an enabled button target")
+
+
 def checked_button(button, wiring):
     if not isinstance(button, dict) or button.keys() != {"gpio", "target"}:
         raise ValueError("Choose a Pico header GPIO for the button")
-    target = button["target"]
-    if target not in BUTTON_TARGETS or not wiring[target]["enabled"]:
-        raise ValueError("Choose an enabled button target")
+    check_target(button, wiring)
     return _pin(button["gpio"])
 
 
@@ -121,6 +141,8 @@ class Board:
         if not isinstance(value, dict) or set(value) - {"button"} != {part.group for part in MODULES}:
             raise ValueError("Supply all Pico module wiring")
         assigned = [pin for part in MODULES for pin in part.assigned(value)]
+        if "target" in value[ENCODER.group]:
+            check_target(value[ENCODER.group], value)
         if "button" in value:
             assigned.append(checked_button(value["button"], value))
         sensor = value[SENSOR.group]

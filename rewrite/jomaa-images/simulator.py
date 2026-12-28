@@ -25,6 +25,7 @@ def validate_inputs(inputs, config, runtime):
     board = wiring.Board(inputs["transport"], runtime, config["strip"]["maxPixels"])
     wire = board.validate(inputs["wiring"])
     button_clicks = inputs.get("buttonClicks", 0)
+    encoder_clicks = inputs.get("encoderClicks", 0)
     if (type(inputs["percent"]) is not int or not 0 <= inputs["percent"] <= 100
             or type(inputs["temperature"]) not in (int, float) or not math.isfinite(inputs["temperature"])
             or not model["minCelsius"] <= inputs["temperature"] <= model["maxCelsius"]
@@ -32,6 +33,8 @@ def validate_inputs(inputs, config, runtime):
             or type(inputs["pwmInverted"]) is not bool
             or type(inputs["encoderPowered"]) is not bool or type(inputs["encoderSteps"]) is not int
             or abs(inputs["encoderSteps"]) > model["maxEncoderSteps"]
+            or type(encoder_clicks) is not int or not 0 <= encoder_clicks <= model["maxEncoderSteps"]
+            or encoder_clicks and not (inputs["encoderPowered"] and wire["encoder"]["enabled"] and "sw" in wire["encoder"])
             or type(button_clicks) is not int or not 0 <= button_clicks <= 2
             or button_clicks and "button" not in wire
             or not isinstance(inputs["fans"], list) or len(inputs["fans"]) > model["maxFans"]):
@@ -131,17 +134,21 @@ class Simulation:
         time.sleep = lambda _: sys.exit("Unexpected firmware retry")
         gc.mem_free = lambda: runtime["lowHeapBytes"]
 
+    def _click(self, control, count):
+        for _ in range(count):
+            for level in (0, 1):
+                control.pin.drive(level)
+                self.now += self.config["button"]["debounceMilliseconds"]
+                control.timer.callback(control.timer)
+
     def _advance(self, _):
         if self.now:
             raise Finished()
-        for _ in range(self.inputs.get("buttonClicks", 0)):
-            for level in (0, 1):
-                self.button.pin.drive(level)
-                self.now += self.config["button"]["debounceMilliseconds"]
-                self.button.timer.callback(self.button.timer)
-        duration = self.config["fan"]["pollMilliseconds"]
-        self.now = max(self.now, duration)
-        self.fans.advance(duration)
+        self._click(self.button, self.inputs.get("buttonClicks", 0))
+        if self.encoder is not None:
+            self._click(self.encoder.switch, self.inputs.get("encoderClicks", 0))
+        self.now = max(self.now, self.config["fan"]["pollMilliseconds"])
+        self.fans.advance(self.now)
 
     def run(self):
         module = helpers(self.config)[1].provisioner()
@@ -153,16 +160,13 @@ class Simulation:
         import main
         status = main.status
         wire = self.inputs["wiring"]
-        encoder = None
-        if status.encoder is not None and self.inputs["encoderPowered"]:
+        self.encoder = status.encoder if self.inputs["encoderPowered"] else None
+        if self.encoder is not None:
             rotate(wire["encoder"], self.inputs["encoderSteps"])
-            encoder = status.encoder.state()
         self.fans = FanBank(status, self.inputs, self.config["simulation"])
         status.fan = self.fans
         self.button = status.button
         controls_fan = self.button is not None and wire["button"]["target"] == wiring.FAN.group
-        if controls_fan:
-            self.button.clicked = self.fans.toggle_pause
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 main.run()
@@ -176,7 +180,8 @@ class Simulation:
             paused = status.strip.paused
         return {"transfers": self.hardware.transfers, "firmware": health.FIRMWARE,
                 "temperature": status.sensor_celsius, "raw": status.sensor.raw if status.sensor_celsius is not None else None,
-                "error": status.sensor_error, "percent": self.hub.percent, "fans": readings, "encoder": encoder,
+                "error": status.sensor_error, "percent": self.hub.percent, "fans": readings,
+                "encoder": self.encoder.state() if self.encoder is not None else None,
                 "strip": self.hardware.strip, "buttonPaused": paused}
 
 

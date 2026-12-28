@@ -36,10 +36,16 @@ def open_fan():
         return Fan(boot_id, image["installId"], wiring["fan"])
 
 
+def switch_action(control):
+    if "target" in control:
+        return {"fan": lambda: fan.toggle_pause(), "strip": lambda: strip.toggle_pause()}[control["target"]]
+
+
 def open_encoder():
     if wiring["encoder"]["enabled"]:
         from rotary_encoder import RotaryEncoder
-        return RotaryEncoder(wiring["encoder"])
+        control = wiring["encoder"]
+        return RotaryEncoder(control, settings["button"], switch_action(control))
 
 
 def open_strip():
@@ -48,19 +54,18 @@ def open_strip():
         return WS2815(wiring["strip"], settings["strip"])
 
 
-def open_button(fan, strip):
+def open_button():
     if "button" in wiring:
         from momentary_button import MomentaryButton
         selected = wiring["button"]
-        output = {"fan": fan, "strip": strip}[selected["target"]]
-        return MomentaryButton(selected["gpio"], settings["button"], output.toggle_pause)
+        return MomentaryButton(selected["gpio"], settings["button"], switch_action(selected))
 
 
 sensor = open_sensor()
 fan = open_fan()
-encoder = open_encoder()
 strip = open_strip()
-button = open_button(fan, strip)
+encoder = open_encoder()
+button = open_button()
 sensor_celsius = sensor_error = None
 configuration = None
 if "health" in image["features"]:

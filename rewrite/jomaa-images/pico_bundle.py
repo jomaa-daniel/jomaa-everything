@@ -102,7 +102,9 @@ def private_json(path, value):
 def firmware_settings(config, features):
     selected = {Feature(name) for name in features}
     modules = [part.group for part in wiring.MODULES if part.feature in selected]
-    outputs = [name for name in wiring.BUTTON_TARGETS if name in modules and Feature.BUTTON in selected]
+    if Feature.BUTTON in selected:
+        modules.append(Feature.BUTTON.value)
+    outputs = [name for name in wiring.BUTTON_TARGETS if name in modules]
     return {**config["telemetry"], "debug": config["debug"], "strip": config["strip"], "button": config["button"],
             "installedModules": modules, "buttonTargets": outputs}
 
@@ -129,10 +131,11 @@ class ImageBundle:
         private_json(self.output / IMAGE_FILE, self.image)
         for name in ("main.py", "image_status.py", "mcp9808.py", "pin_config.py"):
             self._driver(name)
-        for feature, name in ((Feature.ENCODER, "rotary_encoder.py"), (Feature.STRIP, "ws2815.py"),
-                              (Feature.BUTTON, "momentary_button.py")):
+        for feature, name in ((Feature.ENCODER, "rotary_encoder.py"), (Feature.STRIP, "ws2815.py")):
             if feature in self.board.selected:
                 self._driver(name)
+        if self.board.selected.intersection((Feature.ENCODER, Feature.BUTTON)):
+            self._driver("momentary_button.py")
         if self.board.selected.intersection((Feature.FAN, Feature.HEALTH)):
             private_json(self.output / "fan_settings.json", config["fan"])
             self._driver("fan.py")
@@ -162,7 +165,8 @@ class ImageBundle:
         transport = self.board.radio.value if Feature.WIFI in self.board.selected else None
         diagram_config = {**config, "fan": {**config["fan"], "gpio": connections["fan"]["pwm"],
                                           "tachGpio": connections["fan"]["tach"]},
-                          "encoder": {key: connections["encoder"][key] for key in config["encoder"]},
+                          "encoder": {key: connections["encoder"][key]
+                                      for key in wiring.ENCODER.signals(connections["encoder"])},
                           "strip": {**config["strip"], "gpio": connections["strip"]["data"]}}
         if "button" in connections:
             diagram_config["button"] = connections["button"]

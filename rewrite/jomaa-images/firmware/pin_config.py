@@ -91,12 +91,14 @@ def check_outputs(wiring, settings):
     if "installedModules" not in settings:
         return
     for group, connections in wiring.items():
-        if group == "button":
+        if connections.get("enabled", True) and group not in settings["installedModules"]:
+            raise ValueError("Module is not installed")
+        if "target" in connections:
+            if "sw" not in connections and "gpio" not in connections:
+                raise ValueError("Connect a switch before choosing its target")
             target = connections["target"]
             if target not in settings["buttonTargets"] or not wiring[target]["enabled"]:
                 raise ValueError("Button requires an installed output")
-        elif connections["enabled"] and group not in settings["installedModules"]:
-            raise ValueError("Module is not installed")
 
 
 def color_only(previous, wiring):
