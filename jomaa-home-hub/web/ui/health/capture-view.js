@@ -1,34 +1,29 @@
-import { $, element as node } from "../dom.js";
+import { $, element } from "../dom.js";
 import { stamp } from "./facts.js";
-export function renderCaptures(captureLogs, captureCursor) {
-  const entries = [...captureLogs.values()].sort((a, b) => b.id - a.id);
-  $("i2c-live").replaceChildren();
-  for (const entry of entries) {
-    const item = node("div", undefined, "i2c-entry");
-    item.append(
-      node(
-        "span",
-        `${stamp(entry.receivedAt)} · Bus ${entry.bus} · #${entry.firstSequence}–${entry.sequence}`,
-        "muted",
-      ),
-    );
-    item.append(
-      node(
-        "code",
-        entry.data
-          ? entry.data.match(/../g).join(" ").toUpperCase()
-          : `EMPTY × ${entry.captures} · ${((entry.endUs - entry.startUs) / 1000000).toFixed(3)}s`,
-        "i2c-bytes",
-      ),
-    );
-    if (entry.dropped) item.append(node("strong", `${entry.dropped} capture units lost`, "i2c-gap"));
-    if (entry.data && !entry.condensed.startsWith("hex:")) {
-      const encoding = node("details", undefined, "i2c-encoding");
-      encoding.append(node("summary", "Stored data"), node("code", entry.condensed));
-      item.append(encoding);
-    }
-    $("i2c-live").append(item);
+
+function captureData({ data, captures, startUs, endUs }) {
+  if (data) return data.toUpperCase().match(/../g).join(" ");
+  const duration = ((endUs - startUs) / 1e6).toFixed(3);
+  return "EMPTY × " + captures + " · " + duration + "s";
+}
+
+function captureRow(entry) {
+  const { receivedAt, bus, firstSequence, sequence, dropped, data, condensed } = entry;
+  const heading = [stamp(receivedAt), "Bus " + bus, "#" + firstSequence + "–" + sequence].join(" · ");
+  const row = element("div", undefined, "i2c-entry");
+  row.append(element("span", heading, "muted"), element("code", captureData(entry), "i2c-bytes"));
+  if (dropped) row.append(element("strong", dropped + " capture units lost", "i2c-gap"));
+  if (data && !condensed.startsWith("hex:")) {
+    const stored = element("details", undefined, "i2c-encoding");
+    stored.append(element("summary", "Stored data"), element("code", condensed));
+    row.append(stored);
   }
-  $("i2c-empty").hidden = entries.length > 0;
-  $("i2c-more").hidden = captureCursor === null;
+  return row;
+}
+
+export function renderCaptures(log, cursor) {
+  $("i2c-empty").hidden = log.size !== 0;
+  $("i2c-more").hidden = cursor === null;
+  const recent = Array.from(log.values()).sort((left, right) => right.id - left.id);
+  $("i2c-live").replaceChildren(...recent.map(captureRow));
 }

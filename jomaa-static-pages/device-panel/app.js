@@ -45,28 +45,22 @@ window.addEventListener("pageshow", (event) => {
 poll();
 void controller.refresh();
 
-/**
- * A light tap of haptic feedback. Browsers with the Vibration API vibrate
- * briefly. Safari on iOS ticks when a switch control toggles, so a hidden
- * switch is created, toggled and removed on every tap.
- */
-function haptic() {
-  if (typeof navigator.vibrate === "function")
-    navigator.vibrate(haptics.tapMilliseconds);
-  const label = document.createElement("label");
-  label.setAttribute("aria-hidden", "true");
-  label.style.display = "none";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.setAttribute("switch", "");
-  label.append(input);
-  document.head.append(label);
-  label.click();
-  label.remove();
-}
-
-document.addEventListener("click", (event) => {
-  const button =
-    event.target instanceof Element ? event.target.closest("button") : null;
-  if (button && !button.disabled) haptic();
+// Safari supplies haptic feedback for a switch toggle even without navigator.vibrate.
+document.addEventListener("click", ({ target }) => {
+  if (!(target instanceof Element) || !target.closest("button:enabled")) return;
+  navigator.vibrate?.(haptics.tapMilliseconds);
+  const trigger = document.createElement("label");
+  trigger.hidden = true;
+  trigger.setAttribute("aria-hidden", "true");
+  const control = Object.assign(document.createElement("input"), {
+    type: "checkbox",
+  });
+  control.toggleAttribute("switch", true);
+  trigger.appendChild(control);
+  document.head.appendChild(trigger);
+  try {
+    trigger.click();
+  } finally {
+    trigger.remove();
+  }
 });

@@ -1,116 +1,108 @@
-import { $, element } from "../dom.js";
-function showHistoryItems(items, playClip) {
-  const list = $("activity-list");
-  const active = document.activeElement;
-  const focused = active?.closest("[data-activity]")?.dataset;
-  const control = active?.tagName.toLowerCase();
-  list.replaceChildren();
-  for (const item of items) {
-    const row = element("li", undefined, "activity-item");
-    if (item.snapshot) {
-      const image = element("img", undefined, "activity-image");
-      image.src = item.snapshot;
-      image.alt = `${item.label} at ${new Date(item.start * 1000).toLocaleString()}`;
-      image.loading = "lazy";
-      image.addEventListener("error", () => {
-        image.hidden = true;
-      });
-      row.append(image);
-    }
-    const info = element("div", undefined, "activity-info");
-    info.append(element("h3", item.label));
-    const timestamp = new Date(item.start * 1000);
-    const fullTime = timestamp.toLocaleString();
-    const date = element("time");
-    date.dateTime = timestamp.toISOString();
-    date.title = fullTime;
-    date.append(element("span", timestamp.toLocaleDateString()), element("span", timestamp.toLocaleTimeString()));
-    info.append(date);
-    if (item.end === null) info.append(element("p", "In progress", "muted"));
-    const actions = element("div", undefined, "activity-actions");
-    if (item.clip) {
-      const button = element("button", `Play ${Math.ceil(item.clipSeconds)}s`);
-      button.type = "button";
-      button.setAttribute("aria-label", `Play ${Math.ceil(item.clipSeconds)}s ${item.label} recording`);
-      button.addEventListener("click", () => playClip(item.id, item.kind));
-      actions.append(button);
-    }
-    if (item.snapshot) {
-      const link = element("a", "Snapshot");
-      link.href = item.snapshot;
-      link.target = "_blank";
-      link.rel = "noopener";
-      actions.append(link);
-    }
-    row.dataset.activity = item.id;
-    row.dataset.kind = item.kind;
-    row.append(info, actions);
-    list.append(row);
-  }
-  if (focused) {
-    for (const row of list.children) {
-      if (row.dataset.activity === focused.activity && row.dataset.kind === focused.kind)
-        row.querySelector(control)?.focus({ preventScroll: true });
-    }
-  }
+import { $, element, action } from "../dom.js";
+
+function timeLabel(timestamp) {
+  const date = element("time");
+  date.title = timestamp.toLocaleString();
+  date.dateTime = timestamp.toISOString();
+  date.append(element("span", timestamp.toLocaleDateString()), element("span", timestamp.toLocaleTimeString()));
+  return date;
 }
 
-function historyNotice(history, visibleCount, recordingError) {
-  if (recordingError !== null) return recordingError;
-  if (history.error !== null) return history.error;
-  if (history.result === null) return history.loading ? "Loading activity…" : "";
-  if (history.result.state === "unconfigured") return "Connect this camera to see motion and recordings.";
-  if (history.result.state === "disabled") return "Motion detection and recording are disabled for this camera.";
-  if (history.result.items.length === 0) return "No recorded activity in this time window.";
-  return visibleCount > 0
-    ? "Motion and detected objects. Clips show retained footage; snapshots may expire."
-    : "No matching activity in this page.";
+function activityRow(item, play) {
+  const { id, kind, label, clip, snapshot, start, end } = item;
+  const row = element("li", undefined, "activity-item");
+  Object.assign(row.dataset, { kind, activity: id });
+  const timestamp = timeLabel(new Date(1000 * start));
+  const info = element("div", undefined, "activity-info");
+  const actions = element("div", undefined, "activity-actions");
+  info.append(element("h3", label), timestamp);
+  if (end === null) info.append(element("p", "In progress", "muted"));
+  if (clip) {
+    const duration = "Play " + Math.ceil(item.clipSeconds) + "s";
+    actions.append(action(duration, duration + " " + label + " recording", "", () => play(id, kind)));
+  }
+  if (snapshot) {
+    const image = element("img", undefined, "activity-image");
+    image.loading = "lazy";
+    image.alt = label + " at " + timestamp.title;
+    image.onerror = () => {
+      image.hidden = true;
+    };
+    image.src = snapshot;
+    row.append(image);
+    actions.append(Object.assign(element("a", "Snapshot"), { href: snapshot, rel: "noopener", target: "_blank" }));
+  }
+  row.append(info, actions);
+  return row;
+}
+
+function drawList(items, play) {
+  const list = $("activity-list");
+  const focused = document.activeElement;
+  const key = focused.closest("[data-activity]")?.dataset;
+  let replacement;
+  const rows = items.map((item) => {
+    const row = activityRow(item, play);
+    if (item.id === key?.activity && item.kind === key?.kind) replacement = row.querySelector(focused.localName);
+    return row;
+  });
+  list.replaceChildren(...rows);
+  replacement?.focus({ preventScroll: true });
+}
+
+function setupOptions(inventory, history) {
+  const select = $("history-camera");
+  const cameras = inventory?.cameras ?? [];
+  const options = select.options;
+  if (
+    cameras.length !== options.length ||
+    cameras.some(({ id, name }, i) => options[i].value !== id || options[i].textContent !== name)
+  ) {
+    select.replaceChildren(...cameras.map(({ id, name }) => new Option(name, id)));
+  }
+  select.value = history.cameraId ?? "";
+  const length = $("recording-length");
+  const maximum = inventory?.monitoring?.maxClipSeconds;
+  if (maximum !== undefined && length.max !== String(maximum)) length.max = length.value = String(maximum);
+}
+
+const unavailable = {
+  unconfigured: "Connect this camera to see motion and recordings.",
+  disabled: "Motion detection and recording are disabled for this camera.",
+};
+function notice({ result, loading }, items) {
+  if (!result) return loading ? "Loading activity…" : "";
+  if (Object.hasOwn(unavailable, result.state)) return unavailable[result.state];
+  if (!result.items.length) return "No recorded activity in this time window.";
+  if (!items.length) return "No matching activity in this page.";
+  return "Motion and detected objects. Clips show retained footage; snapshots may expire.";
 }
 
 export class HistoryView {
-  #optionsSignature;
-  #historySignature;
-  #playClip;
+  #items;
   constructor(playClip) {
-    this.#playClip = playClip;
+    this.play = playClip;
   }
   render(inventory, history, kind, recordingError) {
-    const cameras = inventory?.cameras ?? [];
-    const enabled = Boolean(inventory?.monitoring?.enabled && history.cameraId !== null);
-    $("history-section").hidden = !enabled;
-    $("history-jump").hidden = !enabled;
-    const select = $("history-camera");
-    const length = $("recording-length");
-    const maximum = inventory?.monitoring?.maxClipSeconds;
-    if (maximum !== undefined && length.max !== String(maximum)) {
-      length.max = maximum;
-      length.value = maximum;
-    }
-    const signature = JSON.stringify(cameras.map(({ id, name }) => [id, name]));
-    if (signature !== this.#optionsSignature) {
-      this.#optionsSignature = signature;
-      select.replaceChildren();
-      for (const { id, name } of cameras) {
-        const option = element("option", name);
-        option.value = id;
-        select.append(option);
-      }
-    }
-    select.value = history.cameraId ?? "";
+    const hidden = !inventory?.monitoring?.enabled || history.cameraId === null;
+    $("history-jump").hidden = $("history-section").hidden = hidden;
+    setupOptions(inventory, history);
     $("history-kind").value = kind;
-    const loading = history.loading && history.result === null;
-    $("history-loading").hidden = !loading;
-    $("activity-list").hidden = loading;
-    $("history-older").disabled = loading;
-    $("history-latest").disabled = loading;
-    $("history-older").hidden = history.result?.state !== "ready" || !(history.result.before > 0);
-    $("history-latest").hidden = history.before === null;
-    const items = history.result?.items.filter((item) => kind === "all" || item.kind === kind) ?? [];
-    const itemsSignature = JSON.stringify(items);
-    if (itemsSignature !== this.#historySignature) {
-      this.#historySignature = itemsSignature;
-      showHistoryItems(items, this.#playClip);
+    const { result, before } = history;
+    const initial = history.loading && !result;
+    const latest = $("history-latest"),
+      older = $("history-older");
+    latest.disabled = older.disabled = $("activity-list").hidden = initial;
+    $("history-loading").hidden = !initial;
+    latest.hidden = before === null;
+    older.hidden = !(result?.state === "ready" && result.before > 0);
+    const all = result?.items ?? [];
+    const items = kind === "all" ? all : all.filter((item) => item.kind === kind);
+    const signature = JSON.stringify(items);
+    if (signature !== this.#items) {
+      drawList(items, this.play);
+      this.#items = signature;
     }
-    $("history-notice").textContent = historyNotice(history, items.length, recordingError);
+    $("history-notice").textContent = recordingError ?? history.error ?? notice(history, items);
   }
 }

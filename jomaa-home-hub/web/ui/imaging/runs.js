@@ -9,12 +9,33 @@ export function belongsTo(run, target) {
 
 export function withRun(target, run) {
   if (!belongsTo(run, target)) return target;
-  const { id, createdAt, status, features } = run;
-  const entry = { id, createdAt, status, features };
-  const history = target.history.some((previous) => previous.id === id)
-    ? target.history.map((previous) => (previous.id === id ? entry : previous))
-    : [entry, ...target.history];
+  const history = target.history.slice();
+  const slot = history.findIndex((entry) => entry.id === run.id);
+  const entry = { id: run.id, features: run.features, status: run.status, createdAt: run.createdAt };
+  if (slot < 0) history.unshift(entry);
+  else history[slot] = entry;
   return { ...target, history };
+}
+
+export function updateInventory(state, snapshot, observed) {
+  const targets = observed ? snapshot.targets.map((board) => withRun(board, observed)) : snapshot.targets;
+  const listed = snapshot.activeRunId === observed?.id ? null : snapshot.activeRunId;
+  const activeRunId = state.activeRunId ?? listed;
+  const selected = targets.find((board) => board.id === state.panel?.target.id);
+  const panel = selected ? { ...state.panel, target: selected } : state.panel;
+  return { targets, activeRunId, pollMilliseconds: snapshot.pollMilliseconds, loading: false, panel };
+}
+
+export function reportRun(state, run) {
+  const targets = state.targets.map((board) => withRun(board, run));
+  const activeRunId = active(run) ? run.id : null;
+  const panel = state.panel;
+  if (!panel || !belongsTo(run, panel.target)) return { targets, activeRunId };
+  const target = withRun(panel.target, run);
+  const options = active(run)
+    ? { selected: new Set(run.features), transport: run.wifiTransport ?? panel.transport }
+    : {};
+  return { targets, activeRunId, panel: { ...panel, ...options, target, run, pollError: null } };
 }
 
 /** One host-wide status read survives changes to the inspected board. */

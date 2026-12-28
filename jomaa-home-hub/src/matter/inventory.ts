@@ -36,37 +36,34 @@ export class MatterInventory {
       uptimeObservedAt: timestamp(row?.["uptime_observed_at"]),
     };
   }
-  rename(nodeId: number, name: string): void {
-    name = name.trim();
-    if (name.length < 1 || name.length > 80) throw new RangeError("name must contain 1 to 80 characters");
-    this.#db
-      .prepare(
-        `INSERT INTO matter_inventory (node_id, name) VALUES (?, ?)
-      ON CONFLICT(node_id) DO UPDATE SET name=excluded.name`,
-      )
-      .run(nodeId, name);
+  rename(nodeId: number, name: string) {
+    const label = name.trim();
+    if (!label || label.length > 80) throw new RangeError("name must contain 1 to 80 characters");
+    const update = this.#db.prepare(`INSERT INTO matter_inventory(node_id,name)
+      VALUES (?,?) ON CONFLICT(node_id) DO UPDATE SET name=excluded.name`);
+    update.run(nodeId, label);
   }
 
-  /** Records successful contact; an omitted uptime leaves its sample unchanged. */
-  seen(nodeId: number, uptime?: number | null): void {
-    const observedAt = this.now();
-    if (uptime === undefined) {
-      this.#db
-        .prepare(
-          `INSERT INTO matter_inventory (node_id, last_seen) VALUES (?, ?)
-        ON CONFLICT(node_id) DO UPDATE SET last_seen=excluded.last_seen`,
-        )
-        .run(nodeId, observedAt);
-    } else {
-      this.#db
-        .prepare(
-          `INSERT INTO matter_inventory (node_id, last_seen, uptime_seconds, uptime_observed_at)
-        VALUES (?, ?, ?, ?) ON CONFLICT(node_id) DO UPDATE SET
-        last_seen=excluded.last_seen, uptime_seconds=excluded.uptime_seconds,
-        uptime_observed_at=excluded.uptime_observed_at`,
-        )
-        .run(nodeId, observedAt, uptime, uptime === null ? null : observedAt);
-    }
+  /** Contact without a diagnostic read preserves the last uptime sample. A null read clears it. */
+  seen(nodeId: number, uptime?: number | null) {
+    const timestamp = this.now();
+    const updateSample = Number(uptime !== undefined);
+    this.#db
+      .prepare(
+        `INSERT INTO matter_inventory(node_id,last_seen,uptime_seconds,uptime_observed_at)
+      VALUES(?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
+        last_seen=excluded.last_seen,
+        uptime_seconds=CASE WHEN ? THEN excluded.uptime_seconds ELSE uptime_seconds END,
+        uptime_observed_at=CASE WHEN ? THEN excluded.uptime_observed_at ELSE uptime_observed_at END`,
+      )
+      .run(
+        nodeId,
+        timestamp,
+        uptime ?? null,
+        typeof uptime === "number" ? timestamp : null,
+        updateSample,
+        updateSample,
+      );
   }
 
   remove(nodeId: number): void {

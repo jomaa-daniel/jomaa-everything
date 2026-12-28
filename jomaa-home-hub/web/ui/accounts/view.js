@@ -23,14 +23,19 @@ export class AccountsView {
       await controller.expire(new Date($("invite-expiration").value).getTime());
       control.disabled = !controller.current?.canChangeInvitation;
     };
+    const link = $("link");
     $("copy").onclick = async () => {
+      const value = link.value;
+      if (!value) return;
       try {
-        await navigator.clipboard.writeText($("link").value);
-        notify("Link copied.", true);
+        await navigator.clipboard.writeText(value);
       } catch {
-        $("link").select();
-        notify("Copy failed. Select the link and copy it.");
+        if (value !== link.value) return;
+        link.select();
+        this.failed("Copy failed. Select the link and copy it.");
+        return;
       }
+      if (value === link.value) this.saved("Link copied.");
     };
   }
   clear() {
@@ -203,15 +208,19 @@ export class AccountsView {
     $("expiration-help").textContent = entry.canChangeInvitation
       ? "Times use your local timezone. Extending an expired, unused link makes it usable again."
       : "Used and revoked links cannot change expiration.";
-    $("access-summary").textContent =
-      `${activity.total} opens in total · Daily counts in UTC, up to ${activity.chartDays} days.`;
+    this.#showActivity(activity);
+  }
+
+  #showActivity(activity) {
+    const { total, days, chartDays } = activity;
+    $("access-summary").textContent = total + " opens in total · Daily counts in UTC, up to " + chartDays + " days.";
     $("access-chart").replaceChildren(accessChart(activity));
-    $("access-days").replaceChildren(
-      ...activity.days.map((day) => {
-        const row = element("tr");
-        row.append(element("td", day.date), element("td", day.count));
-        return row;
-      }),
-    );
+    const table = $("access-days");
+    table.replaceChildren();
+    for (const { date, count } of days) {
+      const row = table.insertRow();
+      row.insertCell().textContent = date;
+      row.insertCell().textContent = count;
+    }
   }
 }

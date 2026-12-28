@@ -1,174 +1,141 @@
 import { $, element, say } from "./prototype-dom.js";
-import { top, bottom, hole, contact, pointKey, footprintBody, onBoard } from "/debug/prototype-model.js";
+import { footprintBody, onBoard } from "/debug/prototype-model.js";
 import { bindPointerDrag } from "/debug/pointer-drag.js";
-export function bindPrototypeGestures(editor, view, inspector, on, signal) {
-  const { model, state, geometry } = editor;
-  const { library } = model;
-  const { columns, rows, pitchMillimeters } = model.config.grid;
-  const { boardSize, x0, inset, contactName, contactPosition } = geometry;
-  const { drawWires } = inspector;
-  const { placementPreview, placeBody } = view;
-  let partDrag = null;
-  const board = $("board");
-  const plate = $("plate");
-  const viewport = $("viewport");
-  const pads = $("pads");
-  const dragImage = element("div");
-  dragImage.className = "prototype-handles prototype-drag-image";
-  dragImage.inert = true;
-  dragImage.hidden = true;
-  viewport.after(dragImage);
-  const padButton = (node) => node?.closest(".prototype-pad");
-  const partHandle = (node) => node?.closest("[data-move-part], [data-under-part]:not([data-signal])");
-  const choosePad = (node) => {
-    const point = JSON.parse(node.dataset.pad);
-    editor.choose(point, node.dataset.x === undefined ? null : hole(Number(node.dataset.x), Number(node.dataset.y)));
-  };
-  function pointerPosition(event) {
-    const box = board.getBoundingClientRect();
-    return {
-      x: ((event.clientX - box.left) * boardSize.width) / box.width,
-      y: ((event.clientY - box.top) * geometry.planeHeight) / box.height,
-    };
-  }
-  bindPointerDrag(
-    board,
-    {
-      connector: padButton,
-      canStart: (pad) => !state.start && !state.moving && !partHandle(pad),
-      begin: choosePad,
-      move(event) {
-        state.dragPoint = pointerPosition(event);
-        drawWires();
-      },
-      finish(target) {
-        state.dragPoint = null;
-        if (target) choosePad(target);
-        else editor.cancel();
-        drawWires();
-      },
-      cancel: editor.cancel,
-    },
-    { signal: signal },
-  );
-  function hit(target, { clientX, clientY }) {
-    const { left, top, right, bottom } = target.getBoundingClientRect();
-    return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
-  }
-  function dropPlacement(drag, event) {
-    return geometry.placement(drag.part, drag.origin, pointerPosition(event));
-  }
-  function cancelPartDrag() {
-    for (const node of partDrag?.source ?? []) node.classList.remove("prototype-drag-origin");
-    dragImage.hidden = true;
-    dragImage.replaceChildren();
-    partDrag = null;
-    placementPreview.hidden = true;
-    board.classList.remove("dropping-off");
-  }
-  bindPointerDrag(
-    viewport,
-    {
-      connector: partHandle,
-      canStart: () => !state.moving,
-      moveInside: true,
-      begin(handle, event) {
-        const part = model.part(handle.dataset.movePart ?? handle.dataset.underPart);
-        if (state.start) editor.cancel();
-        const source = board.querySelectorAll(`[data-move-part="${CSS.escape(part.id)}"]`);
-        const { left, top, width, height } = board.getBoundingClientRect();
-        partDrag = { part, source, origin: pointerPosition(event), clientX: event.clientX, clientY: event.clientY };
-        Object.assign(dragImage.style, {
-          left: left + "px",
-          top: top + "px",
-          width: width + "px",
-          height: height + "px",
-        });
-        dragImage.replaceChildren(...Array.from(source, (node) => node.cloneNode(true)));
-        for (const node of source) node.classList.add("prototype-drag-origin");
-        dragImage.hidden = false;
-      },
-      move(event) {
-        const dx = event.clientX - partDrag.clientX;
-        const dy = event.clientY - partDrag.clientY;
-        dragImage.style.transform = `translate(${dx}px, ${dy}px)`;
-        const onPlate = hit(plate, event);
-        const candidate = onPlate && dropPlacement(partDrag, event);
-        placementPreview.hidden = !candidate;
-        if (candidate) placeBody(placementPreview, footprintBody(candidate, library, pitchMillimeters));
-        board.classList.toggle("dropping-off", !onPlate && hit(viewport, event));
-      },
-      finish(_, event) {
-        const drag = partDrag;
-        const { part } = drag;
-        cancelPartDrag();
-        if (!hit(viewport, event)) return;
-        state.selected = part.id;
-        if (!hit(plate, event)) {
-          if (onBoard(part)) editor.unmount(part);
-          return;
-        }
-        const candidate = dropPlacement(drag, event);
-        if (!candidate) return say("Parts overlap or extend beyond the holes.", true);
-        editor.position(candidate, candidate);
-      },
-      cancel: cancelPartDrag,
-    },
-    { signal: signal },
-  );
-  on(pads, "keydown", (event) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      editor.cancel();
-      return;
-    }
-    const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    if (!Object.hasOwn(moves, event.key)) return;
-    const active = event.target;
-    if (!active.dataset.pad) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const [dx, dy] = moves[event.key];
-    const current = JSON.parse(active.dataset.pad);
-    if (active.hasAttribute("data-external")) {
-      const external = [...pads.querySelectorAll("[data-external]")];
-      const next = external[external.indexOf(active) + dx + dy];
-      (next ?? pads.querySelector('[data-edge="bottom"]'))?.focus();
-      return;
-    }
-    if ("edge" in current && current.edge === bottom && dy > 0) {
-      pads.querySelector("[data-external]")?.focus();
-      return;
-    }
-    if ("edge" in current && dx) {
-      const next = [...pads.children].find(
-        (button) => button.dataset.pad === pointKey(contact(current.edge, current.number + dx)),
-      );
-      next?.focus();
-      return;
-    }
-    let x = "edge" in current ? Math.round(contactPosition(current).x - x0) : Number(active.dataset.x);
-    let y = "edge" in current ? (current.edge === top ? -1 : rows) : Number(active.dataset.y);
-    while (true) {
-      x += dx;
-      y += dy;
-      if (y < 0 || y >= rows) {
-        const edge = y < 0 ? top : bottom;
-        const number = Math.round(x - inset) + 1;
-        pads.querySelector(`[data-edge="${edge}"][data-coordinate="${contactName(contact(edge, number))}"]`)?.focus();
-        break;
-      }
-      if (x < 0 || x >= columns) break;
-      const target = pads.querySelector(`[data-x="${x}"][data-y="${y}"]`);
-      if (target) {
-        target.focus();
-        break;
-      }
-    }
-  });
 
-  return () => {
-    cancelPartDrag();
-    dragImage.remove();
+const directions = new Map([
+  ["ArrowLeft", [-1, 0]],
+  ["ArrowUp", [0, -1]],
+  ["ArrowRight", [1, 0]],
+  ["ArrowDown", [0, 1]],
+]);
+function handleKeys(pads, editor, event) {
+  const move = directions.get(event.key);
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    editor.cancel();
+  } else if (move) {
+    event.stopPropagation();
+    event.preventDefault();
+    pads.move(event.target, ...move);
+  }
+}
+
+function over(node, event) {
+  const box = node.getBoundingClientRect();
+  return [event.clientX - box.left, event.clientY - box.top].every(
+    (value, index) => value >= 0 && value <= (index ? box.height : box.width),
+  );
+}
+
+class MovePreview {
+  board = $("board");
+  viewport = $("viewport");
+  plate = $("plate");
+  ghost = Object.assign(element("div"), {
+    className: "prototype-handles prototype-drag-image",
+    inert: true,
+    hidden: true,
+  });
+  moveInside = true;
+  constructor(editor, view, project) {
+    this.editor = editor;
+    this.view = view;
+    this.project = project;
+    this.viewport.after(this.ghost);
+  }
+  connector(node) {
+    return node?.closest("[data-move-part],[data-under-part]:not([data-signal])");
+  }
+  canStart() {
+    return !this.editor.state.moving;
+  }
+  begin(handle, event) {
+    const { state, model } = this.editor;
+    if (state.start) this.editor.cancel();
+    const part = model.part(handle.dataset.movePart ?? handle.dataset.underPart);
+    const bounds = this.board.getBoundingClientRect();
+    for (const edge of ["left", "top", "width", "height"]) this.ghost.style[edge] = bounds[edge] + "px";
+    const originals = [...this.board.querySelectorAll("[data-move-part]")].filter(
+      (node) => node.dataset.movePart === part.id,
+    );
+    this.active = { part, originals, at: this.project(event), x: event.clientX, y: event.clientY };
+    this.ghost.replaceChildren(...originals.map((node) => node.cloneNode(true)));
+    originals.forEach((node) => node.classList.add("prototype-drag-origin"));
+    this.ghost.hidden = false;
+  }
+  drop(event) {
+    const { part, at } = this.active;
+    return this.editor.geometry.placement(part, at, this.project(event));
+  }
+  move(event) {
+    const { x, y } = this.active;
+    this.ghost.style.transform = "translate(" + (event.clientX - x) + "px, " + (event.clientY - y) + "px)";
+    const mounted = over(this.plate, event);
+    const placement = mounted && this.drop(event);
+    const { placementPreview, placeBody } = this.view;
+    placementPreview.hidden = !placement;
+    if (placement) {
+      const { library, config } = this.editor.model;
+      placeBody(placementPreview, footprintBody(placement, library, config.grid.pitchMillimeters));
+    }
+    this.board.classList.toggle("dropping-off", !mounted && over(this.viewport, event));
+  }
+  finish(_, event) {
+    const { part } = this.active;
+    const inside = over(this.viewport, event),
+      mounted = over(this.plate, event);
+    const candidate = inside && mounted && this.drop(event);
+    this.cancel();
+    if (!inside) return;
+    this.editor.state.selected = part.id;
+    if (!mounted) {
+      if (onBoard(part)) this.editor.unmount(part);
+    } else if (!candidate) say("Parts overlap or extend beyond the holes.", true);
+    else this.editor.position(candidate, candidate);
+  }
+  cancel() {
+    this.ghost.hidden = true;
+    this.view.placementPreview.hidden = true;
+    this.active?.originals.forEach((node) => node.classList.remove("prototype-drag-origin"));
+    this.active = null;
+    this.ghost.replaceChildren();
+    this.board.classList.remove("dropping-off");
+  }
+  remove() {
+    this.cancel();
+    this.ghost.remove();
+  }
+}
+export function bindPrototypeGestures(editor, view, inspector, on, signal) {
+  const { state, geometry } = editor;
+  const { pads } = view;
+  const board = $("board");
+  const project = (event) => {
+    const { left, top, width, height } = board.getBoundingClientRect();
+    return {
+      x: ((event.clientX - left) * geometry.boardSize.width) / width,
+      y: ((event.clientY - top) * geometry.planeHeight) / height,
+    };
   };
+  const movement = new MovePreview(editor, view, project);
+  const wiring = {
+    connector: (node) => node?.closest(".prototype-pad"),
+    canStart: (pad) => !state.start && !state.moving && !movement.connector(pad),
+    begin: (pad) => pads.choose(pad),
+    move(event) {
+      state.dragPoint = project(event);
+      inspector.drawWires();
+    },
+    finish(target) {
+      state.dragPoint = null;
+      if (target) pads.choose(target);
+      else editor.cancel();
+      inspector.drawWires();
+    },
+    cancel: editor.cancel,
+  };
+  bindPointerDrag(board, wiring, { signal });
+  bindPointerDrag(movement.viewport, movement, { signal });
+  on(pads.root, "keydown", (event) => handleKeys(pads, editor, event));
+  return () => movement.remove();
 }

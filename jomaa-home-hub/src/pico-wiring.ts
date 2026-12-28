@@ -44,11 +44,17 @@ function stripSettings(fields: Fields, maxPixels: number) {
   return { pixels, color };
 }
 
+function headerPin(value: number | null, problem: string): number {
+  if (value !== null && picoHeader.some((pin) => pin === value)) return value;
+  throw new Error(problem);
+}
+
 export function stripReading(value: unknown) {
-  const reading = new Fields(value, "WS2815 strip").only("gpio", "pixels", "color").required("gpio", "pixels", "color");
-  const gpio = reading.int("gpio");
-  if (gpio === null || !picoHeader.some((pin) => pin === gpio)) throw new Error("Invalid WS2815 data GPIO");
-  return { gpio, ...stripSettings(reading, wiringCatalog().strip.maxPixels) };
+  const keys = ["gpio", "pixels", "color"];
+  const strip = new Fields(value, "WS2815 strip").only(...keys).required(...keys);
+  const gpio = headerPin(strip.int(Signal.Gpio), "Invalid WS2815 data GPIO");
+  const { maxPixels } = wiringCatalog().strip;
+  return { gpio, ...stripSettings(strip, maxPixels) };
 }
 
 export function encoderReading(value: unknown) {
@@ -109,16 +115,11 @@ function readWiring(value: unknown, board: PicoBoard): PicoWiring {
     .required("enabled", Signal.Clk, Signal.Dt);
   const strip = part("strip", "WS2815 strip", "enabled", ...wiringParts.strip.signals, "pixels", "color");
   const enabled = (f: Fields) => {
-    const value = f.value("enabled");
-    if (typeof value !== "boolean") throw new Error("Enabled must be true or false");
-    return value;
+    const state = f.value("enabled");
+    if (state === true || state === false) return state;
+    throw new Error("Enabled must be true or false");
   };
-  const pin = (f: Fields, key: Signal) => {
-    const value = f.int(key);
-    if (value === null || !picoHeader.some((gpio) => typeof gpio === "number" && gpio === value))
-      throw new Error(`${key} must be a Pico header GPIO`);
-    return value;
-  };
+  const pin = (f: Fields, key: Signal) => headerPin(f.int(key), `${key} must be a Pico header GPIO`);
   const bus = sensor.int("bus");
   const address = sensor.int("address");
   if ((bus !== 0 && bus !== 1) || address === null || !sensorAddresses.includes(address))

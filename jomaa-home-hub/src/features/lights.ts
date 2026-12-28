@@ -1,10 +1,18 @@
-import { HttpError, writeJSON, readBody, withTimeout } from "../http/message.js";
+import { writeJSON, readBody, withTimeout } from "../http/message.js";
 import { Capability, type RequestContext, type Router } from "../http/router.js";
 import { runtime } from "../runtime-settings.js";
-import { InvalidCommandError, RGB, noChange, type Command } from "../device.js";
-import { NotFoundError, type Desired, type Hub } from "../hub.js";
+import { RGB, noChange, type Command } from "../device.js";
+import { type Desired, type Hub } from "../hub.js";
 import { type Log } from "../log.js";
 
+import type { Fields } from "../json.js";
+function levels(body: Fields) {
+  return {
+    on: body.bool("on"),
+    brightness: body.int("brightness"),
+    colorTemperaturePct: body.int("colorTemperaturePct"),
+  };
+}
 export class LightRoutes {
   constructor(
     private readonly hub: Hub,
@@ -25,9 +33,7 @@ export class LightRoutes {
   }
 
   async #targetState({ res, params, signal }: RequestContext): Promise<void> {
-    const result = await this.#hubCall(() =>
-      this.hub.state(params[0] ?? "", withTimeout(signal, runtime.commandTimeoutMs)),
-    );
+    const result = await this.hub.state(params[0] ?? "", withTimeout(signal, runtime.commandTimeoutMs));
     writeJSON(res, 200, result);
   }
 
@@ -35,48 +41,26 @@ export class LightRoutes {
     const body = (await readBody(req)).only("on", "brightness", "colorTemperaturePct", "color", "clientId", "revision");
     const color = body.string("color");
     const id = params[0] ?? "";
-    const failed = await this.#hubCall(() => {
-      const cmd: Command = {
-        ...noChange,
-        on: body.bool("on"),
-        brightness: body.int("brightness"),
-        colorTemperaturePct: body.int("colorTemperaturePct"),
-        color: color === null ? null : RGB.parse(color),
-      };
-      return this.hub.command(
-        id,
-        cmd,
-        body.string("clientId") ?? "",
-        body.int("revision"),
-        withTimeout(signal, runtime.commandTimeoutMs),
-      );
-    });
+    const command: Command = {
+      ...noChange,
+      ...levels(body),
+      color: color === null ? null : RGB.parse(color),
+    };
+    const failed = await this.hub.command(
+      id,
+      command,
+      body.string("clientId") ?? "",
+      body.int("revision"),
+      withTimeout(signal, runtime.commandTimeoutMs),
+    );
     if (Object.keys(failed).length > 0) this.log.warn("command partly failed", { target: id, failed });
     writeJSON(res, 200, { failed });
   }
 
   async #sync({ req, res, params, signal }: RequestContext): Promise<void> {
     const body = (await readBody(req)).only("clientId", "revision", "on", "brightness", "colorTemperaturePct");
-    const want: Desired = {
-      clientId: body.string("clientId") ?? "",
-      revision: body.int("revision"),
-      on: body.bool("on"),
-      brightness: body.int("brightness"),
-      colorTemperaturePct: body.int("colorTemperaturePct"),
-    };
-    const result = await this.#hubCall(() =>
-      this.hub.sync(params[0] ?? "", want, withTimeout(signal, runtime.commandTimeoutMs)),
-    );
+    const want: Desired = { ...levels(body), clientId: body.string("clientId") ?? "", revision: body.int("revision") };
+    const result = await this.hub.sync(params[0] ?? "", want, withTimeout(signal, runtime.commandTimeoutMs));
     writeJSON(res, 200, result);
-  }
-
-  async #hubCall<T>(fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn();
-    } catch (err) {
-      if (err instanceof NotFoundError) throw new HttpError(404, err.message);
-      if (err instanceof InvalidCommandError) throw new HttpError(400, err.message);
-      throw err;
-    }
   }
 }

@@ -17,13 +17,12 @@ export class Clicks {
 
   /** Followed links by page path; pages never followed are absent. */
   counts(): Map<string, number> {
-    const counts = new Map<string, number>();
-    for (const row of this.#db.prepare("SELECT path, clicks FROM page_clicks").all()) {
-      if (typeof row["path"] === "string" && typeof row["clicks"] === "number") counts.set(row["path"], row["clicks"]);
+    const totals = new Map<string, number>();
+    for (const { path, clicks } of this.#db.prepare("SELECT path, clicks FROM page_clicks").iterate()) {
+      if (typeof path === "string" && typeof clicks === "number") totals.set(path, clicks);
     }
-    return counts;
+    return totals;
   }
-
   close(): void {
     this.#db.close();
   }

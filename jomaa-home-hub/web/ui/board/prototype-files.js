@@ -1,11 +1,14 @@
 import { $, element, say } from "./prototype-dom.js";
 function download(filename, type, data) {
-  const url = URL.createObjectURL(new Blob([data], { type }));
-  const link = element("a");
-  link.download = filename;
-  link.href = url;
-  link.click();
-  URL.revokeObjectURL(url);
+  const link = Object.assign(element("a"), {
+    download: filename,
+    href: URL.createObjectURL(new Blob([data], { type })),
+  });
+  try {
+    link.click();
+  } finally {
+    URL.revokeObjectURL(link.href);
+  }
 }
 
 function lengths(model, geometry) {

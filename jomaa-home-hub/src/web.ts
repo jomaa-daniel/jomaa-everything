@@ -9,11 +9,11 @@ export const pages = site.pages;
 
 /** Whether an If-None-Match header names the entity tag, comparing weakly. */
 function matches(header: string | undefined, etag: string): boolean {
-  if (header === undefined) return false;
-  return header.split(",").some((tag) => {
-    const trimmed = tag.trim();
-    return trimmed === "*" || trimmed.replace(/^W\//, "") === etag;
-  });
+  for (const item of header?.split(",") ?? []) {
+    const value = item.trim();
+    if (value === "*" || value === etag || value === "W/" + etag) return true;
+  }
+  return false;
 }
 
 /** Serves the hub's public pages and their assets by path, revalidated by entity tag. */

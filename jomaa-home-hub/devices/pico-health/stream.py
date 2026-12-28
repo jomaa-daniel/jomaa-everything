@@ -8,40 +8,52 @@ READ_ERROR = 1
 SCAN_ERROR = 2
 
 
-class CaptureBuffer:
-    def __init__(self, settings):
-        self.limit = settings["maxDataBytes"]
-        self.lock = _thread.allocate_lock()
-        self.pending = {}
-        self.sequences = {}
-        for bus in settings["buses"]:
-            self.pending[bus["id"]] = self._empty(0)
-            self.sequences[bus["id"]] = 0
+class BusWindow:
+    """The writer owns one continuous, bounded time window per bus."""
+    def __init__(self, limit):
+        self.limit = limit
+        self.sequence = 0
+        self.start = self.end = self.dropped = 0
+        self.data = bytearray()
 
-    def _empty(self, start):
-        return {"startUs": start, "endUs": start, "data": bytearray(), "dropped": 0}
+    def record(self, end, data, dropped):
+        self.end = end
+        self.dropped += dropped
+        if len(data) > self.limit - len(self.data):
+            self.dropped += 1
+        else:
+            self.data.extend(data)
+
+    def detach(self):
+        if self.start >= self.end:
+            return None
+        result = (self.sequence, self.start, self.end, self.data, self.dropped)
+        self.data = bytearray()
+        self.start = self.end
+        self.dropped = 0
+        self.sequence += 1
+        return result
+
+
+class CaptureBuffer:
+    """Detach each frame under lock, leaving the sampler free during encoding."""
+    def __init__(self, settings):
+        self.lock = _thread.allocate_lock()
+        self.windows = {bus["id"]: BusWindow(settings["maxDataBytes"]) for bus in settings["buses"]}
 
     def append(self, bus, end, data, dropped):
+        window = self.windows[bus]
         with self.lock:
-            frame = self.pending[bus]
-            frame["endUs"] = end
-            frame["dropped"] += dropped
-            if len(frame["data"]) + len(data) <= self.limit:
-                frame["data"].extend(data)
-            elif data:
-                frame["dropped"] += 1
+            window.record(end, data, dropped)
 
     def take(self, bus, boot_id):
         with self.lock:
-            frame = self.pending[bus]
-            if frame["endUs"] <= frame["startUs"]:
-                return None
-            self.pending[bus] = self._empty(frame["endUs"])
-            sequence = self.sequences[bus]
-            self.sequences[bus] += 1
-        frame["data"] = binascii.hexlify(frame["data"]).decode()
-        frame.update({"bootId": boot_id, "sequence": sequence, "bus": bus})
-        return frame
+            sample = self.windows[bus].detach()
+        if sample is None:
+            return None
+        sequence, start, end, data, dropped = sample
+        return {"bootId": boot_id, "bus": bus, "sequence": sequence, "startUs": start,
+                "endUs": end, "data": binascii.hexlify(data).decode(), "dropped": dropped}
 
 
 class BusSampler:
@@ -93,47 +105,61 @@ class BusSampler:
         buffer.append(self.id, elapsed_us, data, dropped)
 
 
+def _controller_factory(settings):
+    from machine import I2C, Pin
+    frequency = settings["frequencyHz"]
+    timeout = settings["timeoutUs"]
+
+    def controller(bus):
+        data, clock = Pin(bus["sda"]), Pin(bus["scl"])
+        return I2C(bus["id"], sda=data, scl=clock, freq=frequency, timeout=timeout)
+
+    return controller
+
+
 class I2CCapture:
     def __init__(self, settings, factory=None, sensor=None):
-        if factory is None:
-            from machine import I2C, Pin
-            def factory(bus):
-                return I2C(bus["id"], sda=Pin(bus["sda"]), scl=Pin(bus["scl"]),
-                           freq=settings["frequencyHz"], timeout=settings["timeoutUs"])
-        self.settings = settings
+        open_bus = factory if factory is not None else _controller_factory(settings)
         self.buffer = CaptureBuffer(settings)
-        self.buses = [BusSampler(bus, factory, sensor, settings) for bus in settings["buses"]]
+        self.buses = []
+        for bus in settings["buses"]:
+            self.buses.append(BusSampler(bus, open_bus, sensor, settings))
         self.running = False
         self.stopped = True
+        self.period = settings["sampleMilliseconds"]
+        self.idle = settings["idleMilliseconds"]
 
     def sample(self, elapsed_us):
         for bus in self.buses:
             bus.sample(elapsed_us, self.buffer)
 
     def start(self):
-        self.running = True
-        self.stopped = False
+        if not self.stopped:
+            return
+        self.running, self.stopped = True, False
         try:
             _thread.start_new_thread(self._run, ())
         except Exception:
-            self.running = False
-            self.stopped = True
+            self._finished()
             raise
 
+    def _finished(self):
+        self.running, self.stopped = False, True
+
     def _run(self):
-        elapsed = 0
-        last = time.ticks_us()
         try:
+            previous = time.ticks_us()
+            uptime = 0
             while self.running:
-                now = time.ticks_us()
-                elapsed += time.ticks_diff(now, last)
-                last = now
-                self.sample(max(1, elapsed))
-                time.sleep_ms(self.settings["sampleMilliseconds"])
+                sample_at = time.ticks_us()
+                uptime += time.ticks_diff(sample_at, previous)
+                previous = sample_at
+                self.sample(uptime or 1)
+                time.sleep_ms(self.period)
         finally:
-            self.stopped = True
+            self._finished()
 
     def stop(self):
         self.running = False
         while not self.stopped:
-            time.sleep_ms(self.settings["idleMilliseconds"])
+            time.sleep_ms(self.idle)

@@ -30,14 +30,14 @@ export const scopes = [
 
 export type Scope = (typeof scopes)[number]["id"];
 
+const byScope = new Map<string, (typeof scopes)[number]>(scopes.map((entry) => [entry.id, entry]));
 export function isScope(value: unknown): value is Scope {
-  return scopes.some((scope) => scope.id === value);
+  return typeof value === "string" && byScope.has(value);
 }
 
-/** The 403 message for an account without a scope. */
-export function refusal(scope: Scope): string {
-  const name = scopes.find((candidate) => candidate.id === scope)?.name ?? scope;
-  return `Your account does not have access to ${name}. Ask the hub owner to grant it.`;
+export function refusal(scope: Scope) {
+  const rule = byScope.get(scope);
+  return `Your account does not have access to ${rule?.name ?? scope}. Ask the hub owner to grant it.`;
 }
 
 /** Whether a request may use a scope: signed out (401), signed in without the scope (403), or allowed. */

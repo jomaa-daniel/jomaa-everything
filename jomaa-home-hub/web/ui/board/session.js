@@ -7,17 +7,18 @@ import { sharedDrawing, sharedLinks } from "/debug/sharing.js";
 
 function physicalBoards(usbTargets, wifiDevices) {
   const boards = new Map();
-  for (const usb of usbTargets) {
-    const key = usb.uniqueId ?? `usb:${usb.id}`;
-    boards.set(key, { key, name: usb.name, usb, wifi: null });
+  const board = (device, key) => {
+    if (!boards.has(key)) boards.set(key, { key, name: device.name, usb: null, wifi: null });
+    return boards.get(key);
+  };
+  for (const usb of usbTargets) board(usb, usb.uniqueId ?? "usb:" + usb.id).usb = usb;
+  const connected = new Set(["online", "degraded"]);
+  for (const wifi of wifiDevices) {
+    const entry = board(wifi, wifi.uniqueId ?? "wifi:" + wifi.id);
+    entry.name = wifi.name;
+    entry.wifi = { ...wifi, available: connected.has(wifi.status) };
   }
-  for (const device of wifiDevices) {
-    const key = device.uniqueId ?? `wifi:${device.id}`;
-    const board = boards.get(key);
-    const available = ["online", "degraded"].includes(device.status);
-    boards.set(key, { key, name: device.name, usb: board?.usb ?? null, wifi: { ...device, available } });
-  }
-  return [...boards.values()];
+  return Array.from(boards.values());
 }
 
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);

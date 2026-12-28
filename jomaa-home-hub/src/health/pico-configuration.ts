@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
 import { isWifiTransport, PicoFeature, validFeatures, type WifiTransport } from "../pico-pins.js";
 import { configuredWiring, picoDeviceWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
-import { HealthError, type ManagedDevice } from "./store.js";
+import { HealthError, online, type ManagedDevice } from "./reporter.js";
+import { isDeepStrictEqual } from "node:util";
 
 interface Configuration {
   features: string[];
@@ -49,86 +50,91 @@ function readReport(f: Fields) {
   }
 }
 
+const reportFields = [
+  "features",
+  "installId",
+  "uniqueId",
+  "transport",
+  "appliedRevision",
+  "wiring",
+  "celsius",
+  "sensorError",
+];
+
+/** Only the same installation and exact desired pins can acknowledge a pending edit. */
+function reconcile(previous: Configuration | null, incoming: ReturnType<typeof readReport>): Configuration {
+  const reportedWiring = incoming.wiring;
+  if (!previous || previous.installId !== incoming.installId)
+    return { ...incoming, reportedWiring, revision: incoming.appliedRevision };
+  const sameDevice = previous.uniqueId === incoming.uniqueId && previous.transport === incoming.transport;
+  const { revision, wiring } = previous;
+  if (!sameDevice || incoming.appliedRevision > revision || !isDeepStrictEqual(previous.features, incoming.features))
+    throw new HealthError(409, "Pico configuration identity or revision does not match");
+  const applied = revision === incoming.appliedRevision && isDeepStrictEqual(reportedWiring, wiring);
+  return {
+    ...incoming,
+    revision,
+    wiring,
+    reportedWiring,
+    appliedRevision: applied ? revision : previous.appliedRevision,
+  };
+}
+
 export class PicoConfigurations {
   constructor(
     private readonly db: DatabaseSync,
     private readonly device: (id: string) => ManagedDevice,
   ) {
-    db.exec(
-      "CREATE TABLE IF NOT EXISTS pico_configuration (device_id TEXT PRIMARY KEY REFERENCES credentials(id) ON DELETE CASCADE, value TEXT NOT NULL)",
-    );
+    db.exec(`CREATE TABLE IF NOT EXISTS pico_configuration (
+      device_id TEXT PRIMARY KEY REFERENCES credentials(id) ON DELETE CASCADE,
+      value TEXT NOT NULL
+    )`);
   }
   get(id: string): Configuration | null {
     this.device(id);
+    return this.#read(id);
+  }
+  #read(id: string) {
     const row = this.db.prepare("SELECT value FROM pico_configuration WHERE device_id=?").get(id);
     if (!row) return null;
-    const value = row["value"];
-    if (typeof value !== "string") throw new Error("Invalid stored Pico configuration");
-    const fields = new Fields(parseJson(value), "stored Pico configuration");
-    const details = readReport(fields);
+    const raw = row["value"];
+    if (typeof raw !== "string") throw new Error("Invalid stored Pico configuration");
+    const fields = new Fields(parseJson(raw), "stored Pico configuration");
+    const state = readReport(fields);
     const revision = fields.int("revision");
-    if (revision === null || revision < details.appliedRevision) throw new Error("Invalid stored Pico revision");
-    return {
-      ...details,
-      revision,
-      reportedWiring: picoDeviceWiring(fields.value("reportedWiring"), details.transport, details.features),
-    };
+    if (revision === null || state.appliedRevision > revision) throw new Error("Invalid stored Pico revision");
+    const reportedWiring = picoDeviceWiring(fields.value("reportedWiring"), state.transport, state.features);
+    return { ...state, revision, reportedWiring };
   }
-  private save(id: string, value: Configuration) {
+  #save(id: string, state: Configuration) {
     this.db
-      .prepare("INSERT INTO pico_configuration VALUES(?,?) ON CONFLICT(device_id) DO UPDATE SET value=excluded.value")
-      .run(id, JSON.stringify(value));
-    return value;
+      .prepare(
+        `INSERT INTO pico_configuration (device_id,value) VALUES (?,?)
+      ON CONFLICT (device_id) DO UPDATE SET value=excluded.value`,
+      )
+      .run(id, JSON.stringify(state));
+    return state;
   }
   write(id: string, value: unknown) {
-    const device = this.device(id);
-    if (device.status !== "online" && device.status !== "degraded")
-      throw new HealthError(409, "This Pico is offline. Refresh after it reconnects.");
-    const current = this.get(id);
-    if (!current)
+    if (!online(this.device(id))) throw new HealthError(409, "This Pico is offline. Refresh after it reconnects.");
+    const saved = this.#read(id);
+    if (!saved)
       throw new HealthError(409, "Install the current imaging firmware over USB to configure this Pico over Wi-Fi.");
-    let wiring: PicoWiring;
+    const { transport, features, revision } = saved;
+    if (revision === Number.MAX_SAFE_INTEGER) throw new HealthError(409, "Pico revision exhausted");
+    let desired: PicoWiring;
     try {
-      wiring = configuredWiring(value, current.transport, current.features);
-    } catch (error) {
-      throw new HealthError(400, error instanceof Error ? error.message : "Invalid wiring");
+      desired = configuredWiring(value, transport, features);
+    } catch (reason) {
+      throw new HealthError(400, reason instanceof Error ? reason.message : "Invalid wiring");
     }
-    return this.save(id, { ...current, revision: current.revision + 1, wiring });
+    return this.#save(id, { ...saved, wiring: desired, revision: revision + 1 });
   }
   report(id: string, value: unknown) {
-    const f = new Fields(value, "Pico configuration report")
-      .only("features", "installId", "uniqueId", "transport", "appliedRevision", "wiring", "celsius", "sensorError")
-      .required(
-        "features",
-        "installId",
-        "uniqueId",
-        "transport",
-        "appliedRevision",
-        "wiring",
-        "celsius",
-        "sensorError",
-      );
-    const details = readReport(f);
-    const { features, uniqueId, installId, appliedRevision, wiring } = details;
-    const saved = this.get(id);
-    const current = saved?.installId === installId ? saved : null;
-    if (
-      current &&
-      (current.uniqueId !== uniqueId ||
-        current.transport !== details.transport ||
-        appliedRevision > current.revision ||
-        JSON.stringify(current.features) !== JSON.stringify(features))
-    )
-      throw new HealthError(409, "Pico configuration identity or revision does not match");
-    const acknowledged =
-      !current || (appliedRevision === current.revision && JSON.stringify(wiring) === JSON.stringify(current.wiring));
-    const configuration = this.save(id, {
-      ...details,
-      revision: current?.revision ?? appliedRevision,
-      appliedRevision: acknowledged ? appliedRevision : current.appliedRevision,
-      wiring: current?.wiring ?? wiring,
-      reportedWiring: wiring,
-    });
-    return { revision: configuration.revision, wiring: configuration.wiring };
+    const fields = new Fields(value, "Pico configuration report").only(...reportFields).required(...reportFields);
+    const incoming = readReport(fields);
+    const next = reconcile(this.get(id), incoming);
+    const { revision, wiring } = this.#save(id, next);
+    return { revision, wiring };
   }
 }

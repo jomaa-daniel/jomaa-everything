@@ -4,9 +4,8 @@ import { collections } from "./collections.js";
 import { panels, tabs } from "./workspace.js";
 import { updateCommands } from "./hints.js";
 
-function notice(text, state = "") {
-  $("notice").textContent = text;
-  $("notice").className = state;
+function notice(textContent, className = "") {
+  Object.assign($("notice"), { textContent, className });
 }
 export function mountDevices({ controller, workspace, createHealth, createImaging, emptyFilter, updateUIHints }) {
   const health = createHealth({
@@ -60,9 +59,9 @@ export function mountDevices({ controller, workspace, createHealth, createImagin
   }
 
   function error(reason, login = false) {
-    if (reason.status === 401 || reason.status === 403) {
-      endSession();
-      if (!login && !reason.missingAccess) return;
+    if ([401, 403].includes(reason.status)) {
+      if (!login && !reason.missingAccess) return endSession();
+      signedIn(false);
     }
     notice(reason.message || "Request failed", "error");
   }
@@ -223,14 +222,13 @@ export function mountDevices({ controller, workspace, createHealth, createImagin
       setBusy();
     }
   };
-  for (const button of [$("refresh"), $("detail-refresh")])
-    button.onclick = async () => {
-      try {
-        if (await load(true)) notice("Refreshed.");
-      } catch (reason) {
-        error(reason);
-      }
-    };
+  const reload = () =>
+    load(true)
+      .then((changed) => {
+        if (changed) notice("Refreshed.");
+      })
+      .catch(error);
+  $("refresh").onclick = $("detail-refresh").onclick = reload;
   async function start() {
     try {
       if (await load()) notice("Ready.");

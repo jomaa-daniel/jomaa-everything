@@ -1,88 +1,68 @@
-const isRecord = (value) =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-class BadResponse extends Error {
+class BadResponse extends SyntaxError {
   name = "BadResponse";
 }
-
-function expect(condition) {
-  if (!condition) throw new BadResponse();
+export function expect(valid) {
+  if (!valid) throw new BadResponse();
 }
-
-function parseFeatures(value) {
-  expect(
-    isRecord(value) &&
-      typeof value.brightness === "boolean" &&
-      typeof value.colorTemperature === "boolean" &&
-      typeof value.color === "boolean",
-  );
-  return {
-    brightness: value.brightness,
-    colorTemperature: value.colorTemperature,
-    color: value.color,
-  };
-}
-
-function parseTarget(value) {
-  expect(
-    isRecord(value) &&
-      typeof value.id === "string" &&
-      typeof value.name === "string" &&
-      typeof value.kind === "string",
-  );
-  const members = value.kind === "room" ? value.members : [];
-  expect(
-    Array.isArray(members) && members.every((id) => typeof id === "string"),
-  );
-  return {
-    id: value.id,
-    name: value.name,
-    kind: value.kind,
-    members: [...members],
-    features: parseFeatures(value.features),
-  };
-}
-
-function parseTargets(value) {
-  expect(isRecord(value) && Array.isArray(value.targets));
-  return value.targets.map(parseTarget);
-}
-
-function parseLightState(value) {
-  expect(
-    isRecord(value) &&
-      typeof value.on === "boolean" &&
-      typeof value.brightness === "number" &&
-      typeof value.colorTemperaturePct === "number",
-  );
-  return {
-    on: value.on,
-    brightness: value.brightness,
-    colorTemperaturePct: value.colorTemperaturePct,
-  };
-}
-
-function parseFailed(value) {
+export const isRecord = (value) =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+function record(value) {
   expect(isRecord(value));
-  return Object.fromEntries(
-    Object.entries(value).map(([id, reason]) => {
-      expect(typeof reason === "string");
-      return [id, reason];
-    }),
-  );
+  return value;
+}
+function text(value) {
+  expect(typeof value === "string");
+  return value;
+}
+function flag(value) {
+  expect(typeof value === "boolean");
+  return value;
+}
+function number(value) {
+  expect(Number.isFinite(value));
+  return value;
 }
 
-function parseObservation(value) {
-  expect(isRecord(value) && isRecord(value.devices));
+function inventoryItem(item) {
+  const { id, name, kind, members, features } = record(item);
+  const capabilities = record(features);
+  const children = kind === "room" ? members : [];
+  expect(Array.isArray(children));
   return {
-    devices: Object.fromEntries(
-      Object.entries(value.devices).map(([id, state]) => [
-        id,
-        parseLightState(state),
-      ]),
-    ),
-    failed: parseFailed(value.failed),
+    id: text(id),
+    name: text(name),
+    kind: text(kind),
+    members: children.map(text),
+    features: {
+      brightness: flag(capabilities.brightness),
+      color: flag(capabilities.color),
+      colorTemperature: flag(capabilities.colorTemperature),
+    },
   };
 }
+export function parseTargets(payload) {
+  const { targets } = record(payload);
+  expect(Array.isArray(targets));
+  return targets.map(inventoryItem);
+}
+function entries(map, decode) {
+  return Object.fromEntries(
+    Object.entries(record(map)).map(([id, value]) => [id, decode(value)]),
+  );
+}
+export const parseFailed = (reasons) => entries(reasons, text);
 
-export { expect, isRecord, parseTargets, parseObservation, parseFailed };
+export function parseObservation(payload) {
+  const { devices, failed } = record(payload);
+  return {
+    failed: parseFailed(failed),
+    devices: entries(devices, (value) => {
+      const { on, brightness, colorTemperaturePct } = record(value);
+      return {
+        on: flag(on),
+        brightness: number(brightness),
+        colorTemperaturePct: number(colorTemperaturePct),
+      };
+    }),
+  };
+}

@@ -6,16 +6,26 @@ const powerOnly = Object.freeze({
 
 const featuresOf = (targets, id) => targets.get(id)?.features ?? powerOnly;
 
-function deviceIds(targets, id, seen = new Set()) {
-  const target = targets.get(id);
-  if (!isRoom(target)) return [id];
-  if (seen.has(id)) return [];
-  seen.add(id);
-  return target.members.flatMap((member) => deviceIds(targets, member, seen));
+function expand(targets, selected) {
+  const visited = new Set();
+  const pending = [...selected].reverse();
+  const devices = [];
+  while (pending.length) {
+    const id = pending.pop();
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const target = targets.get(id);
+    if (isRoom(target)) pending.push(...target.members.toReversed());
+    else devices.push(id);
+  }
+  return devices;
 }
 
+function deviceIds(targets, id) {
+  return expand(targets, [id]);
+}
 export function selectedDevices({ targets, selected }) {
-  return [...new Set(selected.flatMap((id) => deviceIds(targets, id)))];
+  return expand(targets, selected);
 }
 
 export function describeSelection(state) {
@@ -61,11 +71,18 @@ export function summarize({ devices, targets, failed }) {
   };
 }
 
-export function deviceStatus({ pending, failed, devices }, id) {
-  if (pending.has(id)) return "pending";
-  if (Object.hasOwn(failed, id)) return "offline";
-  if (!devices || !Object.hasOwn(devices, id)) return "unknown";
-  return devices[id].on ? "on" : "off";
+export const Status = Object.freeze({
+  offline: "offline",
+  pending: "pending",
+  unknown: "unknown",
+  on: "on",
+  off: "off",
+});
+export function deviceStatus(state, id) {
+  if (state.pending.has(id)) return Status.pending;
+  if (Object.hasOwn(state.failed, id)) return Status.offline;
+  const device = state.devices?.[id];
+  return device ? (device.on ? Status.on : Status.off) : Status.unknown;
 }
 
 export { featuresOf, deviceIds };

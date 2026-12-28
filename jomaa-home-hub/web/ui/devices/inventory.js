@@ -1,38 +1,87 @@
-import { $, element, restoreFocus } from "../dom.js";
+import { $, element, restoreFocus, action } from "../dom.js";
 import { assign } from "./actions.js";
 import { panels } from "./workspace.js";
-import { plural } from "./labels.js";
+import { deviceCount } from "./labels.js";
 export function inventoryView({ controller, workspace, health, setBusy, update, showTab, emptyFilter }) {
+  const filters = [
+    {
+      control: $("capability-filter"),
+      choices: (list) => list.capability,
+      get: () => workspace.filters.capability,
+      empty: "Not reported",
+      set: (value) => {
+        workspace.filters.capability = value;
+      },
+    },
+    {
+      control: $("group-filter"),
+      choices: (list) => list.group,
+      get: () => workspace.filters.group,
+      empty: "No group",
+      set: (value) => {
+        workspace.filters.group = value;
+      },
+    },
+    {
+      control: $("status-filter"),
+      choices: (list) => list.status,
+      get: () => workspace.filters.status,
+      empty: "Not reported",
+      set: (value) => {
+        workspace.filters.status = value;
+      },
+    },
+  ];
   function renderFilters() {
-    const inventoryFilters = workspace.filters;
-
     const choices = controller.catalog.filterChoices();
-    for (const key of Object.keys(inventoryFilters)) {
-      const select = $(key + "-filter");
-      const values = [null, ...[...new Set(choices[key])].sort()];
-      if (!values.includes(inventoryFilters[key])) values.push(inventoryFilters[key]);
-      const serialized = JSON.stringify(values);
-      if (select.dataset.choices !== serialized) {
-        select.replaceChildren();
-        for (const value of values) {
-          const option = element(
-            "option",
-            value === null ? "All" : value === emptyFilter ? (key === "group" ? "No group" : "Not reported") : value,
-          );
-          option.value = JSON.stringify(value);
-          select.append(option);
-        }
-        select.dataset.choices = serialized;
+    for (const filter of filters) {
+      const { control, empty } = filter;
+      const selected = filter.get();
+      const distinct = new Set(filter.choices(choices));
+      const values = [null, ...Array.from(distinct).sort()];
+      if (selected !== null && !distinct.has(selected)) values.push(selected);
+      const changed =
+        values.length !== control.options.length ||
+        values.some((item, index) => JSON.stringify(item) !== control.options[index].value);
+      if (changed) {
+        const options = values.map(
+          (value) => new Option(value === null ? "All" : value === emptyFilter ? empty : value, JSON.stringify(value)),
+        );
+        control.replaceChildren(...options);
       }
-      select.value = JSON.stringify(inventoryFilters[key]);
+      control.value = JSON.stringify(selected);
     }
     $("status-filter-field").hidden = !controller.access.health;
-    $("clear-filters").hidden = Object.values(inventoryFilters).every((value) => value === null);
     const counts = controller.catalog.statusCounts();
-    $("device-summary").hidden = !controller.access.health || !counts.size;
-    $("device-summary").textContent = [...counts].map(([state, count]) => `${count} ${state}`).join(" · ");
+    const status = $("device-summary");
+    status.hidden = !controller.access.health || counts.size === 0;
+    status.textContent = Array.from(counts, ([label, count]) => count + " " + label).join(" · ");
+    $("clear-filters").hidden = !filters.some((filter) => filter.get() !== null);
   }
 
+  function groupOptions(device) {
+    const { groups } = controller.catalog;
+    if (!groups.length) {
+      const button = element("button", "+ Create a group", "quiet");
+      button.onclick = () => {
+        showTab(panels.groups);
+        $("group-name").focus();
+      };
+      return [button];
+    }
+    return groups.map(({ id, name }) => {
+      const label = element("label", undefined, "group-option");
+      const input = Object.assign(element("input"), {
+        type: "checkbox",
+        id: device.key + ":group:" + id,
+        value: id,
+        checked: device.groupIds.includes(id),
+        onchange: saveAssignment,
+      });
+      label.append(input, element("span", name));
+      return label;
+    });
+  }
   function renderEditor() {
     const device = workspace.device;
     $("device-editor").hidden = !device;
@@ -56,94 +105,68 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     $("editor-fields").hidden = !controller.access.manage;
     $("matter-group-form").hidden = controller.access.manage;
     if (controller.access.health) health.select(device);
-    const groups = $("assigned-groups");
-    groups.replaceChildren();
-    for (const group of controller.catalog.groups) {
-      const label = element("label", undefined, "group-option");
-      const checkbox = element("input");
-      checkbox.type = "checkbox";
-      checkbox.id = device.key + ":group:" + group.id;
-      checkbox.value = group.id;
-      checkbox.checked = device.groupIds.includes(group.id);
-      checkbox.addEventListener("change", saveAssignment);
-      label.append(checkbox, element("span", group.name));
-      groups.append(label);
-    }
-    if (!controller.catalog.groups.length) {
-      const create = element("button", "+ Create a group", "quiet");
-      create.addEventListener("click", () => {
-        showTab(panels.groups);
-        $("group-name").focus();
-      });
-      groups.append(create);
-    }
+    $("assigned-groups").replaceChildren(...groupOptions(device));
     setBusy();
   }
 
+  function rowStatus(device) {
+    const value = controller.catalog.status(device.key);
+    const missing = controller.access.health ? "Checking…" : "Health access required";
+    const status = element("td", value || missing, value ? "health-state " + value : "unassigned");
+    const details = controller.catalog.statusDetail(device.key);
+    if (details)
+      status.title = [details.statusSource, "Checked " + new Date(details.checkedAt).toLocaleString(), details.reason]
+        .filter(Boolean)
+        .join(" · ");
+    return status;
+  }
+  function categoryCell(device) {
+    const category = controller.catalog.types.find((type) => type.id === device.typeId);
+    const label = element("span", undefined, "category-name");
+    if (category) {
+      const swatch = element("span", undefined, "type-swatch");
+      swatch.style.setProperty("--type-hue", category.hue);
+      label.append(swatch);
+    }
+    label.append(element("span", category?.name || device.reportedType));
+    const cell = element("td");
+    cell.append(label);
+    return cell;
+  }
+  function deviceRow(device, index, visible) {
+    const selected = device.key === workspace.selected;
+    const row = element("tr", undefined, selected ? "selected" : undefined);
+    const open = () => selectDevice(device.key, true);
+    const button = action(undefined, "Edit " + device.name, "device-select", open);
+    button.id = device.key + ":select";
+    button.tabIndex = selected ? 0 : -1;
+    button.setAttribute("aria-pressed", String(selected));
+    button.append(element("span", device.name), element("span", device.profile.label, "device-source"));
+    button.onkeydown = (event) => {
+      const destinations = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: visible.length - 1 };
+      if (!Object.hasOwn(destinations, event.key)) return;
+      event.preventDefault();
+      selectDevice((visible[destinations[event.key]] ?? device).key);
+    };
+    row.onclick = (event) => {
+      if (!button.contains(event.target)) open();
+    };
+    row.insertCell().append(button);
+    const groups = element("td", device.groups.join(", ") || "—", device.groups.length ? undefined : "unassigned");
+    row.append(categoryCell(device), groups, rowStatus(device));
+    return row;
+  }
   function render() {
     renderFilters();
     const visible = workspace.visible();
-    const { selected: selectedKey, search: searchQuery, filters: inventoryFilters } = workspace;
-    $("device-count").textContent = controller.catalog.devices.length;
-    $("visible-count").textContent =
-      searchQuery || Object.values(inventoryFilters).some((value) => value !== null)
-        ? `${visible.length} of ${plural(controller.catalog.devices.length, "device")}`
-        : plural(controller.catalog.devices.length, "device");
-    $("selection-position").textContent = selectedKey
-      ? `${visible.findIndex((device) => device.key === selectedKey) + 1} / ${visible.length}`
-      : "";
-    const rows = $("assignment-rows");
-    rows.replaceChildren();
-    for (const device of visible) {
-      const row = element("tr");
-      row.classList.toggle("selected", device.key === selectedKey);
-      const name = element("td");
-      const select = element("button", undefined, "device-select");
-      select.id = device.key + ":select";
-      select.tabIndex = device.key === selectedKey ? 0 : -1;
-      select.setAttribute("aria-pressed", String(device.key === selectedKey));
-      select.setAttribute("aria-label", `Edit ${device.name}`);
-      select.append(element("span", device.name), element("span", device.profile.label, "device-source"));
-      select.addEventListener("click", () => selectDevice(device.key, true));
-      select.addEventListener("keydown", (event) => {
-        const index = visible.findIndex((entry) => entry.key === device.key);
-        let next = index;
-        if (event.key === "ArrowDown") next = Math.min(index + 1, visible.length - 1);
-        else if (event.key === "ArrowUp") next = Math.max(index - 1, 0);
-        else if (event.key === "Home") next = 0;
-        else if (event.key === "End") next = visible.length - 1;
-        else return;
-        event.preventDefault();
-        selectDevice(visible[next].key);
-      });
-      row.addEventListener("click", (event) => {
-        if (!event.target.closest("button")) selectDevice(device.key, true);
-      });
-      name.append(select);
-      const category = element("td");
-      const assigned = controller.catalog.types.find((type) => type.id === device.typeId);
-      const categoryName = element("span", undefined, "category-name");
-      if (assigned) {
-        const swatch = element("span", undefined, "type-swatch");
-        swatch.style.setProperty("--type-hue", assigned.hue);
-        categoryName.append(swatch);
-      }
-      categoryName.append(element("span", assigned?.name || device.reportedType));
-      category.append(categoryName);
-      const groups = device.groups;
-      row.append(name, category, element("td", groups.join(", ") || "—", groups.length ? undefined : "unassigned"));
-      const state = controller.catalog.status(device.key);
-      const stateCell = element(
-        "td",
-        state || (controller.access.health ? "Checking…" : "Health access required"),
-        state ? "health-state " + state : "unassigned",
-      );
-      const details = controller.catalog.statusDetail(device.key);
-      if (details)
-        stateCell.title = `${details.statusSource} · Checked ${new Date(details.checkedAt).toLocaleString()}${details.reason ? " · " + details.reason : ""}`;
-      row.append(stateCell);
-      rows.append(row);
-    }
+    const count = controller.catalog.devices.length;
+    const matches = visible.length;
+    const filtered = workspace.search || filters.some((filter) => filter.get() !== null);
+    $("device-count").textContent = count;
+    $("visible-count").textContent = (filtered ? matches + " of " : "") + deviceCount(count);
+    const index = visible.findIndex((device) => device.key === workspace.selected);
+    $("selection-position").textContent = index < 0 ? "" : index + 1 + " / " + matches;
+    $("assignment-rows").replaceChildren(...visible.map(deviceRow));
     $("assignment-table-wrap").hidden = !visible.length;
     $("devices-empty").hidden = !!controller.catalog.devices.length;
     $("devices-no-match").hidden = !(controller.catalog.devices.length && !visible.length);
@@ -206,9 +229,9 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     }
   };
   $("editor-back").onclick = closeEditor;
-  for (const key of Object.keys(workspace.filters)) {
-    $(key + "-filter").onchange = (event) => {
-      workspace.filters[key] = JSON.parse(event.target.value);
+  for (const filter of filters) {
+    filter.control.onchange = (event) => {
+      filter.set(JSON.parse(event.target.value));
       workspace.editorOpen = false;
       render();
     };

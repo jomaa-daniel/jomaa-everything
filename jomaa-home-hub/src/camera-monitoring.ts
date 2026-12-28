@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CameraError, CameraSources, type CameraConfig, type MonitoringConfig } from "./video/config.js";
 import { RecordingService, eventPath } from "./video/recordings.js";
-import { ActivityHistory, number } from "./video/history.js";
+import { ActivityHistory, eventWindow, number } from "./video/history.js";
 export { parseMonitoringConfig, type MonitoringConfig } from "./video/config.js";
 
 export class CameraMonitoring {
@@ -20,11 +20,11 @@ export class CameraMonitoring {
     this.#history = new ActivityHistory(config, this.#provider, () => this.now());
   }
   inventory() {
-    return {
-      enabled: this.config.enabled,
-      lookbackHours: this.config.history.lookbackHours,
-      maxClipSeconds: this.config.history.maxClipSeconds,
-    };
+    const {
+      enabled,
+      history: { lookbackHours, maxClipSeconds },
+    } = this.config;
+    return { enabled, lookbackHours, maxClipSeconds };
   }
 
   #state(id: string) {
@@ -36,20 +36,10 @@ export class CameraMonitoring {
     const state = this.#state(id);
     return state ? { state, items: [], before: null } : this.#history.history(id, before, signal);
   }
-  #range(start: string, end: string) {
-    const from = Number(start),
-      to = Number(end);
-    if (
-      !start ||
-      !end ||
-      !number(from) ||
-      !number(to) ||
-      to <= from ||
-      to > this.now() ||
-      to - from > this.config.history.maxClipSeconds
-    )
-      throw new CameraError(400, "Invalid recording range");
-    return { from, to };
+  #time(input: string, problem: string) {
+    const parsed = Number(input);
+    if (input && number(parsed) && parsed <= this.now()) return parsed;
+    throw new CameraError(400, problem);
   }
 
   async eventMedia(
@@ -66,17 +56,11 @@ export class CameraMonitoring {
     if (file === "snapshot.jpg") {
       if (event["has_snapshot"] !== true) throw new CameraError(404, "Snapshot not available");
       await this.#provider.send(req, res, `${eventPath}/${encodeURIComponent(eventID)}/${file}`, file, signal);
-    } else {
-      if (
-        event["has_clip"] !== true ||
-        !number(event["start_time"]) ||
-        event["start_time"] > this.now() ||
-        !(event["end_time"] === null || number(event["end_time"]))
-      )
-        throw new CameraError(404, "Recording not available");
-      const end = Math.min(event["end_time"] ?? this.now(), event["start_time"] + this.config.history.maxClipSeconds);
-      await this.recording(req, res, id, String(event["start_time"]), String(end), signal);
+      return;
     }
+    const range = eventWindow(event, this.now(), this.config.history.maxClipSeconds);
+    if (!range?.available) throw new CameraError(404, "Recording not available");
+    await this.recording(req, res, id, String(range.start), String(range.stop), signal);
   }
 
   async recording(
@@ -88,7 +72,10 @@ export class CameraMonitoring {
     signal: AbortSignal,
   ) {
     if (this.#state(id)) throw new CameraError(503, "Camera monitoring is not configured");
-    const { from, to } = this.#range(start, end);
+    const problem = "Invalid recording range";
+    const from = this.#time(start, problem),
+      to = this.#time(end, problem);
+    if (to <= from || to - from > this.config.history.maxClipSeconds) throw new CameraError(400, problem);
     await this.#provider.send(
       req,
       res,
@@ -100,8 +87,7 @@ export class CameraMonitoring {
 
   async snapshot(req: IncomingMessage, res: ServerResponse, id: string, start: string, signal: AbortSignal) {
     if (this.#state(id)) throw new CameraError(503, "Camera monitoring is not configured");
-    const time = Number(start);
-    if (!start || !number(time) || time > this.now()) throw new CameraError(400, "Invalid recording time");
+    const time = this.#time(start, "Invalid recording time");
     await this.#provider.send(
       req,
       res,

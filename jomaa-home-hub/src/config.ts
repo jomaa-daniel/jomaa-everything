@@ -59,13 +59,10 @@ export function loadConfig(path: string): Config {
 export function parseConfig(raw: string): Config {
   try {
     const top = new Fields(parseJson(raw), "config");
-    const c: Config = {
-      listen: top.string("listen") ?? domain.listen,
-      devices: top.list("devices").map(parseDevice),
-      rooms: top.list("rooms").map(parseRoom),
-    };
-    validateConfig(c);
-    return c;
+    const layout = new Layout();
+    const devices = top.list("devices").map((item, index) => layout.include(parseDevice(item, index)));
+    const rooms = top.list("rooms").map((item, index) => layout.room(parseRoom(item, index)));
+    return { listen: top.string("listen") ?? domain.listen, devices, rooms };
   } catch (err) {
     if (err instanceof JsonShapeError) {
       throw new Error(`config: ${err.message}`, { cause: err });
@@ -117,41 +114,32 @@ function parseDevice(raw: unknown, i: number): DeviceConfig {
 function parseRoom(raw: unknown, i: number): RoomConfig {
   const r = new Fields(raw, `room ${i + 1}`);
   const id = r.string("id") ?? "";
-  const members = r.list("members").map((m) => {
-    if (typeof m !== "string") {
-      throw new JsonShapeError(`room ${JSON.stringify(id)} members must be strings`);
-    }
-    return m;
-  });
+  const members: string[] = [];
+  for (const item of r.list("members")) {
+    if (typeof item !== "string") throw new JsonShapeError(`room ${JSON.stringify(id)} members must be strings`);
+    members.push(item);
+  }
   return { id, name: r.string("name") ?? "", members };
 }
 
-/** Checks ids and room references. */
-function validateConfig(c: Config): void {
-  const seen = new Set<string>();
-  const claim = (id: string) => {
-    if (!validID.test(id)) {
-      throw new JsonShapeError(`id ${JSON.stringify(id)} must be lowercase letters, digits and dashes`);
-    }
-    if (seen.has(id)) {
-      throw new JsonShapeError(`id ${JSON.stringify(id)} is used twice`);
-    }
-    seen.add(id);
-  };
-  for (const d of c.devices) {
-    claim(d.id);
+/** Resolve room membership against the devices and rooms already decoded. */
+class Layout {
+  readonly #targets = new Set<string>();
+  include<T extends DeviceConfig | RoomConfig>(entry: T): T {
+    const identifier = JSON.stringify(entry.id);
+    if (!validID.test(entry.id))
+      throw new JsonShapeError(`id ${identifier} must be lowercase letters, digits and dashes`);
+    if (this.#targets.has(entry.id)) throw new JsonShapeError(`id ${identifier} is used twice`);
+    this.#targets.add(entry.id);
+    return entry;
   }
-  for (const r of c.rooms) {
-    // Check members before claiming the room's own id, so a room can't
-    // contain itself and every reference points backwards (no cycles).
-    for (const m of r.members) {
-      if (!seen.has(m)) {
-        throw new JsonShapeError(
-          `room ${JSON.stringify(r.id)} lists ${JSON.stringify(m)}, which isn't a device or an earlier room`,
-        );
-      }
-    }
-    claim(r.id);
+  room(entry: RoomConfig) {
+    const missing = entry.members.find((id) => !this.#targets.has(id));
+    if (missing !== undefined)
+      throw new JsonShapeError(
+        `room ${JSON.stringify(entry.id)} lists ${JSON.stringify(missing)}, which isn't a device or an earlier room`,
+      );
+    return this.include(entry);
   }
 }
 
@@ -168,10 +156,11 @@ export interface ListenAddress {
 
 /** Splits a listen address like ":8080", "127.0.0.1:8080" or "[::1]:8080". */
 export function parseListen(listen: string): ListenAddress {
-  const m = /^(?:\[([^\]]+)\]|([^:]*)):(\d+)$/.exec(listen);
-  if (m === null || Number(m[3]) > 65535) {
+  const separator = listen.lastIndexOf(":");
+  const address = listen.slice(0, separator);
+  const port = listen.slice(separator + 1);
+  const bracketed = address.startsWith("[") && address.endsWith("]") && address.length > 2;
+  if (separator < 0 || (!bracketed && address.includes(":")) || !/^\d+$/.test(port) || Number(port) > 65535)
     throw new Error(`config: listen ${JSON.stringify(listen)} must look like host:port or :port`);
-  }
-  const host = m[1] ?? m[2] ?? "";
-  return { host: host === "" ? null : host, port: Number(m[3]) };
+  return { host: bracketed ? address.slice(1, -1) : address || null, port: Number(port) };
 }

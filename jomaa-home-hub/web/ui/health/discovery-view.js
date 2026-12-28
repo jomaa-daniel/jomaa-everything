@@ -1,21 +1,23 @@
-import { $, element as node } from "../dom.js";
-export function renderDiscovered(found, beginPairing) {
-  $("scan-results").replaceChildren();
-  for (const device of found) {
-    const item = node("li", undefined, "discovered-device");
-    item.append(node("strong", device.deviceName || "Matter device"));
-    item.append(node("span", device.addresses.join(", ") || device.instanceName, "muted network-address"));
-    item.append(
-      node("span", device.commissioningMode > 0 ? "Ready to pair" : "Pairing mode is off", "discovery-state"),
-    );
-    const button = node("button", "Pair and register", "primary");
-    button.disabled = device.commissioningMode === 0;
-    button.addEventListener("click", () => beginPairing(device));
-    item.append(button);
-    $("scan-results").append(item);
-  }
-  $("scan-empty").hidden = found.length > 0;
-  $("scan-status").textContent = found.length
-    ? `${found.length} ${found.length === 1 ? "device" : "devices"} found · Looking for more…`
-    : "Looking for devices…";
+import { $, element } from "../dom.js";
+import { deviceCount } from "../devices/labels.js";
+function result(device, pair) {
+  const { addresses, instanceName, commissioningMode, deviceName } = device;
+  const available = commissioningMode > 0;
+  const item = element("li", undefined, "discovered-device");
+  const button = element("button", "Pair and register", "primary");
+  button.disabled = !available;
+  button.onclick = () => pair(device);
+  item.append(
+    element("strong", deviceName || "Matter device"),
+    element("span", addresses.join(", ") || instanceName, "muted network-address"),
+    element("span", available ? "Ready to pair" : "Pairing mode is off", "discovery-state"),
+    button,
+  );
+  return item;
+}
+export function renderDiscovered(devices, pair) {
+  const count = devices.length;
+  $("scan-empty").hidden = !!count;
+  $("scan-status").textContent = count ? deviceCount(count) + " found · Looking for more…" : "Looking for devices…";
+  $("scan-results").replaceChildren(...devices.map((device) => result(device, pair)));
 }

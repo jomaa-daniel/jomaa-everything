@@ -1,7 +1,7 @@
 import { $, showStrip, setText, denied } from "./dom.js";
 import { clearMonitor } from "/manage/pin-monitor.js";
 import { RequestScope } from "/home/request-scope.js";
-import { simulationInputs } from "./simulation-input.js";
+import { simulationInputs, inputControls, isAutomatic } from "./simulation-input.js";
 import { displayResults } from "./simulation-view.js";
 
 export function simulator(scene, session, observations) {
@@ -33,35 +33,26 @@ export function simulator(scene, session, observations) {
   }
 
   function schedule() {
-    const selection = scene.selection;
-    if (!selection?.virtual) return;
-    const { diagram } = scene;
-    const { catalog, wiring, shared } = selection;
-    diagram.controls = {
-      ...diagram.controls,
-      temperature: $("sim-temp").value,
-      mode: $("sim-mode").value,
-      duty: $("sim-duty").value,
-      pwmInverted: $("sim-polarity").value === "inverted",
-    };
+    const selected = scene.selection;
+    if (!selected?.virtual) return;
+    const values = inputControls();
+    scene.diagram.controls = { ...scene.diagram.controls, ...values };
     scene.save();
     clearTimeout(timer);
     request.cancel();
-    const profile = catalog.simulation;
-    const auto = $("sim-mode").value === "auto";
-    $("sim-temperature").hidden = !wiring.sensor.enabled;
-    $("sim-manual").hidden = auto;
-    setText("sim-degrees", $("sim-temp").value + " °C");
-    setText("sim-percent", $("sim-duty").value + "%");
-    setText(
-      "sim-curve",
-      auto
-        ? wiring.sensor.enabled
-          ? `0% at ${profile.idleCelsius} °C · 100% at ${profile.fullCelsius} °C. Missing sensor feedback requests 100%.`
-          : "No sensor. Automatic mode requests 100%."
-        : "",
-    );
-    setText("sim-state", shared ? "Updating copy…" : "Running firmware…");
+    const sensor = selected.wiring.sensor.enabled;
+    const profile = selected.catalog.simulation;
+    const automatic = isAutomatic(values);
+    $("sim-manual").hidden = automatic;
+    $("sim-temperature").hidden = !sensor;
+    setText("sim-percent", values.duty + "%");
+    setText("sim-degrees", values.temperature + " °C");
+    const endpoints = "0% at " + profile.idleCelsius + " °C · 100% at " + profile.fullCelsius + " °C.";
+    const curve = sensor
+      ? endpoints + " Missing sensor feedback requests 100%."
+      : "No sensor. Automatic mode requests 100%.";
+    setText("sim-curve", automatic ? curve : "");
+    setText("sim-state", selected.shared ? "Updating copy…" : "Running firmware…");
     timer = setTimeout(run, profile.inputDelayMilliseconds);
   }
 

@@ -1,144 +1,107 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { Fields, parseJson } from "../json.js";
-import { imageConfigFile, imageSettings } from "../picos.js";
-import { isWifiTransport } from "../pico-pins.js";
+import { imageConfig, imageSettings, ImageSection } from "../images/options.js";
+import { isWifiTransport, type WifiTransport } from "../pico-pins.js";
 import { simulatedWiring, type PicoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
-import { HealthError } from "./store.js";
+import { HealthError } from "./reporter.js";
 
-const config = new Fields(parseJson(readFileSync(imageConfigFile, "utf8")), "images");
-const simulator = new Fields(config.value("simulation"), "simulation");
-function positive(key: string) {
-  const value = simulator.int(key);
-  if (value === null || value <= 0) throw new Error("Invalid simulator setting " + key);
-  return value;
+const limits = new ImageSection(imageConfig().value("simulation"), "simulator");
+const command = limits.command();
+const capacity = limits.positive("maxConcurrent");
+const fanCount = limits.positive("maxFans");
+const travel = limits.positive("maxEncoderSteps");
+const maximum = limits.positive("maxCelsius");
+const minimum = limits.int("minCelsius");
+const execute = promisify(execFile);
+
+function invalid(): never {
+  throw new HealthError(400, "Invalid simulator inputs");
 }
-const maxConcurrent = positive("maxConcurrent");
-const maxFans = positive("maxFans");
-const maxEncoderSteps = positive("maxEncoderSteps");
-const minCelsius = simulator.int("minCelsius");
-const maxCelsius = positive("maxCelsius");
-const command = simulator.list("command").filter((arg): arg is string => typeof arg === "string" && arg.length > 0);
-const run = promisify(execFile);
-let jobs = 0;
+function bounded(value: number | null, min: number, max: number) {
+  return value !== null && value >= min && value <= max ? value : invalid();
+}
 
-function simulationRequest(value: unknown) {
-  const input = new Fields(value, "simulation").only(
-    "wiring",
-    "transport",
-    "temperature",
-    "sensorPowered",
-    "automatic",
-    "pwmInverted",
-    "percent",
-    "fans",
-    "encoderPowered",
-    "encoderSteps",
-    "encoderClicks",
-    "buttonClicks",
-  );
-  const temperature = input.number("temperature"),
-    percent = input.int("percent"),
-    automatic = input.bool("automatic"),
-    pwmInverted = input.bool("pwmInverted"),
-    sensorPowered = input.bool("sensorPowered"),
-    encoderPowered = input.bool("encoderPowered"),
-    encoderSteps = input.int("encoderSteps"),
-    encoderClicks = input.has("encoderClicks") ? input.int("encoderClicks") : 0,
-    buttonClicks = input.has("buttonClicks") ? input.int("buttonClicks") : 0;
-  if (
-    minCelsius === null ||
-    temperature === null ||
-    temperature < minCelsius ||
-    temperature > maxCelsius ||
-    percent === null ||
-    percent < 0 ||
-    percent > 100 ||
-    automatic === null ||
-    pwmInverted === null ||
-    sensorPowered === null ||
-    encoderPowered === null ||
-    encoderSteps === null ||
-    Math.abs(encoderSteps) > maxEncoderSteps ||
-    encoderClicks === null ||
-    encoderClicks < 0 ||
-    encoderClicks > maxEncoderSteps ||
-    buttonClicks === null ||
-    buttonClicks < 0 ||
-    buttonClicks > 2 ||
-    !Array.isArray(input.value("fans")) ||
-    input.list("fans").length > maxFans
-  )
-    throw new HealthError(400, "Invalid simulator inputs");
-  const transport = input.string("transport");
-  if (!isWifiTransport(transport)) throw new HealthError(400, "Invalid virtual board transport");
-  let wiring: PicoWiring;
-  let fans;
-  try {
-    wiring = simulatedWiring(input.value("wiring"), transport);
-    if (encoderClicks && (!encoderPowered || !wiring.encoder.enabled || wiring.encoder.sw === undefined))
-      throw new Error("Power the rotary encoder and connect SW before clicking");
-    if (buttonClicks && !wiring.button) throw new Error("Connect a momentary button before clicking");
-    const channels = new Map<number, number | null>();
-    fans = input.list("fans").map((item) => {
-      const f = new Fields(item, "virtual fan")
-        .only("supplyVolts", "ratedVolts", "tach", "pwm", "override")
-        .required("supplyVolts", "ratedVolts", "tach", "pwm", "override");
-      const supplyVolts = f.number("supplyVolts");
-      const ratedVolts = f.number("ratedVolts");
-      if (supplyVolts === null || ratedVolts === null || ratedVolts <= 0 || supplyVolts < 0 || supplyVolts > ratedVolts)
-        throw new Error("Invalid fan supply");
-      const { fan } = simulatedWiring(
-        { ...wiring, fan: { enabled: true, pwm: f.value("pwm"), tach: f.value("tach") } },
-        transport,
-      );
-      const override = f.int("override");
-      if (override !== null && (override < 0 || override > 100)) throw new Error("PWM duty must be 0–100%");
-      if (channels.has(fan.pwm) && channels.get(fan.pwm) !== override) throw new Error("Shared PWM pins need one duty");
-      channels.set(fan.pwm, override);
-      return { pwm: fan.pwm, tach: fan.tach, supplyVolts, ratedVolts, override };
-    });
-  } catch (error) {
-    throw new HealthError(400, error instanceof Error ? error.message : "Invalid pins");
-  }
+/** A PWM channel can drive several simulated fans, all with the same requested duty. */
+function fanBank(items: readonly unknown[], wiring: PicoWiring, transport: WifiTransport) {
+  const duties = new Map<number, number | null>();
+  const keys = ["supplyVolts", "ratedVolts", "tach", "pwm", "override"];
+  return items.map((item) => {
+    const source = new Fields(item, "virtual fan").only(...keys).required(...keys);
+    const supplyVolts = source.number("supplyVolts");
+    const ratedVolts = source.number("ratedVolts");
+    if (!ratedVolts || supplyVolts === null || supplyVolts < 0 || ratedVolts < supplyVolts)
+      throw new Error("Invalid fan supply");
+    const pins = { enabled: true, pwm: source.value("pwm"), tach: source.value("tach") };
+    const { pwm, tach } = simulatedWiring({ ...wiring, fan: pins }, transport).fan;
+    const override = source.int("override");
+    if (override !== null && (override < 0 || override > 100)) throw new Error("PWM duty must be 0–100%");
+    if (duties.has(pwm) && duties.get(pwm) !== override) throw new Error("Shared PWM pins need one duty");
+    duties.set(pwm, override);
+    return { pwm, tach, supplyVolts, ratedVolts, override };
+  });
+}
+function readControls(source: Fields) {
+  const clicks = (key: string, limit: number) => (source.has(key) ? bounded(source.int(key), 0, limit) : 0);
   return {
-    wiring,
-    transport,
-    temperature,
-    percent,
-    automatic,
-    pwmInverted,
-    sensorPowered,
-    fans,
-    encoderPowered,
-    encoderSteps,
-    encoderClicks,
-    buttonClicks,
+    temperature: bounded(source.number("temperature"), minimum ?? invalid(), maximum),
+    percent: bounded(source.int("percent"), 0, 100),
+    sensorPowered: source.bool("sensorPowered") ?? invalid(),
+    automatic: source.bool("automatic") ?? invalid(),
+    pwmInverted: source.bool("pwmInverted") ?? invalid(),
+    encoderPowered: source.bool("encoderPowered") ?? invalid(),
+    encoderSteps: bounded(source.int("encoderSteps"), -travel, travel),
+    encoderClicks: clicks("encoderClicks", travel),
+    buttonClicks: clicks("buttonClicks", 2),
   };
 }
-
-export async function simulate(value: unknown) {
-  const input = simulationRequest(value);
-  const [program, ...args] = command;
-  if (!program) throw new HealthError(503, "Simulator unavailable");
-  if (jobs >= maxConcurrent) throw new HealthError(429, "Simulator busy. Try again.");
-  const limits = imageSettings();
-  jobs++;
+function simulationRequest(value: unknown) {
+  const source = new Fields(value, "simulation");
+  const input = readControls(source);
+  source.only("transport", "wiring", "fans", ...Object.keys(input));
+  const items = source.value("fans");
+  if (!Array.isArray(items) || items.length > fanCount) invalid();
+  const transport = source.string("transport");
+  if (!isWifiTransport(transport)) throw new HealthError(400, "Invalid virtual board transport");
   try {
-    const job = run(program, args, {
-      cwd: releaseRoot,
-      timeout: limits.commandTimeoutSeconds * 1000,
-      maxBuffer: limits.maxOutputBytes,
-      env: { PATH: process.env["PATH"] },
-      encoding: "utf8",
-    });
-    job.child.stdin?.on("error", () => {}).end(JSON.stringify(input));
-    return parseJson((await job).stdout);
-  } catch {
-    throw new HealthError(503, "The virtual Pico could not complete this run");
-  } finally {
-    jobs--;
+    const wiring = simulatedWiring(source.value("wiring"), transport);
+    const liveSwitch = input.encoderPowered && wiring.encoder.enabled && wiring.encoder.sw !== undefined;
+    if (input.encoderClicks > 0 && !liveSwitch)
+      throw new Error("Power the rotary encoder and connect SW before clicking");
+    if (input.buttonClicks > 0 && !wiring.button) throw new Error("Connect a momentary button before clicking");
+    return { ...input, wiring, transport, fans: fanBank(items, wiring, transport) };
+  } catch (reason) {
+    throw new HealthError(400, reason instanceof Error ? reason.message : "Invalid pins");
   }
+}
+class Simulator {
+  #busy = 0;
+  async run(input: ReturnType<typeof simulationRequest>) {
+    const [program, ...args] = command;
+    if (!program) throw new HealthError(503, "Simulator unavailable");
+    if (this.#busy >= capacity) throw new HealthError(429, "Simulator busy. Try again.");
+    const { commandTimeoutSeconds, maxOutputBytes } = imageSettings();
+    this.#busy++;
+    try {
+      const result = execute(program, args, {
+        env: { PATH: process.env["PATH"] },
+        encoding: "utf8",
+        cwd: releaseRoot,
+        timeout: 1000 * commandTimeoutSeconds,
+        maxBuffer: maxOutputBytes,
+      });
+      result.child.stdin?.on("error", () => {}).end(JSON.stringify(input));
+      const { stdout } = await result;
+      return parseJson(stdout);
+    } catch {
+      throw new HealthError(503, "The virtual Pico could not complete this run");
+    } finally {
+      this.#busy--;
+    }
+  }
+}
+const simulator = new Simulator();
+export async function simulate(value: unknown) {
+  return simulator.run(simulationRequest(value));
 }

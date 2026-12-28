@@ -24,12 +24,10 @@ export class Cameras {
   }
 
   static load(): Cameras {
-    const config = parseCameraConfig(readFileSync(new URL(settings.cameraConfigFile, releaseRoot), "utf8"));
-    const monitoring = new CameraMonitoring(
-      parseMonitoringConfig(readFileSync(new URL(settings.cameraMonitoringConfigFile, releaseRoot), "utf8")),
-      config,
-    );
-    return new Cameras(config, process.env, fetch, monitoring);
+    const file = (path: string) => readFileSync(new URL(path, releaseRoot), "utf8");
+    const config = parseCameraConfig(file(settings.cameraConfigFile));
+    const history = parseMonitoringConfig(file(settings.cameraMonitoringConfigFile));
+    return new Cameras(config, process.env, fetch, new CameraMonitoring(history, config));
   }
 
   inventory() {

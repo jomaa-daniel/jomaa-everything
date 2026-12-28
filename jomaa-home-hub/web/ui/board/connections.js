@@ -1,5 +1,6 @@
 import { ground, sensorSupply, vsys, $ } from "./dom.js";
 import { Signal } from "/debug/pico-pins.js";
+import { rail, componentFor, components, picoParts } from "/manage/circuit.js";
 import { matchesBus, terminalFor } from "/debug/wiring-draft.js";
 import { supplyVoltage, createsLoop, powerPath, reachesHeader, loadPath, hasCommonGround } from "./power.js";
 
@@ -20,18 +21,21 @@ export function connectionsFor(scene, selection) {
     );
   }
   function showSupplyWarning() {
-    const pin = powerTarget(canvas.querySelector('[data-port="vsys"]'));
+    const terminal = canvas.querySelector('[data-port="vsys"]');
+    const source = powerTarget(terminal);
+    const message = source ? voltageWarning(source) : "";
     const warning = $("vsys-warning");
-    warning.textContent = pin ? voltageWarning(pin) : "";
-    warning.hidden = !warning.textContent;
+    warning.hidden = !message;
+    warning.textContent = message;
   }
-  function powerType(port) {
-    if (port.dataset.port === vsys) return "external";
-    if (port.dataset.source) return "return";
-    if (port.dataset.kind) return port.dataset.kind;
-    if (port.dataset.port === "fan-power") return "external";
-    if (port.dataset.port === "fan-ground") return "return";
-    return port.dataset.port === "vdd" ? sensorSupply : ground;
+  const fixedPorts = new Map([
+    [vsys, rail.external],
+    ["fan-power", rail.external],
+    ["fan-ground", rail.negative],
+    ["vdd", sensorSupply],
+  ]);
+  function powerType({ dataset }) {
+    return dataset.source ? rail.negative : (dataset.kind ?? fixedPorts.get(dataset.port) ?? ground);
   }
   function sourceType(source) {
     return (
@@ -77,7 +81,7 @@ export function connectionsFor(scene, selection) {
     )
       return false;
     if (type === Signal.Pwm || type === Signal.Tach) return true;
-    if (type === "analog") return [26, 27, 28].includes(gpio);
+    if (type === rail.analog) return [26, 27, 28].includes(gpio);
     if (type !== Signal.Sda && type !== Signal.Scl) return false;
     const other = port.closest(".part").querySelector(type === Signal.Sda ? '[data-kind="scl"]' : '[data-kind="sda"]');
     const partner = other ? gpioFor(other) : null;
@@ -98,7 +102,7 @@ export function connectionsFor(scene, selection) {
   function pair(a, b) {
     if (!a || !b || a === b || attached(a) || attached(b)) return null;
     // Header grounds accept a return lead and can also feed a ground terminal.
-    const input = (button) => button.dataset.signal || (button.dataset.port && !button.dataset.source);
+    const input = ({ dataset }) => dataset.signal || (dataset.port && !dataset.source);
     const terminal = input(a) ? a : input(b) ? b : a.dataset.port ? a : b;
     const pin = terminal === a ? b : a;
     const { signal, port } = terminal.dataset;
@@ -142,33 +146,41 @@ export function connectionsFor(scene, selection) {
       ? ""
       : `Set the strip supply to ${selection().catalog.strip.supplyVolts} V`;
   }
+  function headerCircuit(positive, negative) {
+    const path = new Set();
+    const trace = (port) => {
+      path.add(port);
+      return powerTarget(port);
+    };
+    return reachesHeader(positive, trace) && reachesHeader(negative, trace) ? path : null;
+  }
+
+  function poweredPorts(part, board) {
+    const high = part.querySelector('[data-port="vdd"],[data-port][data-kind="3V3"]');
+    if (high) {
+      const ground = part.querySelector('[data-port="sensor-ground"],[data-port][data-kind="GND"]');
+      return headerCircuit(high, ground);
+    }
+    const component = componentFor(part);
+    const path = loadPath(part, powerTarget);
+    if (component === components.fan) {
+      const spinning = !!path && (!selection().virtual || scene.motorSpeeds.get(part) > 0);
+      part.querySelector(".rotor").classList.toggle("spinning", spinning);
+      if (!spinning) return null;
+    }
+    if (component === picoParts.strip && stripPower(board, path)) return null;
+    return path?.ports;
+  }
+
   function powerFlow() {
     const board = boardPower();
-    const flowing = new Set(board?.ports);
+    const visible = new Set(board?.ports);
     for (const part of scene.parts) {
-      if (part.hidden || part.dataset.rail || part === $("pico-board")) continue;
-      const input = part.querySelector('[data-port="vdd"],[data-port][data-kind="3V3"]');
-      if (input) {
-        const back = part.querySelector('[data-port="sensor-ground"],[data-port][data-kind="GND"]');
-        const branch = new Set();
-        const read = (port) => {
-          branch.add(port);
-          return powerTarget(port);
-        };
-        if (reachesHeader(input, read) && reachesHeader(back, read)) for (const port of branch) flowing.add(port);
-        continue;
-      }
-      const path = loadPath(part, powerTarget);
-      if (part.dataset.kind === "fan") {
-        const rotor = part.querySelector(".rotor");
-        const running = path && (!selection().virtual || scene.motorSpeeds.get(part) > 0);
-        rotor.classList.toggle("spinning", Boolean(running));
-        if (!running) continue;
-      }
-      if (part.dataset.kind === "strip" && stripPower(board, path)) continue;
-      if (path) for (const port of path.ports) flowing.add(port);
+      if (!part.matches(".part:not([hidden]):not([data-rail])")) continue;
+      const circuit = poweredPorts(part, board);
+      if (circuit) for (const terminal of circuit) visible.add(terminal);
     }
-    return flowing;
+    return visible;
   }
 
   return {

@@ -1,4 +1,4 @@
-import { $ } from "/home/accounts.js";
+import { $ } from "./ui/dom.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 import { CameraController } from "/cameras/controller.js";
@@ -12,33 +12,37 @@ const view = new CameraView({
 
 const controller = new CameraController({
   gateway: cameraGateway(createJsonClient()),
-  clock: {
-    setTimeout: (callback, delay) => window.setTimeout(callback, delay),
-    clearTimeout: (timer) => window.clearTimeout(timer),
-    now: Date.now,
-  },
+  clock: { setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window), now: Date.now },
   requests: new RequestScope(),
-  render: (state) => view.render(state),
+  render: view.render.bind(view),
 });
 
-$("login-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const username = $("username").value.trim();
-  const password = $("password").value;
+function submit(form, handle) {
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    handle();
+  });
+}
+submit($("login-form"), () => {
+  const credentials = { password: $("password").value };
   $("password").value = "";
-  void controller.signIn({ password, ...(username ? { username } : {}) });
+  const username = $("username").value.trim();
+  if (username) credentials.username = username;
+  void controller.signIn(credentials);
 });
-$("logout").addEventListener("click", () => controller.signOut());
-$("refresh").addEventListener("click", () => controller.refresh());
-$("history-camera").addEventListener("change", (event) => controller.selectCamera(event.target.value));
-$("history-kind").addEventListener("change", (event) => controller.setKind(event.target.value));
-$("history-older").addEventListener("click", () => controller.older());
-$("history-latest").addEventListener("click", () => controller.latest());
-$("close-recording").addEventListener("click", () => controller.closeRecording());
-$("recording-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  controller.playRange(new Date($("recording-start").value).getTime() / 1000, Number($("recording-length").value));
+submit($("recording-form"), () => {
+  const start = Date.parse($("recording-start").value);
+  controller.playRange(start / 1000, $("recording-length").valueAsNumber);
 });
+$("logout").onclick = () => controller.signOut();
+$("refresh").onclick = () => controller.refresh();
+$("history-older").onclick = () => controller.older();
+$("history-latest").onclick = () => controller.latest();
+$("close-recording").onclick = () => controller.closeRecording();
+const camera = $("history-camera"),
+  kind = $("history-kind");
+camera.onchange = () => controller.selectCamera(camera.value);
+kind.onchange = () => controller.setKind(kind.value);
 window.addEventListener("pagehide", () => controller.stop());
 window.addEventListener("pageshow", () => controller.start());
 void controller.start();

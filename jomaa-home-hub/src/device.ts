@@ -51,16 +51,16 @@ export class InvalidCommandError extends Error {
 }
 
 /** Rejects empty commands and out-of-range values. */
-export function validate(c: Command): void {
-  if (c.on === null && c.brightness === null && c.colorTemperaturePct === null && c.color === null) {
+export function validate(command: Command): void {
+  const { on, brightness, colorTemperaturePct, color } = command;
+  if ([on, brightness, colorTemperaturePct, color].every((value) => value === null))
     throw new InvalidCommandError("no fields set");
+  function check(field: string, value: number | null, minimum: number) {
+    if (value !== null && !(value >= minimum && value <= 100))
+      throw new InvalidCommandError(`${field} must be ${minimum}-100`);
   }
-  if (c.brightness !== null && (c.brightness < 1 || c.brightness > 100)) {
-    throw new InvalidCommandError("brightness must be 1-100");
-  }
-  if (c.colorTemperaturePct !== null && (c.colorTemperaturePct < 0 || c.colorTemperaturePct > 100)) {
-    throw new InvalidCommandError("colorTemperaturePct must be 0-100");
-  }
+  check("brightness", brightness, 1);
+  check("colorTemperaturePct", colorTemperaturePct, 0);
 }
 
 /** Power-off takes precedence. Only send fields implemented by this device. */
@@ -75,6 +75,24 @@ export function applicable(command: Command, capabilities: Features): Command {
   };
 }
 
+/** All drivers send power before level and color, stopping at the first rejected operation. */
+export async function applyLight(
+  command: Command,
+  features: Features,
+  output: {
+    power(on: boolean): Promise<void>;
+    level(brightness: number): Promise<void>;
+    white(percent: number): Promise<void>;
+    color(value: RGB): Promise<void>;
+  },
+) {
+  const change = applicable(command, features);
+  if (change.on !== null) await output.power(change.on);
+  if (change.brightness !== null) await output.level(change.brightness);
+  if (change.colorTemperaturePct !== null) await output.white(change.colorTemperaturePct);
+  if (change.color !== null) await output.color(change.color);
+}
+
 /** A color, written in JSON as "#rrggbb". */
 export class RGB {
   constructor(
@@ -85,20 +103,18 @@ export class RGB {
 
   /** Parses "#rrggbb". */
   static parse(s: string): RGB {
-    if (!/^#[0-9a-fA-F]{6}$/.test(s)) {
-      throw new InvalidCommandError("color must look like #rrggbb");
-    }
-    const n = parseInt(s.slice(1), 16);
-    return new RGB(n >> 16, (n >> 8) & 0xff, n & 0xff);
+    const channels = /^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})$/i.exec(s);
+    if (!channels) throw new InvalidCommandError("color must look like #rrggbb");
+    const read = (index: number) => Number.parseInt(channels[index] ?? "", 16);
+    return new RGB(read(1), read(2), read(3));
   }
-
   /** The color packed as 0xRRGGBB, the form Govee expects. */
   toInt(): number {
-    return (this.r << 16) | (this.g << 8) | this.b;
+    return (this.r * 256 + this.g) * 256 + this.b;
   }
 
   toString(): string {
-    return "#" + this.toInt().toString(16).padStart(6, "0");
+    return "#" + Buffer.from([this.r, this.g, this.b]).toString("hex");
   }
 
   toJSON(): string {
@@ -108,15 +124,15 @@ export class RGB {
 
 /** Maps 0-100 onto a device's white range (0 = warmest). */
 export function kelvinAtPct(minK: number, maxK: number, pct: number): number {
-  return minK + Math.trunc(((maxK - minK) * pct) / 100 + 0.5);
+  const span = maxK - minK;
+  return minK + Math.round((span * pct) / 100);
 }
 
 /** The inverse of kelvinAtPct, clamped to 0-100. */
 export function pctFromKelvin(minK: number, maxK: number, k: number): number {
-  if (maxK <= minK) {
-    return 0;
-  }
-  return Math.min(100, Math.max(0, Math.trunc(((k - minK) * 100) / (maxK - minK) + 0.5)));
+  if (k <= minK || maxK <= minK) return 0;
+  if (k >= maxK) return 100;
+  return Math.round(((k - minK) * 100) / (maxK - minK));
 }
 
 /** The message of anything thrown, for reporting per-device failures. */

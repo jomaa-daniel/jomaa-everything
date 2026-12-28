@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
-import { Fields, parseJson } from "../json.js";
+import { parseJson } from "../json.js";
+import { section, positive, text } from "./schema.js";
 
 export interface AccountSettings {
   databaseFile: string;
@@ -55,31 +56,6 @@ export interface I2CSettings {
   maxLiveClients: number;
 }
 
-function parseI2C(value: unknown): I2CSettings {
-  const fields = new Fields(value, "settings.json i2c").only(
-    "maxDataBytes",
-    "maxRequestBytes",
-    "historyLimit",
-    "liveRows",
-    "keepaliveSeconds",
-    "reconnectMilliseconds",
-    "maxLiveClients",
-  );
-  const result: I2CSettings = {
-    maxDataBytes: positive(fields, "maxDataBytes", "i2c"),
-    maxRequestBytes: positive(fields, "maxRequestBytes", "i2c"),
-    historyLimit: positive(fields, "historyLimit", "i2c"),
-    liveRows: positive(fields, "liveRows", "i2c"),
-    keepaliveSeconds: positive(fields, "keepaliveSeconds", "i2c"),
-    reconnectMilliseconds: positive(fields, "reconnectMilliseconds", "i2c"),
-    maxLiveClients: positive(fields, "maxLiveClients", "i2c"),
-  };
-  if (result.maxRequestBytes <= result.maxDataBytes * 2)
-    throw new Error("i2c.maxRequestBytes must exceed twice i2c.maxDataBytes");
-  return result;
-}
-
-/** The deployment settings the hub reads from the deployment's config.json. */
 export interface DeploySettings {
   nodesFile: string;
   repo: string;
@@ -90,138 +66,91 @@ export interface DeploySettings {
   hstsMaxAgeSeconds: number;
 }
 
-function positive(fields: Fields, key: string, where: string): number {
-  const value = fields.required(key).int(key);
-  if (value === null || value < 1) throw new Error(`${where}.${key} must be a whole number of at least 1`);
+function repositoryPath(raw: unknown, path: string) {
+  const name = text(raw, path);
+  const parts = name.split("/");
+  if (isAbsolute(name) || parts.includes("..") || parts.includes(""))
+    throw new Error(path + " must be a path inside the repository");
+  return name;
+}
+function file(raw: unknown, path: string) {
+  const value = repositoryPath(raw, path);
+  if (value.includes("/") || value === ".") throw new Error(path + " must be a file name");
   return value;
 }
-
-/** A path relative to the release root that stays inside it. */
-function releasePath(value: string | null, where: string): string {
-  if (
-    value === null ||
-    value === "" ||
-    value.startsWith("/") ||
-    value.split("/").some((part) => part === ".." || part === "")
-  )
-    throw new Error(`${where} must be a path inside the repository`);
+function absolute(raw: unknown, path: string) {
+  const value = text(raw, path);
+  if (!isAbsolute(value)) throw new Error(path + " must be an absolute path");
   return value;
 }
+function envFiles(raw: unknown, path: string) {
+  if (!Array.isArray(raw) || !raw.length) throw new Error(path + " must list at least one file");
+  const files = new Set<string>();
+  for (const value of raw) {
+    const file = repositoryPath(value, path);
+    if (files.has(file)) throw new Error(path + " must not repeat a file");
+    files.add(file);
+  }
+  return [...files];
+}
 
-function parseSecrets(value: unknown): SecretSettings {
-  const secrets = new Fields(value, "settings.json secrets")
-    .only("envFiles", "ghCommand", "deployConfig", "redeployPollSeconds")
-    .required("envFiles", "ghCommand", "deployConfig");
-  if (!Array.isArray(secrets.value("envFiles"))) throw new Error("secrets.envFiles must be a list");
-  const envFiles = secrets
-    .list("envFiles")
-    .map((file) => releasePath(typeof file === "string" ? file : null, "each of secrets.envFiles"));
-  if (envFiles.length === 0) throw new Error("secrets.envFiles must list at least one file");
-  if (new Set(envFiles).size !== envFiles.length) throw new Error("secrets.envFiles must not repeat a file");
-  const ghCommand = secrets.string("ghCommand") ?? "";
-  if (!isAbsolute(ghCommand)) throw new Error("secrets.ghCommand must be an absolute path");
-  return {
+const readSettings = section<Settings>({
+  cameraConfigFile: repositoryPath,
+  cameraMonitoringConfigFile: repositoryPath,
+  accounts: section<AccountSettings>({
+    databaseFile: file,
+    sessionLifetimeDays: positive,
+    sessionsPerAccount: positive,
+    inviteLifetimeDays: positive,
+    inviteChartDays: positive,
+    passwordLength: section({ min: positive, max: positive }),
+  }),
+  prefetch: section<PrefetchSettings>({ databaseFile: file, concurrency: positive }),
+  secrets: section<SecretSettings>({
     envFiles,
-    ghCommand,
-    deployConfig: releasePath(secrets.string("deployConfig"), "secrets.deployConfig"),
-    redeployPollSeconds: positive(secrets, "redeployPollSeconds", "secrets"),
-  };
-}
+    ghCommand: absolute,
+    deployConfig: repositoryPath,
+    redeployPollSeconds: positive,
+  }),
+  i2c: section<I2CSettings>({
+    maxDataBytes: positive,
+    maxRequestBytes: positive,
+    historyLimit: positive,
+    liveRows: positive,
+    keepaliveSeconds: positive,
+    reconnectMilliseconds: positive,
+    maxLiveClients: positive,
+  }),
+  health: section<Settings["health"]>({
+    refreshSeconds: positive,
+    historyLimit: positive,
+    discoveryRefreshSeconds: positive,
+    goveeStatusCacheSeconds: positive,
+    goveeStatusConcurrency: positive,
+    goveeStatusTimeoutSeconds: positive,
+  }),
+});
+const deployment = section(
+  {
+    repo: text,
+    nodesFile: repositoryPath,
+    github: section({ api: text, workflow: text, timeoutSeconds: positive }, true),
+    hubPasswordMinLength: positive,
+    hstsMaxAgeSeconds: positive,
+  },
+  true,
+);
 
-function parsePrefetch(value: unknown): PrefetchSettings {
-  const fields = new Fields(value, "settings.json prefetch")
-    .only("databaseFile", "concurrency")
-    .required("databaseFile");
-  const databaseFile = fields.string("databaseFile") ?? "";
-  if (databaseFile === "") throw new Error("prefetch.databaseFile must be a file name");
-  return { databaseFile, concurrency: positive(fields, "concurrency", "prefetch") };
+export function parseSettings(source: string): Settings {
+  const config = readSettings(parseJson(source), "settings.json");
+  const { min, max } = config.accounts.passwordLength;
+  if (min > max) throw new Error("accounts.passwordLength.max must be at least accounts.passwordLength.min");
+  const { maxRequestBytes, maxDataBytes } = config.i2c;
+  if (maxRequestBytes <= 2 * maxDataBytes) throw new Error("i2c.maxRequestBytes must exceed twice i2c.maxDataBytes");
+  return config;
 }
-
-/** Reads the hub's deployment settings from the deployment's config.json. */
-export function parseDeploySettings(text: string): DeploySettings {
-  const config = new Fields(parseJson(text), "deployment config.json").required(
-    "repo",
-    "github",
-    "hubPasswordMinLength",
-    "hstsMaxAgeSeconds",
-    "nodesFile",
-  );
-  const github = new Fields(config.value("github"), "deployment config.json github").required(
-    "api",
-    "workflow",
-    "timeoutSeconds",
-  );
-  const nonEmpty = (fields: Fields, key: string, where: string) => {
-    const value = fields.string(key) ?? "";
-    if (value === "") throw new Error(`deployment config.json ${where} must be a non-empty string`);
-    return value;
-  };
-  const repo = nonEmpty(config, "repo", "repo");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("deployment config.json repo must be OWNER/REPOSITORY");
-  return {
-    repo,
-    nodesFile: releasePath(config.string("nodesFile"), "nodesFile"),
-    workflow: nonEmpty(github, "workflow", "github.workflow"),
-    githubApi: nonEmpty(github, "api", "github.api"),
-    githubTimeoutSeconds: positive(github, "timeoutSeconds", "github"),
-    hubPasswordMinLength: positive(config, "hubPasswordMinLength", "deployment config.json"),
-    hstsMaxAgeSeconds: positive(config, "hstsMaxAgeSeconds", "deployment config.json"),
-  };
-}
-
-/** Parses settings.json; throws naming the first missing or invalid setting. */
-export function parseSettings(text: string): Settings {
-  const root = new Fields(parseJson(text), "settings.json")
-    .only("accounts", "prefetch", "secrets", "i2c", "health", "cameraConfigFile", "cameraMonitoringConfigFile")
-    .required("accounts", "prefetch", "secrets", "i2c", "health", "cameraConfigFile", "cameraMonitoringConfigFile");
-  const health = new Fields(root.value("health"), "settings.json health").only(
-    "refreshSeconds",
-    "historyLimit",
-    "discoveryRefreshSeconds",
-    "goveeStatusCacheSeconds",
-    "goveeStatusConcurrency",
-    "goveeStatusTimeoutSeconds",
-  );
-  const accounts = new Fields(root.value("accounts"), "settings.json accounts")
-    .only(
-      "databaseFile",
-      "sessionLifetimeDays",
-      "sessionsPerAccount",
-      "inviteLifetimeDays",
-      "inviteChartDays",
-      "passwordLength",
-    )
-    .required("databaseFile", "passwordLength");
-  const length = new Fields(accounts.value("passwordLength"), "settings.json accounts.passwordLength").only(
-    "min",
-    "max",
-  );
-  const databaseFile = accounts.string("databaseFile") ?? "";
-  if (databaseFile === "") throw new Error("accounts.databaseFile must be a file name");
-  const min = positive(length, "min", "accounts.passwordLength");
-  const max = positive(length, "max", "accounts.passwordLength");
-  if (max < min) throw new Error("accounts.passwordLength.max must be at least accounts.passwordLength.min");
-  return {
-    cameraConfigFile: releasePath(root.string("cameraConfigFile"), "cameraConfigFile"),
-    cameraMonitoringConfigFile: releasePath(root.string("cameraMonitoringConfigFile"), "cameraMonitoringConfigFile"),
-    accounts: {
-      databaseFile,
-      sessionLifetimeDays: positive(accounts, "sessionLifetimeDays", "accounts"),
-      sessionsPerAccount: positive(accounts, "sessionsPerAccount", "accounts"),
-      inviteLifetimeDays: positive(accounts, "inviteLifetimeDays", "accounts"),
-      inviteChartDays: positive(accounts, "inviteChartDays", "accounts"),
-      passwordLength: { min, max },
-    },
-    prefetch: parsePrefetch(root.value("prefetch")),
-    secrets: parseSecrets(root.value("secrets")),
-    i2c: parseI2C(root.value("i2c")),
-    health: {
-      refreshSeconds: positive(health, "refreshSeconds", "health"),
-      historyLimit: positive(health, "historyLimit", "health"),
-      discoveryRefreshSeconds: positive(health, "discoveryRefreshSeconds", "health"),
-      goveeStatusCacheSeconds: positive(health, "goveeStatusCacheSeconds", "health"),
-      goveeStatusConcurrency: positive(health, "goveeStatusConcurrency", "health"),
-      goveeStatusTimeoutSeconds: positive(health, "goveeStatusTimeoutSeconds", "health"),
-    },
-  };
+export function parseDeploySettings(source: string): DeploySettings {
+  const { github, ...rest } = deployment(parseJson(source), "deployment config.json");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(rest.repo)) throw new Error("deployment config.json repo must be OWNER/REPOSITORY");
+  return { ...rest, workflow: github.workflow, githubApi: github.api, githubTimeoutSeconds: github.timeoutSeconds };
 }

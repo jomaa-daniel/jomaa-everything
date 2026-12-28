@@ -2,69 +2,66 @@ import { $, rawText, showStrip, setText } from "./dom.js";
 import { simOutput } from "./simulation-input.js";
 import { buttonTargetText } from "./terminal-view.js";
 import { renderMonitor, clickCount } from "/manage/pin-monitor.js";
-export function displayResults(scene, { body, active, driven, stripFault }, result, runSimulation) {
-  const {
-    selection,
-    diagram,
-    motorSpeeds,
-    pins,
-    parts,
-    power: { gpioFor, powerTarget },
-  } = scene;
-  const { wiring, catalog, shared } = selection;
-  const temperature =
-    result.raw === null
-      ? result.error
-        ? "No response"
-        : "No sensor"
-      : `${result.temperature} °C · ${rawText(result)}`;
+
+function presentSignals({ sensor }, body, result) {
+  let temperature = result.error ? "No response" : "No sensor";
+  if (result.raw !== null) temperature = result.temperature + " °C · " + rawText(result);
   setText("sim-reading", temperature);
   setText("sim-command", result.percent + "% PWM");
-  setText("sim-fans", result.fans.filter((f) => f.motorRpm > 0).length + " spinning / " + active.length);
-  if (wiring.sensor.enabled) simOutput($("sensor-fields"), temperature);
+  if (sensor.enabled) simOutput($("sensor-fields"), temperature);
   if (result.encoder) {
-    const { clicks, position } = result.encoder;
-    const sw = clicks === undefined ? "" : ` · SW ${clickCount(clicks)}`;
-    simOutput($("encoder-fields"), `Position ${position}${sw}`);
+    const parts = ["Position " + result.encoder.position];
+    if (result.encoder.clicks !== undefined) parts.push("SW " + clickCount(result.encoder.clicks));
+    simOutput($("encoder-fields"), parts.join(" · "));
   }
-  if (body.wiring.button && !$("press-button").disabled) {
-    const text = buttonTargetText[body.wiring.button.target];
-    simOutput($("button-fields"), result.buttonPaused ? text.paused : text.active);
+  if (body.buttonClicks !== undefined) {
+    const button = buttonTargetText[body.wiring.button.target];
+    simOutput($("button-fields"), result.buttonPaused ? button.paused : button.active);
   }
-  showStrip(result.strip, stripFault);
-  if (result.fans.length === 1 && active.length === 1) setText("sim-fans", result.fans[0].motorRpm + " RPM");
-  result.fans.forEach((fan, index) => {
+}
+
+function showFans(scene, { active, driven }, fans) {
+  const maximum = scene.selection.catalog.simulation.maxRpm;
+  let running = 0;
+  for (const [index, reading] of fans.entries()) {
     const part = driven[index];
-    const rotor = part.querySelector(".rotor");
-    motorSpeeds.set(part, fan.motorRpm);
-    rotor.style.setProperty("--speed", String(fan.motorRpm / catalog.simulation.maxRpm));
-    simOutput(
-      part,
-      fan.powered
-        ? `${fan.signalPercent}% at fan · ${fan.hz} Hz · ${fan.motorRpm} RPM · tach ${fan.rpm ?? "unwired"}`
-        : "Stopped · check power, return and ratings",
-    );
-  });
+    const { signalPercent, hz, motorRpm, rpm, powered } = reading;
+    scene.motorSpeeds.set(part, motorRpm);
+    part.querySelector(".rotor").style.setProperty("--speed", String(motorRpm / maximum));
+    if (motorRpm > 0) running++;
+    const info = [signalPercent + "% at fan", hz + " Hz", motorRpm + " RPM", "tach " + (rpm ?? "unwired")];
+    simOutput(part, powered ? info.join(" · ") : "Stopped · check power, return and ratings");
+  }
+  const one = fans.length === 1 && active.length === 1;
+  setText("sim-fans", one ? fans[0].motorRpm + " RPM" : running + " spinning / " + active.length);
+}
+
+export function displayResults(scene, input, result, runSimulation) {
+  const { selection, diagram, pins, parts, power } = scene;
+  const { wiring, shared, catalog } = selection;
+  presentSignals(wiring, input.body, result);
+  showStrip(result.strip, input.stripFault);
+  showFans(scene, input, result.fans);
   renderMonitor({
     readOnly: !!shared,
     result,
     wiring,
-    active,
-    driven,
+    undriven: input.undriven,
     parts,
     pins,
     model: catalog.simulation,
     outputs: diagram.outputs,
-    gpioFor,
-    powerTarget,
+    gpioFor: power.gpioFor,
+    powerTarget: power.powerTarget,
     rawText,
-    run: () => {
-      if (!selection.virtual || selection !== scene.selection) return;
-      scene.save();
-      void runSimulation();
+    run() {
+      if (selection === scene.selection && selection.virtual) {
+        scene.save();
+        void runSimulation();
+      }
     },
   });
-  setText("sim-state", shared ? "Shared simulation" : `Ran ${result.firmware}`);
+  setText("sim-state", shared ? "Shared simulation" : "Ran " + result.firmware);
   scene.viewport.positionParts();
   scene.draw();
 }

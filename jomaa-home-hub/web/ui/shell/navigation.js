@@ -1,48 +1,49 @@
+import { $, element } from "../dom.js";
+
+function pageLinks() {
+  const page = new URL(location.href);
+  const home = page.searchParams.get("node");
+  const link = (href, text) => {
+    const item = element("a", text);
+    item.href = home === null ? href : href + "?node=" + encodeURIComponent(home);
+    if (href === page.pathname.replace(/\/$/, "")) item.setAttribute("aria-current", "page");
+    return item;
+  };
+  return [
+    link("/home", "Home"),
+    link("/manage", "Devices"),
+    link("/debug", "Pico Debug"),
+    link("/lights", "Lights"),
+    link("/cameras", "Cameras"),
+    link("/accounts", "Accounts"),
+    link("/secrets", "Secrets"),
+  ];
+}
+
 export function mountMenu(prepareGroups) {
-  const header = document.querySelector("body > header");
-  if (header && header.dataset.hubNav !== "off") {
-    const nav = document.createElement("nav");
-    nav.id = "hub-nav";
-    nav.className = "hub-nav";
-    nav.setAttribute("aria-label", "Hub pages");
-    nav.dataset.tuiNav = "horizontal";
-    for (const [href, label] of [
-      ["/home", "Home"],
-      ["/manage", "Devices"],
-      ["/debug", "Pico Debug"],
-      ["/lights", "Lights"],
-      ["/cameras", "Cameras"],
-      ["/accounts", "Accounts"],
-      ["/secrets", "Secrets"],
-    ]) {
-      const link = document.createElement("a");
-      const selectedNode = new URL(location.href).searchParams.get("node");
-      link.href = selectedNode === null ? href : `${href}?node=${encodeURIComponent(selectedNode)}`;
-      link.textContent = label;
-      if (location.pathname.replace(/\/$/, "") === href) link.setAttribute("aria-current", "page");
-      nav.append(link);
-    }
-    header.insertBefore(nav, document.getElementById("logout"));
-    const menu = document.createElement("button");
-    menu.type = "button";
-    menu.className = "hub-menu";
-    menu.textContent = "Menu";
-    menu.setAttribute("aria-controls", nav.id);
-    menu.setAttribute("aria-expanded", "false");
-    header.insertBefore(menu, nav);
-    let expanded = false;
-    const showMenu = (open) => {
-      expanded = open;
-      nav.classList.toggle("is-open", open);
-      menu.setAttribute("aria-expanded", String(open));
-      prepareGroups();
-    };
-    menu.addEventListener("click", () => showMenu(!expanded));
-    nav.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      showMenu(false);
-      menu.focus();
-    });
+  const root = document.querySelector('body > header:not([data-hub-nav="off"])');
+  if (!root) return;
+  const list = element("nav", undefined, "hub-nav");
+  list.id = "hub-nav";
+  list.dataset.tuiNav = "horizontal";
+  list.setAttribute("aria-label", "Hub pages");
+  list.append(...pageLinks());
+  const control = element("button", "Menu", "hub-menu");
+  control.type = "button";
+  control.setAttribute("aria-controls", list.id);
+  control.setAttribute("aria-expanded", "false");
+  root.insertBefore(list, $("logout"));
+  list.before(control);
+  function expand(value) {
+    control.setAttribute("aria-expanded", String(value));
+    list.classList.toggle("is-open", value);
+    prepareGroups();
   }
+  control.onclick = () => expand(!list.classList.contains("is-open"));
+  list.onkeydown = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    expand(false);
+    control.focus();
+  };
 }

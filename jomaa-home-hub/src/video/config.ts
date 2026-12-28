@@ -19,61 +19,52 @@ export class CameraError extends Error {
   }
 }
 
-export function parseCameraConfig(text: string): CameraConfig {
-  const root = new Fields(parseJson(text), "camera config").required("server", "playback", "cameras");
+import { flag, positive, section, text as name } from "../startup/schema.js";
+
+const playbackSettings = section<CameraConfig["playback"]>({
+  refreshSeconds: positive,
+  requestTimeoutSeconds: positive,
+  autoplay: flag,
+  muted: flag,
+});
+function camera(raw: unknown): CameraConfig["cameras"][number] {
+  const f = new Fields(raw, "camera").exact("id", "name", "sourceEnv", "monitoring");
+  const id = f.string("id") ?? "",
+    label = f.string("name") ?? "",
+    sourceEnv = f.string("sourceEnv") ?? "";
+  if (!/^[a-z][a-z0-9_-]*$/.test(id) || !label.trim() || !/^[A-Z][A-Z0-9_]*$/.test(sourceEnv))
+    throw new Error("invalid camera id, name or sourceEnv");
+  const meta = new Fields(f.value("monitoring"), "camera.monitoring").exact("enabled", "config");
+  const config = meta.value("config"),
+    enabled = meta.bool("enabled");
+  if (!isObject(config) || enabled === null) throw new Error("invalid camera monitoring settings");
+  return { id, name: label, sourceEnv, monitoring: { enabled, config } };
+}
+function httpOrigin(url: URL) {
+  return (
+    url.protocol === "http:" &&
+    Boolean(url.hostname && url.port) &&
+    !url.username &&
+    !url.password &&
+    url.pathname === "/" &&
+    !url.search &&
+    !url.hash
+  );
+}
+export function parseCameraConfig(raw: string): CameraConfig {
+  const root = new Fields(parseJson(raw), "camera config").required("server", "playback", "cameras");
   const server = new Fields(root.value("server"), "server");
-  const hlsAddress = server.required("hlsAddress").string("hlsAddress") ?? "";
-  const origin = new URL(`http://${hlsAddress}`);
-  if (
-    !origin.hostname ||
-    !origin.port ||
-    origin.username ||
-    origin.password ||
-    origin.pathname !== "/" ||
-    origin.search ||
-    origin.hash
-  )
+  const hlsAddress = name(server.value("hlsAddress"), "server.hlsAddress");
+  if (!httpOrigin(new URL("http://" + hlsAddress)))
     throw new Error("server.hlsAddress must be a host and port without credentials or a path");
-  const playback = new Fields(root.value("playback"), "playback")
-    .only("refreshSeconds", "requestTimeoutSeconds", "autoplay", "muted")
-    .required("refreshSeconds", "requestTimeoutSeconds", "autoplay", "muted");
-  const refreshSeconds = playback.int("refreshSeconds");
-  const requestTimeoutSeconds = playback.int("requestTimeoutSeconds");
-  const autoplay = playback.bool("autoplay");
-  const muted = playback.bool("muted");
-  if (
-    refreshSeconds === null ||
-    refreshSeconds <= 0 ||
-    requestTimeoutSeconds === null ||
-    requestTimeoutSeconds <= 0 ||
-    autoplay === null ||
-    muted === null
-  )
-    throw new Error("invalid camera playback settings");
-  if (!Array.isArray(root.value("cameras"))) throw new Error("cameras must be a list");
-  const cameras = root.list("cameras").map((value) => {
-    const camera = new Fields(value, "camera")
-      .only("id", "name", "sourceEnv", "monitoring")
-      .required("id", "name", "sourceEnv", "monitoring");
-    const id = camera.string("id") ?? "";
-    const name = camera.string("name") ?? "";
-    const sourceEnv = camera.string("sourceEnv") ?? "";
-    if (!/^[a-z][a-z0-9_-]*$/.test(id) || !name.trim() || !/^[A-Z][A-Z0-9_]*$/.test(sourceEnv))
-      throw new Error("invalid camera id, name or sourceEnv");
-    const monitoring = new Fields(camera.value("monitoring"), "camera.monitoring")
-      .only("enabled", "config")
-      .required("enabled", "config");
-    const enabled = monitoring.bool("enabled");
-    const overrides = monitoring.value("config");
-    if (enabled === null || !isObject(overrides)) throw new Error("invalid camera monitoring settings");
-    return { id, name, sourceEnv, monitoring: { enabled, config: overrides } };
-  });
-  if (
-    new Set(cameras.map((camera) => camera.id)).size !== cameras.length ||
-    new Set(cameras.map((camera) => camera.sourceEnv)).size !== cameras.length
-  )
-    throw new Error("camera identifiers and source environment keys must be unique");
-  return { server: { hlsAddress }, playback: { refreshSeconds, requestTimeoutSeconds, autoplay, muted }, cameras };
+  const list = root.value("cameras");
+  if (!Array.isArray(list)) throw new Error("cameras must be a list");
+  const cameras = list.map(camera);
+  for (const property of ["id", "sourceEnv"] as const) {
+    if (new Set(cameras.map((entry) => entry[property])).size !== cameras.length)
+      throw new Error("camera identifiers and source environment keys must be unique");
+  }
+  return { server: { hlsAddress }, playback: playbackSettings(root.value("playback"), "playback"), cameras };
 }
 
 export interface MonitoringConfig {
@@ -88,41 +79,25 @@ export interface MonitoringConfig {
     requestTimeoutSeconds: number;
   };
 }
-const historyKeys = [
-  "lookbackHours",
-  "limit",
-  "motionBucketSeconds",
-  "maxClipSeconds",
-  "maxMediaBytes",
-  "requestTimeoutSeconds",
-] as const;
+const historySettings = section<MonitoringConfig["history"]>({
+  lookbackHours: positive,
+  limit: positive,
+  motionBucketSeconds: positive,
+  maxClipSeconds: positive,
+  maxMediaBytes: positive,
+  requestTimeoutSeconds: positive,
+});
 export function parseMonitoringConfig(text: string): MonitoringConfig {
   const root = new Fields(parseJson(text), "monitoring config").required("enabled", "container", "history");
+  const container = new Fields(root.value("container"), "container");
+  const ports = new Fields(container.value("ports"), "ports");
+  const origin = name(new Fields(ports.value("api"), "api port").value("origin"), "api.origin");
+  const endpoint = new URL(origin);
   const enabled = root.bool("enabled");
-  const ports = new Fields(new Fields(root.value("container"), "container").value("ports"), "ports");
-  const origin = new Fields(ports.value("api"), "api port").string("origin") ?? "";
-  const url = new URL(origin);
-  if (
-    enabled === null ||
-    url.protocol !== "http:" ||
-    url.hostname !== "127.0.0.1" ||
-    !url.port ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  )
+  if (enabled === null || !httpOrigin(endpoint) || endpoint.hostname !== "127.0.0.1")
     throw new Error("invalid private monitoring origin or enabled setting");
-  const fields = new Fields(root.value("history"), "history").only(...historyKeys).required(...historyKeys);
-  const history = Object.fromEntries(
-    historyKeys.map((key) => {
-      const value = fields.int(key);
-      if (value === null || value <= 0) throw new Error(`history.${key} must be positive`);
-      return [key, value];
-    }),
-  ) as MonitoringConfig["history"];
-  if (history.motionBucketSeconds > history.maxClipSeconds || history.motionBucketSeconds > 3600)
+  const history = historySettings(root.value("history"), "history");
+  if (history.motionBucketSeconds > Math.min(3600, history.maxClipSeconds))
     throw new Error("motion buckets must fit a clip and an hour");
   return { enabled, origin, history };
 }

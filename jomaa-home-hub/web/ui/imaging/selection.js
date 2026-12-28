@@ -5,38 +5,46 @@ export function usesWifi(panel) {
   return panel.selected.has(wifiFeature);
 }
 
-export function choose(features, selected, id, checked) {
-  const next = new Set(selected);
-  const visit = (key) => {
-    const feature = features.find((candidate) => candidate.id === key);
-    if (!feature || next.has(key) === checked) return;
-    if (checked) {
-      next.add(key);
-      feature.requires.forEach(visit);
-    } else {
-      next.delete(key);
-      for (const dependent of features) {
-        const alternatives = dependent.requiresAny;
-        if (
-          dependent.requires.includes(key) ||
-          (alternatives?.includes(key) && !alternatives.some((id) => next.has(id)))
-        )
-          visit(dependent.id);
-      }
-    }
-  };
-  visit(id);
-  return next;
+function needsOutput(feature, selection) {
+  const alternatives = feature.requiresAny;
+  return !!alternatives?.length && alternatives.every((id) => !selection.has(id));
 }
 
-export function selectedFeatures(panel) {
-  return panel.features.filter((feature) => panel.selected.has(feature.id));
+/** Only the catalog defines the dependency graph, including alternative output targets. */
+export function choose(features, selected, id, checked) {
+  const byId = new Map(features.map((feature) => [feature.id, feature]));
+  const result = new Set(selected);
+  const pending = [id];
+  while (pending.length) {
+    const key = pending.pop();
+    const feature = byId.get(key);
+    if (!feature || result.has(key) === checked) continue;
+    if (checked) {
+      result.add(key);
+      pending.push(...feature.requires.toReversed());
+      continue;
+    }
+    result.delete(key);
+    for (const remaining of result) {
+      const candidate = byId.get(remaining);
+      if (!candidate) continue;
+      if (candidate.requires.includes(key) || (candidate.requiresAny?.includes(key) && needsOutput(candidate, result)))
+        pending.push(remaining);
+    }
+  }
+  return result;
+}
+
+export function selectedFeatures({ features, selected }) {
+  const chosen = [];
+  for (const feature of features) {
+    if (selected.has(feature.id)) chosen.push(feature);
+  }
+  return chosen;
 }
 
 export function missingFeatureChoice(panel) {
-  return selectedFeatures(panel).find(
-    ({ requiresAny }) => requiresAny?.length && !requiresAny.some((id) => panel.selected.has(id)),
-  );
+  return panel.features.find((feature) => panel.selected.has(feature.id) && needsOutput(feature, panel.selected));
 }
 
 export function canEdit({ panel, submitting, activeRunId }) {
@@ -44,13 +52,11 @@ export function canEdit({ panel, submitting, activeRunId }) {
 }
 
 export function canFlash(state) {
-  const { panel } = state;
-  return (
-    canEdit(state) &&
-    panel.selected.size > 0 &&
-    !missingFeatureChoice(panel) &&
-    state.targets.some((target) => target.id === panel.target.id && target.available)
-  );
+  if (!canEdit(state)) return false;
+  const { panel, targets } = state;
+  if (!panel.selected.size || missingFeatureChoice(panel)) return false;
+  const device = targets.find((item) => item.id === panel.target.id);
+  return device?.available === true;
 }
 
 export function flashOptions(panel, password) {

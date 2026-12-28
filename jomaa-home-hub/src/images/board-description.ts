@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
-import { isWifiTransport, PicoFeature } from "../pico-pins.js";
+import { PicoFeature } from "../pico-pins.js";
+import { imageConfig, ImageSection } from "./options.js";
+import { imageCatalog } from "./catalog.js";
+import { parseJson } from "../json.js";
 import { releaseRoot } from "../settings.js";
 type ButtonTarget = "fan" | "strip";
 export const picoHeader = [
@@ -55,89 +58,90 @@ export interface PicoWiring {
   button?: { gpio: number; target: ButtonTarget };
 }
 
-export function wiringCatalog() {
-  const config = JSON.parse(readFileSync(new URL("jomaa-images/config.json", releaseRoot), "utf8")) as {
-    signalActivityMilliseconds: number;
-    vsys: { minVolts: number; maxVolts: number };
-    telemetry: { referenceVolts: number };
-    simulation: {
-      oled: { model: string; width: number; height: number; addresses: string[] };
-      minCelsius: number;
-      maxCelsius: number;
-      idleCelsius: number;
-      fullCelsius: number;
-      maxRpm: number;
-      exampleFanVolts: number;
-      maxFans: number;
-      maxEncoderSteps: number;
-      inputDelayMilliseconds: number;
-    };
-    sensor: { bus: number; address: number };
-    fan: { gpio: number; tachGpio: number | null; inverted: boolean };
-    encoder: { clk: number; dt: number };
-    button: NonNullable<PicoWiring["button"]>;
-    strip: { gpio: number; pixels: number; color: string; maxPixels: number; supplyVolts: number };
-    pollMilliseconds: number;
-    defaultWifiTransport: string;
-    features: { id: string; label: string; requires: string[]; requiresAny?: string[] }[];
-  };
-  const runtime = JSON.parse(
-    readFileSync(new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot), "utf8"),
-  ) as {
-    frequencyHz: number;
-    buses: { id: number; sda: number; scl: number }[];
-    espUart: { tx: number; rx: number };
-  };
-  const { minCelsius, maxCelsius, idleCelsius, fullCelsius, maxRpm, maxFans, inputDelayMilliseconds } =
-    config.simulation;
-  const declared = new Map(config.features.map((item) => [item.id, item]));
-  const outputs = new Map<string, ButtonTarget>([
-    [PicoFeature.Fan, "fan"],
-    [PicoFeature.Strip, "strip"],
-  ]);
-  if (declared.size !== config.features.length || Object.values(PicoFeature).some((id) => !declared.has(id)))
-    throw new Error("Invalid board feature catalog");
-  const buttonTargets = (declared.get(PicoFeature.Button)?.requiresAny ?? []).map((id) => {
-    const target = outputs.get(id);
-    if (!target) throw new Error("Invalid momentary button output");
-    return target;
+function streamPins() {
+  const path = new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot);
+  const stream = new ImageSection(parseJson(readFileSync(path, "utf8")), "Pico stream");
+  const radio = stream.child("espUart");
+  const buses = stream.list("buses").map((row) => {
+    const channel = new ImageSection(row, "I²C");
+    return { id: channel.whole("id"), sda: channel.whole("sda"), scl: channel.whole("scl") };
   });
-  if (!buttonTargets.includes(config.button.target)) throw new Error("Invalid default button target");
-  const bus = runtime.buses.find((item) => item.id === config.sensor.bus);
-  if (!isWifiTransport(config.defaultWifiTransport)) throw new Error("Invalid default Pico transport");
-  if (!bus) throw new Error("MCP9808 default bus is not configured");
+  return { buses, reserved: [radio.whole("tx"), radio.whole("rx")], i2cHz: stream.positive("frequencyHz") };
+}
+
+function simulation(source: ImageSection, i2cHz: number) {
+  const limits = source.child("simulation");
+  const screen = limits.child("oled");
+  const addresses = screen.list("addresses").map((address) => {
+    if (typeof address !== "string") throw new Error("Invalid OLED address");
+    return address;
+  });
   return {
-    signalActivityMilliseconds: config.signalActivityMilliseconds,
-    simulation: {
-      oled: config.simulation.oled,
-      pwmInverted: config.fan.inverted,
-      referenceVolts: config.telemetry.referenceVolts,
-      i2cHz: runtime.frequencyHz,
-      minCelsius,
-      maxCelsius,
-      idleCelsius,
-      fullCelsius,
-      maxRpm,
-      exampleFanVolts: config.simulation.exampleFanVolts,
-      maxFans,
-      maxEncoderSteps: config.simulation.maxEncoderSteps,
-      inputDelayMilliseconds,
+    oled: {
+      model: screen.text("model"),
+      width: screen.positive("width"),
+      height: screen.positive("height"),
+      addresses,
     },
-    features: config.features,
-    defaultWifiTransport: config.defaultWifiTransport,
-    vsys: config.vsys,
+    i2cHz,
+    pwmInverted: source.child("fan").flag("inverted"),
+    referenceVolts: source.child("telemetry").numeric("referenceVolts"),
+    minCelsius: limits.numeric("minCelsius"),
+    maxCelsius: limits.numeric("maxCelsius"),
+    idleCelsius: limits.numeric("idleCelsius"),
+    fullCelsius: limits.numeric("fullCelsius"),
+    maxRpm: limits.positive("maxRpm"),
+    maxFans: limits.positive("maxFans"),
+    maxEncoderSteps: limits.positive("maxEncoderSteps"),
+    exampleFanVolts: limits.numeric("exampleFanVolts"),
+    inputDelayMilliseconds: limits.positive("inputDelayMilliseconds"),
+  };
+}
+
+function output(id: unknown): ButtonTarget {
+  if (id === PicoFeature.Fan) return "fan";
+  if (id === PicoFeature.Strip) return "strip";
+  throw new Error("Invalid momentary button output");
+}
+
+export function wiringCatalog() {
+  const source = imageConfig();
+  const catalog = imageCatalog(source);
+  const definitions = new Map(catalog.features.map((item) => [item.id, item]));
+  for (const feature of Object.values(PicoFeature))
+    if (!definitions.has(feature)) throw new Error("Invalid board feature catalog");
+  const buttonTargets = definitions.get(PicoFeature.Button)?.requiresAny?.map(output) ?? [];
+  const button = source.child("button");
+  const selected = button.text("target");
+  const target = buttonTargets.find((candidate) => candidate === selected);
+  if (!target) throw new Error("Invalid default button target");
+  const { buses, reserved, i2cHz } = streamPins();
+  const hardware = source.child("sensor");
+  const busId = hardware.whole("bus");
+  const bus = buses.find((item) => item.id === busId);
+  if (!bus) throw new Error("MCP9808 default bus is not configured");
+  const fan = source.child("fan");
+  const encoder = source.child("encoder");
+  const strip = source.child("strip");
+  const vsys = source.child("vsys");
+  const defaults = {
+    sensor: { enabled: false, bus: busId, sda: bus.sda, scl: bus.scl, address: hardware.whole("address") },
+    fan: { enabled: false, pwm: fan.whole("gpio"), tach: fan.int("tachGpio") },
+    encoder: { enabled: false, clk: encoder.whole("clk"), dt: encoder.whole("dt") },
+    strip: { enabled: false, data: strip.whole("gpio"), pixels: strip.positive("pixels"), color: strip.text("color") },
+  } satisfies PicoWiring;
+  return {
+    ...catalog,
+    defaults,
     header: picoHeader,
-    reserved: [runtime.espUart.tx, runtime.espUart.rx],
-    loggingBuses: runtime.buses.map(({ id, sda, scl }) => ({ id, sda, scl })),
-    strip: { maxPixels: config.strip.maxPixels, supplyVolts: config.strip.supplyVolts },
+    reserved,
+    loggingBuses: buses,
     buttonTargets,
-    button: { gpio: config.button.gpio, target: config.button.target },
-    pollMilliseconds: config.pollMilliseconds,
-    defaults: {
-      sensor: { enabled: false, bus: bus.id, sda: bus.sda, scl: bus.scl, address: config.sensor.address },
-      fan: { enabled: false, pwm: config.fan.gpio, tach: config.fan.tachGpio },
-      encoder: { enabled: false, ...config.encoder },
-      strip: { enabled: false, data: config.strip.gpio, pixels: config.strip.pixels, color: config.strip.color },
-    } satisfies PicoWiring,
+    button: { gpio: button.whole("gpio"), target },
+    strip: { maxPixels: strip.positive("maxPixels"), supplyVolts: strip.numeric("supplyVolts") },
+    vsys: { minVolts: vsys.numeric("minVolts"), maxVolts: vsys.numeric("maxVolts") },
+    simulation: simulation(source, i2cHz),
+    signalActivityMilliseconds: source.positive("signalActivityMilliseconds"),
+    pollMilliseconds: source.positive("pollMilliseconds"),
   };
 }

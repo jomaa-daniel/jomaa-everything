@@ -46,7 +46,7 @@ export class Credentials {
       registeredAt: row["registered_at"] === null ? null : Number(row["registered_at"]),
       lastSeen,
       latest,
-      status: status(row["revoked"] === 1, lastSeen, interval, latest?.status === "degraded", this.now()),
+      status: status(row["revoked"] === 1, lastSeen, interval, latest?.status === ReporterState.Degraded, this.now()),
     };
   }
   get(id: string): ManagedDevice {
@@ -77,16 +77,13 @@ export class Credentials {
   }
 
   authenticate(id: string, token: string): void {
-    const row = this.db.prepare("SELECT token_hash, revoked FROM credentials WHERE id=?").get(id);
-    const expected = row?.["token_hash"];
-    if (
-      !/^[a-f0-9]{64}$/.test(token) ||
-      !(expected instanceof Uint8Array) ||
-      row?.["revoked"] !== 0 ||
-      !timingSafeEqual(hash(token), expected)
-    ) {
-      throw new HealthError(401, "invalid device credential");
+    const query = this.db.prepare("SELECT token_hash FROM credentials WHERE id=? AND revoked=0");
+    const digest = query.get(id)?.["token_hash"];
+    if (/^[a-f0-9]{64}$/.test(token) && digest instanceof Uint8Array) {
+      const actual = hash(token);
+      if (actual.byteLength === digest.byteLength && timingSafeEqual(actual, digest)) return;
     }
+    throw new HealthError(401, "invalid device credential");
   }
 
   update(id: string, body: Record<string, unknown>): ManagedDevice {

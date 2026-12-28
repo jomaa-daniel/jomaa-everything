@@ -1,12 +1,16 @@
 import { $, element, setText } from "./dom.js";
 import { reachable } from "./board.js";
 
-function targetStatus({ usb, wifi }) {
-  const usbStatus = usb?.available ? (usb.mode === "bootsel" ? "USB BOOTSEL" : "USB") : "";
-  const wifiStatus = wifi?.available ? "Wi-Fi" : "";
-  if (!usbStatus && !wifiStatus) return "Disconnected";
-  const needsImage = wifiStatus && !usbStatus && !wifi.configuration;
-  return [usbStatus, wifiStatus, needsImage && "Needs imaging"].filter(Boolean).join(" · ");
+function targetStatus(board) {
+  if (!reachable(board)) return "Disconnected";
+  const { wifi, usb } = board;
+  const links = [];
+  if (usb?.available) links.push(usb.mode === "bootsel" ? "USB BOOTSEL" : "USB");
+  if (wifi?.available) {
+    links.push("Wi-Fi");
+    if (!wifi.configuration && !usb?.available) links.push("Needs imaging");
+  }
+  return links.join(" · ");
 }
 
 export function boardView(session) {

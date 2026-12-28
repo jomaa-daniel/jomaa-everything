@@ -1,6 +1,6 @@
-import { $, element, restoreFocus } from "../dom.js";
+import { $, element, restoreFocus, action } from "../dom.js";
 import { types, groups } from "./actions.js";
-import { plural } from "./labels.js";
+import { deviceCount } from "./labels.js";
 export function collections({ controller, workspace, update, setBusy }) {
   function renderList(collection) {
     const kind = collection.name;
@@ -27,40 +27,39 @@ export function collections({ controller, workspace, update, setBusy }) {
         input.maxLength = 80;
         input.setAttribute("aria-label", `Rename ${kind} ${item.name}`);
         input.addEventListener("input", () => (edit.value = input.value));
-        const save = element("button", "Save", "primary");
+        const save = action("Save", "Save " + kind + " " + item.name, "primary", () =>
+          update(collection.rename(item.id, input.value), edit, key + ":rename"),
+        );
         save.id = key + ":save";
-        save.setAttribute("aria-label", `Save ${kind} ${item.name}`);
-        save.addEventListener("click", () => update(collection.rename(item.id, input.value), edit, key + ":rename"));
-        const cancel = element("button", "Cancel", "quiet");
-        cancel.id = key + ":cancel";
-        cancel.addEventListener("click", cancelRename);
-        input.addEventListener("keydown", (event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            save.click();
-          }
+        const cancel = Object.assign(element("button", "Cancel", "quiet"), {
+          id: key + ":cancel",
+          onclick: cancelRename,
         });
+        input.onkeydown = (event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          save.click();
+        };
         row.append(input);
         actions.append(save, cancel);
       } else {
-        row.append(element("span", item.name, "item-name"), element("span", plural(usedBy, "device"), "item-meta"));
-        const rename = element("button", "Rename", "quiet");
-        rename.id = key + ":rename";
-        rename.setAttribute("aria-label", `Rename ${kind} ${item.name}`);
-        rename.addEventListener("click", () => {
+        const title = element("span", item.name, "item-name");
+        const details = element("span", deviceCount(usedBy), "item-meta");
+        row.append(title, details);
+        const rename = action("Rename", "Rename " + kind + " " + item.name, "quiet", () => {
           workspace.begin(collection, item);
           renderList(collection);
           setBusy();
-          $(key + ":name").focus();
-          $(key + ":name").select();
+          const field = $(key + ":name");
+          field.focus();
+          field.select();
         });
-        const remove = element("button", "Delete", "quiet danger");
+        rename.id = key + ":rename";
+        const remove = action("Delete", "Delete " + kind + " " + item.name, "quiet danger", () => {
+          if (confirm("Delete " + item.name + "? " + collection.warning))
+            void update(collection.remove(item.id), edit, rename.id);
+        });
         remove.id = key + ":delete";
-        remove.setAttribute("aria-label", `Delete ${kind} ${item.name}`);
-        remove.addEventListener("click", () => {
-          if (confirm(`Delete ${item.name}? ${collection.warning}`))
-            void update(collection.remove(item.id), edit, key + ":rename");
-        });
         actions.append(rename, remove);
       }
       row.append(actions);

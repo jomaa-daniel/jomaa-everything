@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import fcntl
 import json
+from itertools import count
 import os
 import re
 import subprocess
@@ -26,62 +27,64 @@ catch (err) { console.error(err.message); process.exit(1); }
 
 def unique_id(name: str, layout: dict, reserved: tuple[str, ...] = ()) -> str:
     """Generate a target ID from a display name that does not collide with targets."""
-    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
-    base = re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-") or "light"
-    used = {t["id"] for t in layout.get("devices", []) + layout.get("rooms", [])} | set(reserved)
-    candidate = base
-    suffix = 2
-    while candidate in used:
-        candidate = f"{base}-{suffix}"
-        suffix += 1
-    return candidate
+    normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    prefix = "-".join(re.findall(r"[a-z0-9]+", normalized.lower())) or "light"
+    used = set(reserved)
+    for section in ("devices", "rooms"):
+        used.update(target["id"] for target in layout.get(section, ()))
+    if prefix not in used:
+        return prefix
+    return next(candidate for number in count(2) if (candidate := f"{prefix}-{number}") not in used)
 
 
 def validate_layout(root: Path, layout: dict) -> None:
-    """Validate with the same parser the hub uses at startup."""
-    if not (root / "dist/config.js").is_file():
+    """The CLI and running service use the same device and room parser."""
+    parser = root / "dist" / "config.js"
+    if not parser.is_file():
         raise HubError("hub build is missing: run npm run build in the hub directory")
-    result = subprocess.run(
-        ["node", "--input-type=module", "-e", VALIDATE_JS], cwd=root,
-        input=json.dumps(layout), capture_output=True, text=True,
-    )
-    if result.returncode:
-        raise HubError(result.stderr.strip() or "config validation failed")
+    try:
+        subprocess.run(["node", "--input-type=module", "-e", VALIDATE_JS], input=json.dumps(layout),
+                       cwd=root, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as error:
+        raise HubError(error.stderr.strip() or "config validation failed") from None
 
 
 @contextmanager
 def locked_layout(path: Path):
-    """Lock the config directory and read the current file through any symlink."""
-    path = path.resolve(strict=True)
-    fd = os.open(path.parent, os.O_RDONLY)
+    """Hold the containing directory across reads, validation and atomic replacement."""
+    target = path.resolve(strict=True)
+    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        raise HubError("another onboarding command is using this config directory") from None
-    try:
-        raw = path.read_bytes()
-        layout = json.loads(raw)
-        yield path, raw, layout
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise HubError("another onboarding command is using this config directory") from None
+        snapshot = target.read_bytes()
+        yield target, snapshot, json.loads(snapshot)
     finally:
-        os.close(fd)
+        os.close(directory)
 
 
 def save_layout(path: Path, previous: bytes | None, layout: dict) -> None:
-    """Replace a JSON file atomically with a private file if it is still current."""
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    tmp = Path(name)
+    """Publish private JSON without overwriting a newer revision."""
+    draft = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", mode="w",
+                                        encoding="utf-8", delete=False)
+    temporary = Path(draft.name)
     try:
-        with os.fdopen(fd, "w") as stream:
-            stream.write(json.dumps(layout, indent=2) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        current = path.read_bytes() if path.exists() else None
+        with draft:
+            json.dump(layout, draft, indent=2)
+            draft.write("\n")
+            draft.flush()
+            os.fsync(draft.fileno())
+        try:
+            current = path.read_bytes()
+        except FileNotFoundError:
+            current = None
         if current != previous:
             raise HubError("config.json changed during onboarding; run the command again")
-        os.replace(tmp, path)
+        temporary.replace(path)
     finally:
-        tmp.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
 
 
 def register(layout: dict, device: dict, room_id: str | None, room_name: str | None) -> dict:

@@ -1,82 +1,35 @@
-import { $, element } from "../dom.js";
+import { $ } from "../dom.js";
+import { renderHints } from "../shell/hints.js";
 import { panels } from "./workspace.js";
-export function updateCommands(workspace, updateUIHints) {
-  const activeTab = workspace.tab;
-  const selectedKey = workspace.selected;
-  const searchQuery = workspace.search;
-  const renamingKey = workspace.renaming?.key;
 
-  if (document.activeElement.closest("#pico-panel")) {
-    updateUIHints();
-    return;
-  }
-  if (activeTab === panels.imaging) {
-    updateUIHints();
-    return;
-  }
-  const target = document.activeElement;
-  let commands;
+const next = ["Tab", "Next"],
+  search = ["/", "Search"],
+  cancel = ["Esc", "Cancel"];
+function detailAction(target) {
+  if (target.matches('input[type="checkbox"]')) return ["Space", "Toggle group"];
+  if (target.matches("input,#save-device-name")) return ["Enter", "Save"];
+  return ["Enter", target === $("edit-device-name") ? "Rename" : "Activate"];
+}
+function commands(target, { tab, selected, search: query, renaming }) {
   if (target.closest(".tabs")) {
-    commands = [
-      ["←→", "Tabs"],
-      ["Tab", "Panel"],
-      ["/", "Search"],
-    ];
-    if (activeTab === panels.devices && selectedKey) commands.splice(1, 0, ["↓", "Devices"]);
-  } else if (target === $("device-search")) {
-    commands = [
-      ["↓", "Select"],
-      ["Esc", searchQuery ? "Clear search" : "Devices"],
-      ["Tab", "Next"],
-    ];
-  } else if (target.closest("#inventory-filters")) {
-    commands = [
-      ["↑↓", "Filter"],
-      ["Tab", "Next"],
-    ];
-  } else if (target.closest("#device-editor")) {
-    commands =
-      target.type === "checkbox"
-        ? [["Space", "Toggle group"]]
-        : target.matches("input") || target === $("save-device-name")
-          ? [["Enter", "Save"]]
-          : target === $("edit-device-name")
-            ? [["Enter", "Rename"]]
-            : [["Enter", "Activate"]];
-    commands.push(
-      ["Tab", "Next"],
-      ["Esc", renamingKey === selectedKey && target.closest("#device-rename") ? "Cancel" : "Devices"],
-    );
-  } else if (target.closest(".editing")) {
-    commands = [
-      ["Enter", target.tagName === "INPUT" ? "Save" : "Activate"],
-      ["Esc", "Cancel"],
-      ["Tab", "Actions"],
-    ];
-  } else if (target.closest(".create-form")) {
-    commands = [
-      ["Enter", activeTab === panels.types ? "Add type" : "Add group"],
-      ["Tab", "Next"],
-    ];
-  } else if (activeTab === panels.devices) {
-    commands = [
-      ["↑↓", "Select"],
-      ["Enter", "Details"],
-      ["Tab", "Details"],
-      ["/", "Search"],
-    ];
-  } else {
-    commands = [
-      ["Enter", "Activate"],
-      ["Tab", "Next"],
-      ["/", "Devices"],
-    ];
+    const options = [["←→", "Tabs"]];
+    if (tab === panels.devices && selected) options.push(["↓", "Devices"]);
+    return [...options, ["Tab", "Panel"], search];
   }
-  const hints = $("command-hints");
-  hints.replaceChildren();
-  for (const [key, label] of commands) {
-    const command = element("span", undefined, "key-command");
-    command.append(element("kbd", key), element("span", label));
-    hints.append(command);
+  if (target === $("device-search")) return [["↓", "Select"], ["Esc", query ? "Clear search" : "Devices"], next];
+  if (target.closest("#inventory-filters")) return [["↑↓", "Filter"], next];
+  if (target.closest("#device-editor")) {
+    const editing = renaming?.key === selected && target.closest("#device-rename");
+    return [detailAction(target), next, editing ? cancel : ["Esc", "Devices"]];
   }
+  if (target.closest(".editing"))
+    return [["Enter", target.matches("input") ? "Save" : "Activate"], cancel, ["Tab", "Actions"]];
+  if (target.closest(".create-form")) return [["Enter", tab === panels.types ? "Add type" : "Add group"], next];
+  if (tab === panels.devices) return [["↑↓", "Select"], ["Enter", "Details"], ["Tab", "Details"], search];
+  return [["Enter", "Activate"], next, ["/", "Devices"]];
+}
+export function updateCommands(workspace, defaults) {
+  const focused = document.activeElement;
+  if (workspace.tab === panels.imaging || focused.closest("#pico-panel")) return defaults();
+  renderHints(commands(focused, workspace));
 }

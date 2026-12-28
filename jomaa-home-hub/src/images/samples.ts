@@ -1,72 +1,117 @@
-import { HealthError } from "../health/store.js";
-import { readFileSync } from "node:fs";
-import { Fields, parseJson } from "../json.js";
-import { imageConfigFile } from "./options.js";
+import { HealthError } from "../health/reporter.js";
+import { imageConfig, ImageSection } from "./options.js";
 import { encoderReading } from "../pico-wiring.js";
 
-function settings() {
-  const config = new Fields(parseJson(readFileSync(imageConfigFile, "utf8")), "image settings");
-  const debug = new Fields(config.value("debug"), "debug");
-  function positive(key: string) {
-    const value = debug.int(key);
-    if (value === null || value <= 0) throw new Error("Invalid debug setting " + key);
-    return value;
-  }
-  const fan = new Fields(config.value("fan"), "fan");
+function captureSettings() {
+  const root = imageConfig();
+  const timing = new ImageSection(root.value("debug"), "debug");
+  const motor = new ImageSection(root.value("fan"), "fan");
   return {
-    sampleMilliseconds: positive("sampleMilliseconds"),
-    reportMilliseconds: positive("reportMilliseconds"),
-    leaseMilliseconds: positive("leaseMilliseconds"),
-    windowSamples: positive("windowSamples"),
-    bufferSamples: positive("bufferSamples"),
-    inverted: fan.bool("inverted"),
-    pulsesPerRevolution: fan.int("pulsesPerRevolution"),
+    reportMilliseconds: timing.positive("reportMilliseconds"),
+    sampleMilliseconds: timing.positive("sampleMilliseconds"),
+    leaseMilliseconds: timing.positive("leaseMilliseconds"),
+    bufferSamples: timing.positive("bufferSamples"),
+    windowSamples: timing.positive("windowSamples"),
+    pulsesPerRevolution: motor.int("pulsesPerRevolution"),
+    inverted: motor.bool("inverted"),
   };
 }
-
-export const capture = settings();
-const maxDuty = 65535;
-export const counterRange = 2 ** 30;
-export const minuteMs = 60000;
-function unsigned(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
+export const capture = captureSettings();
+const maxDuty = 0xffff;
+const counterRange = 2 ** 30;
+const minuteMs = 60_000;
+function invalid(): never {
+  throw new HealthError(400, "Invalid Pico observation");
 }
-export function sample(value: unknown, inverted: boolean | null) {
-  if (!Array.isArray(value) || value.length < 9 || value.length > 10)
-    throw new HealthError(400, "Invalid sample format");
-  const [sequence, elapsed, raw, celsius, error, duty, hz, edges, level, rotation = null] = value as unknown[];
-  if (
-    !unsigned(sequence) ||
-    !unsigned(elapsed) ||
-    (raw !== null && !unsigned(raw, 0xffff)) ||
-    (celsius !== null && (typeof celsius !== "number" || !Number.isFinite(celsius))) ||
-    (error !== null && error !== "No response" && error !== "Unexpected device") ||
-    (duty !== null && !unsigned(duty, maxDuty)) ||
-    (hz !== null && !unsigned(hz)) ||
-    (edges !== null && !unsigned(edges, counterRange - 1)) ||
-    (level !== null && !unsigned(level, 1)) ||
-    (raw === null) !== (celsius === null) ||
-    (raw !== null && error !== null) ||
-    (duty === null) !== (hz === null) ||
-    (edges === null) !== (level === null)
-  )
-    throw new HealthError(400, "Invalid Pico observation");
-  const percent = duty === null ? null : Math.round((100 * (inverted ? maxDuty - duty : duty)) / maxDuty);
+function unsigned(n: unknown, max = Number.MAX_SAFE_INTEGER) {
+  if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= max) return n;
+  return invalid();
+}
+function temperature(reading: unknown, degrees: unknown, error: unknown) {
+  if (reading === null) {
+    if (degrees !== null || !(error === null || error === "No response" || error === "Unexpected device")) invalid();
+    return { raw: null, celsius: null, error };
+  }
+  if (error !== null || typeof degrees !== "number" || !Number.isFinite(degrees)) invalid();
+  return { raw: unsigned(reading, 0xffff), celsius: degrees, error: null };
+}
+function duty(raw: unknown, frequency: unknown, inverted: boolean | null) {
+  if (raw === null && frequency === null) return { percent: null, hz: null };
+  const count = unsigned(raw, maxDuty);
+  const active = inverted ? maxDuty - count : count;
+  return { percent: Math.round((active * 100) / maxDuty), hz: unsigned(frequency) };
+}
+function tach(count: unknown, pin: unknown) {
+  if (count === null && pin === null) return { edges: null, level: null };
+  return { edges: unsigned(count, counterRange - 1), level: unsigned(pin, 1) };
+}
+function rotation(input: unknown) {
+  if (input === null) return null;
   try {
-    return {
-      sequence,
-      elapsed,
-      raw,
-      celsius,
-      error,
-      percent,
-      hz,
-      edges,
-      level,
-      encoder: rotation === null ? null : encoderReading(rotation),
-    };
+    return encoderReading(input);
   } catch {
     throw new HealthError(400, "Invalid rotary encoder reading");
   }
 }
+
+export function sample(input: unknown, inverted: boolean | null) {
+  if (!Array.isArray(input) || !(input.length === 9 || input.length === 10))
+    throw new HealthError(400, "Invalid sample format");
+  const fields: readonly unknown[] = input;
+  return {
+    sequence: unsigned(fields[0]),
+    elapsed: unsigned(fields[1]),
+    ...temperature(fields[2], fields[3], fields[4]),
+    ...duty(fields[5], fields[6], inverted),
+    ...tach(fields[7], fields[8]),
+    encoder: rotation(fields[9] ?? null),
+  };
+}
 export type Sample = ReturnType<typeof sample>;
+
+/** A batch commits only after all observations pass the monotonic clock and sequence checks. */
+export class SampleWindow {
+  #rows: Sample[] = [];
+  #skipped = 0;
+  #lastUpdate: number | null = null;
+
+  append(batch: readonly unknown[], inverted: boolean | null) {
+    if (batch.length === 0 || batch.length > capture.bufferSamples)
+      throw new HealthError(400, "Invalid debug batch size");
+    const latest = this.#rows.at(-1);
+    let next = latest ? latest.sequence + 1 : 0;
+    let elapsed = latest?.elapsed ?? 0;
+    let gaps = 0;
+    const accepted: Sample[] = [];
+    for (const value of batch) {
+      const point = sample(value, inverted);
+      if (point.sequence < next) continue;
+      if (point.elapsed < elapsed) throw new HealthError(400, "Pico time moved backwards");
+      gaps += point.sequence - next;
+      next = point.sequence + 1;
+      elapsed = point.elapsed;
+      accepted.push(point);
+    }
+    if (!accepted.length) return;
+    this.#rows = [...this.#rows, ...accepted].slice(-capture.windowSamples);
+    this.#skipped += gaps;
+    this.#lastUpdate = Date.now();
+  }
+  #rpm() {
+    const start = this.#rows.at(0);
+    const end = this.#rows.at(-1);
+    const pulses = capture.pulsesPerRevolution;
+    if (!start || !end || start.edges === null || end.edges === null || !pulses) return null;
+    const interval = end.elapsed - start.elapsed;
+    const delta = (end.edges - start.edges + counterRange) % counterRange;
+    return interval > 0 ? Math.round((delta * minuteMs) / interval / pulses) : null;
+  }
+  snapshot() {
+    return {
+      samples: this.#rows.slice(),
+      skipped: this.#skipped,
+      rpm: this.#rpm(),
+      ageMilliseconds: this.#lastUpdate === null ? null : Date.now() - this.#lastUpdate,
+    };
+  }
+}

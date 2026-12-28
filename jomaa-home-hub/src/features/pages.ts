@@ -36,10 +36,12 @@ export class PageRoutes {
 
   #prefetch({ res, principal }: RequestContext): void {
     const counts = this.clicks.counts();
-    const open = pages
-      .filter((page) => principal === null || page.access.permits(principal))
-      .map((page) => ({ path: page.path, clicks: counts.get(page.path) ?? 0, assets: page.assets }))
-      .sort((a, b) => b.clicks - a.clicks);
+    const open = [];
+    for (const { access, path, assets } of pages) {
+      if (principal && !access.permits(principal)) continue;
+      open.push({ path, assets, clicks: counts.get(path) ?? 0 });
+    }
+    open.sort((left, right) => right.clicks - left.clicks);
     writeJSON(res, 200, { concurrency: settings.prefetch.concurrency, pages: open });
   }
 
@@ -51,10 +53,12 @@ export class PageRoutes {
     writeJSON(res, 200, { ok: true });
   }
 }
-function ipv4Addresses(): { interface: string; address: string }[] {
-  return Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
-    (entries ?? [])
-      .filter((entry) => entry.family === "IPv4" && !entry.internal)
-      .map((entry) => ({ interface: name, address: entry.address })),
-  );
+function ipv4Addresses() {
+  const publicAddresses: { interface: string; address: string }[] = [];
+  for (const [network, addresses] of Object.entries(networkInterfaces())) {
+    for (const { family, internal, address } of addresses ?? []) {
+      if (family === "IPv4" && !internal) publicAddresses.push({ interface: network, address });
+    }
+  }
+  return publicAddresses;
 }

@@ -5,7 +5,7 @@ import {
   kelvinAtPct,
   noFeatures,
   pctFromKelvin,
-  applicable,
+  applyLight,
   type Command,
   type Device,
   type Features,
@@ -13,145 +13,106 @@ import {
 } from "../device.js";
 import { MatterError, MatterNotReadyError, type MatterNode, type MatterNodes } from "./nodes.js";
 
-// Cluster ids and attribute ids from the Matter spec.
-const clusterOnOff = 6;
-const clusterLevelControl = 8;
-const clusterColorControl = 0x0300;
+import { Cluster, ColorAttribute } from "./descriptors.js";
+enum Action {
+  On = "on",
+  Off = "off",
+  Level = "moveToLevelWithOnOff",
+  White = "moveToColorTemperature",
+  Color = "moveToHueAndSaturation",
+}
+const transition = { transitionTime: 0, optionsMask: 0, optionsOverride: 0 };
 
-const attrOnOff = 0; // OnOff.OnOff
-const attrCurrentLevel = 0; // LevelControl.CurrentLevel
-const attrCurrentHue = 0; // ColorControl.CurrentHue
-const attrColorTempMireds = 7; // ColorControl.ColorTemperatureMireds
-const attrColorTempMinMired = 0x400b; // ColorControl.ColorTempPhysicalMinMireds
-const attrColorTempMaxMired = 0x400c; // ColorControl.ColorTempPhysicalMaxMireds
-
-/**
- * A Matter light (or plug) on one endpoint of a commissioned node. Commands go
- * straight to the hub's Matter controller; state comes from the attribute
- * reports the controller keeps for each node.
- */
-export class MatterLight implements Device {
-  readonly id: string;
-  readonly #configuredName: string;
-  readonly #matter: MatterNodes;
-  readonly #nodeId: number;
-  readonly #endpoint: number;
-  // Fallback when the device doesn't report its range.
-  readonly #minK: number;
-  readonly #maxK: number;
-
-  constructor(matter: MatterNodes, cfg: MatterDeviceConfig) {
-    this.#matter = matter;
-    this.id = cfg.id;
-    this.#configuredName = cfg.name;
-    this.#nodeId = cfg.nodeId;
-    this.#endpoint = cfg.endpoint;
-    this.#minK = cfg.minKelvin;
-    this.#maxK = cfg.maxKelvin;
+class Endpoint {
+  readonly power: string;
+  readonly level: string;
+  readonly hue: string;
+  readonly white: string;
+  readonly warm: string;
+  readonly cool: string;
+  constructor(private readonly config: MatterDeviceConfig) {
+    const path = (cluster: Cluster, attribute: number) => `${config.endpoint}/${cluster}/${attribute}`;
+    this.power = path(Cluster.Power, 0);
+    this.level = path(Cluster.Level, 0);
+    this.hue = path(Cluster.Color, ColorAttribute.Hue);
+    this.white = path(Cluster.Color, ColorAttribute.Temperature);
+    this.cool = path(Cluster.Color, ColorAttribute.MinTemperature);
+    this.warm = path(Cluster.Color, ColorAttribute.MaxTemperature);
   }
-
-  get name(): string {
-    return this.#matter.node(this.#nodeId)?.displayName ?? this.#configuredName;
-  }
-
-  get nodeId(): number {
-    return this.#nodeId;
-  }
-
-  #path(cluster: number, attr: number): string {
-    return `${this.#endpoint}/${cluster}/${attr}`;
-  }
-
-  #attr(n: MatterNode, cluster: number, attr: number): unknown {
-    return n.attributes[this.#path(cluster, attr)];
-  }
-
-  #node(): MatterNode {
-    const n = this.#matter.node(this.#nodeId);
-    if (n === null) {
-      if (!this.#matter.ready) {
-        throw new MatterNotReadyError();
-      }
-      throw new MatterError(`matter node ${this.#nodeId} is not commissioned`);
-    }
-    if (!n.available) {
-      throw new MatterError(`matter node ${this.#nodeId} is unreachable`);
-    }
-    return n;
-  }
-
-  /** Reads what the endpoint supports from which clusters it exposes. */
-  features(): Features {
-    const n = this.#matter.node(this.#nodeId);
-    if (n === null) {
-      return noFeatures;
-    }
-    const has = (cluster: number, attr: number) => this.#path(cluster, attr) in n.attributes;
+  supported({ attributes }: MatterNode): Features {
     return {
-      brightness: has(clusterLevelControl, attrCurrentLevel),
-      colorTemperature: has(clusterColorControl, attrColorTempMireds),
-      color: has(clusterColorControl, attrCurrentHue),
+      brightness: this.level in attributes,
+      color: this.hue in attributes,
+      colorTemperature: this.white in attributes,
     };
   }
-
-  /** Prefers the range the device reports over the configured one. */
-  #kelvinRange(n: MatterNode): [minK: number, maxK: number] {
-    const minM = this.#attr(n, clusterColorControl, attrColorTempMinMired);
-    const maxM = this.#attr(n, clusterColorControl, attrColorTempMaxMired);
-    if (typeof minM === "number" && typeof maxM === "number" && minM > 0 && maxM > minM) {
-      return [miredsToKelvin(maxM), miredsToKelvin(minM)];
-    }
-    return [this.#minK, this.#maxK];
+  range({ attributes }: MatterNode): [number, number] {
+    const cool = attributes[this.cool],
+      warm = attributes[this.warm];
+    if (typeof cool !== "number" || typeof warm !== "number" || !(cool > 0 && warm > cool))
+      return [this.config.minKelvin, this.config.maxKelvin];
+    return [miredsToKelvin(warm), miredsToKelvin(cool)];
   }
-
-  /**
-   * Sends power first, then level and color. Fields the device doesn't
-   * support are skipped, so a room can mix bulbs and plugs.
-   */
-  async apply(command: Command, signal: AbortSignal): Promise<void> {
-    const n = this.#node();
-    const cmd = applicable(command, this.features());
-    const send = (cluster: number, name: string, payload: Record<string, unknown>) =>
-      this.#matter.invoke(this.#nodeId, this.#endpoint, cluster, name, payload, signal);
-    const opts = (p: Record<string, unknown>) => ({ ...p, transitionTime: 0, optionsMask: 0, optionsOverride: 0 });
-
-    if (cmd.on !== null) {
-      await send(clusterOnOff, cmd.on ? "on" : "off", {});
-    }
-    if (cmd.brightness !== null) {
-      await send(clusterLevelControl, "moveToLevelWithOnOff", opts({ level: pctToLevel(cmd.brightness) }));
-    }
-    if (cmd.colorTemperaturePct !== null) {
-      const [minK, maxK] = this.#kelvinRange(n);
-      const mireds = kelvinToMireds(kelvinAtPct(minK, maxK, cmd.colorTemperaturePct));
-      await send(clusterColorControl, "moveToColorTemperature", opts({ colorTemperatureMireds: mireds }));
-    }
-    if (cmd.color !== null) {
-      const [hue, saturation] = rgbToHueSat(cmd.color);
-      await send(clusterColorControl, "moveToHueAndSaturation", opts({ hue, saturation }));
-    }
+  read(node: MatterNode): State {
+    const on = node.attributes[this.power];
+    if (typeof on !== "boolean")
+      throw new MatterError(`matter node ${node.nodeId} has no OnOff on endpoint ${this.config.endpoint}`);
+    const brightness = node.attributes[this.level],
+      white = node.attributes[this.white];
+    return {
+      on,
+      brightness: typeof brightness === "number" ? levelToPct(brightness) : 0,
+      colorTemperaturePct:
+        typeof white === "number" && white > 0 ? pctFromKelvin(...this.range(node), miredsToKelvin(white)) : 0,
+    };
   }
+}
 
-  /** Reads the light's state from the attributes the controller last received. */
+export class MatterLight implements Device {
+  readonly #endpoint: Endpoint;
+  constructor(
+    private readonly matter: MatterNodes,
+    private readonly config: MatterDeviceConfig,
+  ) {
+    this.#endpoint = new Endpoint(config);
+  }
+  get id() {
+    return this.config.id;
+  }
+  get nodeId() {
+    return this.config.nodeId;
+  }
+  get name() {
+    return this.matter.node(this.nodeId)?.displayName ?? this.config.name;
+  }
+  #available() {
+    const node = this.matter.node(this.nodeId);
+    if (node?.available) return node;
+    if (!node && !this.matter.ready) throw new MatterNotReadyError();
+    throw new MatterError(`matter node ${this.nodeId} is ${node ? "unreachable" : "not commissioned"}`);
+  }
+  features() {
+    const node = this.matter.node(this.nodeId);
+    return node ? this.#endpoint.supported(node) : noFeatures;
+  }
   state(): Promise<State> {
-    return Promise.resolve().then(() => {
-      const n = this.#node();
-      const on = this.#attr(n, clusterOnOff, attrOnOff);
-      if (typeof on !== "boolean") {
-        throw new MatterError(`matter node ${this.#nodeId} has no OnOff on endpoint ${this.#endpoint}`);
-      }
-      const s: State = { on, brightness: 0, colorTemperaturePct: 0 };
-      // CurrentLevel and ColorTemperatureMireds can be null; leave zero then.
-      const level = this.#attr(n, clusterLevelControl, attrCurrentLevel);
-      if (typeof level === "number") {
-        s.brightness = levelToPct(level);
-      }
-      const mireds = this.#attr(n, clusterColorControl, attrColorTempMireds);
-      if (typeof mireds === "number" && mireds > 0) {
-        const [minK, maxK] = this.#kelvinRange(n);
-        s.colorTemperaturePct = pctFromKelvin(minK, maxK, miredsToKelvin(mireds));
-      }
-      return s;
+    return Promise.resolve().then(() => this.#endpoint.read(this.#available()));
+  }
+  async apply(command: Command, signal: AbortSignal) {
+    const node = this.#available();
+    const invoke = (cluster: Cluster, action: Action, body: Record<string, unknown>) =>
+      this.matter.invoke(this.nodeId, this.config.endpoint, cluster, action, body, signal);
+    await applyLight(command, this.#endpoint.supported(node), {
+      power: (on) => invoke(Cluster.Power, on ? Action.On : Action.Off, {}),
+      level: (brightness) => invoke(Cluster.Level, Action.Level, { level: pctToLevel(brightness), ...transition }),
+      white: (percent) => {
+        const kelvin = kelvinAtPct(...this.#endpoint.range(node), percent);
+        return invoke(Cluster.Color, Action.White, { colorTemperatureMireds: kelvinToMireds(kelvin), ...transition });
+      },
+      color: (rgb) => {
+        const [hue, saturation] = rgbToHueSat(rgb);
+        return invoke(Cluster.Color, Action.Color, { hue, saturation, ...transition });
+      },
     });
   }
 }

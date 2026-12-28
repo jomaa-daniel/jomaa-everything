@@ -10,7 +10,6 @@ import {
   parseEnv,
   serializeEnv,
   type EnvChange,
-  type EnvFile,
 } from "./envfile.js";
 
 /** Shown in place of every value that is set. */
@@ -38,91 +37,84 @@ export interface FileSummary {
   keys: KeySummary[];
 }
 
-function missing(err: unknown): boolean {
-  return err instanceof Error && "code" in err && err.code === "ENOENT";
+class EditableFile {
+  constructor(
+    readonly file: string,
+    private readonly path: string,
+    private readonly minPassword: number,
+  ) {}
+  async #load() {
+    try {
+      const target = await realpath(this.path);
+      const raw = await readFile(target, "utf8");
+      return { target, env: parseEnv(raw) };
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async #require() {
+    const current = await this.#load();
+    if (!current) throw new SecretsError(404, this.file + " does not exist");
+    return current;
+  }
+  async summary(): Promise<FileSummary> {
+    const current = await this.#load();
+    const keys: KeySummary[] = [];
+    if (current) {
+      for (const key of envKeys(current.env)) {
+        const hasValue = Boolean(envValue(current.env, key));
+        keys.push({ key, hasValue, masked: hasValue ? mask : "" });
+      }
+    }
+    return { file: this.file, exists: current !== null, keys };
+  }
+  async value(key: string) {
+    const { env } = await this.#require();
+    const value = envValue(env, key);
+    if (value !== null) return value;
+    throw new SecretsError(404, `${key} is not in ${this.file}`);
+  }
+  async update(changes: readonly EnvChange[]) {
+    const { target, env } = await this.#require();
+    try {
+      const edited = applyEnvChanges(env, changes, this.minPassword);
+      await replaceFile(target, serializeEnv(edited));
+    } catch (error) {
+      if (error instanceof EnvError) throw new SecretsError(400, error.message);
+      throw error;
+    }
+  }
 }
 
 export class EnvFiles {
-  #saving: Promise<void> = Promise.resolve();
-
-  /** files are paths relative to root. */
+  readonly #entries: Map<string, EditableFile>;
+  #pending = Promise.resolve();
   constructor(
-    private readonly root: string,
+    root: string,
     readonly files: readonly string[],
-    private readonly hubPasswordMinLength: number,
-  ) {}
-
-  /** Every listed file with its keys in file order and masked values. */
-  async list(): Promise<FileSummary[]> {
-    return Promise.all(
-      this.files.map(async (file) => {
-        const env = await this.#read(file);
-        if (env === null) return { file, exists: false, keys: [] };
-        const keys = envKeys(env).map((key) => {
-          const hasValue = (envValue(env, key) ?? "") !== "";
-          return { key, masked: hasValue ? mask : "", hasValue };
-        });
-        return { file, exists: true, keys };
-      }),
-    );
+    minPassword: number,
+  ) {
+    this.#entries = new Map(files.map((name) => [name, new EditableFile(name, join(root, name), minPassword)]));
   }
-
-  /** A key's value as written in the file. */
-  async reveal(file: string, key: string): Promise<string> {
+  #entry(name: string) {
+    const file = this.#entries.get(name);
+    if (!file) throw new SecretsError(400, "that file is not one of the editable files");
+    return file;
+  }
+  list() {
+    return Promise.all(Array.from(this.#entries.values(), (entry) => entry.summary()));
+  }
+  async reveal(file: string, key: string) {
     if (!keyPattern.test(key)) throw new SecretsError(400, "invalid key");
-    const env = await this.#existing(file);
-    const value = envValue(env, key);
-    if (value === null) throw new SecretsError(404, `${key} is not in ${file}`);
-    return value;
+    return this.#entry(file).value(key);
   }
-
-  /** Applies changes to a listed file. Saves run one at a time. */
-  async save(file: string, changes: readonly EnvChange[]): Promise<void> {
-    this.#path(file);
-    const saved = this.#saving.then(async () => {
-      let next: EnvFile;
-      try {
-        next = applyEnvChanges(await this.#existing(file), changes, this.hubPasswordMinLength);
-      } catch (err) {
-        if (err instanceof EnvError) throw new SecretsError(400, err.message);
-        throw err;
-      }
-      await this.#write(file, serializeEnv(next));
-    });
-    this.#saving = saved.catch(() => undefined);
-    await saved;
-  }
-
-  #path(file: string): string {
-    if (!this.files.includes(file)) throw new SecretsError(400, "that file is not one of the editable files");
-    return join(this.root, file);
-  }
-
-  async #read(file: string): Promise<EnvFile | null> {
-    const path = this.#path(file);
-    try {
-      return parseEnv(await readFile(path, "utf8"));
-    } catch (err) {
-      if (missing(err)) return null;
-      throw err;
-    }
-  }
-
-  async #existing(file: string): Promise<EnvFile> {
-    const env = await this.#read(file);
-    if (env === null) throw new SecretsError(404, `${file} does not exist`);
-    return env;
-  }
-
-  /** Writes a temporary file beside the link's target with the target's mode, then renames it over the target. */
-  async #write(file: string, text: string): Promise<void> {
-    let target: string;
-    try {
-      target = await realpath(this.#path(file));
-    } catch (err) {
-      if (missing(err)) throw new SecretsError(404, `${file} does not exist`);
-      throw err;
-    }
-    await replaceFile(target, text);
+  /** Every queued update opens the latest contents after the previous write has completed. */
+  async save(file: string, changes: readonly EnvChange[]) {
+    const entry = this.#entry(file);
+    const edits = changes.map((change) => ({ ...change }));
+    const operation = this.#pending.then(() => entry.update(edits));
+    this.#pending = operation.catch(() => undefined);
+    await operation;
   }
 }

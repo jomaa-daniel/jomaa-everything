@@ -21,45 +21,52 @@ export class ImageRoutes {
   }
 
   #images(): PicoRuns {
-    if (!this.picos) throw new PicoError(503, "USB Pico imaging is unavailable on this hub");
-    return this.picos;
+    if (this.picos) return this.picos;
+    throw new PicoError(503, "USB Pico imaging is unavailable on this hub");
   }
 
-  async #picoInventory({ res }: RequestContext): Promise<void> {
-    res.setHeader("Cache-Control", "no-store");
+  async #load<T>(context: RequestContext, read: (images: PicoRuns) => Promise<T>, fallback: string) {
+    context.res.setHeader("Cache-Control", "no-store");
+    const images = this.#images();
     try {
-      const inventory = await this.#images().inventory();
-      const names = new Map(this.health?.picos().map(({ uniqueId, name }) => [uniqueId, name]));
-      const targets = inventory.targets.map((target) => ({
-        ...target,
-        name: (target.uniqueId && names.get(target.uniqueId)) ?? target.name,
-      }));
-      writeJSON(res, 200, { ...inventory, targets });
-    } catch (error) {
-      if (error instanceof PicoError) throw error;
-      throw new PicoError(503, "USB discovery failed; check the imaging setup and retry");
+      const result = await read(images);
+      writeJSON(context.res, 200, result);
+    } catch (cause) {
+      if (cause instanceof PicoError) throw cause;
+      throw new PicoError(503, fallback);
     }
   }
-
-  async #picoCatalog({ res }: RequestContext): Promise<void> {
-    res.setHeader("Cache-Control", "no-store");
-    try {
-      writeJSON(res, 200, await this.#images().imager.catalog());
-    } catch {
-      throw new PicoError(503, "Image options could not load; check the imaging setup and retry");
-    }
+  #picoInventory(context: RequestContext) {
+    return this.#load(
+      context,
+      async (images) => {
+        const snapshot = await images.inventory();
+        const names = new Map<string, string>();
+        for (const item of this.health?.picos() ?? []) if (item.uniqueId) names.set(item.uniqueId, item.name);
+        const targets = snapshot.targets.map((device) => {
+          const label = device.uniqueId ? names.get(device.uniqueId) : undefined;
+          return label === undefined ? device : { ...device, name: label };
+        });
+        return { ...snapshot, targets };
+      },
+      "USB discovery failed; check the imaging setup and retry",
+    );
   }
-
-  async #picoState({ res, params }: RequestContext): Promise<void> {
-    res.setHeader("Cache-Control", "no-store");
-    try {
-      writeJSON(res, 200, await this.#images().state(params[0] ?? ""));
-    } catch (error) {
-      if (error instanceof PicoError) throw error;
-      throw new PicoError(503, "Installed settings could not load; retry or enter image settings manually");
-    }
+  #picoCatalog(context: RequestContext) {
+    return this.#load(
+      context,
+      (images) => images.imager.catalog(),
+      "Image options could not load; check the imaging setup and retry",
+    );
   }
-
+  #picoState(context: RequestContext) {
+    const [id = ""] = context.params;
+    return this.#load(
+      context,
+      (images) => images.state(id),
+      "Installed settings could not load; retry or enter image settings manually",
+    );
+  }
   async #picoConfigure({ req, res, params }: RequestContext): Promise<void> {
     res.setHeader("Cache-Control", "no-store");
     const images = this.#images();

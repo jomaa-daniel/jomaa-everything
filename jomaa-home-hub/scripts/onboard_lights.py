@@ -35,28 +35,37 @@ class Cancelled(Exception):
 
 def choose(title: str, labels: list[str]) -> int:
     """Select a numbered option, retrying invalid input and accepting q to cancel."""
-    print(f"\n{title}")
-    for index, label in enumerate(labels, 1):
-        print(f"  {index}. {label}")
+    print("\n" + title)
+    choices = list(enumerate(labels, 1))
+    for number, label in choices:
+        print(f"  {number}. {label}")
     while True:
-        answer = input("Select a number (q to cancel): ").strip()
-        if answer.casefold() == "q":
+        entry = input("Select a number (q to cancel): ").strip().casefold()
+        if entry == "q":
             raise Cancelled()
-        if answer.isdecimal() and 1 <= int(answer) <= len(labels):
-            return int(answer) - 1
-        print(f"Enter a number from 1 to {len(labels)}.")
+        if entry.isdecimal():
+            index = int(entry) - 1
+            if index in range(len(choices)):
+                return index
+        print(f"Enter a number from 1 to {len(choices)}.")
 
 
 def choose_room(args, layout: dict) -> None:
-    rooms = layout.get("rooms", [])
-    selection = choose("Choose a room", [r["name"] for r in rooms] + ["No room", "Create a room"])
-    if selection < len(rooms):
-        args.room = rooms[selection]["id"]
-    elif selection == len(rooms) + 1:
-        while not (name := input("New room name: ").strip()):
-            print("Enter a room name.")
-        args.room = unique_id(name, layout, (args.id,))
-        args.room_name = name
+    rooms = layout.get("rooms", ())
+    labels = [entry["name"] for entry in rooms]
+    choice = choose("Choose a room", [*labels, "No room", "Create a room"])
+    if choice == len(rooms):
+        return
+    if choice < len(rooms):
+        args.room = rooms[choice]["id"]
+        return
+    while True:
+        label = input("New room name: ").strip()
+        if label:
+            args.room_name = label
+            args.room = unique_id(label, layout, (args.id,))
+            return
+        print("Enter a room name.")
 
 
 def remember_inventory(root: Path, driver: Driver, devices: list[dict], dry_run: bool = False) -> None:
@@ -78,14 +87,14 @@ def matter_inventory(root: Path, hub: Hub, dry_run: bool = False) -> list[dict]:
 
 def prompt_secret(prompt: str, secrets: list[str]) -> str:
     """Read a secret with terminal echo disabled and retain it for error redaction."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            value = getpass.getpass(prompt)
-        except getpass.GetPassWarning:
-            raise HubError("secret prompts need an interactive terminal; connect with ssh -t jerry") from None
-    secrets.append(value)
-    return value
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", category=getpass.GetPassWarning)
+            secret = getpass.getpass(prompt)
+    except getpass.GetPassWarning:
+        raise HubError("secret prompts need an interactive terminal; connect with ssh -t jerry") from None
+    secrets.append(secret)
+    return secret
 
 
 def positive_int(raw: str) -> int:
@@ -96,23 +105,25 @@ def positive_int(raw: str) -> int:
 
 
 def select_node(nodes: list[dict], node_id: int, endpoint: int | None, interactive: bool = False) -> int:
-    node = next((n for n in nodes if n["nodeId"] == node_id), None)
-    if node is None:
-        raise HubError(f"Matter node {node_id} is not paired with this hub")
-    if "lightEndpoints" not in node:
-        raise HubError("hub API does not report light endpoints; deploy the current hub build")
-    endpoints = node["lightEndpoints"]
-    if not endpoints:
-        raise HubError(f"Matter node {node_id} exposes no light or plug endpoints")
-    if endpoint is None:
-        if len(endpoints) != 1:
-            if interactive:
-                return endpoints[choose("Choose a light on this Matter device", [f"Light {ep}" for ep in endpoints])]
-            raise HubError(f"node {node_id} has endpoints {endpoints}; select one with --endpoint")
-        return endpoints[0]
-    if endpoint not in endpoints:
-        raise HubError(f"endpoint {endpoint} is not a light or plug; available endpoints: {endpoints}")
-    return endpoint
+    for device in nodes:
+        if device["nodeId"] != node_id:
+            continue
+        if "lightEndpoints" not in device:
+            raise HubError("hub API does not report light endpoints; deploy the current hub build")
+        choices = device["lightEndpoints"]
+        if not choices:
+            raise HubError(f"Matter node {node_id} exposes no light or plug endpoints")
+        if endpoint is not None:
+            if endpoint in choices:
+                return endpoint
+            raise HubError(f"endpoint {endpoint} is not a light or plug; available endpoints: {choices}")
+        if len(choices) == 1:
+            return choices[0]
+        if not interactive:
+            raise HubError(f"node {node_id} has endpoints {choices}; select one with --endpoint")
+        labels = [f"Light {value}" for value in choices]
+        return choices[choose("Choose a light on this Matter device", labels)]
+    raise HubError(f"Matter node {node_id} is not paired with this hub")
 
 
 def service_env() -> dict[str, str]:

@@ -41,16 +41,20 @@ class DeviceTypes {
   create(value: string) {
     const types = this.all();
     const name = this.#name(value, types);
-    const base =
+    const stem =
       name
         .toLowerCase()
         .normalize("NFKD")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "type";
-    let id = base;
-    for (let suffix = 2; types.some((type) => type.id === id); suffix++) id = `${base}-${suffix}`;
-    let hue = (types.length * 137.508) % 360;
-    while (types.some((type) => type.hue === hue)) hue = (hue + 137.508) % 360;
+        .match(/[a-z0-9]+/g)
+        ?.join("-") || "type";
+    const ids = new Set(types.map((item) => item.id)),
+      palette = new Set(types.map((item) => item.hue));
+    let id = stem,
+      position = 2;
+    while (ids.has(id)) id = `${stem}-${position++}`;
+    const step = 137.508;
+    let hue = (types.length * step) % 360;
+    while (palette.has(hue)) hue = (hue + step) % 360;
     this.db.prepare("INSERT INTO device_types VALUES (?, ?, ?)").run(id, name, hue);
     return { id, name, hue };
   }
@@ -111,14 +115,17 @@ export class Organization {
     });
   }
   groups(key: string) {
-    return this.#db
+    const rows = this.#db
       .prepare("SELECT group_id FROM device_groups WHERE device_key=? ORDER BY group_id")
-      .all(key)
-      .map((row) => String(row["group_id"]));
+      .iterate(key);
+    return Array.from(rows, (entry) => String(entry["group_id"]));
+  }
+  #clearGroups(key: string) {
+    this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key);
   }
   assignGroups(key: string, ids: string[]) {
     transaction(this.#db, () => {
-      this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key);
+      this.#clearGroups(key);
       const insert = this.#db.prepare("INSERT INTO device_groups VALUES (?,?)");
       for (const id of new Set(ids)) insert.run(key, id);
     });
@@ -129,7 +136,7 @@ export class Organization {
   removeDevice(key: string) {
     transaction(this.#db, () => {
       this.#db.prepare("DELETE FROM device_categories WHERE device_key=?").run(key);
-      this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key);
+      this.#clearGroups(key);
     });
   }
   close() {

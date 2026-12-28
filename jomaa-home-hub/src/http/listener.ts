@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { InvalidCommandError } from "../device.js";
+import { NotFoundError } from "../hub.js";
 import { AccountError } from "../accounts.js";
 import type { Dispatch } from "../access/policy.js";
 import { CameraError } from "../cameras.js";
@@ -36,6 +38,8 @@ function failure(
     error instanceof SecretsError
   )
     return error;
+  if (error instanceof InvalidCommandError) return new HttpError(400, error.message);
+  if (error instanceof NotFoundError) return new HttpError(404, error.message);
   if (error instanceof BodyLimitError) return new HttpError(413, error.message);
   if (error instanceof JsonShapeError) return new HttpError(400, `bad request body: ${error.message}`);
   log.error("request failed", { type: error instanceof Error ? error.name : typeof error });

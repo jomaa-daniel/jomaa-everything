@@ -1,13 +1,10 @@
 import { MatterError } from "./nodes.js";
-import { ServerError } from "@matter-server/ws-controller";
-export async function call<T>(p: Promise<T>): Promise<T> {
-  try {
-    return await p;
-  } catch (err) {
-    if (err instanceof DOMException || err instanceof MatterError) {
-      throw err;
-    }
-    const message = err instanceof ServerError || err instanceof Error ? err.message : String(err);
-    throw new MatterError(message, err);
-  }
+import { errorMessage } from "../device.js";
+
+/** Preserve cancellation and translate external failures for the HTTP layer. */
+export function call<T>(operation: Promise<T>) {
+  return operation.catch((reason: unknown) => {
+    if (reason instanceof MatterError || reason instanceof DOMException) throw reason;
+    throw new MatterError(errorMessage(reason), reason);
+  });
 }

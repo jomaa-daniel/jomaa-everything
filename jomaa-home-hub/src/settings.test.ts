@@ -105,3 +105,14 @@ test("the hub reads its deployment settings from the deployment's config.json", 
   assert.throws(() => parseDeploySettings(text.replace(/"workflow": "[^"]*"/, '"workflow": ""')), /github\.workflow/);
   assert.throws(() => parseDeploySettings(text.replace(/"repo": "[^"]*"/, '"repo": "no-owner"')), /repo/);
 });
+
+test("account and click databases stay beside the hub database", () => {
+  for (const section of ["accounts", "prefetch"] as const) {
+    for (const path of ["../another.sqlite", "/other.sqlite", "nested/db.sqlite", "."]) {
+      assert.throws(
+        () => parseSettings(JSON.stringify({ ...settings, [section]: { ...settings[section], databaseFile: path } })),
+        /databaseFile/,
+      );
+    }
+  }
+});

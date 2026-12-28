@@ -1,74 +1,96 @@
 import type { MatterNode, NodeSummary } from "./nodes.js";
 import { isObject } from "../json.js";
-// Basic Information cluster (0x28) attributes on endpoint 0.
-const attrVendorName = "0/40/1";
-const attrProductName = "0/40/3";
-const attrNodeLabel = "0/40/5";
 
-/** The listing form of a node. */
-export function summarize(
-  n: MatterNode,
-  typeName: (id: number) => string | null = (id) => `Device type 0x${id.toString(16)}`,
-): NodeSummary {
-  const text = (attr: string) => {
-    const v = n.attributes[attr];
-    return typeof v === "string" && v !== "" ? v : null;
-  };
-  const types = new Set<number>();
-  const clusters = new Set<number>();
-  for (const [path, value] of Object.entries(n.attributes)) {
-    const parts = path.split("/").map(Number);
-    if (parts[1] !== undefined) clusters.add(parts[1]);
-    if (/^\d+\/29\/0$/.test(path) && Array.isArray(value)) {
-      for (const entry of value) {
-        if (isObject(entry)) {
-          const id = entry["0"];
-          if (typeof id === "number" && Number.isInteger(id) && id >= 0) types.add(id);
-        }
-      }
+export const Cluster = { Power: 6, Level: 8, Color: 0x0300 } as const;
+export type Cluster = (typeof Cluster)[keyof typeof Cluster];
+export enum ColorAttribute {
+  Hue = 0,
+  CurrentX = 3,
+  Temperature = 7,
+  MinTemperature = 0x400b,
+  MaxTemperature = 0x400c,
+}
+export const vendorAttribute = "0/40/1";
+const productAttribute = "0/40/3";
+const nameAttribute = "0/40/5";
+const sensorClusters = new Map<number, string>([
+  [1026, "Temperature sensing"],
+  [1029, "Humidity sensing"],
+  [1030, "Occupancy sensing"],
+  [1024, "Light sensing"],
+  [69, "Contact sensing"],
+  [91, "Air quality"],
+  [257, "Door lock"],
+  [258, "Window covering"],
+  [513, "Thermostat"],
+  [514, "Fan"],
+  [144, "Power monitoring"],
+  [145, "Energy monitoring"],
+  [1286, "Media playback"],
+]);
+
+/** A node can advertise capabilities through its descriptors or through individual endpoint reports. */
+class NodeCapabilities {
+  readonly #clusters = new Set<number>();
+  readonly #attributes = new Map<number, Set<number>>();
+  readonly types = new Set<number>();
+  readonly lights: number[] = [];
+  constructor(node: MatterNode) {
+    for (const [path, value] of Object.entries(node.attributes)) {
+      const match = /^(0|[1-9]\d*)\/(\d+)\/(\d+)$/.exec(path);
+      if (!match) continue;
+      const endpoint = Number(match[1]),
+        cluster = Number(match[2]),
+        attribute = Number(match[3]);
+      this.#clusters.add(cluster);
+      if (cluster === 29 && Array.isArray(value)) this.descriptor(attribute, value);
+      if (!endpoint) continue;
+      const present = this.#attributes.get(cluster) ?? new Set<number>();
+      present.add(attribute);
+      this.#attributes.set(cluster, present);
+      if (cluster === Cluster.Power && attribute === 0 && typeof value === "boolean") this.lights.push(endpoint);
     }
-    if (/^\d+\/29\/1$/.test(path) && Array.isArray(value)) {
-      for (const id of value) if (typeof id === "number") clusters.add(id);
+    this.lights.sort((a, b) => a - b);
+  }
+  private descriptor(attribute: number, entries: readonly unknown[]) {
+    for (const entry of entries) {
+      if (attribute === 1 && typeof entry === "number") this.#clusters.add(entry);
+      if (attribute !== 0 || !isObject(entry)) continue;
+      const id = entry["0"];
+      if (typeof id === "number" && Number.isInteger(id) && id >= 0) this.types.add(id);
     }
   }
-  const paths = Object.keys(n.attributes);
-  const capabilities: string[] = [];
-  if (paths.some((path) => /^[1-9]\d*\/6\/0$/.test(path))) capabilities.push("Power");
-  if (paths.some((path) => /^[1-9]\d*\/8\/0$/.test(path))) capabilities.push("Brightness");
-  if (paths.some((path) => /^[1-9]\d*\/768\/(0|3)$/.test(path))) capabilities.push("Color");
-  if (paths.some((path) => /^[1-9]\d*\/768\/7$/.test(path))) capabilities.push("White temperature");
-  for (const [id, label] of [
-    [1026, "Temperature sensing"],
-    [1029, "Humidity sensing"],
-    [1030, "Occupancy sensing"],
-    [1024, "Light sensing"],
-    [69, "Contact sensing"],
-    [91, "Air quality"],
-    [257, "Door lock"],
-    [258, "Window covering"],
-    [513, "Thermostat"],
-    [514, "Fan"],
-    [144, "Power monitoring"],
-    [145, "Energy monitoring"],
-    [1286, "Media playback"],
-  ] as const)
-    if (clusters.has(id)) capabilities.push(label);
-  const descriptions = [...types].map(typeName).filter((name) => name !== null);
+  labels() {
+    const labels: string[] = [];
+    if (this.#attributes.get(Cluster.Power)?.has(0)) labels.push("Power");
+    if (this.#attributes.get(Cluster.Level)?.has(0)) labels.push("Brightness");
+    const color = this.#attributes.get(Cluster.Color);
+    if (color?.has(ColorAttribute.Hue) || color?.has(ColorAttribute.CurrentX)) labels.push("Color");
+    if (color?.has(ColorAttribute.Temperature)) labels.push("White temperature");
+    for (const [cluster, label] of sensorClusters) if (this.#clusters.has(cluster)) labels.push(label);
+    return labels;
+  }
+}
+export function summarize(
+  node: MatterNode,
+  typeName: (id: number) => string | null = (id) => `Device type 0x${id.toString(16)}`,
+): NodeSummary {
+  const { nodeId, available, isBridge, displayName, attributes, lastSeen, uptimeSeconds, uptimeObservedAt } = node;
+  const details = new NodeCapabilities(node);
+  const text = (raw: unknown) => (typeof raw === "string" && raw ? raw : null);
+  const names = Array.from(details.types, typeName).filter((name) => name !== null);
   return {
-    nodeId: n.nodeId,
-    available: n.available,
-    isBridge: n.isBridge,
-    lightEndpoints: Object.entries(n.attributes)
-      .filter(([path, value]) => /^[1-9]\d*\/6\/0$/.test(path) && typeof value === "boolean")
-      .map(([path]) => Number(path.split("/")[0]))
-      .sort((a, b) => a - b),
-    vendor: text(attrVendorName),
-    product: text(attrProductName),
-    label: n.displayName ?? text(attrNodeLabel),
-    lastSeen: n.lastSeen,
-    uptimeSeconds: n.uptimeSeconds,
-    uptimeObservedAt: n.uptimeObservedAt,
-    type: n.isBridge ? "Bridge" : descriptions.join(", ") || "Unknown",
-    capabilities,
+    nodeId,
+    available,
+    isBridge,
+    lastSeen,
+    uptimeSeconds,
+    uptimeObservedAt,
+    label: displayName ?? text(attributes[nameAttribute]),
+    vendor: text(attributes[vendorAttribute]),
+    product: text(attributes[productAttribute]),
+    type: isBridge ? "Bridge" : names.join(", ") || "Unknown",
+    lightEndpoints: details.lights,
+    capabilities: details.labels(),
   };
 }

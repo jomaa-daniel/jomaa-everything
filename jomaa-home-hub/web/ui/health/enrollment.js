@@ -18,12 +18,14 @@ export class Enrollment {
     this.#refresh = refresh;
     this.#select = select;
     this.#fail = fail;
+    const dialog = $("enroll-dialog");
+    const errors = $("enroll-error");
     $("manual-enroll").onclick = () => {
       $("discover-dialog").close();
-      $("enroll-error").textContent = "";
-      $("enroll-dialog").showModal();
+      errors.replaceChildren();
+      dialog.showModal();
     };
-    $("cancel-enroll").onclick = () => $("enroll-dialog").close();
+    $("cancel-enroll").onclick = () => dialog.close();
     $("enroll-form").onsubmit = (event) => {
       event.preventDefault();
       void this.#enroll(event.submitter);

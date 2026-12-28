@@ -44,35 +44,36 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def secret(path: str | None, prompt: str) -> str:
-    if path:
-        source = Path(path)
-        if os.name != "nt" and source.stat().st_mode & 0o077:
+    if not path:
+        return getpass.getpass(prompt)
+    with Path(path).open(encoding="utf-8") as source:
+        if os.name != "nt" and os.fstat(source.fileno()).st_mode & 0o077:
             raise ProvisionError("secret files must have mode 600 or stricter")
-        return source.read_text().rstrip("\r\n")
-    return getpass.getpass(prompt)
+        return source.read().rstrip("\r\n")
 
 
 def certificate(path: Path) -> bytes:
-    value = path.read_bytes()
-    if b"-----BEGIN CERTIFICATE-----" in value:
-        pem = value.decode("ascii")
-        if pem.count("-----BEGIN CERTIFICATE-----") != 1:
-            raise ProvisionError("provide exactly one trusted root CA certificate")
-        der = ssl.PEM_cert_to_DER_cert(pem)
-    else:
-        der = value
-        pem = ssl.DER_cert_to_PEM_cert(der)
-    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=pem)
+    raw = path.read_bytes()
+    markers = raw.count(b"-----BEGIN CERTIFICATE-----")
+    if markers > 1:
+        raise ProvisionError("provide exactly one trusted root CA certificate")
+    der = ssl.PEM_cert_to_DER_cert(raw.decode("ascii")) if markers else raw
+    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(der))
     return der
 
 
 def hub_origin(value: str) -> urllib.parse.SplitResult:
-    origin = urllib.parse.urlsplit(value)
-    if (origin.scheme != "https" or not origin.hostname or origin.username or origin.password or
-            origin.query or origin.fragment or origin.path not in ("", "/") or ":" in origin.hostname):
-        raise ProvisionError("hub URL must be an HTTPS origin with a DNS name or IPv4 address")
-    _ = origin.port  # validate port syntax
-    return origin
+    target = urllib.parse.urlsplit(value)
+    if (target.scheme == "https" and target.hostname and ":" not in target.hostname
+            and "@" not in target.netloc and not target.query and not target.fragment
+            and target.path in ("", "/")):
+        try:
+            _ = target.port
+        except ValueError:
+            pass
+        else:
+            return target
+    raise ProvisionError("hub URL must be an HTTPS origin with a DNS name or IPv4 address")
 
 
 def request(opener, origin: str, path: str, data: dict, token: str | None = None) -> dict:

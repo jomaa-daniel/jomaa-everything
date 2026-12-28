@@ -18,7 +18,7 @@ export class RecordingService {
   ) {}
   #url(path: string, params: Record<string, string> = {}) {
     const url = new URL(path, this.config.origin);
-    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    url.search = new URLSearchParams(params).toString();
     return url;
   }
 

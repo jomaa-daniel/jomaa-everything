@@ -1,10 +1,10 @@
 export const $ = (id) => document.getElementById(id);
 
 export function element(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
+  const properties = {};
+  if (text !== undefined) properties.textContent = text;
+  if (className) properties.className = className;
+  return Object.assign(document.createElement(tag), properties);
 }
 
 export function notify(text, success = false) {
@@ -12,9 +12,8 @@ export function notify(text, success = false) {
   notice.className = text ? (success ? "success" : "error") : "";
   notice.textContent = text;
 }
-export function when(timestamp) {
-  return new Date(timestamp).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
+const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const when = (timestamp) => localTime.format(new Date(timestamp));
 export function action(text, label, className, run) {
   const button = element("button", text, className);
   button.type = "button";
@@ -23,6 +22,8 @@ export function action(text, label, className, run) {
   return button;
 }
 export function restoreFocus(id) {
-  const control = id && $(id);
-  if (control && !control.closest("[hidden]") && !control.disabled) control.focus({ preventScroll: true });
+  if (!id) return;
+  const target = $(id);
+  if (!target || target.matches(":disabled") || target.closest("[inert],[hidden]")) return;
+  target.focus({ preventScroll: true });
 }

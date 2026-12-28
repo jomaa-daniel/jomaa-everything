@@ -35,26 +35,18 @@ export function assignMatterGroup(path: string, node: NodeSummary, groupId: stri
   });
 }
 
-export function editLayout(path: string, operation: Update): Promise<Config> {
-  const root = fileURLToPath(new URL("../", import.meta.url));
-  const { executable, script, timeoutMs, maxBytes } = domain.layout;
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      executable,
-      [fileURLToPath(new URL("../" + script, import.meta.url)), path, root],
-      { timeout: timeoutMs, maxBuffer: maxBytes },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(new Error(stderr.trim() || "group assignment failed"));
-          return;
-        }
-        try {
-          resolve(parseConfig(stdout));
-        } catch (reason) {
-          reject(reason instanceof Error ? reason : new Error(String(reason)));
-        }
-      },
-    );
-    child.stdin?.end(JSON.stringify(operation));
+export async function editLayout(path: string, operation: Update): Promise<Config> {
+  const { executable, script, timeoutMs: timeout, maxBytes: maxBuffer } = domain.layout;
+  const base = new URL("../", import.meta.url);
+  const args = [fileURLToPath(new URL(script, base)), path, fileURLToPath(base)];
+  const payload = JSON.stringify(operation);
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = execFile(executable, args, { timeout, maxBuffer }, (error, output, failure) => {
+      if (error) reject(new Error(failure.trim() || "group assignment failed"));
+      else resolve(output);
+    });
+    child.stdin?.on("error", reject);
+    child.stdin?.end(payload);
   });
+  return parseConfig(stdout);
 }

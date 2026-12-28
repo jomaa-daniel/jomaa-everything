@@ -14,16 +14,17 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
   const features = f.list("features");
   if (!features.length || !validFeatures(features, catalog))
     throw new PicoError(400, "Select supported features without duplicates");
-  for (const feature of catalog) {
-    if (!features.includes(feature.id)) continue;
-    if (!feature.requires.every((id) => features.includes(id)))
-      throw new PicoError(400, `Select required features for ${feature.label}`);
-    if (feature.requiresAny?.length && !feature.requiresAny.some((id) => features.includes(id)))
-      throw new PicoError(400, `Select an output for ${feature.label}`);
+  const selected = new Set(features);
+  const ordered: string[] = [];
+  for (const { id, label, requires, requiresAny } of catalog) {
+    if (!selected.has(id)) continue;
+    const supports = (dependency: string) => selected.has(dependency);
+    if (!requires.every(supports)) throw new PicoError(400, `Select required features for ${label}`);
+    if (requiresAny?.length && !requiresAny.some(supports)) throw new PicoError(400, `Select an output for ${label}`);
+    ordered.push(id);
   }
-  const ordered = catalog.filter((x) => features.includes(x.id)).map((x) => x.id);
   const supplied = f.value("wifi");
-  if (features.includes(PicoFeature.Wifi) !== (supplied !== null))
+  if (selected.has(PicoFeature.Wifi) !== (supplied !== null))
     throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
   const wifi = supplied === null ? null : wifiSettings(supplied);
   if (!f.has("wiring")) return { features: ordered, wifi };
@@ -37,21 +38,13 @@ export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
 }
 
 export function wifiSettings(value: unknown): WifiSettings {
-  const wifi = new Fields(value, "Wi-Fi")
-    .only("ssid", "password", "transport")
-    .required("ssid", "password", "transport");
-  const ssid = wifi.string("ssid");
-  const password = wifi.string("password");
-  const transport = wifi.string("transport");
-  if (
-    ssid === null ||
-    (password === null && wifi.value("password") !== null) ||
-    Buffer.byteLength(ssid) < 1 ||
-    Buffer.byteLength(ssid) > ssidMaxBytes ||
-    Buffer.byteLength(password ?? "") > passwordMaxBytes ||
-    /[\r\n\0]/.test(ssid + (password ?? "")) ||
-    !isWifiTransport(transport)
-  )
+  const keys = ["ssid", "password", "transport"];
+  const input = new Fields(value, "Wi-Fi").only(...keys).required(...keys);
+  const ssid = input.string("ssid"),
+    password = input.string("password"),
+    transport = input.string("transport");
+  const valid = (field: string, max: number) => Buffer.byteLength(field) <= max && !/[\r\n\0]/.test(field);
+  if (!ssid || !valid(ssid, ssidMaxBytes) || !valid(password ?? "", passwordMaxBytes) || !isWifiTransport(transport))
     throw new PicoError(400, "Invalid Wi-Fi settings");
   return { ssid, password, transport };
 }

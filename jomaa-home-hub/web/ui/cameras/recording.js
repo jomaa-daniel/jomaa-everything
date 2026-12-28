@@ -1,48 +1,43 @@
-import { $, element } from "../dom.js";
+import { $ } from "../dom.js";
+import { Playback } from "./playback.js";
+
 export class RecordingView {
-  #createPlayer;
-  #recording;
-  #recordingPlayer;
+  #selection;
+  #playback;
   constructor(createPlayer) {
-    this.#createPlayer = createPlayer;
+    this.createPlayer = createPlayer;
   }
-  render(recording, playback) {
-    if (this.#recording === recording) return;
-    this.#recording = recording;
-    const previousPlayer = this.#recordingPlayer;
-    this.#recordingPlayer = null;
-    previousPlayer?.dispose();
-    $("recording-video").replaceChildren();
-    $("history-player").hidden = recording === null;
-    if (!recording) return;
-    const title = `${recording.label} · ${new Date(recording.start * 1000).toLocaleString()}`;
-    $("recording-title").textContent = title;
-    $("recording-notice").textContent = "Loading recording…";
-    const video = element("video");
-    video.className = "video-js vjs-default-skin";
-    video.setAttribute("playsinline", "");
-    video.setAttribute("aria-label", title);
-    $("recording-video").append(video);
-    const player = this.#createPlayer(video, {
-      controls: true,
+  render(recording, settings) {
+    if (this.#selection === recording) return;
+    this.#selection = recording;
+    const region = $("history-player"),
+      container = $("recording-video");
+    this.#playback?.dispose();
+    this.#playback = null;
+    region.hidden = !recording;
+    if (!recording) {
+      container.replaceChildren();
+      return;
+    }
+    const date = new Date(1000 * recording.start);
+    const label = [recording.label, date.toLocaleString()].join(" · ");
+    $("recording-title").textContent = label;
+    const message = $("recording-notice");
+    message.textContent = "Loading recording…";
+    const clip = (this.#playback = new Playback(this.createPlayer, container, label, {
       autoplay: false,
-      muted: playback.muted,
       preload: "metadata",
+      muted: settings.muted,
+    }));
+    clip.on("loadedmetadata", () => {
+      message.textContent = "";
     });
-    this.#recordingPlayer = player;
-    player.on("loadedmetadata", () => {
-      if (this.#recordingPlayer === player) $("recording-notice").textContent = "";
+    clip.on("error", () => {
+      message.textContent = "Recording unavailable. It may have expired or this time may have no retained footage.";
     });
-    player.on("error", () => {
-      if (this.#recordingPlayer !== player) return;
-      $("recording-notice").textContent =
-        "Recording unavailable. It may have expired or this time may have no retained footage.";
+    clip.open({ type: "video/mp4", src: recording.src }, () => {
+      message.textContent = "Press play to start the recording.";
     });
-    player.src({ src: recording.src, type: "video/mp4" });
-    player.play()?.catch(() => {
-      if (this.#recordingPlayer === player && !player.error())
-        $("recording-notice").textContent = "Press play to start the recording.";
-    });
-    $("history-player").scrollIntoView({ block: "center" });
+    region.scrollIntoView({ block: "center" });
   }
 }

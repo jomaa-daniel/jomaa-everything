@@ -31,21 +31,20 @@ export class SecretsRoutes {
   }
 
   #secretsAdmin(): SecretsAdmin {
-    if (!this.secrets) throw new HttpError(503, "Secrets are unavailable");
-    return this.secrets;
+    if (this.secrets) return this.secrets;
+    throw new HttpError(503, "Secrets are unavailable");
   }
 
   async #secretsList({ res }: RequestContext): Promise<void> {
     const { files, cli } = this.#secretsAdmin();
-    const [listed, token] = await Promise.all([files.list(), cli.token()]);
-    writeJSON(res, 200, {
-      files: listed,
-      redeploy: {
-        available: "token" in token,
-        unavailable: "unavailable" in token ? token.unavailable : null,
-        pollSeconds: settings.secrets.redeployPollSeconds,
-      },
-    });
+    const [entries, access] = await Promise.all([files.list(), cli.token()]);
+    const issue = "unavailable" in access ? access.unavailable : null;
+    const redeploy = {
+      pollSeconds: settings.secrets.redeployPollSeconds,
+      available: issue === null,
+      unavailable: issue,
+    };
+    writeJSON(res, 200, { files: entries, redeploy });
   }
 
   async #secretsReveal({ req, res }: RequestContext): Promise<void> {
@@ -63,18 +62,7 @@ export class SecretsRoutes {
     const { files } = this.#secretsAdmin();
     const body = (await readBody(req)).only("file", "changes", "password").required("file", "changes", "password");
     if (!Array.isArray(body.value("changes"))) throw new HttpError(400, "changes must be a list");
-    const changes = body.list("changes").map((item, index): EnvChange => {
-      const change = new Fields(item, `changes[${index}]`).only("key", "value", "delete").required("key");
-      const key = change.string("key") ?? "";
-      if (change.has("delete")) {
-        if (change.bool("delete") !== true || change.has("value"))
-          throw new HttpError(400, `changes[${index}] must be {key, value} or {key, delete: true}`);
-        return { key, delete: true };
-      }
-      const value = change.required("value").string("value");
-      if (value === null) throw new HttpError(400, `changes[${index}] value must be a string`);
-      return { key, value };
-    });
+    const changes = body.list("changes").map(envEdit);
     this.sessions.confirmOwner(req, res, body.string("password") ?? "");
     const file = body.string("file") ?? "";
     await files.save(file, changes);
@@ -82,30 +70,38 @@ export class SecretsRoutes {
     writeJSON(res, 200, { files: await files.list() });
   }
 
-  async #redeployToken(): Promise<{ token: string; workflow: DeployWorkflow }> {
+  async #withWorkflow<T>(request: (workflow: DeployWorkflow, token: string) => Promise<T>) {
     const { cli, workflow } = this.#secretsAdmin();
-    const token = await cli.token();
-    if ("unavailable" in token) {
-      this.log.warn("redeploy unavailable", { reason: token.unavailable });
-      throw new HttpError(409, `redeploy is unavailable: ${token.unavailable}`);
-    }
-    return { token: token.token, workflow };
+    const login = await cli.token();
+    if ("token" in login) return request(workflow, login.token);
+    this.log.warn("redeploy unavailable", { reason: login.unavailable });
+    throw new HttpError(409, "redeploy is unavailable: " + login.unavailable);
   }
-
-  async #redeploy({ req, res }: RequestContext): Promise<void> {
-    const body = (await readBody(req)).only("password").required("password");
+  async #redeploy({ req, res }: RequestContext) {
+    const body = (await readBody(req)).exact("password");
     this.sessions.confirmOwner(req, res, body.string("password") ?? "");
-    const { token, workflow } = await this.#redeployToken();
-    const run = await workflow.rerunLatest(token);
+    const run = await this.#withWorkflow((workflow, token) => workflow.rerunLatest(token));
     this.log.info("redeploy requested", { run: run.id, attempt: run.attempt });
     writeJSON(res, 202, run);
   }
-
-  async #redeployStatus({ res, params }: RequestContext): Promise<void> {
-    const raw = params[0] ?? "";
-    const id = Number(raw);
-    if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(id)) throw new HttpError(400, "invalid run ID");
-    const { token, workflow } = await this.#redeployToken();
-    writeJSON(res, 200, await workflow.run(token, id));
+  async #redeployStatus({ res, params: [value = ""] }: RequestContext) {
+    const runID = Number(value);
+    if (!Number.isSafeInteger(runID) || runID < 1 || String(runID) !== value)
+      throw new HttpError(400, "invalid run ID");
+    const status = await this.#withWorkflow((workflow, token) => workflow.run(token, runID));
+    writeJSON(res, 200, status);
   }
+}
+
+function envEdit(input: unknown, index: number): EnvChange {
+  const at = `changes[${index}]`;
+  const edit = new Fields(input, at).only("key", "delete", "value").required("key");
+  const key = edit.string("key") ?? "";
+  if (!edit.has("delete")) {
+    const value = edit.required("value").string("value");
+    if (value !== null) return { key, value };
+    throw new HttpError(400, at + " value must be a string");
+  }
+  if (!edit.has("value") && edit.bool("delete") === true) return { key, delete: true };
+  throw new HttpError(400, at + " must be {key, value} or {key, delete: true}");
 }

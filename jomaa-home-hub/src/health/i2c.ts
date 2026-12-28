@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { settings } from "../settings.js";
 import { transaction } from "../database.js";
 import { HealthError } from "./reporter.js";
-import { capture, condense, expand, integer, type CaptureLog } from "./capture.js";
+import { capture, condense, expand, integer, type CaptureLog, type Capture } from "./capture.js";
 export { condense, expand, type Capture, type CaptureLog } from "./capture.js";
 
 class CaptureViewers {
@@ -56,86 +56,80 @@ export class I2CStore {
 
   record(id: string, body: Record<string, unknown>): { duplicate: boolean; entry?: CaptureLog } {
     this.requireDevice(id);
-    const value = capture(body);
-    const rowId = transaction(this.db, () => {
-      const boot = this.db
-        .prepare("SELECT sequence,end_us FROM i2c_boots WHERE device_id=? AND boot_id=? AND bus=?")
-        .get(id, value.bootId, value.bus);
-      if (boot && value.sequence <= Number(boot["sequence"])) return null;
-      if (boot && value.startUs < Number(boot["end_us"])) throw new HealthError(400, "capture times overlap");
-      const previous = this.db
-        .prepare("SELECT * FROM i2c_logs WHERE device_id=? AND bus=? ORDER BY id DESC LIMIT 1")
-        .get(id, value.bus);
-      const merge =
-        previous &&
-        value.data === "" &&
-        value.dropped === 0 &&
-        previous["dropped"] === 0 &&
-        String(previous["condensed"]).startsWith("empty:") &&
-        previous["boot_id"] === value.bootId &&
-        Number(previous["sequence"]) + 1 === value.sequence &&
-        previous["end_us"] === value.startUs;
-      let rowId: number;
-      if (merge) {
-        rowId = Number(previous["id"]);
-        const captures = Number(previous["captures"]) + 1;
-        this.db
-          .prepare("UPDATE i2c_logs SET sequence=?,end_us=?,received_at=?,captures=?,condensed=? WHERE id=?")
-          .run(value.sequence, value.endUs, this.now(), captures, condense("", captures), rowId);
-      } else {
-        rowId = Number(
-          this.db
-            .prepare(
-              `INSERT INTO i2c_logs
-          (device_id,boot_id,bus,first_sequence,sequence,start_us,end_us,received_at,captures,dropped,condensed)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-            )
-            .run(
-              id,
-              value.bootId,
-              value.bus,
-              value.sequence,
-              value.sequence,
-              value.startUs,
-              value.endUs,
-              this.now(),
-              1,
-              value.dropped,
-              condense(value.data, 1),
-            ).lastInsertRowid,
-        );
-      }
-      this.db
-        .prepare(
-          `INSERT INTO i2c_boots(device_id,boot_id,bus,sequence,end_us) VALUES(?,?,?,?,?)
-        ON CONFLICT(device_id,boot_id,bus) DO UPDATE SET sequence=excluded.sequence,end_us=excluded.end_us`,
-        )
-        .run(id, value.bootId, value.bus, value.sequence, value.endUs);
-      return rowId;
-    });
-    if (rowId === null) return { duplicate: true };
-    const row = this.db.prepare("SELECT * FROM i2c_logs WHERE id=?").get(rowId);
-    if (!row) throw new Error("capture missing after commit");
-    const entry = this.#entry(row);
+    const point = capture(body);
+    const entry = transaction(this.db, () => this.#append(id, point));
+    if (!entry) return { duplicate: true };
     this.#viewers.publish(id, entry);
     return { duplicate: false, entry };
   }
-
-  logs(
-    id: string,
-    limit = settings.i2c.historyLimit,
-    before?: number,
-  ): { logs: CaptureLog[]; nextCursor: number | null } {
+  #append(id: string, point: Capture) {
+    const { bus, bootId, sequence, startUs, endUs } = point;
+    const last = this.db
+      .prepare("SELECT end_us,sequence FROM i2c_boots WHERE device_id=? AND boot_id=? AND bus=?")
+      .get(id, bootId, bus);
+    if (last) {
+      if (Number(last["sequence"]) >= sequence) return null;
+      if (Number(last["end_us"]) > startUs) throw new HealthError(400, "capture times overlap");
+    }
+    const receivedAt = this.now();
+    const idle = this.#idleRun(id, point);
+    const entry = idle ? this.#extend(idle, point, receivedAt) : this.#insert(id, point, receivedAt);
+    this.db
+      .prepare(
+        `INSERT INTO i2c_boots (device_id,boot_id,bus,sequence,end_us)
+      VALUES (?,?,?,?,?) ON CONFLICT(device_id,boot_id,bus)
+      DO UPDATE SET end_us=excluded.end_us,sequence=excluded.sequence`,
+      )
+      .run(id, bootId, bus, sequence, endUs);
+    return entry;
+  }
+  #idleRun(id: string, next: Capture) {
+    if (next.data.length || next.dropped) return null;
+    const previous = this.db
+      .prepare(`SELECT * FROM i2c_logs WHERE device_id=? AND bus=? ORDER BY id DESC LIMIT 1`)
+      .get(id, next.bus);
+    if (!previous) return null;
+    const last = toLog(previous);
+    if (last.data.length || last.dropped || last.bootId !== next.bootId) return null;
+    return last.sequence + 1 === next.sequence && last.endUs === next.startUs ? last : null;
+  }
+  #extend(last: CaptureLog, { sequence, endUs }: Capture, receivedAt: number): CaptureLog {
+    const captures = last.captures + 1;
+    const condensed = condense("", captures);
+    this.db
+      .prepare(`UPDATE i2c_logs SET captures=?, condensed=?, end_us=?, sequence=?, received_at=? WHERE id=?`)
+      .run(captures, condensed, endUs, sequence, receivedAt, last.id);
+    return { ...last, sequence, endUs, receivedAt, captures, condensed };
+  }
+  #insert(device: string, point: Capture, receivedAt: number): CaptureLog {
+    const { bootId, bus, sequence, startUs, endUs, dropped, data } = point;
+    const condensed = condense(data, 1);
+    const result = this.db
+      .prepare(
+        `INSERT INTO i2c_logs
+      (device_id,boot_id,bus,first_sequence,sequence,start_us,end_us,received_at,captures,dropped,condensed)
+      VALUES(?,?,?,?,?,?,?,?,1,?,?)`,
+      )
+      .run(device, bootId, bus, sequence, sequence, startUs, endUs, receivedAt, dropped, condensed);
+    return {
+      ...point,
+      id: Number(result.lastInsertRowid),
+      receivedAt,
+      firstSequence: sequence,
+      captures: 1,
+      condensed,
+    };
+  }
+  logs(id: string, limit = settings.i2c.historyLimit, before?: number) {
     this.requireDevice(id);
-    integer(limit, "limit", 1);
-    if (limit > Math.max(settings.i2c.historyLimit, settings.i2c.liveRows))
-      throw new HealthError(400, "limit too large");
-    if (before !== undefined) integer(before, "before", 1);
-    const rows = this.db
-      .prepare("SELECT * FROM i2c_logs WHERE device_id=? AND id<? ORDER BY id DESC LIMIT ?")
-      .all(id, before ?? Number.MAX_SAFE_INTEGER, limit);
-    const logs = rows.map((row) => this.#entry(row));
-    return { logs, nextCursor: logs.length === limit ? (logs.at(-1)?.id ?? null) : null };
+    const count = integer(limit, "limit", 1);
+    const { liveRows, historyLimit } = settings.i2c;
+    if (count > Math.max(historyLimit, liveRows)) throw new HealthError(400, "limit too large");
+    const until = before === undefined ? Number.MAX_SAFE_INTEGER : integer(before, "before", 1);
+    const query = this.db.prepare("SELECT * FROM i2c_logs WHERE device_id=? AND id < ? ORDER BY id DESC LIMIT ?");
+    const logs = query.all(id, until, count).map(toLog);
+    const cursor = logs[count - 1];
+    return { logs, nextCursor: cursor?.id ?? null };
   }
 
   subscribe(id: string, listener: (entry: CaptureLog) => void): () => void {
@@ -146,22 +140,23 @@ export class I2CStore {
   prune(cutoff: number): void {
     this.db.prepare("DELETE FROM i2c_logs WHERE received_at<?").run(cutoff);
   }
+}
 
-  #entry(row: Record<string, unknown>): CaptureLog {
-    const condensed = String(row["condensed"]);
-    return {
-      id: Number(row["id"]),
-      receivedAt: Number(row["received_at"]),
-      bootId: String(row["boot_id"]),
-      bus: Number(row["bus"]),
-      firstSequence: Number(row["first_sequence"]),
-      sequence: Number(row["sequence"]),
-      startUs: Number(row["start_us"]),
-      endUs: Number(row["end_us"]),
-      captures: Number(row["captures"]),
-      data: expand(condensed),
-      dropped: Number(row["dropped"]),
-      condensed,
-    };
-  }
+function toLog(row: Record<string, unknown>): CaptureLog {
+  const { id, received_at, boot_id, bus, first_sequence, sequence, start_us, end_us, captures, dropped } = row;
+  const condensed = String(row["condensed"]);
+  return {
+    id: Number(id),
+    receivedAt: Number(received_at),
+    bootId: String(boot_id),
+    bus: Number(bus),
+    firstSequence: Number(first_sequence),
+    sequence: Number(sequence),
+    startUs: Number(start_us),
+    endUs: Number(end_us),
+    captures: Number(captures),
+    dropped: Number(dropped),
+    condensed,
+    data: expand(condensed),
+  };
 }

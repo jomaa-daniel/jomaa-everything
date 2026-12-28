@@ -57,7 +57,7 @@ export class AccountRoutes {
         .filter((node) => required.some((scope) => node.scopes.includes(scope)))
         .map((node) => {
           const bound = required.some(
-            (scope) => node.scopes.includes(scope) && this.federation.config.routing[scope] === "account",
+            (scope) => node.scopes.includes(scope) && this.federation.assignedByAccount(scope),
           );
           return {
             href: bound ? page.path : `${page.path}?${new URLSearchParams({ [nodeQuery]: node.id }).toString()}`,
@@ -126,17 +126,22 @@ export class AccountRoutes {
   }
 
   #readGrants(body: Fields): Grant[] {
-    if (!Array.isArray(body.value("grants"))) throw new HttpError(400, "grants must be a list");
-    const grants = body.list("grants").map((value): Grant => {
-      const grant = new Fields(value, "grant").only("node", "scopes").required("node", "scopes");
-      if (!Array.isArray(grant.value("scopes"))) throw new HttpError(400, "scopes must be a list");
-      const granted = grant.list("scopes").map((scope) => {
-        if (!isScope(scope)) throw new HttpError(400, `unknown scope ${JSON.stringify(scope)}`);
-        return scope;
-      });
-      return { node: grant.string("node") ?? "", scopes: [...new Set(granted)] };
-    });
+    const entries = body.value("grants");
+    if (!Array.isArray(entries)) throw new HttpError(400, "grants must be a list");
+    const grants = entries.map(grantFromRequest);
     this.federation.validateGrants(grants);
     return grants;
   }
+}
+
+function grantFromRequest(raw: unknown): Grant {
+  const input = new Fields(raw, "grant").exact("node", "scopes");
+  const values = input.value("scopes");
+  if (!Array.isArray(values)) throw new HttpError(400, "scopes must be a list");
+  const permitted = new Set<Grant["scopes"][number]>();
+  for (const value of values) {
+    if (!isScope(value)) throw new HttpError(400, "unknown scope " + JSON.stringify(value));
+    permitted.add(value);
+  }
+  return { node: input.string("node") ?? "", scopes: [...permitted] };
 }

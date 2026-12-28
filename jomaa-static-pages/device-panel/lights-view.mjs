@@ -1,17 +1,10 @@
 import { renderDevices } from "./device-status.mjs";
-const $ = (id) => document.getElementById(id);
-
 import {
-  TEMPERATURE_STOPS,
   PALETTE,
-  loadCustomColors,
-  persistColors,
-  brightnessGradient,
-  hexChannels,
-  isLight,
+  CustomSwatches,
+  colors,
+  temperatureGradient,
   temperatureWord,
-  interpolate,
-  rgb,
 } from "./palette.mjs";
 import {
   Access,
@@ -20,370 +13,340 @@ import {
   roomTabs,
 } from "/lights/controller.mjs";
 
-export function lightsView(controller, labels) {
-  let app = controller.state;
-  const view = {
-    tabs: [],
-    statusOpen: false,
-    customColors: loadCustomColors(),
-    editing: null,
-  };
+const $ = (id) => document.getElementById(id);
+function announce(text) {
+  $("announcer").textContent = text;
+}
+function track(node, gradient) {
+  node.style.setProperty("--track", gradient);
+}
 
-  function announce(text) {
-    $("announcer").textContent = text;
+class Rooms {
+  #records = [];
+  #inventory;
+  constructor(controller) {
+    this.select = (ids) => controller.select(ids);
   }
-  const swatchColor = (button) =>
-    button.dataset.color ?? view.customColors[button.dataset.custom];
-
-  function paintSwatches() {
-    document.querySelectorAll(".swatch").forEach((button) => {
-      button.style.setProperty("--swatch", swatchColor(button));
-    });
+  #tab(tab) {
+    const button = document.createElement("button");
+    button.className = "room-btn";
+    button.textContent = tab.name;
+    button.dataset.tab = tab.key;
+    button.onclick = () => this.select(tab.ids);
+    return { tab, button };
   }
-  // Rendering
-
-  /** Builds the room selector: one entry per room, or one per device without rooms. */
-  function buildTabs() {
-    const tabs = roomTabs(app.targets);
-    if (JSON.stringify(tabs) === JSON.stringify(view.tabs)) return;
-    view.tabs = tabs;
-    $("tab-list").replaceChildren(
-      ...tabs.map((tab) => {
-        const button = document.createElement("button");
-        button.className = "room-btn";
-        button.dataset.tab = tab.key;
-        button.textContent = tab.name;
-        return button;
-      }),
-    );
-  }
-
-  const sameIds = (a, b) =>
-    a.length === b.length && a.every((id) => b.includes(id));
-
-  function render() {
-    const signedIn = app.authentication === Access.signedIn;
-    $("connecting").hidden = app.authentication !== Access.checking;
-    $("node-picker").hidden = !signedIn;
-    $("login-section").hidden =
-      signedIn || app.authentication === Access.checking;
-    $("controller").hidden = !signedIn;
-    $("tabs").hidden = !signedIn || view.tabs.length < 2;
-    renderLogin();
-    if (!signedIn) return;
-    const chosen = describeSelection(app);
-    const summary = summarize(app);
-    renderTabs();
-    renderPower(chosen, summary);
-    renderDevices(app, view.statusOpen, labels.devices);
-    renderSettings(chosen, summary);
-  }
-
-  function renderLogin() {
-    $("login-message").textContent = app.loginMessage.text;
-    $("login-message").hidden = !app.loginMessage.text;
-    $("login-message").classList.toggle("error", app.loginMessage.error);
-    $("reconnect").hidden = !app.reconnect;
-    $("login-form").querySelector("button[type=submit]").disabled =
-      app.authentication === Access.signingIn;
-  }
-
-  function renderTabs() {
-    $("tab-list")
-      .querySelectorAll(".room-btn")
-      .forEach((button) => {
-        const tab = view.tabs.find((item) => item.key === button.dataset.tab);
-        if (tab && sameIds(tab.ids, app.selected))
-          button.setAttribute("aria-current", "true");
-        else button.removeAttribute("aria-current");
-      });
-  }
-
-  /** Text for what the controls can't show on their own, or "". */
-  function powerState(chosen, summary) {
-    if (!app.targetsLoaded || (app.loading && app.devices === null))
-      return "Loading…";
-    if (!app.targets.size) return "No lights yet";
-    if (!chosen) return "No room selected";
-    if (!summary.total) return "Not responding";
-    const notes = [];
-    if (summary.on && summary.on < chosen.deviceCount)
-      notes.push(`${summary.on} of ${chosen.deviceCount} on`);
-    if (app.stale) notes.push("last known");
-    return notes.join(" · ");
-  }
-
-  function renderPower(chosen, summary) {
-    const power = $("power-toggle");
-    const tab = view.tabs.find((item) => sameIds(item.ids, app.selected));
-    $("target-title").textContent = chosen
-      ? (tab?.name ?? chosen.name)
-      : "Lights";
-    $("target-description").textContent = !chosen
-      ? ""
-      : `${chosen.deviceCount} ${chosen.deviceCount === 1 ? "device" : "devices"}`;
-    $("power-state").textContent = powerState(chosen, summary);
-
-    const on = summary.on > 0;
-    const partial = on && summary.on < chosen.deviceCount;
-    power.setAttribute("aria-checked", String(on));
-    power.classList.toggle("on", on);
-    power.classList.toggle("busy", app.busy || app.loading);
-
-    const glow = app.color
-      ? hexChannels(app.color)
-      : interpolate(summary.temperature.value ?? 50);
-    const brightness = summary.brightness.value ?? 100;
-    power.style.setProperty("--glow", rgb(glow));
-    power.style.setProperty("--glow-ink", isLight(glow) ? "#1d1405" : "#fff");
-    // The brightness track is a dim-to-bright scale of the light's own color.
-    $("brightness-wrap").style.setProperty("--track", brightnessGradient(glow));
-    power.style.setProperty(
-      "--level",
-      String((0.35 + 0.65 * (brightness / 100)) * (partial ? 0.5 : 1)),
-    );
-  }
-
-  function renderSettings(chosen, summary) {
-    $("controls").classList.toggle("disabled", !chosen);
-    $("controls").classList.toggle("off", summary.total > 0 && !summary.on);
-    document
-      .querySelectorAll("#controls button")
-      .forEach((button) => (button.disabled = !chosen));
-    const capabilities = chosen
-      ? [chosen.features]
-      : [...app.targets.values()].map((target) => target.features);
-    $("brightness-setting").hidden = !capabilities.some((f) => f.brightness);
-    $("temperature-setting").hidden = !capabilities.some(
-      (f) => f.colorTemperature,
-    );
-    $("color-setting").hidden = !capabilities.some((f) => f.color);
-
-    const brightness = summary.brightness;
-    const brightnessSlider = $("brightness");
-    brightnessSlider.disabled = !chosen || brightness.value === null;
-    brightnessSlider.value = String(brightness.value ?? 100);
-    $("brightness-value").textContent =
-      brightness.value === null
-        ? ""
-        : brightness.mixed
-          ? labels.mixed
-          : `${brightness.value}%`;
-    showBrightness(brightness.value, brightness.mixed);
-
-    const temperature = summary.temperature;
-    const slider = $("temperature");
-    slider.disabled = !chosen || temperature.value === null;
-    slider.value = String(temperature.value ?? 50);
-    $("temperature-setting").classList.toggle("inactive", app.color !== null);
-    $("temperature-value").textContent =
-      app.color !== null
-        ? "Color set"
-        : temperature.value === null
-          ? ""
-          : temperatureWord(temperature.value);
-    showTemperature(temperature.value);
-
-    document.querySelectorAll(".swatch").forEach((button) => {
-      button.setAttribute(
-        "aria-pressed",
-        String(
-          app.swatch !== null
-            ? app.swatch === button
-            : app.color === swatchColor(button),
-        ),
-      );
-    });
-    const selectedSwatch = [...document.querySelectorAll(".swatch")].find(
-      (button) =>
-        app.swatch !== null
-          ? app.swatch === button
-          : app.color === swatchColor(button),
-    );
-    $("color-value").textContent = selectedSwatch
-      ? (selectedSwatch.getAttribute("aria-label") ?? "")
-      : app.color
-        ? app.color
-        : chosen
-          ? "White"
-          : "";
-  }
-
-  function showBrightness(value, mixed = false) {
-    $("brightness-wrap").style.setProperty("--pct", `${value ?? 100}%`);
-    $("brightness").setAttribute(
-      "aria-valuetext",
-      value === null ? "Unknown" : mixed ? labels.mixed : `${value}%`,
-    );
-  }
-
-  function showTemperature(value) {
-    $("temperature-wrap").style.setProperty("--pct", `${value ?? 50}%`);
-    $("temperature").setAttribute(
-      "aria-valuetext",
-      value === null ? "Unknown" : temperatureWord(value),
-    );
-  }
-
-  function editCustom(id) {
-    view.editing = id;
-    $("custom-title").textContent = document
-      .querySelector(`[data-custom="${id}"]`)
-      .getAttribute("aria-label");
-    $("color-grid")
-      .querySelectorAll("[data-pick]")
-      .forEach((button) => {
-        button.setAttribute(
-          "aria-pressed",
-          String(button.dataset.pick === view.customColors[id]),
+  render({ targets, selected, authentication }) {
+    if (targets !== this.#inventory) {
+      this.#inventory = targets;
+      const tabs = roomTabs(targets);
+      const unchanged =
+        tabs.length === this.#records.length &&
+        tabs.every(({ key, name }, i) => {
+          const old = this.#records[i].tab;
+          return old.key === key && old.name === name;
+        });
+      if (!unchanged) {
+        this.#records = tabs.map((tab) => this.#tab(tab));
+        $("tab-list").replaceChildren(
+          ...this.#records.map((entry) => entry.button),
         );
-      });
-    $("color-dialog").showModal();
-    (
-      $("color-grid").querySelector('[aria-pressed="true"]') ??
-      $("color-grid").querySelector("[data-pick]")
-    ).focus();
-  }
-
-  function buildColorGrid() {
-    $("color-grid").replaceChildren(
-      ...PALETTE.map((color) => {
-        const button = document.createElement("button");
-        button.className = "pick";
-        button.dataset.pick = color;
-        button.setAttribute("aria-label", color);
-        button.setAttribute("aria-pressed", "false");
-        button.style.setProperty("--swatch", color);
-        return button;
-      }),
-    );
-  }
-
-  $("login-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const username = $("username").value.trim();
-    const signedIn = await controller.signIn({
-      password: $("password").value,
-      ...(username ? { username } : {}),
-    });
-    if (signedIn) {
-      $("power-toggle").focus();
-    } else {
-      $("password").focus();
+      }
     }
-  });
+    $("tabs").hidden =
+      authentication !== Access.signedIn || this.#records.length < 2;
+    let current;
+    for (const { tab, button } of this.#records) {
+      if (
+        selected.length === tab.ids.length &&
+        selected.every((id) => tab.ids.includes(id))
+      ) {
+        button.setAttribute("aria-current", "true");
+        current = tab;
+      } else button.removeAttribute("aria-current");
+    }
+    return current;
+  }
+}
 
-  $("reconnect").addEventListener("click", () => controller.refresh());
-
-  $("tab-list").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-tab]");
-    const tab = view.tabs.find((item) => item.key === button?.dataset.tab);
-    if (tab && !sameIds(tab.ids, app.selected)) controller.select(tab.ids);
-  });
-
-  $("power-toggle").addEventListener("click", () => controller.togglePower());
-
-  $("status-toggle").addEventListener("click", () => {
-    view.statusOpen = !view.statusOpen;
-    render();
-  });
-
-  $("brightness").addEventListener("input", () => {
-    showBrightness(Number($("brightness").value));
-    $("brightness-value").textContent = `${$("brightness").value}%`;
-  });
-  $("brightness").addEventListener("change", () =>
-    controller.command({ on: true, brightness: Number($("brightness").value) }),
-  );
-
-  $("temperature").addEventListener("input", () => {
-    $("temperature-setting").classList.remove("inactive");
-    $("temperature-value").textContent = temperatureWord(
-      Number($("temperature").value),
-    );
-    showTemperature(Number($("temperature").value));
-    if (app.color === null)
-      $("brightness-wrap").style.setProperty(
-        "--track",
-        brightnessGradient(interpolate(Number($("temperature").value))),
+class Swatches {
+  #colors = new CustomSwatches();
+  #buttons = Array.from(document.querySelectorAll(".swatch"));
+  #dialog = $("color-dialog");
+  #editing = null;
+  #choices = new Map();
+  constructor(controller) {
+    this.choose = (swatch) =>
+      controller.command(
+        { on: true, color: this.#colors.color(swatch) },
+        { swatch },
       );
-  });
-  $("temperature").addEventListener("change", () =>
-    controller.command({
-      on: true,
-      colorTemperaturePct: Number($("temperature").value),
-    }),
-  );
-
-  document.querySelectorAll(".swatch").forEach((button) => {
-    button.addEventListener("click", () => {
-      const swatch = button;
-      controller.command({ on: true, color: swatchColor(button) }, { swatch });
-    });
-  });
-
-  document.querySelectorAll("[data-edit]").forEach((button) => {
-    button.addEventListener("click", () => editCustom(button.dataset.edit));
-  });
-
-  $("cancel-color").addEventListener("click", () => $("color-dialog").close());
-
-  $("color-grid").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-pick]");
-    const id = view.editing;
-    if (!button || id === null) return;
-    const color = button.dataset.pick;
-    view.customColors = { ...view.customColors, [id]: color };
-    persistColors(view.customColors, announce);
-    paintSwatches();
-    $("color-dialog").close();
-    controller.command(
-      { on: true, color },
-      { swatch: document.querySelector(`[data-custom="${id}"]`) },
-    );
-  });
-
-  $("color-dialog").addEventListener("close", () => {
-    view.editing = null;
-  });
-
-  $("temperature-wrap").style.setProperty(
-    "--track",
-    `linear-gradient(to right, ${TEMPERATURE_STOPS.map(([stop, channels]) => `${rgb(channels)} ${stop}%`).join(", ")})`,
-  );
-  buildColorGrid();
-  paintSwatches();
-  controller.subscribe((snapshot) => {
-    const previous = app;
-    app = snapshot;
-    if (
-      previous.authentication === Access.signingIn &&
-      app.authentication === Access.signedIn
-    )
-      $("password").value = "";
-    if (app.session !== previous.session) {
-      $("node-picker").replaceChildren();
-      $("color-dialog").close();
-      view.statusOpen = false;
+    const bySlot = new Map();
+    for (const button of this.#buttons) {
+      this.#paint(button);
+      button.onclick = () => this.choose(button);
+      if (button.dataset.custom) bySlot.set(button.dataset.custom, button);
     }
-    if (app.targets !== previous.targets) buildTabs();
-    if (app.announcement !== previous.announcement) announce(app.announcement);
-    render();
-    if (
-      app.authentication === Access.signedOut &&
-      app.session !== previous.session &&
-      (previous.authentication === Access.signedIn || app.loginMessage.error)
-    )
-      $("password").focus();
-  });
-  render();
-  const canRefreshQuietly = () =>
-    document.visibilityState === "visible" &&
-    app.authentication === Access.signedIn &&
-    !app.busy &&
-    !app.loading &&
-    !app.pending.size &&
-    !$("color-dialog").open;
+    for (const button of document.querySelectorAll("[data-edit]")) {
+      const swatch = bySlot.get(button.dataset.edit);
+      button.onclick = () => this.#edit(swatch);
+    }
+    for (const color of PALETTE) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.pick = color;
+      button.className = "pick";
+      button.style.setProperty("--swatch", color);
+      button.setAttribute("aria-pressed", "false");
+      button.setAttribute("aria-label", color);
+      button.onclick = () => this.#save(color);
+      this.#choices.set(color, button);
+    }
+    $("color-grid").replaceChildren(...this.#choices.values());
+    $("cancel-color").onclick = () => this.dismiss();
+  }
+  get open() {
+    return this.#dialog.open;
+  }
+  #paint(button) {
+    button.style.setProperty("--swatch", this.#colors.color(button));
+  }
+  dismiss() {
+    this.#editing = null;
+    this.#dialog.close();
+  }
+  #save(color) {
+    const swatch = this.#editing;
+    if (!swatch || !this.open) return;
+    this.#colors.set(swatch, color, announce);
+    this.#paint(swatch);
+    this.dismiss();
+    this.choose(swatch);
+  }
+  #edit(swatch) {
+    this.#editing = swatch;
+    $("custom-title").textContent = swatch.getAttribute("aria-label");
+    const current = this.#colors.color(swatch);
+    for (const [color, button] of this.#choices)
+      button.setAttribute("aria-pressed", String(color === current));
+    this.#dialog.showModal();
+    const focus =
+      this.#choices.get(current) ?? this.#choices.values().next().value;
+    focus.focus();
+  }
+  render({ color, swatch }, chosen) {
+    let name;
+    for (const button of this.#buttons) {
+      const selected =
+        swatch !== null
+          ? button === swatch
+          : this.#colors.color(button) === color;
+      if (selected) name ??= button.getAttribute("aria-label");
+      button.setAttribute("aria-pressed", String(selected));
+    }
+    $("color-value").textContent = name ?? color ?? (chosen ? "White" : "");
+  }
+}
 
-  return { canRefreshQuietly };
+class Slider {
+  constructor(input, wrap, output, fallback, describe, commit) {
+    this.input = input;
+    this.wrap = wrap;
+    this.output = output;
+    this.fallback = fallback;
+    this.describe = describe;
+    input.oninput = () => this.paint(input.valueAsNumber);
+    input.onchange = () => commit(input.valueAsNumber);
+  }
+  paint(value, mixed = false, caption) {
+    this.wrap.style.setProperty("--pct", (value ?? this.fallback) + "%");
+    const text = value === null ? "" : this.describe(value, mixed);
+    this.output.textContent = caption ?? text;
+    this.input.setAttribute("aria-valuetext", text || "Unknown");
+  }
+  render(available, { value, mixed }, override) {
+    this.input.value = value ?? this.fallback;
+    this.input.disabled = !available || value === null;
+    this.paint(value, mixed, override);
+  }
+}
+
+class Settings {
+  #brightness;
+  #temperature;
+  #buttons = document.querySelectorAll("#controls button");
+  #colored = false;
+  constructor(controller, labels) {
+    this.#brightness = new Slider(
+      $("brightness"),
+      $("brightness-wrap"),
+      $("brightness-value"),
+      100,
+      (value, mixed) => (mixed ? labels.mixed : value + "%"),
+      (brightness) => controller.command({ on: true, brightness }),
+    );
+    this.#temperature = new Slider(
+      $("temperature"),
+      $("temperature-wrap"),
+      $("temperature-value"),
+      50,
+      temperatureWord,
+      (colorTemperaturePct) =>
+        controller.command({ on: true, colorTemperaturePct }),
+    );
+    track(this.#temperature.wrap, temperatureGradient);
+    this.#temperature.input.addEventListener("input", () => {
+      $("temperature-setting").classList.remove("inactive");
+      if (!this.#colored)
+        track(
+          this.#brightness.wrap,
+          colors(null, this.#temperature.input.valueAsNumber).gradient,
+        );
+    });
+  }
+  render(app, chosen, summary, glow) {
+    const enabled = !!chosen;
+    const available = chosen ? [chosen] : Array.from(app.targets.values());
+    const controls = $("controls");
+    controls.classList.toggle("off", !!summary.total && !summary.on);
+    controls.classList.toggle("disabled", !enabled);
+    for (const control of this.#buttons) control.disabled = !enabled;
+    $("color-setting").hidden = !available.some((t) => t.features.color);
+    $("brightness-setting").hidden = !available.some(
+      (t) => t.features.brightness,
+    );
+    $("temperature-setting").hidden = !available.some(
+      (t) => t.features.colorTemperature,
+    );
+    this.#colored = app.color !== null;
+    $("temperature-setting").classList.toggle("inactive", this.#colored);
+    this.#brightness.render(enabled, summary.brightness);
+    this.#temperature.render(
+      enabled,
+      summary.temperature,
+      this.#colored ? "Color set" : undefined,
+    );
+    track(this.#brightness.wrap, glow.gradient);
+  }
+}
+
+function powerNote(app, selection, summary) {
+  if (!app.targetsLoaded || (!app.devices && app.loading)) return "Loading…";
+  if (!app.targets.size) return "No lights yet";
+  if (!selection) return "No room selected";
+  const { total, on } = summary;
+  if (total === 0) return "Not responding";
+  return [
+    on > 0 && on < selection.deviceCount
+      ? on + " of " + selection.deviceCount + " on"
+      : "",
+    app.stale ? "last known" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function renderPower(state, selection, summary, tab, glow) {
+  const count = selection?.deviceCount;
+  $("target-title").textContent = tab?.name ?? selection?.name ?? "Lights";
+  $("target-description").textContent = selection
+    ? count + (count === 1 ? " device" : " devices")
+    : "";
+  $("power-state").textContent = powerNote(state, selection, summary);
+  const control = $("power-toggle");
+  const active = summary.on > 0;
+  const opacity = active && summary.on < count ? 0.5 : 1;
+  const filled = (summary.brightness.value ?? 100) / 100;
+  control.classList.toggle("on", active);
+  control.classList.toggle("busy", state.busy || state.loading);
+  control.setAttribute("aria-checked", String(active));
+  control.style.setProperty("--glow", glow.glow);
+  control.style.setProperty("--glow-ink", glow.ink);
+  control.style.setProperty(
+    "--level",
+    String(opacity * (0.35 + 0.65 * filled)),
+  );
+}
+
+function renderSession({ authentication, loginMessage, reconnect }) {
+  const checking = authentication === Access.checking,
+    signedIn = authentication === Access.signedIn;
+  $("connecting").hidden = !checking;
+  $("login-section").hidden = checking || signedIn;
+  $("node-picker").hidden = $("controller").hidden = !signedIn;
+  const notice = $("login-message");
+  notice.hidden = !loginMessage.text;
+  notice.classList.toggle("error", loginMessage.error);
+  notice.textContent = loginMessage.text;
+  $("reconnect").hidden = !reconnect;
+  $("login-form").querySelector("button[type=submit]").disabled =
+    authentication === Access.signingIn;
+  return signedIn;
+}
+
+export function lightsView(controller, labels) {
+  let state = controller.state;
+  let expanded = false;
+  const rooms = new Rooms(controller);
+  const swatches = new Swatches(controller);
+  const settings = new Settings(controller, labels);
+  const password = $("password");
+  function render(next) {
+    const previous = state;
+    state = next;
+    const changed = state.session !== previous.session;
+    if (changed) {
+      $("node-picker").replaceChildren();
+      swatches.dismiss();
+      expanded = false;
+    }
+    if (previous.announcement !== next.announcement)
+      announce(next.announcement);
+    const tab = rooms.render(state);
+    if (!renderSession(state)) {
+      if (
+        changed &&
+        state.authentication === Access.signedOut &&
+        (state.loginMessage.error ||
+          previous.authentication === Access.signedIn)
+      )
+        password.focus();
+      return;
+    }
+    if (previous.authentication === Access.signingIn) password.value = "";
+    const selection = describeSelection(state),
+      summary = summarize(state);
+    const glow = colors(state.color, summary.temperature.value ?? 50);
+    renderPower(state, selection, summary, tab, glow);
+    renderDevices(state, expanded, labels.devices);
+    settings.render(state, selection, summary, glow);
+    swatches.render(state, selection);
+  }
+  const power = $("power-toggle");
+  $("login-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const credentials = { password: password.value };
+    const name = $("username").value.trim();
+    if (name) credentials.username = name;
+    const ok = await controller.signIn(credentials);
+    (ok ? power : password).focus();
+  };
+  $("reconnect").onclick = () => controller.refresh();
+  power.onclick = () => controller.togglePower();
+  $("status-toggle").onclick = () => {
+    expanded = !expanded;
+    renderDevices(state, expanded, labels.devices);
+  };
+  controller.subscribe(render);
+  return {
+    canRefreshQuietly() {
+      return (
+        !document.hidden &&
+        state.authentication === Access.signedIn &&
+        !state.loading &&
+        !state.busy &&
+        !state.pending.size &&
+        !swatches.open
+      );
+    },
+  };
 }

@@ -1,60 +1,46 @@
 import type { IncomingMessage } from "node:http";
-import { isIP } from "node:net";
+import { isIPv4, isIP } from "node:net";
 import { TLSSocket } from "node:tls";
+import { isObject, parseJson } from "../json.js";
 
-function isLoopback(address: string): boolean {
-  const v4 = address.startsWith("::ffff:") ? address.slice(7) : address;
-  return (isIP(v4) === 4 && v4.startsWith("127.")) || address === "::1";
+export function fromLocalProxy({ socket }: IncomingMessage) {
+  const peer = socket.remoteAddress;
+  if (!peer) return false;
+  if (peer === "::1") return true;
+  const address = peer.replace(/^::ffff:/, "");
+  return address.startsWith("127.") && isIPv4(address);
 }
 
-/**
- * Whether the request came from this machine, which is where cloudflared
- * runs. Only then are Cloudflare's forwarding headers trusted; from anywhere
- * else they could be forged.
- */
-export function fromLocalProxy(req: IncomingMessage): boolean {
-  return isLoopback(req.socket.remoteAddress ?? "");
+/** Only a connection from the local proxy can supply visitor metadata. */
+function forwarded(request: IncomingMessage, header: "cf-connecting-ip" | "cf-visitor") {
+  if (!fromLocalProxy(request)) return;
+  const value = request.headers[header];
+  return typeof value === "string" ? value : undefined;
 }
 
-/**
- * The caller's address: Cloudflare's CF-Connecting-IP when the request came
- * through the local tunnel, otherwise the connection's address.
- */
-export function clientIP(req: IncomingMessage): string {
-  const forwarded = req.headers["cf-connecting-ip"];
-  if (fromLocalProxy(req) && typeof forwarded === "string" && isIP(forwarded) !== 0) {
-    return forwarded;
-  }
-  return req.socket.remoteAddress ?? "";
+export function clientIP(request: IncomingMessage) {
+  const visitor = forwarded(request, "cf-connecting-ip");
+  return visitor && isIP(visitor) ? visitor : (request.socket.remoteAddress ?? "");
 }
 
-/**
- * Whether the request came through the Cloudflare tunnel: from the local
- * proxy, carrying the client address Cloudflare adds to every request.
- */
-export function throughTunnel(req: IncomingMessage): boolean {
-  return fromLocalProxy(req) && typeof req.headers["cf-connecting-ip"] === "string";
+export function throughTunnel(request: IncomingMessage) {
+  return forwarded(request, "cf-connecting-ip") !== undefined;
 }
 
-/**
- * The scheme the visitor used to reach Cloudflare, from the CF-Visitor header
- * of a request through the local tunnel, or null when there is none.
- */
-export function visitorScheme(req: IncomingMessage): "http" | "https" | null {
-  const header = req.headers["cf-visitor"];
-  if (!fromLocalProxy(req) || typeof header !== "string") return null;
+export function visitorScheme(request: IncomingMessage): "http" | "https" | null {
+  const raw = forwarded(request, "cf-visitor");
+  if (!raw) return null;
   try {
-    const scheme: unknown = (JSON.parse(header) as { scheme?: unknown }).scheme;
-    return scheme === "http" || scheme === "https" ? scheme : null;
+    const metadata = parseJson(raw);
+    if (isObject(metadata)) {
+      const scheme = metadata["scheme"];
+      if (scheme === "http" || scheme === "https") return scheme;
+    }
   } catch {
     return null;
   }
+  return null;
 }
-
-/**
- * Whether the client reached the hub over HTTPS, either directly or through
- * the tunnel, which terminates TLS at Cloudflare.
- */
-export function isHTTPS(req: IncomingMessage): boolean {
+export function isHTTPS(req: IncomingMessage) {
   return req.socket instanceof TLSSocket || visitorScheme(req) === "https";
 }

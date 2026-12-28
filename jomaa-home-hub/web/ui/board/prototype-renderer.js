@@ -1,231 +1,262 @@
 import { $, element, button } from "./prototype-dom.js";
-import {
-  top,
-  bottom,
-  footprintBody,
-  footprintSize,
-  onBoard,
-  terminalAt,
-  pin,
-  hole,
-  contact,
-  pointKey,
-} from "/debug/prototype-model.js";
-export function boardRenderer(editor, inspector) {
-  const { model, geometry, state } = editor;
-  const { library, nets } = model;
-  const { columns, rows, contactsPerEdge, pitchMillimeters, heightMillimeters, widthMillimeters } = model.config.grid;
-  const {
-    gridPosition,
-    displayPart,
-    boardSize,
-    partName,
-    columnName,
-    holeName,
-    contactName,
-    contactPosition,
-    coordinates,
-    x0,
-    y0,
-    name,
-  } = geometry;
-  const { drawWires, renderWires } = inspector;
-  const board = $("board");
-  const plate = $("plate");
-  const traces = $("traces");
-  const pads = $("pads");
-  const graphics = $("graphics");
-  const handles = $("handles");
-  const palette = $("parts");
-  const axes = ["x", "y"];
-  let focusedPad = null;
-  const placementPreview = element("div");
-  placementPreview.className = "prototype-placement-preview";
-  placementPreview.hidden = true;
-  function place(node, point) {
-    node.style.left = `${(point.x * 100) / boardSize.width}%`;
-    node.style.top = `${(point.y * 100) / geometry.planeHeight}%`;
+import { top, bottom, footprintBody, onBoard, pin, hole, contact, pointKey } from "/debug/prototype-model.js";
+
+// Each rendered button keeps its actual pad and board position for clicks, drags and keyboard traversal.
+class Pads {
+  #byNode = new WeakMap();
+  #grid = [];
+  #edges = new Map();
+  #external = [];
+  #current;
+  root = $("pads");
+  constructor(editor, place) {
+    this.editor = editor;
+    this.place = place;
+  }
+  choose(node) {
+    const target = this.#byNode.get(node);
+    if (target) this.editor.choose(target.point, target.position);
+  }
+  move(node, dx, dy) {
+    const pad = this.#byNode.get(node);
+    if (!pad) return;
+    const { point, position, index } = pad;
+    const { geometry } = this.editor;
+    const edge = (side, n) => this.#edges.get(side)?.[n - 1];
+    const grid = (x, y) => this.#grid[y]?.[x];
+    if (index !== undefined) {
+      (this.#external[index + dx + dy] ?? edge(bottom, 1))?.focus();
+      return;
+    }
+    if (position) {
+      const x = position.x + dx,
+        y = position.y + dy;
+      if (y < 0 || y >= this.#grid.length) {
+        edge(y < 0 ? top : bottom, Math.round(x - geometry.inset) + 1)?.focus();
+      } else grid(x, y)?.focus();
+      return;
+    }
+    if (dx) {
+      edge(point.edge, point.number + dx)?.focus();
+      return;
+    }
+    const above = point.edge === top;
+    if (above && dy < 0) return;
+    if (!above && dy > 0) {
+      this.#external[0]?.focus();
+      return;
+    }
+    const x = Math.round(geometry.contactPosition(point).x - geometry.x0);
+    grid(x, above ? 0 : this.#grid.length - 1)?.focus();
+  }
+  #activate(node) {
+    if (this.#current) this.#current.tabIndex = -1;
+    this.#current = node;
+    node.tabIndex = 0;
+  }
+  #control(point, center, position = null, index) {
+    const { model, state, geometry } = this.editor;
+    const node = this.place(button(""), center);
+    this.#byNode.set(node, { point, position, index });
+    const label = geometry.name(point);
+    Object.assign(node, { className: "prototype-pad", tabIndex: -1, title: label });
+    node.setAttribute("aria-label", label);
+    node.dataset.pad = pointKey(point);
+    if ("part" in point) node.dataset.terminal = geometry.name(point, true);
+    const signal = model.signalAt(point);
+    if (signal) {
+      node.dataset.signal = signal;
+      node.style.setProperty("--signal", model.nets[signal].color);
+    }
+    if (state.start) {
+      const pressed = node.dataset.pad === pointKey(state.start);
+      const from = model.signalAt(state.start);
+      node.ariaPressed = String(pressed);
+      if (!pressed && (!from || !signal || from === signal)) node.classList.add("eligible");
+    }
+    node.onclick = () => this.choose(node);
+    node.onfocus = () => this.#activate(node);
     return node;
   }
-  function arrangeParts() {
-    geometry.arrangeParts();
-
-    board.style.setProperty("--board-height", geometry.planeHeight);
-    plate.style.height = `${(heightMillimeters * 100) / (pitchMillimeters * geometry.planeHeight)}%`;
-    plate.style.top = `${((boardSize.height - heightMillimeters / pitchMillimeters) * 50) / geometry.planeHeight}%`;
-    traces.setAttribute("viewBox", `0 0 ${boardSize.width} ${geometry.planeHeight}`);
+  #at(x, y) {
+    const position = hole(x, y);
+    const { geometry, model } = this.editor;
+    const { part, terminal } = model.atHole(position) ?? {};
+    const address = terminal ? pin(part.id, terminal.id) : position;
+    const node = this.#control(address, geometry.gridPosition(position), position);
+    Object.assign(node.dataset, { x, y, coordinate: geometry.holeName(position) });
+    if (part && !terminal) node.dataset.underPart = part.id;
+    return node;
   }
-  function placeBody(body, { x, y, width, height }) {
-    place(body, gridPosition({ x, y }));
-    body.style.width = `${(width * 100) / boardSize.width}%`;
-    body.style.height = `${(height * 100) / geometry.planeHeight}%`;
-    return body;
+  #contact(side, n, labels) {
+    const address = contact(side, n);
+    const { geometry } = this.editor;
+    const node = this.#control(address, geometry.contactPosition(address));
+    Object.assign(node.dataset, { edge: side, coordinate: geometry.contactName(address) });
+    node.textContent = n;
+    if (node.dataset.signal) labels.push(element("p", node.title));
+    return node;
   }
+  #appendExternal(part) {
+    const { model, geometry } = this.editor;
+    const terminals = model.library[part.type].pins;
+    terminals.forEach(({ id }, i) => {
+      const address = pin(part.id, id);
+      const pinButton = this.#control(address, geometry.coordinates(address), null, this.#external.length);
+      pinButton.dataset.external = "";
+      if (terminals.length <= model.config.grid.columns) {
+        const number = element("small", i + 1);
+        number.setAttribute("aria-hidden", "true");
+        pinButton.append(number);
+      }
+      this.#external.push(pinButton);
+    });
+  }
+  refresh() {
+    const { config, drawing } = this.editor.model;
+    const { columns, rows, contactsPerEdge } = config.grid;
+    const previous = this.#current?.dataset.pad;
+    const restore = this.root.contains(document.activeElement);
+    this.#grid = Array.from({ length: rows }, (_, y) => Array.from({ length: columns }, (_, x) => this.#at(x, y)));
+    const labels = [];
+    for (const side of [top, bottom])
+      this.#edges.set(
+        side,
+        Array.from({ length: contactsPerEdge }, (_, i) => this.#contact(side, i + 1, labels)),
+      );
+    this.#external = [];
+    for (const part of drawing.parts) if (!onBoard(part)) this.#appendExternal(part);
+    if (!labels.length) labels.push(element("p", "No edge contacts wired."));
+    $("contact-map").replaceChildren(...labels);
+    const all = [...this.#grid.flat(), ...this.#edges.get(top), ...this.#edges.get(bottom), ...this.#external];
+    this.root.replaceChildren(...all);
+    this.#activate(all.find((node) => node.dataset.pad === previous) ?? all[0]);
+    if (restore) this.#current.focus({ preventScroll: true });
+  }
+}
 
-  function shape(part) {
-    const bounds = footprintBody(displayPart(part), library, pitchMillimeters);
+const percent = (value, total) => (value * 100) / total + "%";
+
+export function boardRenderer(editor, inspector) {
+  const { model, state, geometry } = editor;
+  const { columns, rows, contactsPerEdge, pitchMillimeters, heightMillimeters, widthMillimeters } = model.config.grid;
+  const { boardSize, partName } = geometry;
+  const board = $("board"),
+    plate = $("plate"),
+    palette = $("parts");
+  const placementPreview = Object.assign(element("div"), { className: "prototype-placement-preview", hidden: true });
+  const place = (node, { x, y }) => {
+    Object.assign(node.style, { left: percent(x, boardSize.width), top: percent(y, geometry.planeHeight) });
+    return node;
+  };
+  const pads = new Pads(editor, place);
+  function placeBody(node, bounds) {
+    node.style.width = percent(bounds.width, boardSize.width);
+    node.style.height = percent(bounds.height, geometry.planeHeight);
+    return place(node, geometry.gridPosition(bounds));
+  }
+  function select(part) {
+    state.selected = part.id;
+    editor.cancel();
+  }
+  function drawPart(part, bodies, titles) {
+    const spec = model.library[part.type];
+    const installed = onBoard(part);
+    const bounds = footprintBody(geometry.displayPart(part), model.library, pitchMillimeters);
     const body = placeBody(element("div"), bounds);
+    const caption = partName(part);
+    const title = spec.mountable ? button("") : element("span");
+    title.textContent = installed ? (spec.mark ?? caption) : caption;
     body.className = "prototype-part";
-    body.dataset.type = part.type;
-    body.dataset.turns = part.turns ?? 0;
-    body.toggleAttribute("data-external", !onBoard(part));
     body.toggleAttribute("data-selected", state.selected === part.id);
-    const title = place(
-      library[part.type].mountable ? button("") : element("span"),
-      gridPosition({
-        x: bounds.x + bounds.width / 2,
-        y: bounds.y + bounds.height + (onBoard(part) ? -bounds.height / 2 : 0.58),
-      }),
-    );
-    title.textContent = onBoard(part) ? (library[part.type].mark ?? partName(part)) : partName(part);
     title.className = "prototype-part-title";
-    title.dataset.type = part.type;
-    title.dataset.turns = part.turns ?? 0;
-    title.toggleAttribute("data-external", !onBoard(part));
-    if (onBoard(part)) title.style.maxWidth = `${(Math.max(bounds.width - 1.2, 0.9) * 100) / boardSize.width}%`;
-    if (library[part.type].mountable) {
-      body.dataset.movePart = part.id;
-      title.dataset.movePart = part.id;
-      title.title = "Drag to move " + partName(part);
-      title.setAttribute("aria-label", "Select " + partName(part));
+    for (const control of [body, title]) {
+      Object.assign(control.dataset, { type: part.type, turns: part.turns ?? 0 });
+      control.toggleAttribute("data-external", !installed);
+      if (spec.mountable) control.dataset.movePart = part.id;
+    }
+    if (installed) title.style.maxWidth = percent(Math.max(0.9, bounds.width - 1.2), boardSize.width);
+    if (spec.mountable) {
+      title.title = "Drag to move " + caption;
+      title.setAttribute("aria-label", "Select " + caption);
       title.onclick = () => {
-        state.selected = part.id;
-        editor.cancel();
-        palette.querySelector(`[data-part="${CSS.escape(part.id)}"]`)?.focus();
+        select(part);
+        palette.querySelector('[data-part="' + CSS.escape(part.id) + '"]')?.focus();
       };
     }
-    return { body, title };
+    const point = hole(bounds.x + bounds.width / 2, bounds.y + (installed ? bounds.height / 2 : bounds.height + 0.58));
+    titles.push(place(title, geometry.gridPosition(point)));
+    bodies.push(body);
   }
 
-  function render() {
-    const hadFocus = pads.contains(document.activeElement);
-    arrangeParts();
+  function drawPlane() {
+    board.style.setProperty("--board-height", geometry.planeHeight);
+    const height = heightMillimeters / pitchMillimeters;
+    Object.assign(plate.style, {
+      height: percent(height, geometry.planeHeight),
+      top: percent((boardSize.height - height) / 2, geometry.planeHeight),
+    });
+    $("traces").setAttribute("viewBox", [0, 0, boardSize.width, geometry.planeHeight].join(" "));
+    const bodies = [],
+      titles = [placementPreview];
+    for (const part of model.drawing.parts) drawPart(part, bodies, titles);
+    const scale = (label, x, y) => bodies.push(place(element("span", label), hole(x, y)));
+    for (let col = 0; col < columns; col++) scale(geometry.columnName(col), geometry.x0 + col, 2);
+    for (let row = 0; row < rows; row++) scale(row + 1, 0.53, geometry.y0 + row);
+    const heading = Object.assign(element("span", "Off board"), {
+      id: "prototype-off-board",
+      className: "prototype-offboard-heading",
+    });
+    bodies.push(place(heading, hole(boardSize.width / 2, boardSize.height + 1)));
+    $("graphics").replaceChildren(...bodies);
+    $("handles").replaceChildren(...titles);
+  }
 
-    const next = [];
-    const pad = (point, position, center) => {
-      const identity = pointKey(point);
-      const node = place(button(""), center);
-      node.className = "prototype-pad";
-      node.tabIndex = -1;
-      node.dataset.pad = identity;
-      if (position) node.dataset.coordinate = holeName(position);
-      else if ("edge" in point) node.dataset.coordinate = contactName(point);
-      else node.dataset.external = "";
-      node.title = name(point);
-      node.setAttribute("aria-label", node.title);
-      if (position) for (const axis of axes) node.dataset[axis] = position[axis];
-      else if ("edge" in point) node.dataset.edge = point.edge;
-      if ("part" in point) node.dataset.terminal = name(point, true);
-      const signal = model.signalAt(point);
-      if (signal) {
-        node.dataset.signal = signal;
-        node.style.setProperty("--signal", nets[signal].color);
-      }
-      const chosen = state.start && identity === pointKey(state.start);
-      const fromSignal = state.start && model.signalAt(state.start);
-      if (state.start) {
-        node.setAttribute("aria-pressed", String(chosen));
-        node.classList.toggle("eligible", !chosen && (!fromSignal || !signal || signal === fromSignal));
-      }
-      node.onclick = () => editor.choose(point, position);
-      node.onfocus = () => {
-        for (const active of pads.querySelectorAll('[tabindex="0"]')) active.tabIndex = -1;
-        node.tabIndex = 0;
-        focusedPad = identity;
-      };
-      next.push(node);
-      return node;
-    };
-    const partShapes = model.drawing.parts.map(shape);
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < columns; x++) {
-        const position = hole(x, y);
-        const installed = terminalAt(position, model.drawing, library);
-        const underPart = model.drawing.parts.find((part) => {
-          const { width, height } = footprintSize(part, library);
-          return onBoard(part) && x >= part.x && y >= part.y && x < part.x + width && y < part.y + height;
-        });
-        const point = installed ? pin(installed.part.id, installed.terminal.id) : position;
-        const node = pad(point, position, gridPosition(position));
-        if (underPart && !installed) node.dataset.underPart = underPart.id;
-      }
-    }
-    const edgeLabels = [];
-    for (const edge of [top, bottom]) {
-      for (let number = 1; number <= contactsPerEdge; number++) {
-        const point = contact(edge, number);
-        const control = pad(point, null, contactPosition(point));
-        control.textContent = number;
-        if (control.dataset.signal) edgeLabels.push(element("p", control.title));
-      }
-    }
-    for (const part of model.drawing.parts.filter((part) => !onBoard(part))) {
-      for (const [index, terminal] of library[part.type].pins.entries()) {
-        const point = pin(part.id, terminal.id);
-        const control = pad(point, null, coordinates(point));
-        if (library[part.type].pins.length <= columns) {
-          const caption = element("small", String(index + 1));
-          caption.setAttribute("aria-hidden", "true");
-          control.append(caption);
-        }
-      }
-    }
-    $("contact-map").replaceChildren(...(edgeLabels.length ? edgeLabels : [element("p", "No edge contacts wired.")]));
-    pads.replaceChildren(...next);
-    const focus = next.find((node) => node.dataset.pad === focusedPad) ?? next[0];
-    focus.tabIndex = 0;
-    if (hadFocus) focus.focus({ preventScroll: true });
-
-    const scales = [];
-    for (let x = 0; x < columns; x++) scales.push(place(element("span", columnName(x)), { x: x0 + x, y: 2 }));
-    for (let y = 0; y < rows; y++) scales.push(place(element("span", String(y + 1)), { x: 0.53, y: y0 + y }));
-    const offBoardHeading = place(element("span", "Off board"), { x: boardSize.width / 2, y: boardSize.height + 1 });
-    offBoardHeading.id = "prototype-off-board";
-    offBoardHeading.className = "prototype-offboard-heading";
-    graphics.replaceChildren(...partShapes.map(({ body }) => body), ...scales, offBoardHeading);
-    handles.replaceChildren(placementPreview, ...partShapes.map(({ title }) => title));
-    drawWires();
-    renderWires();
-    for (const control of palette.querySelectorAll("button"))
-      control.setAttribute("aria-pressed", String(control.dataset.part === state.selected));
-    const activePart = model.part(state.selected);
-    for (const id of ["rotate", "move"]) $(id).disabled = !activePart || !onBoard(activePart);
-    $("remove").disabled = !activePart;
-    $("mount").hidden = !activePart || !library[activePart.type].mountable;
-    $("mount").textContent = activePart && !onBoard(activePart) ? "Place on board" : "Move off board";
-    $("cancel").hidden = !state.start && !state.moving;
-    $("signal").textContent = `Jumper type · ${nets[state.selectedSignal].label}`;
-    for (const control of $("signals").children)
-      control.setAttribute("aria-pressed", String(control.dataset.signal === state.selectedSignal));
-    $("instruction").textContent = state.moving
-      ? "Pick the upper-left hole for this part."
-      : state.start
-        ? `${name(state.start, true)} → choose a highlighted pad.`
-        : "Connect pads to add jumpers. Drag parts to move them.";
+  function controls() {
+    const chosen = model.part(state.selected);
+    const mounted = chosen && onBoard(chosen);
+    $("move").disabled = $("rotate").disabled = !mounted;
+    $("remove").disabled = !chosen;
+    const mount = $("mount");
+    mount.hidden = !chosen || !model.library[chosen.type].mountable;
+    mount.textContent = chosen && !mounted ? "Place on board" : "Move off board";
+    $("cancel").hidden = !(state.moving || state.start);
+    $("signal").textContent = "Jumper type · " + model.nets[state.selectedSignal].label;
+    for (const entry of palette.querySelectorAll("button"))
+      entry.ariaPressed = String(entry.dataset.part === state.selected);
+    for (const entry of $("signals").children)
+      entry.ariaPressed = String(entry.dataset.signal === state.selectedSignal);
+    let hint = "Connect pads to add jumpers. Drag parts to move them.";
+    if (state.moving) hint = "Pick the upper-left hole for this part.";
+    else if (state.start) hint = geometry.name(state.start, true) + " → choose a highlighted pad.";
+    $("instruction").textContent = hint;
     board.classList.toggle("placing", state.moving);
   }
 
-  function renderParts() {
-    arrangeParts();
-    palette.replaceChildren(
-      ...model.drawing.parts.map((part) => {
-        const item = button(partName(part));
-        item.dataset.part = part.id;
-        const position = element("small", onBoard(part) ? holeName(part) : "Off board");
-        item.append(position);
-        item.onclick = () => {
-          state.selected = part.id;
-          editor.cancel();
-        };
-        return item;
-      }),
-    );
-    render();
+  function partItem(part) {
+    const entry = button(partName(part));
+    entry.dataset.part = part.id;
+    entry.append(element("small", onBoard(part) ? geometry.holeName(part) : "Off board"));
+    entry.onclick = () => select(part);
+    return entry;
+  }
+  function paint(refreshList) {
+    geometry.arrangeParts();
+    if (refreshList) palette.replaceChildren(...model.drawing.parts.map(partItem));
+    drawPlane();
+    pads.refresh();
+    inspector.drawWires();
+    inspector.renderWires();
+    controls();
   }
 
   board.style.setProperty("--board-width", boardSize.width);
-  plate.style.width = `${(widthMillimeters * 100) / (pitchMillimeters * boardSize.width)}%`;
-  $("dimensions").textContent =
-    `${widthMillimeters} × ${heightMillimeters} mm · ${columns} × ${rows} through-holes · ${contactsPerEdge} contacts per edge · ${pitchMillimeters} mm pitch`;
-  return { render, renderParts, placementPreview, placeBody };
+  plate.style.width = percent(widthMillimeters / pitchMillimeters, boardSize.width);
+  $("dimensions").textContent = [
+    widthMillimeters + " × " + heightMillimeters + " mm",
+    columns + " × " + rows + " through-holes",
+    contactsPerEdge + " contacts per edge",
+    pitchMillimeters + " mm pitch",
+  ].join(" · ");
+  return { render: () => paint(false), renderParts: () => paint(true), pads, placementPreview, placeBody };
 }

@@ -28,18 +28,16 @@ export class BoardShares {
   }
 
   async #shareBoard({ req, res }: RequestContext) {
-    const body = (await readBody(req))
-      .only("username", "drawing", "simulation")
-      .required("username", "drawing", "simulation");
-    const drawing = body.value("drawing");
+    const fields = (await readBody(req)).exact("username", "drawing", "simulation");
+    const username = fields.string("username");
+    const node = this.federation.local.id;
+    const simulation = fields.value("simulation");
+    const drawing = fields.value("drawing");
     new Fields(drawing, "drawing")
       .only("items", "settings", "positions", "power", "grid", "wiring", "zoom", "outputs", "controls")
       .required("wiring", "items", "power", "settings");
-    const simulation = body.value("simulation");
-    const inputs = new Fields(simulation, "simulation");
-    const username = body.string("username");
-    const node = this.federation.local.id;
     this.federation.validateGrants([{ node, scopes: [Capability.Pico] }]);
+    const inputs = new Fields(simulation, "simulation");
     await simulate(simulation);
     const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport") });
     res.setHeader("Cache-Control", "no-store");

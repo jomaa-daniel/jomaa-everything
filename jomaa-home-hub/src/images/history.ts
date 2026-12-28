@@ -17,7 +17,7 @@ export function failRun(run: ImageRun, message: string) {
   run.message = message;
   run.updatedAt = Date.now();
   for (const check of run.checks) {
-    if (check.status === "passed" || check.status === "failed") continue;
+    if (terminal(check.status)) continue;
     check.status = "failed";
     check.message = message;
   }
@@ -46,24 +46,26 @@ export class ImageHistory {
   }
 
   begin(targetId: string, request: FlashRequest) {
-    const now = Date.now();
+    const createdAt = Date.now();
+    const features = [...request.features];
+    const checks = features.map((feature): ImageRun["checks"][number] => ({
+      feature,
+      evidence: null,
+      status: "pending",
+      message: "Awaiting image startup",
+    }));
     const run: ImageRun = {
       id: randomUUID(),
+      createdAt,
+      updatedAt: createdAt,
+      features,
+      checks,
       targetId,
       runtimeTargetId: null,
-      features: request.features,
-      status: "queued",
       wifiTransport: request.wifi?.transport ?? null,
+      status: "queued",
       stage: "queued",
       message: "Imaging requested",
-      createdAt: now,
-      updatedAt: now,
-      checks: request.features.map((feature) => ({
-        feature,
-        status: "pending",
-        message: "Awaiting image startup",
-        evidence: null,
-      })),
     };
     this.#runs.set(run.id, run);
     try {

@@ -205,30 +205,24 @@ export class BoardCanvas {
     this.draw();
   }
   links() {
-    const {
-      signalButtons,
-      pins,
-      parts,
-      ports,
-      power: { powerTarget },
-      selection: { wiring },
-    } = this;
-    const links = [];
-    for (const { button: terminal, terminal: connection } of signalButtons) {
-      const id = connection.signal;
-      const pin = pins.get(connection.assigned(wiring));
-      if (pin && terminal.offsetWidth) {
-        const junction = parts.find((part) => part.dataset.trunk === id);
-        if (junction) {
-          const [input, output] = junction.querySelectorAll("[data-through]");
-          links.push([terminal, output, id, false]);
-          links.push([input, pin, id, false]);
-        } else links.push([terminal, pin, id]);
-      }
+    const splices = new Map();
+    for (const part of this.parts) {
+      const signal = part.dataset.trunk;
+      if (signal && !splices.has(signal)) splices.set(signal, part.querySelectorAll("[data-through]"));
     }
-    for (const port of ports) {
-      const source = powerTarget(port);
-      if (source && source.offsetWidth) links.push([port, source, port.dataset.port]);
+    const links = [];
+    for (const { button, terminal } of this.signalButtons) {
+      if (!button.offsetWidth) continue;
+      const pin = this.pins.get(this.selection.draft.assigned(terminal));
+      if (!pin) continue;
+      const line = terminal.signal;
+      const junction = splices.get(line);
+      if (!junction) links.push([button, pin, line]);
+      else links.push([button, junction[1], line, false], [junction[0], pin, line, false]);
+    }
+    for (const terminal of this.ports) {
+      const supply = this.power.powerTarget(terminal);
+      if (supply?.offsetWidth) links.push([terminal, supply, terminal.dataset.port]);
     }
     return links;
   }

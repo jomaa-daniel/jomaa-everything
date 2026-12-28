@@ -1,3 +1,3 @@
-export function plural(count, singular) {
-  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+export function deviceCount(count) {
+  return count === 1 ? "1 device" : `${count} devices`;
 }

@@ -32,40 +32,36 @@ export class CameraRoutes {
     );
   }
 
-  #cameraList({ res }: RequestContext): void {
-    if (!this.cameras) throw new CameraError(503, "Camera streaming is unavailable on this hub");
+  #source() {
+    if (this.cameras) return this.cameras;
+    throw new CameraError(503, "Camera streaming is unavailable on this hub");
+  }
+  #cameraList({ res }: RequestContext) {
+    const { id, name } = this.federation.local;
+    const inventory = this.#source().inventory();
     res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 200, {
-      ...this.cameras.inventory(),
-      node: { id: this.federation.local.id, name: this.federation.local.name },
-    });
+    writeJSON(res, 200, { ...inventory, node: { id, name } });
   }
-
-  async #cameraMedia({ req, res, params, signal }: RequestContext): Promise<void> {
-    if (!this.cameras) throw new CameraError(503, "Camera streaming is unavailable on this hub");
-    await this.cameras.media(req, res, params[0] ?? "", params[1] ?? "", signal);
+  #cameraMedia({ req, res, params: [id = "", name = ""], signal }: RequestContext) {
+    return this.#source().media(req, res, id, name, signal);
   }
-
   #monitoring() {
-    if (!this.cameras?.monitoring) throw new CameraError(503, "Camera monitoring is unavailable on this hub");
-    return this.cameras.monitoring;
+    const service = this.cameras?.monitoring;
+    if (service) return service;
+    throw new CameraError(503, "Camera monitoring is unavailable on this hub");
   }
-
-  async #cameraHistory({ req, res, params, signal }: RequestContext): Promise<void> {
-    const query = new URL(req.url ?? "/", "http://hub").searchParams;
+  async #cameraHistory({ url, params: [id = ""], signal, res }: RequestContext) {
     res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 200, await this.#monitoring().history(params[0] ?? "", query.get("before"), signal));
+    const history = await this.#monitoring().history(id, url.searchParams.get("before"), signal);
+    writeJSON(res, 200, history);
   }
-
-  async #cameraEventMedia({ req, res, params, signal }: RequestContext): Promise<void> {
-    await this.#monitoring().eventMedia(req, res, params[0] ?? "", params[1] ?? "", params[2] ?? "", signal);
+  #cameraEventMedia({ req, res, params: [camera = "", event = "", file = ""], signal }: RequestContext) {
+    return this.#monitoring().eventMedia(req, res, camera, event, file, signal);
   }
-
-  async #cameraRecording({ req, res, params, signal }: RequestContext): Promise<void> {
-    await this.#monitoring().recording(req, res, params[0] ?? "", params[1] ?? "", params[2] ?? "", signal);
+  #cameraRecording({ req, res, params: [camera = "", start = "", end = ""], signal }: RequestContext) {
+    return this.#monitoring().recording(req, res, camera, start, end, signal);
   }
-
-  async #cameraSnapshot({ req, res, params, signal }: RequestContext): Promise<void> {
-    await this.#monitoring().snapshot(req, res, params[0] ?? "", params[1] ?? "", signal);
+  #cameraSnapshot({ req, res, params: [camera = "", time = ""], signal }: RequestContext) {
+    return this.#monitoring().snapshot(req, res, camera, time, signal);
   }
 }

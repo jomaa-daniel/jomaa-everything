@@ -1,40 +1,44 @@
 import { wiringParts } from "/debug/pico-pins.js";
+import { components } from "/manage/circuit.js";
 import { ground, sensorSupply } from "./dom.js";
+
 export function example(catalog, display) {
-  const initial = structuredClone(catalog.defaults);
-  initial.sensor.enabled = initial.fan.enabled = true;
-  const headers = (label) => catalog.header.flatMap((name, i) => (name === label ? [String(i + 1)] : []));
-  const [sensorGround, common, oledGround] = headers(ground);
-  const id = "part-" + crypto.randomUUID();
-  const volts = String(catalog.simulation.exampleFanVolts);
-  const drawing = {
-    wiring: initial,
-    items: [{ kind: "supply", id }],
-    settings: { [id]: { volts }, "fan-fields": { volts } },
-    power: {
-      vdd: headers(sensorSupply)[0],
-      "sensor-ground": sensorGround,
-      [id + "-common-ground"]: common,
-      "fan-power": id + "-out",
-      "fan-ground": id + "-return",
-    },
+  const wiring = structuredClone(catalog.defaults);
+  wiring.sensor.enabled = true;
+  wiring.fan.enabled = true;
+  const items = [];
+  const add = (component, extra) => {
+    const kind = Object.keys(components).find((key) => components[key] === component);
+    const item = { kind, id: "part-" + crypto.randomUUID(), ...extra };
+    items.push(item);
+    return item.id;
+  };
+  const grounds = [];
+  const rails = [];
+  for (const [i, value] of catalog.header.entries()) {
+    if (value === ground) grounds.push(String(i + 1));
+    if (value === sensorSupply) rails.push(String(i + 1));
+  }
+  const supply = add(components.supply);
+  const settings = { volts: String(catalog.simulation.exampleFanVolts) };
+  const power = {
+    vdd: rails[0],
+    "sensor-ground": grounds[0],
+    [supply + "-common-ground"]: grounds[1],
+    "fan-power": supply + "-out",
+    "fan-ground": supply + "-return",
   };
   if (display) {
-    const add = (kind, settings = {}) => {
-      const id = "part-" + crypto.randomUUID();
-      drawing.items.push({ kind, id, ...settings });
-      return id;
-    };
-    const oled = add("oled");
-    const rail = add("parallel", { rail: sensorSupply });
-    drawing.power[rail + "-input"] = drawing.power.vdd;
-    drawing.power.vdd = rail + "-out";
-    drawing.power[oled + "-vcc"] = rail + "-branch";
-    drawing.power[oled + "-ground"] = oledGround;
+    const screen = add(components.oled);
+    const feed = add(components.parallel, { rail: sensorSupply });
+    power[feed + "-input"] = rails[0];
+    power.vdd = feed + "-out";
+    power[screen + "-vcc"] = feed + "-branch";
+    power[screen + "-ground"] = grounds[2];
     for (const signal of wiringParts.sensor.signals) {
-      const junction = add("parallel", { rail: signal, signal });
-      drawing.power[oled + "-" + signal] = junction + "-branch";
+      const split = add(components.parallel, { rail: signal, signal });
+      power[screen + "-" + signal] = split + "-branch";
     }
   }
-  return drawing;
+  return { wiring, items, settings: { [supply]: settings, "fan-fields": { ...settings } }, power };
 }

@@ -1,4 +1,5 @@
 import "./preinit.js";
+import { setTimeout as pause } from "node:timers/promises";
 import { Fabric, type MatterOptions, type Running } from "./fabric.js";
 import { NodeId } from "@matter/main";
 import { DeviceClassification, Matter as MatterModel } from "@matter/main/model";
@@ -20,9 +21,10 @@ export { selectedCommissioningRequest } from "./pairing.js";
 export type { MatterOptions } from "./fabric.js";
 
 function deviceTypeName(id: number): string | null {
-  const type = MatterModel.deviceTypes.find((candidate) => candidate.id === id);
-  if (type && DeviceClassification.isUtility(type.classification)) return null;
-  return type?.name.replace(/([a-z0-9])([A-Z])/g, "$1 $2") ?? `Device type 0x${id.toString(16)}`;
+  const entry = MatterModel.deviceTypes.find((type) => type.id === id);
+  if (!entry) return `Device type 0x${id.toString(16)}`;
+  if (DeviceClassification.isUtility(entry.classification)) return null;
+  return entry.name.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 }
 
 /** One start loop owns retries. Shutdown waits for any partial start to settle. */
@@ -66,7 +68,9 @@ export class Matter implements MatterNodes, MatterAdmin {
         log.error("matter controller failed to start", { err, retry_in: `${delay / 1000}s` });
         await this.#fabric.teardown();
         if (stopping()) return;
-        await sleep(delay, signal);
+        await pause(delay, undefined, { signal }).catch((reason: unknown) => {
+          if (!signal.aborted) throw reason;
+        });
         delay = Math.min(delay * 2, domain.matter.maxRetryMs);
       }
     }
@@ -85,50 +89,34 @@ export class Matter implements MatterNodes, MatterAdmin {
   }
   /** The running controller's parts; throws until it has started. */
   #require(): Running {
-    if (this.#running === null) {
-      throw new MatterNotReadyError();
-    }
-    return this.#running;
+    if (this.#running) return this.#running;
+    throw new MatterNotReadyError();
   }
 
   node(nodeId: number): MatterNode | null {
-    if (this.#running === null) {
-      return null;
-    }
-    const { handler } = this.#running;
-    const id = NodeId(BigInt(nodeId));
-    if (!handler.hasNode(id)) {
-      return null;
-    }
-    const d = handler.getNodeDetails(id);
-    return {
-      nodeId,
-      available: d.available,
-      isBridge: d.is_bridge,
-      attributes: d.attributes,
-      ...this.#fabric.inventory.get(nodeId),
-    };
+    const handler = this.#running?.handler;
+    if (!handler) return null;
+    const key = NodeId(BigInt(nodeId));
+    if (!handler.hasNode(key)) return null;
+    const { available, is_bridge: isBridge, attributes } = handler.getNodeDetails(key);
+    return { ...this.#fabric.inventory.get(nodeId), nodeId, available, isBridge, attributes };
   }
-
-  /** Every commissioned node, sorted by id. */
   nodes(): NodeSummary[] {
-    return this.#require()
-      .handler.getNodeIds()
-      .map((id) => this.node(Number(id)))
-      .filter((n) => n !== null)
-      .map((node) => summarize(node, deviceTypeName))
-      .sort((a, b) => a.nodeId - b.nodeId);
+    const nodes: NodeSummary[] = [];
+    for (const id of this.#require().handler.getNodeIds()) {
+      const item = this.node(Number(id));
+      if (item) nodes.push(summarize(item, deviceTypeName));
+    }
+    return nodes.sort((first, second) => first.nodeId - second.nodeId);
   }
 
-  /** Saves the node's display name in this hub. */
-  rename(nodeId: number, name: string): Promise<NodeSummary> {
+  rename(nodeId: number, name: string) {
     return Promise.resolve().then(() => {
-      const { handler } = this.#require();
-      if (!handler.hasNode(NodeId(BigInt(nodeId)))) throw new MatterError("Matter node is not paired with this hub");
+      this.#require();
+      const current = this.node(nodeId);
+      if (!current) throw new MatterError("Matter node is not paired with this hub");
       this.#fabric.inventory.rename(nodeId, name);
-      const node = this.node(nodeId);
-      if (node === null) throw new MatterError("Matter node is not paired with this hub");
-      return summarize(node, deviceTypeName);
+      return summarize({ ...current, ...this.#fabric.inventory.get(nodeId) }, deviceTypeName);
     });
   }
 
@@ -143,18 +131,14 @@ export class Matter implements MatterNodes, MatterAdmin {
   ): Promise<void> {
     signal.throwIfAborted();
     const { handler } = this.#require();
-    await call(
-      abortable(
-        handler.handleInvoke({
-          nodeId: NodeId(BigInt(nodeId)),
-          endpointId: EndpointNumber(endpoint),
-          clusterId: ClusterId(cluster),
-          commandName: command,
-          data: payload,
-        }),
-        signal,
-      ),
-    );
+    const request = {
+      nodeId: NodeId(BigInt(nodeId)),
+      endpointId: EndpointNumber(endpoint),
+      clusterId: ClusterId(cluster),
+      commandName: command,
+      data: payload,
+    };
+    await call(abortable(handler.handleInvoke(request), signal));
     this.#fabric.recordContact(nodeId);
   }
 
@@ -175,19 +159,8 @@ export class Matter implements MatterNodes, MatterAdmin {
   }
   /** Unpairs a node from the hub's Matter fabric. */
   async removeNode(nodeId: number, signal: AbortSignal): Promise<void> {
-    const { handler } = this.#require();
-    await call(abortable(handler.removeNode(NodeId(BigInt(nodeId))), signal));
+    signal.throwIfAborted();
+    const removal = this.#require().handler.removeNode(NodeId(BigInt(nodeId)));
+    await call(abortable(removal, signal));
   }
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-  });
 }

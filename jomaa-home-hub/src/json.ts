@@ -39,6 +39,9 @@ export class Fields {
   value(key: string): unknown {
     return this.has(key) ? (this.fields[key] ?? null) : null;
   }
+  exact(...keys: string[]) {
+    return this.only(...keys).required(...keys);
+  }
   only(...keys: string[]) {
     const extra = Object.keys(this.fields).find((k) => !keys.includes(k));
     if (extra !== undefined) throw new JsonShapeError("unknown field " + JSON.stringify(extra));

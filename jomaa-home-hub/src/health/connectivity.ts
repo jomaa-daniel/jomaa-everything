@@ -33,33 +33,29 @@ export class Connectivity {
     return results;
   }
 
-  private check(device: GoveeLight, signal: AbortSignal): Promise<ConnectionStatus> {
-    const cached = this.#cache.get(device);
-    if (cached && cached.expiresAt > this.now()) return cached.result;
-    const entry = { expiresAt: Infinity, result: this.read(device, signal) };
-    this.#cache.set(device, entry);
-    void entry.result.then(() => {
-      entry.expiresAt = this.now() + settings.health.goveeStatusCacheSeconds * 1000;
+  private check(device: GoveeLight, signal: AbortSignal) {
+    const previous = this.#cache.get(device);
+    if (previous && this.now() < previous.expiresAt) return previous.result;
+    const result = this.read(device, signal);
+    this.#cache.set(device, { result, expiresAt: Infinity });
+    void result.then(({ checkedAt }) => {
+      this.#cache.set(device, { result, expiresAt: checkedAt + 1000 * settings.health.goveeStatusCacheSeconds });
     });
-    return entry.result;
+    return result;
   }
-
   private async read(device: GoveeLight, signal: AbortSignal): Promise<ConnectionStatus> {
+    const observed = (status: ConnectionStatus["status"], reason: string | null): ConnectionStatus => ({
+      status,
+      reason,
+      checkedAt: this.now(),
+      statusSource: "Govee cloud",
+    });
     try {
-      const online = await device.connection(signal);
-      return {
-        status: online === null ? "unknown" : online ? "online" : "offline",
-        checkedAt: this.now(),
-        statusSource: "Govee cloud",
-        reason: online === null ? "Govee did not return connection status." : null,
-      };
+      const state = await device.connection(signal);
+      if (state === null) return observed("unknown", "Govee did not return connection status.");
+      return observed(state ? "online" : "offline", null);
     } catch {
-      return {
-        status: "unknown",
-        checkedAt: this.now(),
-        statusSource: "Govee cloud",
-        reason: "The Govee status check failed.",
-      };
+      return observed("unknown", "The Govee status check failed.");
     }
   }
 }

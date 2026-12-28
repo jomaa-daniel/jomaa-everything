@@ -14,10 +14,8 @@ export function ownerPasswordTag(password: string): string {
   return createHmac("sha256", password).update("jomaa-home-hub owner password v1").digest("hex");
 }
 
-function sameSecret(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
+function matchesPassword(password: string, tag: string) {
+  return timingSafeEqual(Buffer.from(ownerPasswordTag(password), "hex"), Buffer.from(tag, "hex"));
 }
 
 export class Sessions {
@@ -52,15 +50,10 @@ export class Sessions {
     const password = body.string("password") ?? "";
     const client = clientIP(req);
     const limiter = username === null ? this.#ownerLimiter : this.#accountLimiter;
-    const attempt = limiter.begin(client);
-    if (!attempt.ok) {
-      res.setHeader("Retry-After", String(Math.trunc(attempt.waitMs / 1000) + 1));
-      throw new HttpError(429, "too many failed sign-ins; try again later");
-    }
+    const attempt = reserve(limiter, client, res, "too many failed sign-ins; try again later");
     let token: string | null = null;
     if (username === null) {
-      if (sameSecret(ownerPasswordTag(password), this.#passwordTag))
-        token = this.accounts.createOwnerSession(this.#passwordTag);
+      if (matchesPassword(password, this.#passwordTag)) token = this.accounts.createOwnerSession(this.#passwordTag);
     } else {
       const account = await this.accounts.verify(username, password);
       if (account) token = this.accounts.createSession(account.username);
@@ -70,22 +63,22 @@ export class Sessions {
       this.log.warn("failed sign-in", { client, account: username !== null });
       throw new HttpError(401, username === null ? "wrong password" : "wrong username or password");
     }
-    this.#endSession(req);
-    signIn(req, res, token);
+    this.#replaceSession(req, res, token);
     writeJSON(res, 200, { token });
   }
 
   #logout({ req, res }: RequestContext): void {
-    this.#endSession(req);
-    res.setHeader("Set-Cookie", cookie("", 0, isHTTPS(req)));
+    this.#replaceSession(req, res, "");
     writeJSON(res, 200, { ok: true });
   }
-
-  #endSession(req: IncomingMessage): void {
-    const token = requestToken(req);
-    if (token !== "") this.accounts.endSession(token);
+  #replaceSession(req: IncomingMessage, res: ServerResponse, value: string) {
+    const previous = requestToken(req);
+    if (previous) this.accounts.endSession(previous);
+    const duration = value ? sessionLifetimeMs / 1000 : 0;
+    const attributes = [authCookie + "=" + value, "Path=/", "Max-Age=" + String(duration), "HttpOnly", "SameSite=Lax"];
+    if (isHTTPS(req)) attributes.push("Secure");
+    res.setHeader("Set-Cookie", attributes.join("; "));
   }
-
   #session({ req, res, principal }: RequestContext): void {
     if (!principal?.session) throw new HttpError(401, "sign in first");
     const granted = this.federation.available(principal.session.grants);
@@ -123,12 +116,8 @@ export class Sessions {
 
   confirmOwner(req: IncomingMessage, res: ServerResponse, password: string): void {
     const client = clientIP(req);
-    const attempt = this.#ownerLimiter.begin(client);
-    if (!attempt.ok) {
-      res.setHeader("Retry-After", String(Math.trunc(attempt.waitMs / 1000) + 1));
-      throw new HttpError(429, "too many wrong passwords; try again later");
-    }
-    const passed = sameSecret(ownerPasswordTag(password), this.#passwordTag);
+    const attempt = reserve(this.#ownerLimiter, client, res, "too many wrong passwords; try again later");
+    const passed = matchesPassword(password, this.#passwordTag);
     attempt.finish(passed);
     if (!passed) {
       this.log.warn("wrong hub password on the Secrets page", { client });
@@ -136,31 +125,20 @@ export class Sessions {
     }
   }
 }
-function requestToken(req: IncomingMessage): string {
-  const header = req.headers.authorization ?? "";
-  return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : (cookies(req).get(authCookie) ?? "");
+function reserve(limiter: LoginLimiter, client: string, res: ServerResponse, denied: string) {
+  const attempt = limiter.begin(client);
+  if (attempt.ok) return attempt;
+  res.setHeader("Retry-After", String(1 + Math.floor(attempt.waitMs / 1000)));
+  throw new HttpError(429, denied);
 }
 
-/**
- * Sets the session cookie. It is Secure only over HTTPS (directly or through
- * the tunnel): on the home network the hub is often plain HTTP, and a Secure
- * cookie would never be sent back.
- */
-function signIn(req: IncomingMessage, res: ServerResponse, token: string): void {
-  res.setHeader("Set-Cookie", cookie(token, sessionLifetimeMs / 1000, isHTTPS(req)));
-}
-
-function cookie(value: string, maxAge: number, secure: boolean): string {
-  return `${authCookie}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
-}
-
-function cookies(req: IncomingMessage): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const part of (req.headers.cookie ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0) {
-      out.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
-    }
+function requestToken({ headers }: IncomingMessage): string {
+  const bearer = "Bearer ";
+  if (headers.authorization?.startsWith(bearer)) return headers.authorization.slice(bearer.length);
+  const entries = headers.cookie?.split(";") ?? [];
+  for (const pair of entries.reverse()) {
+    const equals = pair.indexOf("=");
+    if (equals > 0 && pair.slice(0, equals).trim() === authCookie) return pair.slice(equals + 1).trim();
   }
-  return out;
+  return "";
 }

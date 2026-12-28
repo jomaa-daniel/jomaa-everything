@@ -16,19 +16,23 @@ export class GitHubCli {
   ) {}
 
   async token(): Promise<CliToken> {
-    const invocation = `${this.command} ${tokenArgs.join(" ")}`;
-    let stdout: string;
+    const invocation = [this.command, ...tokenArgs].join(" ");
     try {
-      ({ stdout } = await execFileAsync(this.command, tokenArgs, { timeout: this.timeoutMs, encoding: "utf8" }));
-    } catch (err) {
-      const code = err instanceof Error && "code" in err ? err.code : null;
-      const killed = err instanceof Error && "killed" in err && err.killed === true;
-      if (code === "ENOENT") return { unavailable: `the GitHub CLI is not installed at ${this.command}` };
-      if (killed) return { unavailable: `${invocation} did not finish within ${this.timeoutMs / 1000} seconds` };
-      if (typeof code === "number") return { unavailable: `${invocation} failed with exit code ${code}` };
-      return { unavailable: `${invocation} could not run${typeof code === "string" ? ` (${code})` : ""}` };
+      const result = await execFileAsync(this.command, tokenArgs, { timeout: this.timeoutMs, encoding: "utf8" });
+      const token = result.stdout.trim();
+      return token ? { token } : { unavailable: invocation + " printed no token" };
+    } catch (cause) {
+      return { unavailable: this.#reason(invocation, cause) };
     }
-    const token = stdout.trim();
-    return token === "" ? { unavailable: `${invocation} printed no token` } : { token };
+  }
+  #reason(invocation: string, cause: unknown) {
+    const failure = cause instanceof Error ? cause : null;
+    const status = failure && "code" in failure ? failure.code : undefined;
+    if (status === "ENOENT") return "the GitHub CLI is not installed at " + this.command;
+    if (failure && "killed" in failure && failure.killed === true)
+      return `${invocation} did not finish within ${this.timeoutMs / 1000} seconds`;
+    if (typeof status === "number") return `${invocation} failed with exit code ${status}`;
+    const detail = typeof status === "string" ? " (" + status + ")" : "";
+    return invocation + " could not run" + detail;
   }
 }

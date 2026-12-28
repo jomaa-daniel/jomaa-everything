@@ -8,8 +8,6 @@ export const keyPattern = /^[A-Z][A-Z0-9_]*$/;
 /** The key whose length the deployment checks before it starts the hub. */
 export const hubPasswordKey = "HUB_PASSWORD";
 
-const entryPattern = /^([A-Z][A-Z0-9_]*)=(.*)$/;
-
 /** One line: a KEY=value entry, or any other line, kept as written. */
 export type EnvLine = { key: string; value: string } | { text: string };
 
@@ -24,71 +22,73 @@ export type EnvChange = { key: string; value: string } | { key: string; delete: 
 /** A change the rules refuse. Messages name keys, never values. */
 export class EnvError extends Error {}
 
+function lineFromText(row: string): EnvLine {
+  const separator = row.indexOf("=");
+  if (separator <= 0) return { text: row };
+  const key = row.slice(0, separator);
+  const value = row.slice(separator + 1);
+  return keyPattern.test(key) && !/[\r\n\u2028\u2029]/.test(value) ? { key, value } : { text: row };
+}
 export function parseEnv(text: string): EnvFile {
+  const rows = text.split("\n");
   const trailingNewline = text.endsWith("\n");
-  const body = trailingNewline ? text.slice(0, -1) : text;
-  if (text === "") return { lines: [], trailingNewline: false };
-  return {
-    lines: body.split("\n").map((line): EnvLine => {
-      const match = entryPattern.exec(line);
-      return match ? { key: match[1] ?? "", value: match[2] ?? "" } : { text: line };
-    }),
-    trailingNewline,
-  };
+  if (trailingNewline || !text) rows.pop();
+  return { lines: rows.map(lineFromText), trailingNewline };
 }
 
-export function serializeEnv(file: EnvFile): string {
-  const text = file.lines.map((line) => ("key" in line ? `${line.key}=${line.value}` : line.text)).join("\n");
-  return file.trailingNewline ? text + "\n" : text;
+export function serializeEnv(file: EnvFile) {
+  const rows = file.lines.map((line) => ("text" in line ? line.text : line.key + "=" + line.value));
+  if (file.trailingNewline) rows.push("");
+  return rows.join("\n");
 }
 
-/** Each key once, in the order it first appears. */
-export function envKeys(file: EnvFile): string[] {
-  return [...new Set(file.lines.flatMap((line) => ("key" in line ? [line.key] : [])))];
+export function envKeys(file: EnvFile) {
+  const unique = new Set<string>();
+  for (const line of file.lines) if ("key" in line) unique.add(line.key);
+  return [...unique];
+}
+export function envValue({ lines }: EnvFile, key: string): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line && "key" in line && line.key === key) return line.value;
+  }
+  return null;
 }
 
-/** A key's value as written, from its last entry, which is the one that takes effect; null when absent. */
-export function envValue(file: EnvFile, key: string): string | null {
-  const entry = file.lines.findLast((line) => "key" in line && line.key === key);
-  return entry && "value" in entry ? entry.value : null;
-}
-
-/** The value a reader of the file sees: surrounding whitespace and quotes removed. */
 export function effectiveValue(value: string): string {
   return value.trim().replace(/^['"]+|['"]+$/g, "");
 }
 
-/**
- * Applies changes in order and returns the new file. Keys must match
- * keyPattern, values may not contain line breaks, a deleted key must exist,
- * and HUB_PASSWORD must keep at least hubPasswordMinLength characters.
- */
-export function applyEnvChanges(file: EnvFile, changes: readonly EnvChange[], hubPasswordMinLength: number): EnvFile {
-  if (changes.length === 0) throw new EnvError("no changes to save");
-  const seen = new Set<string>();
-  let lines = [...file.lines];
-  let trailingNewline = file.trailingNewline;
+/** Validate the whole batch before building a replacement. Duplicate entries retain their original positions. */
+export function applyEnvChanges(file: EnvFile, changes: readonly EnvChange[], minimum: number): EnvFile {
+  if (!changes.length) throw new EnvError("no changes to save");
+  const keys = new Set(envKeys(file));
+  const edits = new Map<string, EnvChange>();
   for (const change of changes) {
-    if (!keyPattern.test(change.key)) throw new EnvError(`invalid key ${JSON.stringify(change.key)}`);
-    if (seen.has(change.key)) throw new EnvError(`${change.key} is changed more than once`);
-    seen.add(change.key);
-    const present = lines.some((line) => "key" in line && line.key === change.key);
-    if ("delete" in change) {
-      if (change.key === hubPasswordKey) throw new EnvError(`${hubPasswordKey} can't be deleted`);
-      if (!present) throw new EnvError(`${change.key} is not in the file`);
-      lines = lines.filter((line) => !("key" in line && line.key === change.key));
-      continue;
-    }
-    if (/[\r\n]/.test(change.value)) throw new EnvError(`${change.key}: values may not contain line breaks`);
-    if (change.key === hubPasswordKey && effectiveValue(change.value).length < hubPasswordMinLength) {
-      throw new EnvError(`${hubPasswordKey} must have at least ${hubPasswordMinLength} characters`);
-    }
-    if (present) {
-      lines = lines.map((line) => ("key" in line && line.key === change.key ? { ...line, value: change.value } : line));
+    const { key } = change;
+    if (!keyPattern.test(key)) throw new EnvError("invalid key " + JSON.stringify(key));
+    if (edits.has(key)) throw new EnvError(key + " is changed more than once");
+    if ("value" in change) {
+      if (/[\r\n]/.test(change.value)) throw new EnvError(key + ": values may not contain line breaks");
+      if (key === hubPasswordKey && effectiveValue(change.value).length < minimum)
+        throw new EnvError(`${hubPasswordKey} must have at least ${minimum} characters`);
     } else {
-      lines.push({ key: change.key, value: change.value });
-      trailingNewline = true;
+      if (key === hubPasswordKey) throw new EnvError(key + " can't be deleted");
+      if (!keys.has(key)) throw new EnvError(key + " is not in the file");
     }
+    edits.set(key, change);
+  }
+  const lines: EnvLine[] = [];
+  for (const line of file.lines) {
+    const edit = "key" in line ? edits.get(line.key) : undefined;
+    if (!edit) lines.push(line);
+    else if ("value" in edit) lines.push({ ...edit });
+  }
+  let trailingNewline = file.trailingNewline;
+  for (const [key, edit] of edits) {
+    if (keys.has(key) || !("value" in edit)) continue;
+    lines.push({ ...edit });
+    trailingNewline = true;
   }
   return { lines, trailingNewline };
 }

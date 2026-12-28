@@ -1,23 +1,13 @@
 import { nativeArrows } from "./hints.js";
 const interactive = 'a[href], button, input, select, textarea, [tabindex="0"]';
-function visible(element) {
-  return (
-    !element.matches(":disabled, [aria-disabled='true']") &&
-    !element.closest("[hidden], [inert]") &&
-    element.getClientRects().length > 0
-  );
+const grouped = "[data-tui-nav], .management-list, .group-options, .dialog-actions, .swatches, #color-grid, tbody";
+function visible(el) {
+  if (el.closest("[hidden],[inert]") || el.matches(":disabled,[aria-disabled=true]")) return false;
+  return Boolean(el.getClientRects().length);
 }
-function controls(root) {
-  return [...root.querySelectorAll(interactive)].filter(visible);
-}
-function dialogScope() {
-  return document.querySelector("dialog[open]") || document;
-}
-function groupFor(target) {
-  return target.closest(
-    "[data-tui-nav], .management-list, .group-options, .dialog-actions, .swatches, #color-grid, tbody",
-  );
-}
+const controls = (container) => Array.from(container.querySelectorAll(interactive)).filter(visible);
+const dialogScope = () => document.querySelector("dialog[open]") ?? document;
+const groupFor = (control) => control.closest(grouped);
 function identity(element) {
   const record = element.closest("[data-focus-key]");
   if (record) {
@@ -92,75 +82,87 @@ export function focusNavigation(refreshHints) {
   });
   return refresh;
 }
-export function navigate(event, prepareGroups) {
-  if (
-    event.defaultPrevented ||
-    !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey
-  )
-    return;
-  const target = event.target;
-  if (event.altKey && !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-  if (!event.altKey && (target.matches(nativeArrows) || target.closest("[data-own-arrows]"))) return;
-  const scope = dialogScope();
-  let group = event.altKey ? target.closest("dialog[open], form, section") || scope : groupFor(target);
-  if (!group) group = target.closest("form, section, header, nav") || scope;
-  let items = controls(group);
-  if (!items.includes(target)) return;
-  let next;
-  const index = items.indexOf(target);
-  if (event.key === "Home") next = items[0];
-  else if (event.key === "End") next = items.at(-1);
-  else if (
-    event.altKey ||
-    group.dataset?.tuiNav === "vertical" ||
-    (target.type === "checkbox" && group.matches(".group-options"))
-  ) {
-    const offset = ["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : -1;
-    next = items[Math.max(0, Math.min(items.length - 1, index + offset))];
-  } else if (group.tagName === "TBODY") {
-    const rows = [...group.rows];
-    const row = target.closest("tr");
-    const rowItems = controls(row);
-    const column = rowItems.indexOf(target);
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight")
-      next = rowItems[Math.max(0, Math.min(rowItems.length - 1, column + (event.key === "ArrowRight" ? 1 : -1)))];
-    else {
-      const offset = event.key === "ArrowDown" ? 1 : -1;
-      for (let i = rows.indexOf(row) + offset; i >= 0 && i < rows.length; i += offset) {
-        const options = controls(rows[i]);
-        if (options.length) {
-          next = options[Math.min(column, options.length - 1)];
-          break;
-        }
-      }
-    }
-  } else {
-    const start = target.getBoundingClientRect();
-    const x = start.x + start.width / 2,
-      y = start.y + start.height / 2;
-    const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
-    const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-    const candidates = items
-      .filter((item) => item !== target)
-      .map((item) => {
-        const rect = item.getBoundingClientRect();
-        const dx = rect.x + rect.width / 2 - x,
-          dy = rect.y + rect.height / 2 - y;
-        return { item, primary: vertical ? dy : dx, secondary: vertical ? dx : dy };
-      })
-      .filter((item) => item.primary * direction > 1)
-      .sort((a, b) => Math.abs(a.primary) - Math.abs(b.primary) || Math.abs(a.secondary) - Math.abs(b.secondary));
-    const closest = candidates[0];
-    if (closest)
-      next = candidates
-        .filter((item) => Math.abs(item.primary) <= Math.abs(closest.primary) + 1)
-        .sort((a, b) => Math.abs(a.secondary) - Math.abs(b.secondary))[0].item;
-    if (!next && group.dataset?.tuiNav === "horizontal" && !vertical)
-      next = items[Math.max(0, Math.min(items.length - 1, index + direction))];
+const alongX = (element) => {
+  const rect = element.getBoundingClientRect();
+  return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+};
+const alongY = (element) => {
+  const [x, y] = alongX(element);
+  return [y, x];
+};
+const keys = new Map([
+  ["ArrowLeft", { coordinate: alongX, step: -1 }],
+  ["ArrowRight", { coordinate: alongX, step: 1 }],
+  ["ArrowUp", { coordinate: alongY, step: -1 }],
+  ["ArrowDown", { coordinate: alongY, step: 1 }],
+  ["Home", { edge: 0 }],
+  ["End", { edge: -1 }],
+]);
+
+function adjacent(items, target, step) {
+  return items[items.indexOf(target) + step] ?? target;
+}
+
+function tableNeighbor(table, target, { step, coordinate }) {
+  const current = target.closest("tr");
+  const actions = controls(current);
+  if (coordinate === alongX) return adjacent(actions, target, step);
+  const column = actions.indexOf(target);
+  const rows = Array.from(table.rows);
+  const follow = step > 0 ? rows.slice(rows.indexOf(current) + 1) : rows.slice(0, rows.indexOf(current)).reverse();
+  for (const row of follow) {
+    const available = controls(row);
+    if (available.length) return available[column] ?? available.at(-1);
   }
+}
+
+function neighbor(items, target, { step, coordinate }) {
+  const [origin, cross] = coordinate(target);
+  let nearest = Infinity;
+  const choices = [];
+  for (const control of items) {
+    if (control === target) continue;
+    const [primary, secondary] = coordinate(control);
+    const distance = (primary - origin) * step;
+    if (distance <= 1 || distance > nearest + 1) continue;
+    nearest = Math.min(nearest, distance);
+    choices.push({ control, distance, offset: Math.abs(secondary - cross) });
+  }
+  let best;
+  for (const item of choices) {
+    if (item.distance > nearest + 1) continue;
+    if (!best || item.offset < best.offset || (item.offset === best.offset && item.distance < best.distance))
+      best = item;
+  }
+  return best?.control;
+}
+
+function destination(target, move, fields) {
+  const scope = fields
+    ? target.closest("dialog[open], form, section")
+    : (groupFor(target) ?? target.closest("form, section, header, nav"));
+  const root = scope ?? dialogScope();
+  const items = controls(root);
+  if (!items.includes(target)) return null;
+  if (move.edge !== undefined) return items.at(move.edge);
+  const linear =
+    fields || root.dataset?.tuiNav === "vertical" || (target.type === "checkbox" && root.matches?.(".group-options"));
+  if (linear) return adjacent(items, target, move.step);
+  if (root.matches?.("tbody")) return tableNeighbor(root, target, move);
+  const next = neighbor(items, target, move);
+  if (!next && move.coordinate === alongX && root.dataset?.tuiNav === "horizontal")
+    return adjacent(items, target, move.step);
+  return next;
+}
+
+function navigate(event, prepareGroups) {
+  const { key, target, ctrlKey, metaKey, altKey, shiftKey } = event;
+  if (event.defaultPrevented || ctrlKey || metaKey || shiftKey) return;
+  const move = keys.get(key);
+  if (!move || !(target instanceof Element)) return;
+  if (altKey ? move.coordinate !== alongY : target.matches(nativeArrows) || target.closest("[data-own-arrows]")) return;
+  const next = destination(target, move, altKey);
+  if (next === null) return;
   event.preventDefault();
   if (next) {
     next.focus();

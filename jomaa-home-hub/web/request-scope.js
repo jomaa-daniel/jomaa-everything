@@ -1,40 +1,37 @@
-/** Owns replaceable requests for one feature. An abort and ownership loss occur together. */
+/** Each operation owns its current request. The scope retires all operations together. */
 export class RequestScope {
-  #active = new Map();
+  #active = new Set();
 
-  /** Each operation replaces only its own pending request. */
   operation() {
-    const operation = {
-      begin: () => this.#begin(operation),
-      cancel: () => this.#cancel(operation),
+    let active;
+    const retire = () => {
+      const request = active;
+      active = undefined;
+      if (request) this.#active.delete(request);
+      return request;
     };
-    return operation;
-  }
-
-  #begin(key) {
-    const controller = new AbortController();
-    const previous = this.#active.get(key);
-    this.#active.set(key, controller);
-    previous?.abort();
-    const isCurrent = () => this.#active.get(key) === controller;
     return {
-      signal: controller.signal,
-      isCurrent,
-      finish: () => {
-        if (isCurrent()) this.#active.delete(key);
+      begin: () => {
+        const previous = retire();
+        const next = new AbortController();
+        active = next;
+        this.#active.add(next);
+        previous?.abort();
+        return {
+          signal: next.signal,
+          isCurrent: () => this.#active.has(next),
+          finish: () => {
+            if (active === next) retire();
+          },
+        };
       },
+      cancel: () => retire()?.abort(),
     };
-  }
-
-  #cancel(key) {
-    const controller = this.#active.get(key);
-    this.#active.delete(key);
-    controller?.abort();
   }
 
   reset() {
-    const active = this.#active;
-    this.#active = new Map();
-    for (const controller of active.values()) controller.abort();
+    const outstanding = this.#active;
+    this.#active = new Set();
+    for (const item of outstanding) item.abort();
   }
 }

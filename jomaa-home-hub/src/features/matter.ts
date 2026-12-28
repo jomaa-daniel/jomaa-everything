@@ -33,10 +33,9 @@ export class MatterRoutes {
   }
 
   async #matterNodes({ res }: RequestContext): Promise<void> {
-    const nodes = await this.#matterCall(() => Promise.resolve(this.matter.nodes()));
+    const nodes = await this.#matterCall(() => this.matter.nodes());
     writeJSON(res, 200, { nodes });
   }
-
   async #matterDiscover({ res, signal }: RequestContext): Promise<void> {
     const devices = await this.#matterCall(() => this.matter.discover(withTimeout(signal, runtime.commandTimeoutMs)));
     writeJSON(res, 200, { devices });
@@ -68,10 +67,10 @@ export class MatterRoutes {
     const nodeId = positiveNode(params[0]);
     const name = ((await readBody(req)).only("name").string("name") ?? "").trim();
     if (name.length < 1 || name.length > 80) throw new HttpError(400, "name must contain 1 to 80 characters");
-    const node = await this.#matterCall(async () => {
-      if (!this.matter.nodes().some((candidate) => candidate.nodeId === nodeId))
-        throw new HttpError(404, "Matter node not found");
-      return this.matter.rename(nodeId, name);
+    const node = await this.#matterCall(() => {
+      const subject = this.matter.nodes().find(({ nodeId: id }) => id === nodeId);
+      if (!subject) throw new HttpError(404, "Matter node not found");
+      return this.matter.rename(subject.nodeId, name);
     });
     writeJSON(res, 200, { node });
   }
@@ -109,36 +108,33 @@ export class MatterRoutes {
     writeJSON(res, 200, { node });
   }
 
-  async #matterWiFi({ req, res }: RequestContext): Promise<void> {
-    const body = (await readBody(req)).only("ssid", "password");
-    const ssid = body.string("ssid") ?? "";
-    if (ssid === "") {
-      throw new HttpError(400, "ssid is required");
-    }
-    await this.#matterCall(() => this.matter.setWiFiCredentials(ssid, body.string("password") ?? ""));
+  async #configure({ res }: RequestContext, apply: () => Promise<unknown>) {
+    await this.#matterCall(apply);
     writeJSON(res, 200, { ok: true });
   }
-
-  async #matterThread({ req, res }: RequestContext): Promise<void> {
-    const dataset = (await readBody(req)).only("dataset").string("dataset") ?? "";
-    if (dataset === "") {
-      throw new HttpError(400, "dataset is required");
-    }
-    await this.#matterCall(() => this.matter.setThreadDataset(dataset));
-    writeJSON(res, 200, { ok: true });
+  async #matterWiFi(context: RequestContext) {
+    const fields = (await readBody(context.req)).only("ssid", "password");
+    const network = required(fields.string("ssid"), "ssid");
+    await this.#configure(context, () => this.matter.setWiFiCredentials(network, fields.string("password") ?? ""));
   }
-
-  async #matterCall<T>(fn: () => Promise<T>): Promise<T> {
-    if (!this.matter.ready) {
-      throw new HttpError(503, new MatterNotReadyError().message);
-    }
+  async #matterThread(context: RequestContext) {
+    const fields = (await readBody(context.req)).only("dataset");
+    const dataset = required(fields.string("dataset"), "dataset");
+    await this.#configure(context, () => this.matter.setThreadDataset(dataset));
+  }
+  async #matterCall<T>(operation: () => T | Promise<T>): Promise<T> {
     try {
-      return await fn();
-    } catch (err) {
-      if (err instanceof MatterNotReadyError) throw new HttpError(503, err.message);
-      if (err instanceof MatterError) throw new HttpError(502, err.message);
-      if (err instanceof DOMException) throw new HttpError(504, err.message);
-      throw err;
+      if (!this.matter.ready) throw new MatterNotReadyError();
+      return await operation();
+    } catch (error) {
+      if (error instanceof DOMException) throw new HttpError(504, error.message);
+      if (error instanceof MatterNotReadyError) throw new HttpError(503, error.message);
+      if (error instanceof MatterError) throw new HttpError(502, error.message);
+      throw error;
     }
   }
+}
+function required(value: string | null, field: string) {
+  if (!value) throw new HttpError(400, field + " is required");
+  return value;
 }

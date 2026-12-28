@@ -1,346 +1,365 @@
 import { $ } from "./dom.js";
-export function createViewport(scene) {
-  const canvas = scene.canvas;
-  let moving = null;
-  const viewport = $("board-scroll");
-  const plane = $("pan-plane");
-  let pan;
-  let zoomFocus;
-  let margin = { left: 0, top: 0, right: 0, bottom: 0 };
-  function resetPlane() {
-    zoomFocus = null;
-    margin = { left: 0, top: 0, right: 0, bottom: 0 };
-    plane.style.padding = "";
-    viewport.style.backgroundPosition = "";
-    viewport.scrollTo(0, 0);
+
+const zoomLevels = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
+const gap = 10;
+const points = (x, y) => ({ x, y });
+const dimensions = (x, y, width, height) => ({ x, y, width, height });
+const zeroInsets = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
+const boundsOf = (node) => node.getBoundingClientRect();
+const pitchOf = (canvas) => parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch"));
+
+class PanPlane {
+  view = $("board-scroll");
+  plane = $("pan-plane");
+  margins = zeroInsets();
+  constructor() {
+    const surface = this.view;
+    let drag;
+    surface.addEventListener("pointerdown", (e) => {
+      if (drag || e.button !== 0 || !e.isPrimary) return;
+      if (e.target.closest(".part,#pico-board,.hit,button")) return;
+      const { x, y } = this.offset();
+      drag = { pointer: e.pointerId, anchor: points(x + e.clientX, y + e.clientY) };
+      surface.setPointerCapture(drag.pointer);
+      surface.classList.add("panning");
+    });
+    surface.addEventListener("pointermove", (e) => {
+      if (drag?.pointer === e.pointerId) this.pan(points(drag.anchor.x - e.clientX, drag.anchor.y - e.clientY));
+    });
+    surface.addEventListener("lostpointercapture", (e) => {
+      if (drag?.pointer !== e.pointerId) return;
+      drag = null;
+      surface.classList.remove("panning");
+    });
   }
-  // Preserve the grid origin in the viewport when extending its top or left edge.
-  function extendPlane(left, top, right, bottom) {
-    const x = viewport.scrollLeft - margin.left;
-    const y = viewport.scrollTop - margin.top;
-    const next = {
-      left: Math.max(margin.left, Math.ceil(left)),
-      top: Math.max(margin.top, Math.ceil(top)),
-      right: Math.max(margin.right, Math.ceil(right)),
-      bottom: Math.max(margin.bottom, Math.ceil(bottom)),
-    };
-    if (Object.keys(next).every((key) => margin[key] === next[key])) return;
-    margin = next;
-    plane.style.padding = `${margin.top}px ${margin.right}px ${margin.bottom}px ${margin.left}px`;
-    viewport.style.backgroundPosition = margin.left + "px " + margin.top + "px";
-    viewport.scrollTo(x + margin.left, y + margin.top);
+  offset() {
+    return points(this.view.scrollLeft - this.margins.left, this.view.scrollTop - this.margins.top);
   }
-  function panTo(x, y) {
-    extendPlane(-x, -y, x, y);
-    viewport.scrollTo(x + margin.left, y + margin.top);
+  center() {
+    const { x, y } = this.offset();
+    return points(x + this.view.clientWidth / 2, y + this.view.clientHeight / 2);
   }
-  function centerView() {
-    const bounds = scene.parts.filter((part) => part.offsetWidth).map((part) => part.getBoundingClientRect());
-    if (!bounds.length) return;
-    const view = viewport.getBoundingClientRect();
-    const middle = (start, end) =>
-      (Math.min(...bounds.map((box) => box[start])) + Math.max(...bounds.map((box) => box[end]))) / 2;
-    panTo(
-      viewport.scrollLeft - margin.left + middle("left", "right") - view.left - viewport.clientWidth / 2,
-      viewport.scrollTop - margin.top + middle("top", "bottom") - view.top - viewport.clientHeight / 2,
+  reset() {
+    this.focus = null;
+    this.margins = zeroInsets();
+    this.plane.style.removeProperty("padding");
+    this.view.style.removeProperty("background-position");
+    this.view.scrollTo({ left: 0, top: 0 });
+  }
+  scroll({ x, y }) {
+    this.view.scrollTo(this.margins.left + x, this.margins.top + y);
+  }
+  extend(insets) {
+    const offset = this.offset();
+    let changed = false;
+    for (const edge of Object.keys(this.margins)) {
+      const wanted = Math.ceil(insets[edge]);
+      if (wanted <= this.margins[edge]) continue;
+      this.margins[edge] = wanted;
+      changed = true;
+    }
+    if (!changed) return;
+    const { top, right, bottom, left } = this.margins;
+    this.plane.style.padding = [top, right, bottom, left].map((px) => px + "px").join(" ");
+    this.view.style.backgroundPosition = left + "px " + top + "px";
+    this.scroll(offset);
+  }
+  pan(point) {
+    const { x, y } = point;
+    this.extend({ top: -y, right: x, bottom: y, left: -x });
+    this.scroll(point);
+  }
+  centerParts(parts) {
+    const visible = parts.filter((part) => part.offsetWidth).map(boundsOf);
+    if (!visible.length) return;
+    const view = boundsOf(this.view);
+    const center = points(
+      (Math.min(...visible.map((b) => b.left)) + Math.max(...visible.map((b) => b.right))) / 2,
+      (Math.min(...visible.map((b) => b.top)) + Math.max(...visible.map((b) => b.bottom))) / 2,
+    );
+    const { x, y } = this.offset();
+    this.pan(
+      points(
+        x + center.x - view.left - this.view.clientWidth / 2,
+        y + center.y - view.top - this.view.clientHeight / 2,
+      ),
     );
   }
-  $("center-view").onclick = centerView;
-  viewport.addEventListener("pointerdown", (event) => {
-    if (!event.isPrimary || event.button !== 0 || event.target.closest(".part,#pico-board,.hit,button")) return;
-    pan = {
-      id: event.pointerId,
-      x: viewport.scrollLeft - margin.left + event.clientX,
-      y: viewport.scrollTop - margin.top + event.clientY,
-    };
-    viewport.setPointerCapture(event.pointerId);
-    viewport.classList.add("panning");
-  });
-  viewport.addEventListener("pointermove", (event) => {
-    if (pan?.id !== event.pointerId) return;
-    const x = pan.x - event.clientX,
-      y = pan.y - event.clientY;
-    panTo(x, y);
-  });
-  viewport.addEventListener("lostpointercapture", (event) => {
-    if (pan?.id !== event.pointerId) return;
-    pan = null;
-    viewport.classList.remove("panning");
-  });
-  const zooms = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5];
-  function setZoom(value) {
-    scene.diagram.zoom = zooms.includes(value) ? value : 1;
-    canvas.style.transform = `scale(${scene.diagram.zoom})`;
-    $("zoom-reset").textContent = Math.round(scene.diagram.zoom * 100) + "%";
-    $("zoom-out").disabled = scene.diagram.zoom === zooms[0];
-    $("zoom-in").disabled = scene.diagram.zoom === zooms.at(-1);
+  // Keep the original board point when the browser rounds a scroll offset.
+  zoom(oldScale, apply) {
+    const before = this.center();
+    if (this.last?.x !== before.x || this.last.y !== before.y || !this.focus)
+      this.focus = points(before.x / oldScale, before.y / oldScale);
+    const scale = apply();
+    this.pan(
+      points(this.focus.x * scale - this.view.clientWidth / 2, this.focus.y * scale - this.view.clientHeight / 2),
+    );
+    this.last = this.center();
   }
-  for (const [id, step] of [
-    ["zoom-out", -1],
-    ["zoom-in", 1],
-    ["zoom-reset", 0],
-  ]) {
-    $(id).onclick = () => {
-      const halfWidth = viewport.clientWidth / 2;
-      const halfHeight = viewport.clientHeight / 2;
-      const cx = viewport.scrollLeft - margin.left + halfWidth;
-      const cy = viewport.scrollTop - margin.top + halfHeight;
-      // Keep the exact board point across rounded browser scroll offsets.
-      if (zoomFocus?.cx !== cx || zoomFocus.cy !== cy)
-        zoomFocus = { x: cx / scene.diagram.zoom, y: cy / scene.diagram.zoom };
-      setZoom(step ? zooms[zooms.indexOf(scene.diagram.zoom) + step] : 1);
-      panTo(zoomFocus.x * scene.diagram.zoom - halfWidth, zoomFocus.y * scene.diagram.zoom - halfHeight);
-      zoomFocus.cx = viewport.scrollLeft - margin.left + halfWidth;
-      zoomFocus.cy = viewport.scrollTop - margin.top + halfHeight;
-      scene.save();
-      scene.draw();
-    };
+}
+
+function gridColumns(scene) {
+  const pico = $("pico-board");
+  const visible = scene.parts.filter((n) => n !== pico && n.offsetWidth > 0);
+  const inputs = new Map(visible.map((node) => [node, []]));
+  for (const [terminal, output] of scene.links()) {
+    const load = terminal.closest(".part");
+    if (output.closest(".part")) inputs.get(load)?.push(output);
   }
-  function space(part) {
-    const grip = part.querySelector(".grip");
-    const top = Math.max(0, -grip.offsetTop) + 10;
-    return {
-      top,
-      x: Math.max(1, canvas.clientWidth - part.offsetWidth - 20),
-      y: Math.max(1, canvas.clientHeight - part.offsetHeight - top - 10),
-    };
+  const sources = (part) => (inputs.get(part) ?? []).map((pin) => pin.closest(".part"));
+  const supply = new Set();
+  const root = scene.power.powerTarget(pico.querySelector('[data-port="vsys"]'))?.closest(".part");
+  if (inputs.has(root)) supply.add(root);
+  for (const source of supply) for (const upstream of sources(source)) if (inputs.has(upstream)) supply.add(upstream);
+  const levels = new Map();
+  function level(part) {
+    if (levels.has(part)) return levels.get(part);
+    levels.set(part, 0);
+    let longest = 0;
+    for (const source of sources(part)) longest = Math.max(longest, 1 + level(source));
+    levels.set(part, longest);
+    return longest;
   }
+  const banks = new Map([[0, [pico]]]);
+  for (const part of visible) {
+    const rank = (1 + level(part)) * (supply.has(part) ? -1 : 1);
+    if (!banks.has(rank)) banks.set(rank, []);
+    banks.get(rank).push(part);
+  }
+  const rows = Math.max(...Array.from(banks.values(), (bank) => bank.length));
+  const order = (part) => {
+    const output = inputs.get(part).at(0);
+    if (!output) return 0;
+    return Array.prototype.indexOf.call(output.parentElement.children, output);
+  };
+  const plan = {};
+  const grouped = [...banks.keys()].sort((a, b) => a - b);
+  const ranks = [...grouped.filter((i) => i > 0), 0, ...grouped.filter((i) => i < 0)];
+  for (const [i, rank] of ranks.entries()) {
+    const column = i + 1;
+    if (rank === 0) {
+      plan[pico.id] = ["1", column, "span " + rows].join(" / ");
+      continue;
+    }
+    const bank = banks.get(rank).sort((a, b) => order(a) - order(b));
+    for (const [row, item] of bank.entries()) plan[item.id] = [row + 1, column].join(" / ");
+  }
+  return plan;
+}
+
+function moveRegion(canvas, part) {
+  const grip = part.querySelector(".grip");
+  const top = gap - Math.min(grip.offsetTop, 0);
+  const width = canvas.clientWidth - 2 * gap - part.offsetWidth;
+  const height = canvas.clientHeight - part.offsetHeight - top - gap;
+  return dimensions(gap, top, Math.max(width, 1), Math.max(height, 1));
+}
+function translate(part, canvas, point) {
+  if (!part.offsetWidth || !point) {
+    part.style.removeProperty("translate");
+    return;
+  }
+  const { x, y, width, height } = moveRegion(canvas, part);
+  part.style.translate = x + width * point.x - part.offsetLeft + "px " + (y + height * point.y - part.offsetTop) + "px";
+}
+const deltas = new Map([
+  ["ArrowUp", points(0, -1)],
+  ["ArrowDown", points(0, 1)],
+  ["ArrowLeft", points(-1, 0)],
+  ["ArrowRight", points(1, 0)],
+]);
+
+export function createViewport(scene) {
+  const { canvas } = scene;
+  const plane = new PanPlane();
+  let motion;
+  $("center-view").onclick = () => plane.centerParts(scene.parts);
+  function setZoom(scale) {
+    const zoom = zoomLevels.includes(scale) ? scale : 1;
+    scene.diagram.zoom = zoom;
+    canvas.style.transform = "scale(" + zoom + ")";
+    $("zoom-reset").textContent = Math.round(100 * zoom) + "%";
+    $("zoom-in").disabled = zoom === zoomLevels.at(-1);
+    $("zoom-out").disabled = zoom === zoomLevels[0];
+    return zoom;
+  }
+  const changeZoom = (step) => {
+    const zoom = scene.diagram.zoom;
+    plane.zoom(zoom, () => setZoom(step === 0 ? 1 : zoomLevels[zoomLevels.indexOf(zoom) + step]));
+    scene.save();
+    scene.draw();
+  };
+  $("zoom-in").onclick = () => changeZoom(1);
+  $("zoom-out").onclick = () => changeZoom(-1);
+  $("zoom-reset").onclick = () => changeZoom(0);
+
   function positionParts() {
-    canvas.classList.toggle("formatted", Boolean(scene.diagram?.grid));
-    for (const part of scene.parts) {
-      const cell = scene.diagram?.grid?.[part.id];
-      part.style.gridArea = cell ?? (scene.diagram?.grid ? "auto" : "");
-    }
-    for (const part of scene.parts) {
-      const point = scene.diagram?.positions[part.id];
-      if (!point || !part.offsetWidth) {
-        part.style.translate = "";
-        continue;
-      }
-      const area = space(part);
-      const dx = 10 + area.x * point.x - part.offsetLeft;
-      const dy = area.top + area.y * point.y - part.offsetTop;
-      part.style.translate = `${dx}px ${dy}px`;
-    }
+    const { grid, positions } = scene.diagram ?? {};
+    canvas.classList.toggle("formatted", !!grid);
+    for (const element of scene.parts) element.style.gridArea = grid?.[element.id] ?? (grid ? "auto" : "");
+    scene.parts.forEach((element) => translate(element, canvas, positions?.[element.id]));
   }
   function positionOf(part) {
-    const area = space(part);
-    return (
-      scene.diagram.positions[part.id] ?? {
-        x: (part.offsetLeft - 10) / (area.x || 1),
-        y: (part.offsetTop - area.top) / (area.y || 1),
-      }
-    );
+    const stored = scene.diagram.positions[part.id];
+    if (stored) return stored;
+    const { x, y, width, height } = moveRegion(canvas, part);
+    return points((part.offsetLeft - x) / width, (part.offsetTop - y) / height);
   }
-  function movePart(part, origin, dx, dy) {
-    const area = space(part);
-    scene.diagram.positions[part.id] = { x: origin.x + dx / area.x, y: origin.y + dy / area.y };
+  function move(part, origin, dx, dy) {
+    const region = moveRegion(canvas, part);
+    scene.diagram.positions[part.id] = points(origin.x + dx / region.width, origin.y + dy / region.height);
     positionParts();
     scene.draw();
   }
-  function finishMove(event) {
-    if (moving?.id !== event.pointerId || moving.handle !== event.target) return;
-    moving.part.classList.remove("moving");
-    moving = null;
-    scene.save();
-  }
   function bindMovement(part) {
     const grip = part.querySelector(".grip");
-    grip.title = (grip.popoverTargetElement ? "Click to edit · " : "") + "Drag to move or focus and use the arrow keys";
+    const enabled = () => !scene.selection?.shared && !scene.selection?.saving;
+    const panel = grip.popoverTargetElement;
+    grip.title = (panel ? "Click to edit · " : "") + "Drag to move or focus and use the arrow keys";
     grip.addEventListener("keydown", (event) => {
-      const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-      if (scene.selection?.shared || !delta || scene.selection?.saving) return;
+      const direction = deltas.get(event.key);
+      if (!enabled() || !direction) return;
       event.preventDefault();
-      const step = event.shiftKey ? 1 : 10;
-      movePart(part, positionOf(part), delta[0] * step, delta[1] * step);
+      const amount = event.shiftKey ? 1 : gap;
+      move(part, positionOf(part), amount * direction.x, amount * direction.y);
       scene.save();
     });
-    let dragged = false;
+    let suppressClick = false;
     grip.addEventListener(
       "click",
-      (event) => {
-        if (dragged && event.detail) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
+      (e) => {
+        if (suppressClick && e.detail) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
         }
-        dragged = false;
+        suppressClick = false;
       },
       true,
     );
     part.addEventListener("pointerdown", (event) => {
-      dragged = false;
-      if (scene.selection?.shared) return;
+      suppressClick = false;
       if (
-        scene.selection?.saving ||
-        !event.isPrimary ||
+        motion ||
+        !enabled() ||
         event.button !== 0 ||
+        !event.isPrimary ||
         event.target.closest("button:not(.grip),label,select,input")
       )
         return;
-      const box = canvas.getBoundingClientRect();
-      moving = {
+      const handle = event.target.closest(".grip") ?? part;
+      motion = {
+        pointer: event.pointerId,
         part,
-        handle: event.target.closest(".grip") ?? part,
-        id: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
+        handle,
         origin: positionOf(part),
-        scale: canvas.offsetWidth / box.width,
+        start: points(event.clientX, event.clientY),
+        scale: canvas.offsetWidth / boundsOf(canvas).width,
       };
-      moving.handle.setPointerCapture(event.pointerId);
+      handle.setPointerCapture(event.pointerId);
     });
     part.addEventListener("pointermove", (event) => {
-      if (moving?.id !== event.pointerId || moving.part !== part) return;
-      if (!dragged) {
-        if (event.clientX === moving.x && event.clientY === moving.y) return;
-        dragged = true;
+      if (motion?.pointer !== event.pointerId || motion.part !== part) return;
+      const { start, scale, origin } = motion;
+      const dx = (event.clientX - start.x) * scale;
+      const dy = (event.clientY - start.y) * scale;
+      if (!suppressClick) {
+        if (dx === 0 && dy === 0) return;
+        suppressClick = true;
         part.classList.add("moving");
-        if (grip.popoverTargetElement?.matches(":popover-open")) grip.popoverTargetElement.hidePopover();
+        if (panel?.matches(":popover-open")) panel.hidePopover();
       }
-      movePart(
-        part,
-        moving.origin,
-        (event.clientX - moving.x) * moving.scale,
-        (event.clientY - moving.y) * moving.scale,
-      );
+      move(part, origin, dx, dy);
     });
-    part.addEventListener("lostpointercapture", finishMove);
+    part.addEventListener("lostpointercapture", (event) => {
+      if (motion?.pointer !== event.pointerId || motion.handle !== event.target) return;
+      motion = null;
+      part.classList.remove("moving");
+      scene.save();
+    });
   }
-  $("format-layout").onclick = () => {
+  function arrange(format) {
     if (scene.selection?.shared) return;
-    scene.menu.close();
-    const pico = $("pico-board");
-    const visible = scene.parts.filter((part) => part !== pico && part.offsetWidth);
-    const inputs = new Map(visible.map((part) => [part, []]));
-    for (const [port, source] of scene.links()) {
-      const load = port.closest(".part");
-      const supply = source.closest(".part");
-      if (load && supply) inputs.get(load).push(source);
-    }
-    // Each downstream part occupies a column beyond its deepest input.
-    const depths = new Map();
-    function depth(part) {
-      if (depths.has(part)) return depths.get(part);
-      depths.set(part, 0);
-      const level = Math.max(0, ...inputs.get(part).map((pin) => 1 + depth(pin.closest(".part"))));
-      depths.set(part, level);
-      return level;
-    }
-    const right = new Set();
-    function collectPowerInputs(part) {
-      if (!inputs.has(part) || right.has(part)) return;
-      right.add(part);
-      for (const pin of inputs.get(part)) collectPowerInputs(pin.closest(".part"));
-    }
-    const powerInput = pico.querySelector('[data-port="vsys"]');
-    collectPowerInputs(scene.power.powerTarget(powerInput)?.closest(".part"));
-    const leftColumns = new Map();
-    const rightColumns = new Map();
-    for (const part of visible) {
-      const columns = right.has(part) ? rightColumns : leftColumns;
-      const level = depth(part);
-      if (!columns.has(level)) columns.set(level, []);
-      columns.get(level).push(part);
-    }
-    const left = [...leftColumns.keys()].sort((a, b) => a - b).map((level) => leftColumns.get(level));
-    const supply = [...rightColumns.keys()].sort((a, b) => b - a).map((level) => rightColumns.get(level));
-    const grid = {};
-    const order = (part) => {
-      const source = inputs.get(part)[0];
-      return source ? [...source.parentElement.children].indexOf(source) : 0;
-    };
-    const columns = [...left, [pico], ...supply];
-    const rows = Math.max(...columns.map((column) => column.length));
-    columns.forEach((column, index) => {
-      if (column[0] === pico) grid[pico.id] = "1 / " + (index + 1) + " / span " + rows;
-      else {
-        column.sort((a, b) => order(a) - order(b));
-        column.forEach((part, i) => (grid[part.id] = i + 1 + " / " + (index + 1)));
-      }
-    });
-    resetPlane();
-    scene.diagram.grid = grid;
+    plane.reset();
     scene.diagram.positions = {};
-    setZoom(1);
+    if (format) {
+      scene.menu.close();
+      scene.diagram.grid = gridColumns(scene);
+      setZoom(1);
+    } else delete scene.diagram.grid;
     positionParts();
-    const fit = $("board-scroll").clientWidth / canvas.offsetWidth;
-    setZoom(zooms.findLast((value) => value <= Math.min(1, fit)) ?? zooms[0]);
+    if (format) {
+      const available = Math.min(1, plane.view.clientWidth / canvas.offsetWidth);
+      setZoom(zoomLevels.findLast((z) => z <= available) ?? zoomLevels[0]);
+    }
     scene.draw();
     scene.save();
-  };
-  $("reset-layout").onclick = () => {
-    if (scene.selection?.shared) return;
-    resetPlane();
-    delete scene.diagram.grid;
-    scene.diagram.positions = {};
-    scene.save();
-    positionParts();
-    scene.draw();
-  };
+  }
+  $("format-layout").onclick = () => arrange(true);
+  $("reset-layout").onclick = () => arrange(false);
 
   function placeSplice(part, point) {
-    const board = canvas.getBoundingClientRect();
-    const area = space(part);
+    const board = boundsOf(canvas),
+      piece = boundsOf(part),
+      layer = boundsOf($("wire-traces"));
     const scale = board.width / canvas.offsetWidth;
-    const box = part.getBoundingClientRect();
-    const obstacles = scene.parts
-      .filter((other) => other !== part && !other.hidden)
-      .map((other) => other.getBoundingClientRect());
-    const step = parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch")) * scale;
-    let best = Infinity;
-    const region = $("wire-traces").getBoundingClientRect();
-    for (let y = region.top - board.top; y <= region.bottom - board.bottom + area.y * scale; y += step) {
-      const top = board.top + area.top * scale + y;
-      for (let x = region.left - board.left; x <= region.right - board.right + area.x * scale; x += step) {
-        const left = board.left + 10 * scale + x;
-        const score = (left + box.width / 2 - point.x) ** 2 + (top + box.height / 2 - point.y) ** 2;
-        if (
-          score >= best ||
-          obstacles.some(
-            (obstacle) =>
-              left < obstacle.right + step &&
-              left + box.width > obstacle.left - step &&
-              top < obstacle.bottom + step &&
-              top + box.height > obstacle.top - step,
-          )
-        )
-          continue;
-        best = score;
-        scene.diagram.positions[part.id] = { x: x / (area.x * scale || 1), y: y / (area.y * scale || 1) };
+    const region = moveRegion(canvas, part);
+    const width = region.width * scale,
+      height = region.height * scale;
+    const pitch = pitchOf(canvas) * scale;
+    const obstacles = scene.parts.filter((other) => !other.hidden && other !== part).map(boundsOf);
+    const clear = (x, y) => {
+      for (const obstacle of obstacles) {
+        if (x + piece.width <= obstacle.left - pitch || x >= obstacle.right + pitch) continue;
+        if (y + piece.height > obstacle.top - pitch && y < obstacle.bottom + pitch) return false;
+      }
+      return true;
+    };
+    let nearest = Infinity;
+    for (let y = layer.top - board.top; y <= layer.bottom - board.bottom + height; y += pitch) {
+      const top = board.top + region.y * scale + y;
+      const dy = top + piece.height / 2 - point.y;
+      if (dy * dy >= nearest) continue;
+      for (let x = layer.left - board.left; x <= layer.right - board.right + width; x += pitch) {
+        const left = board.left + region.x * scale + x;
+        const dx = left + piece.width / 2 - point.x;
+        const distance = dx * dx + dy * dy;
+        if (distance < nearest && clear(left, top)) {
+          nearest = distance;
+          scene.diagram.positions[part.id] = points(x / width, y / height);
+        }
       }
     }
   }
   function sizeDrawing(svg) {
-    const box = canvas.getBoundingClientRect();
-    const scale = box.width / canvas.offsetWidth;
-    const pitch = parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch"));
-    viewport.style.setProperty("--dot-gap", pitch * scene.diagram.zoom + "px");
-    const step = pitch * scale;
-    const extra = (distance) => (distance > 0 ? (Math.ceil(distance / step) + 2) * pitch : 0);
-    let left = 0,
-      top = 0,
-      right = 0,
-      bottom = 0;
+    const board = boundsOf(canvas);
+    const zoom = scene.diagram.zoom;
+    const pitch = pitchOf(canvas);
+    const step = (pitch * board.width) / canvas.offsetWidth;
+    const margins = zeroInsets();
+    plane.view.style.setProperty("--dot-gap", pitch * zoom + "px");
     for (const part of [...scene.parts, canvas.querySelector(".usb-port")]) {
       if (!part.offsetWidth) continue;
-      const rect = part.getBoundingClientRect();
-      left = Math.max(left, extra(box.left - rect.left));
-      top = Math.max(top, extra(box.top - rect.top));
-      right = Math.max(right, extra(rect.right - box.right));
-      bottom = Math.max(bottom, extra(rect.bottom - box.bottom));
+      const bounds = boundsOf(part);
+      for (const key of Object.keys(margins)) {
+        const low = key === "left" || key === "top";
+        const delta = low ? board[key] - bounds[key] : bounds[key] - board[key];
+        if (delta > 0) margins[key] = Math.max(margins[key], (Math.ceil(delta / step) + 2) * pitch);
+      }
     }
-    svg.style.left = -left + "px";
-    svg.style.top = -top + "px";
-    svg.style.width = `calc(100% + ${left + right}px)`;
-    svg.style.height = `calc(100% + ${top + bottom}px)`;
-    extendPlane(
-      left * scene.diagram.zoom,
-      top * scene.diagram.zoom,
-      (canvas.offsetWidth + right) * scene.diagram.zoom - viewport.clientWidth,
-      bottom * scene.diagram.zoom,
-    );
+    const { left, top, right, bottom } = margins;
+    Object.assign(svg.style, {
+      left: -left + "px",
+      top: -top + "px",
+      width: "calc(100% + " + (left + right) + "px)",
+      height: "calc(100% + " + (top + bottom) + "px)",
+    });
+    plane.extend({
+      left: left * zoom,
+      top: top * zoom,
+      right: (canvas.offsetWidth + right) * zoom - plane.view.clientWidth,
+      bottom: bottom * zoom,
+    });
   }
-
   return {
     positionParts,
     bindMovement,
@@ -348,8 +367,8 @@ export function createViewport(scene) {
     setZoom,
     sizeDrawing,
     reset() {
-      moving = null;
-      resetPlane();
+      motion = null;
+      plane.reset();
     },
   };
 }

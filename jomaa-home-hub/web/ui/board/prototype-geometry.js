@@ -19,81 +19,89 @@ export function prototypeGeometry(model) {
   const holeName = ({ x, y }) => columnName(x) + (y + 1);
   const contactName = ({ edge, number }) => (edge === top ? "T" : "B") + number;
   const contactDescription = ({ edge, number }) => `${edge === top ? "Top" : "Bottom"} ${number}`;
-  const contactPosition = ({ edge, number }) => ({
-    x: x0 + inset + number - 1,
-    y: edge === top ? 1.1 : y0 + rows + 0.55,
-  });
-  const gridPosition = ({ x, y }) => ({ x: x0 + x, y: y0 + y });
-
+  const contactPosition = ({ edge, number }) => {
+    const y = edge === top ? 1.1 : y0 + rows + 0.55;
+    return { x: x0 + inset + number - 1, y };
+  };
+  const gridPosition = ({ x, y }) => ({ x: x + x0, y: y + y0 });
   const externalPositions = new Map();
   let planeHeight = boardSize.height;
   function arrangeParts() {
     externalPositions.clear();
     const counts = new Map();
     let row = boardSize.height + 3 - y0;
-    for (const part of model.drawing.parts.filter((part) => !onBoard(part))) {
-      const { width, height } = footprintSize(part, library);
-      const number = (counts.get(part.type) ?? 0) + 1;
-      counts.set(part.type, number);
-      externalPositions.set(part.id, { x: Math.floor((columns - width) / 2), y: row, number });
-      row += height + 2.5;
+    for (const part of model.drawing.parts) {
+      if (onBoard(part)) continue;
+      const { type, id } = part;
+      const count = (counts.get(type) ?? 0) + 1;
+      counts.set(type, count);
+      const size = footprintSize(part, library);
+      const x = Math.floor((columns - size.width) / 2);
+      externalPositions.set(id, { x, y: row, number: count });
+      row += size.height + 2.5;
     }
     planeHeight = row + y0 - 1;
   }
-  const partById = (id) => model.drawing.parts.find((part) => part.id === id);
-  function terminalInfo(point) {
-    const part = partById(point.part);
-    return { part, terminal: library[part.type].pins.find((item) => item.id === point.terminal) };
+  function displayPart(part) {
+    if (onBoard(part)) return part;
+    return Object.assign({}, part, externalPositions.get(part.id));
   }
-  const displayPart = (part) => (onBoard(part) ? part : { ...part, ...externalPositions.get(part.id) });
-  const partName = (part) =>
-    onBoard(part) ? library[part.type].label : `${library[part.type].label} ${externalPositions.get(part.id).number}`;
+  function partName({ id, type }) {
+    const external = externalPositions.get(id);
+    const { label } = library[type];
+    return external ? [label, external.number].join(" ") : label;
+  }
+  function mountedTerminal(point) {
+    const part = model.part(point.part);
+    const { pins } = library[part.type];
+    const terminal = pins.find((pin) => pin.id === point.terminal);
+    const placement = terminalPosition(displayPart(part), terminal, library);
+    return { part, terminal, placement };
+  }
   function coordinates(point) {
     if ("edge" in point) return contactPosition(point);
-    if ("part" in point) {
-      const { part, terminal } = terminalInfo(point);
-      return gridPosition(terminalPosition(displayPart(part), terminal, library));
-    }
-    return gridPosition(point);
+    const location = "part" in point ? mountedTerminal(point).placement : point;
+    return gridPosition(location);
   }
   function name(point, short = false) {
     if ("edge" in point) {
-      const key = pointKey(point);
+      const description = contactDescription(point);
+      if (short) return description;
       const signal = model.signalAt(point);
-      const assignment = labels.get(key);
-      const label = assignment && assignment.signal === signal ? assignment.label : nets[signal]?.label;
-      return short || !label ? contactDescription(point) : `${contactDescription(point)} · ${label}`;
+      const contact = labels.get(pointKey(point));
+      const label = contact && contact.signal === signal ? contact.label : nets[signal]?.label;
+      return label ? [description, label].join(" · ") : description;
     }
-    if ("part" in point) {
-      const { part, terminal } = terminalInfo(point);
-      if (!onBoard(part)) return `${partName(part)} · ${terminal.label} · Off board`;
-      return short
-        ? terminal.label
-        : `${partName(part)} · ${terminal.label} · ${holeName(terminalPosition(part, terminal, library))}`;
-    }
-    return holeName(point);
+    if (!("part" in point)) return holeName(point);
+    const { part, terminal, placement } = mountedTerminal(point);
+    if (onBoard(part) && short) return terminal.label;
+    const location = onBoard(part) ? holeName(placement) : "Off board";
+    return [partName(part), terminal.label, location].join(" · ");
   }
   function wireRoute(wire, index) {
-    const a = coordinates(wire.from);
-    const b = coordinates(wire.to);
-    if (a.x === b.x || a.y === b.y) return [a, b];
-    if (wire.from.edge === top && wire.to.edge === bottom) {
-      const x = wire.signal === net.ground ? 0.65 : boardSize.width - 0.65;
-      const firstY = a.y + 0.47,
-        lastY = b.y - 0.52;
-      return [a, { x: a.x, y: firstY }, { x, y: firstY }, { x, y: lastY }, { x: b.x, y: lastY }, b];
+    const start = coordinates(wire.from),
+      end = coordinates(wire.to);
+    const points = [start];
+    const leg = (x, y) => points.push({ x, y });
+    if (start.x !== end.x && start.y !== end.y) {
+      if (wire.from.edge === top && wire.to.edge === bottom) {
+        const rail = wire.signal === net.ground ? 0.65 : boardSize.width - 0.65;
+        for (const x of [start.x, rail]) leg(x, start.y + 0.47);
+        for (const x of [rail, end.x]) leg(x, end.y - 0.52);
+      } else {
+        const lane = (start.y + end.y) / 2 + ((index % 5) - 2) * 0.17;
+        for (const { x } of [start, end]) leg(x, lane);
+      }
     }
-    const shift = ((index % 5) - 2) * 0.17;
-    const y = (a.y + b.y) / 2 + shift;
-    return [a, { x: a.x, y }, { x: b.x, y }, b];
+    return points.concat(end);
   }
 
   function requiresMeasurement(point) {
-    return "part" in point && !onBoard(partById(point.part));
+    return "part" in point && !onBoard(model.part(point.part));
   }
 
   const colorFor = (wire) => wire.color ?? nets[wire.signal].color;
-  const endpoints = (wire) => `${name(wire.from, true)} → ${name(wire.to, true)}`;
+  const endpoints = ({ from, to }) => [from, to].map((point) => name(point, true)).join(" → ");
 
   function placement(part, origin, target) {
     if (onBoard(part)) {
@@ -104,17 +112,14 @@ export function prototypeGeometry(model) {
       };
       return model.fits(candidate) ? candidate : null;
     }
-    return [0, 1, 2, 3]
-      .map((turns) => {
-        const { x, y, width, height } = footprintBody({ ...part, x: 0, y: 0, turns }, library, pitchMillimeters);
-        return {
-          ...part,
-          turns,
-          x: Math.round(target.x - x0 - x - width / 2),
-          y: Math.round(target.y - y0 - y - height / 2),
-        };
-      })
-      .find((candidate) => model.fits(candidate));
+    for (let turns = 0; turns < 4; turns++) {
+      const origin = { ...part, turns, x: 0, y: 0 };
+      const body = footprintBody(origin, library, pitchMillimeters);
+      const x = Math.round(target.x - x0 - body.x - body.width / 2);
+      const y = Math.round(target.y - y0 - body.y - body.height / 2);
+      const candidate = { ...part, turns, x, y };
+      if (model.fits(candidate)) return candidate;
+    }
   }
   function measurements(wire, index) {
     if ([wire.from, wire.to].some(requiresMeasurement)) return null;

@@ -1,62 +1,39 @@
+import { $, element } from "../dom.js";
 export const nativeArrows =
   'textarea, select, input:not([type="checkbox"]):not([type="radio"]), [contenteditable="true"], [data-native-arrows]';
-export function updateUIHints() {
-  const target = document.activeElement;
-  let hints;
-  if (target.matches("[data-native-arrows]"))
-    hints = [
-      ["↑↓", "Scroll"],
-      ["PageUp/Down", "Pages"],
-      ["Tab", "Next"],
-    ];
-  else if (target.matches("select, input[type='range'], input[type='number']"))
-    hints = [
-      ["Arrows", "Adjust"],
-      ["Alt+↑↓", "Fields"],
-      ["Tab", "Next"],
-    ];
-  else if (target.matches(nativeArrows))
-    hints = [
-      ["←→", "Edit"],
-      ["Alt+↑↓", "Fields"],
-      ["Tab", "Next"],
-    ];
-  else if (target.closest("tbody"))
-    hints = [
-      ["↑↓", "Rows"],
-      ["←→", "Actions"],
-      [target.type === "checkbox" ? "Space" : "Enter", target.type === "checkbox" ? "Toggle" : "Activate"],
-    ];
-  else if (target.closest("[data-tui-nav], .management-list, .swatches, #color-grid"))
-    hints = [
-      ["↑↓←→", "Navigate"],
-      ["Enter", "Activate"],
-      ["Tab", "Next panel"],
-    ];
-  else if (target.type === "checkbox" || target.type === "radio")
-    hints = [
-      ["↑↓", "Options"],
-      ["Space", "Toggle"],
-      ["Tab", "Next"],
-    ];
-  else
-    hints = [
-      ["↑↓←→", "Navigate"],
-      ["Enter", "Activate"],
-      ["Tab", "Next"],
-    ];
-  if (target.closest("dialog")) hints.push(["Esc", "Close"]);
-  const box = document.getElementById("command-hints");
-  if (!box) return;
-  box.replaceChildren();
-  for (const [key, label] of hints) {
-    const span = document.createElement("span");
-    span.className = "key-command";
-    const kbd = document.createElement("kbd");
-    kbd.textContent = key;
-    const text = document.createElement("span");
-    text.textContent = label;
-    span.append(kbd, text);
-    box.append(span);
+
+const fields = ["Alt+↑↓", "Fields"];
+const activate = ["Enter", "Activate"];
+const toggle = ["Space", "Toggle"];
+const navigate = ["↑↓←→", "Navigate"];
+const next = ["Tab", "Next"];
+function commandHints(node) {
+  if (node.matches("[data-native-arrows]")) return [["↑↓", "Scroll"], ["PageUp/Down", "Pages"], next];
+  if (node.matches(nativeArrows)) {
+    const adjust = node.matches('select,input[type="range"],input[type="number"]');
+    return [adjust ? ["Arrows", "Adjust"] : ["←→", "Edit"], fields, next];
   }
+  if (node.closest("tbody")) return [["↑↓", "Rows"], ["←→", "Actions"], node.type === "checkbox" ? toggle : activate];
+  if (node.closest("[data-tui-nav], .management-list, .swatches, #color-grid"))
+    return [navigate, activate, ["Tab", "Next panel"]];
+  if (node.matches("input[type=checkbox],input[type=radio]")) return [["↑↓", "Options"], toggle, next];
+  return [navigate, activate, next];
+}
+export function updateUIHints() {
+  const focus = document.activeElement;
+  const commands = commandHints(focus);
+  if (focus.closest("dialog")) commands.push(["Esc", "Close"]);
+  renderHints(commands);
+}
+
+export function renderHints(commands) {
+  const list = $("command-hints");
+  if (!list) return;
+  list.replaceChildren(
+    ...commands.map(([key, hint]) => {
+      const entry = element("span", undefined, "key-command");
+      entry.append(element("kbd", key), element("span", hint));
+      return entry;
+    }),
+  );
 }

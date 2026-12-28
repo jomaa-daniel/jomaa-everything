@@ -257,3 +257,37 @@ test("A switch reading includes both its input level and its count of debounced 
     assert.throws(() => encoderReading({ ...rotation, ...invalid }), /switch reading/);
   }
 });
+
+test("a reversed timestamp rejects the entire debug batch and a retry can still fill its gap", (t) => {
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    store.close();
+  });
+  const id = "pico-test";
+  const bootId = "a".repeat(16);
+  store.enroll({ id, name: "Desk Pico" });
+  store.record(id, {
+    bootId,
+    sequence: 0,
+    firmware: "jomaa-pico-health/1.1.1",
+    uptimeSeconds: 1,
+    freeHeapBytes: 100000,
+    status: "healthy",
+  });
+  const configuration = report();
+  store.configurations.report(id, configuration);
+  const debug = new PicoDebug(store);
+  debug.view(id);
+  const session = debug.report(id, undefined, configuration.installId, 0);
+  const frame = (sequence: number, elapsed: number) => [sequence, elapsed, null, null, null, null, null, null, null];
+  const send = (...samples: unknown[]) => debug.report(id, { session, bootId, samples }, configuration.installId, 0);
+  send(frame(0, 10));
+  assert.throws(() => send(frame(2, 30), frame(3, 20)), /backwards/);
+  assert.equal(debug.view(id).samples.length, 1);
+  assert.equal(debug.view(id).skipped, 0);
+  send(frame(1, 20), frame(2, 30));
+  assert.deepEqual(
+    debug.view(id).samples.map((s) => s.sequence),
+    [0, 1, 2],
+  );
+});

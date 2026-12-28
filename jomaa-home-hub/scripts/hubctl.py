@@ -145,14 +145,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    env = load_env(HUB_DIR / ".env")
+    options = build_parser().parse_args(argv)
     try:
-        args.fn(env, args)
-    except HubError as e:
-        print(f"error: {e}", file=sys.stderr)
+        options.fn(load_env(HUB_DIR / ".env"), options)
+        return 0
+    except HubError as problem:
+        print("error:", problem, file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

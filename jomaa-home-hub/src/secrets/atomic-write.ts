@@ -4,20 +4,23 @@ import { randomBytes } from "node:crypto";
 
 /** Replace a resolved file without changing its permissions or disturbing the release symlink. */
 export async function replaceFile(target: string, text: string) {
-  const mode = (await stat(target)).mode & 0o7777;
-  const temp = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}.tmp`);
+  const metadata = await stat(target);
+  const permissions = metadata.mode & 0o7777;
+  const suffix = randomBytes(12).toString("hex");
+  const path = join(dirname(target), `.${basename(target)}.${suffix}.tmp`);
+  const draft = await open(path, "wx", 0o600);
+  let committed = false;
   try {
-    const handle = await open(temp, "wx", mode);
     try {
-      await handle.chmod(mode);
-      await handle.writeFile(text, "utf8");
-      await handle.sync();
+      await draft.writeFile(text, { encoding: "utf8" });
+      await draft.chmod(permissions);
+      await draft.sync();
     } finally {
-      await handle.close();
+      await draft.close();
     }
-    await rename(temp, target);
-  } catch (err) {
-    await rm(temp, { force: true });
-    throw err;
+    await rename(path, target);
+    committed = true;
+  } finally {
+    if (!committed) await rm(path, { force: true });
   }
 }

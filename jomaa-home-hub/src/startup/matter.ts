@@ -5,18 +5,21 @@ import { MatterNotReadyError, type MatterNodes, type MatterAdmin } from "../matt
 type MatterService = MatterNodes & MatterAdmin & { stop(): Promise<void> };
 
 /** Stands in for the controller when the hub runs with --no-matter. */
+function unavailable(): Promise<never> {
+  return Promise.reject(new MatterNotReadyError());
+}
 const noMatter: MatterService = {
   ready: false,
   node: () => null,
   nodes: () => [],
-  discover: () => Promise.reject(new MatterNotReadyError()),
-  register: () => Promise.reject(new MatterNotReadyError()),
-  rename: () => Promise.reject(new MatterNotReadyError()),
-  invoke: () => Promise.reject(new MatterNotReadyError()),
-  commission: () => Promise.reject(new MatterNotReadyError()),
-  setWiFiCredentials: () => Promise.reject(new MatterNotReadyError()),
-  setThreadDataset: () => Promise.reject(new MatterNotReadyError()),
-  removeNode: () => Promise.reject(new MatterNotReadyError()),
+  discover: unavailable,
+  register: unavailable,
+  rename: unavailable,
+  invoke: unavailable,
+  commission: unavailable,
+  setWiFiCredentials: unavailable,
+  setThreadDataset: unavailable,
+  removeNode: unavailable,
   stop: () => Promise.resolve(),
 };
 

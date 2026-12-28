@@ -59,15 +59,12 @@ export function spliceMenu(scene) {
     menu.querySelector("button:not([hidden])").focus({ preventScroll: true });
   }
   window.addEventListener("resize", closeWireMenu);
-  document.addEventListener(
-    "scroll",
-    (event) => {
-      if (!menu.matches(":popover-open") || menu.contains(event.target)) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.x !== menuAnchor.x || rect.y !== menuAnchor.y) closeWireMenu();
-    },
-    true,
-  );
+  const onScroll = ({ target }) => {
+    if (menu.contains(target) || !menu.matches(":popover-open")) return;
+    const { x, y } = canvas.getBoundingClientRect();
+    if (menuAnchor.x !== x || menuAnchor.y !== y) closeWireMenu();
+  };
+  document.addEventListener("scroll", onScroll, true);
 
   return { open: openWireMenu, close: closeWireMenu };
 }

@@ -97,18 +97,19 @@ export class MatterError extends Error {
 }
 
 /** Rejects with the signal's reason if it aborts before p settles. */
-export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
-  const reason = () => (signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
-  if (signal.aborted) {
-    return Promise.reject(reason());
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      reject(reason());
+export async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  let cancel = () => {};
+  const promise = new Promise<never>((_, reject) => {
+    cancel = () => {
+      const reason: unknown = signal.reason;
+      reject(reason instanceof Error ? reason : new Error(String(reason)));
     };
-    signal.addEventListener("abort", onAbort, { once: true });
-    p.then(resolve, reject).finally(() => {
-      signal.removeEventListener("abort", onAbort);
-    });
   });
+  if (signal.aborted) cancel();
+  else signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await Promise.race([promise, pending]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }

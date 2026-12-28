@@ -22,43 +22,51 @@ export class Pairing {
   async discover(signal: AbortSignal): Promise<CommissionableDevice[]> {
     signal.throwIfAborted();
     const { handler } = this.requireRunning();
-    const devices = await call(abortable(handler.handleDiscovery({}), signal));
-    return devices.map((device) => ({
-      instanceName: device.instanceName,
-      deviceName: device.deviceName,
-      vendorId: device.vendorId,
-      productId: device.productId,
-      deviceType: device.deviceType,
-      longDiscriminator: device.longDiscriminator,
-      commissioningMode: device.commissioningMode,
-      addresses: device.addresses ?? [],
-      port: device.port,
-    }));
+    const scan = handler.handleDiscovery({});
+    const advertisements = await call(abortable(scan, signal));
+    return advertisements.map(
+      ({
+        instanceName,
+        deviceName,
+        vendorId,
+        productId,
+        deviceType,
+        longDiscriminator,
+        commissioningMode,
+        addresses,
+        port,
+      }) => ({
+        instanceName,
+        deviceName,
+        vendorId,
+        productId,
+        deviceType,
+        longDiscriminator,
+        commissioningMode,
+        addresses: addresses ?? [],
+        port,
+      }),
+    );
   }
 
-  /**
-   * Pairs a new device using its QR code ("MT:...") or manual pairing code.
-   * Set networkOnly for devices already on the network, so the controller
-   * doesn't try Bluetooth. Wi-Fi and Thread devices need credentials set first.
-   */
-  async commission(code: string, networkOnly: boolean, signal: AbortSignal): Promise<CommissionedNode> {
-    return this.#commission(code.startsWith("MT:") ? { qrCode: code } : { manualCode: code }, networkOnly, signal);
+  async commission(code: string, networkOnly: boolean, signal: AbortSignal) {
+    const request = code.startsWith("MT:") ? { qrCode: code } : { manualCode: code };
+    return this.#commission(request, networkOnly, signal);
   }
 
-  /** Pairs the selected network advertisement with the supplied setup code. */
-  async register(code: string, instanceName: string, signal: AbortSignal): Promise<CommissionedNode> {
-    if (this.#registering.has(instanceName)) throw new MatterError("This device is already being paired.");
-    this.#registering.add(instanceName);
+  /** Hold the advertisement while rechecking its pairing window. */
+  async register(code: string, instanceName: string, signal: AbortSignal) {
+    const busy = this.#registering;
+    if (busy.has(instanceName)) throw new MatterError("This device is already being paired.");
+    busy.add(instanceName);
     try {
-      const devices = await this.discover(signal);
-      const device = devices.find((candidate) => candidate.instanceName === instanceName);
-      if (device === undefined || device.commissioningMode === 0) {
+      const scan = await this.discover(signal);
+      const selected = scan.find((item) => item.instanceName === instanceName && item.commissioningMode !== 0);
+      if (!selected)
         throw new MatterError("This device is no longer accepting pairing. Enable pairing and scan again.");
-      }
-      const request = selectedCommissioningRequest(code, device);
-      return await this.#commission(request, true, signal);
+      return await this.#commission(selectedCommissioningRequest(code, selected), true, signal);
     } finally {
-      this.#registering.delete(instanceName);
+      busy.delete(instanceName);
     }
   }
 
@@ -68,50 +76,36 @@ export class Pairing {
     signal: AbortSignal,
   ): Promise<CommissionedNode> {
     signal.throwIfAborted();
-    const { controller, config, handler } = this.requireRunning();
+    const running = this.requireRunning();
+    const operation = this.#allocate(running, request, networkOnly, signal);
+    const paired = await call(abortable(operation, signal));
+    const { available, is_bridge } = running.handler.getNodeDetails(paired);
+    return { node_id: Number(paired), available, is_bridge };
+  }
 
-    // Only hand over stored credentials whose values are actually present.
-    const wifi = config.getWifiCredentials(credentialId);
-    const thread = config.getThreadCredentials(credentialId);
-    const useRadio = !networkOnly && handler.bleEnabled;
-    const credentials = {
-      ...(useRadio && wifi?.ssid && wifi.credentials
-        ? { wifiCredentials: { wifiSsid: wifi.ssid, wifiCredentials: wifi.credentials } }
-        : {}),
-      ...(useRadio && thread?.dataset
-        ? { threadCredentials: { networkName: "", operationalDataset: thread.dataset } }
-        : {}),
-    };
-
-    const pair = async (): Promise<NodeId> => {
-      // Attestation certificates must be loaded before pairing.
-      await controller.certificateService();
-      // The stored node id counter can drift from the fabric; on a conflict,
-      // take the next id.
-      for (let attempt = 1; ; attempt++) {
-        signal.throwIfAborted();
-        const nodeId = NodeId(await config.allocateNodeId((id) => handler.isNodeIdInUse(NodeId(id))));
-        signal.throwIfAborted();
-        try {
-          const { nodeId: paired } = await handler.commissionNode({
-            nodeId,
-            onNetworkOnly: networkOnly,
-            ...request,
-            ...credentials,
-          });
-          return paired;
-        } catch (err) {
-          if (attempt >= maxNodeIdAttempts || !isIdentityConflict(err)) {
-            throw err;
-          }
-          this.log.warn("matter node id already in use, retrying with the next", { nodeId: String(nodeId) });
-        }
+  async #allocate(running: Running, request: CommissioningRequest, networkOnly: boolean, signal: AbortSignal) {
+    const { config, controller, handler } = running;
+    const credentials = networkOnly || !handler.bleEnabled ? {} : radioCredentials(config);
+    await controller.certificateService();
+    let left = maxNodeIdAttempts;
+    for (;;) {
+      signal.throwIfAborted();
+      const next = await config.allocateNodeId((id) => handler.isNodeIdInUse(NodeId(id)));
+      signal.throwIfAborted();
+      const nodeId = NodeId(next);
+      try {
+        const response = await handler.commissionNode({
+          ...request,
+          ...credentials,
+          nodeId,
+          onNetworkOnly: networkOnly,
+        });
+        return response.nodeId;
+      } catch (err) {
+        if (--left === 0 || !isIdentityConflict(err)) throw err;
+        this.log.warn("matter node id already in use, retrying with the next", { nodeId: String(nodeId) });
       }
-    };
-
-    const nodeId = await call(abortable(pair(), signal));
-    const d = handler.getNodeDetails(nodeId);
-    return { node_id: Number(nodeId), available: d.available, is_bridge: d.is_bridge };
+    }
   }
 
   /** Sets the Wi-Fi network handed to devices during pairing. */
@@ -131,48 +125,53 @@ export class Pairing {
     await call(config.setThreadCredentials(credentialId, dataset));
   }
 }
-/** Decodes a setup code and restricts commissioning to the selected advertisement. */
-export function selectedCommissioningRequest(code: string, device: CommissionableDevice): SelectedCommissioningRequest {
-  let passcode: number;
-  let matches: boolean;
+function radioCredentials(storage: ConfigStorage) {
+  const wifi = storage.getWifiCredentials(credentialId);
+  const thread = storage.getThreadCredentials(credentialId);
+  const network =
+    wifi?.ssid && wifi.credentials
+      ? { wifiCredentials: { wifiSsid: wifi.ssid, wifiCredentials: wifi.credentials } }
+      : {};
+  if (!thread?.dataset) return network;
+  return { ...network, threadCredentials: { networkName: "", operationalDataset: thread.dataset } };
+}
+
+function setupPayload(code: string, discriminator: number) {
   try {
-    if (code.startsWith("MT:")) {
-      const payloads = QrPairingCodeCodec.decode(code);
-      const payload = payloads[0];
-      if (payloads.length !== 1 || payload === undefined) {
-        throw new MatterError("Use the setup code for one device.");
-      }
-      passcode = payload.passcode;
-      matches =
-        payload.discriminator === device.longDiscriminator &&
-        (payload.vendorId === undefined || device.vendorId < 0 || payload.vendorId === device.vendorId) &&
-        (payload.productId === undefined || device.productId < 0 || payload.productId === device.productId);
-    } else {
-      const payload = ManualPairingCodeCodec.decode(code);
-      passcode = payload.passcode;
-      matches =
-        payload.shortDiscriminator === device.longDiscriminator >> 8 &&
-        (payload.vendorId === undefined || device.vendorId < 0 || payload.vendorId === device.vendorId) &&
-        (payload.productId === undefined || device.productId < 0 || payload.productId === device.productId);
+    if (!code.startsWith("MT:")) {
+      const manual = ManualPairingCodeCodec.decode(code);
+      return { payload: manual, matches: manual.shortDiscriminator === discriminator >> 8 };
     }
+    const [qr, ...others] = QrPairingCodeCodec.decode(code);
+    if (!qr || others.length) throw new Error("Single QR code required");
+    return { payload: qr, matches: qr.discriminator === discriminator };
   } catch {
     throw new MatterError("Invalid Matter setup code. Check the digits or paste the complete MT: QR payload.");
   }
-  if (!matches) throw new MatterError("This setup code does not match the selected device.");
-  const ip = device.addresses[0];
-  return {
-    passcode,
-    longDiscriminator: device.longDiscriminator,
-    ...(ip === undefined ? {} : { knownAddress: { ip, port: device.port } }),
-  };
+}
+
+function compatible(encoded: number | undefined, advertised: number) {
+  return encoded === undefined || advertised < 0 || advertised === encoded;
+}
+
+export function selectedCommissioningRequest(code: string, device: CommissionableDevice): SelectedCommissioningRequest {
+  const { longDiscriminator, vendorId, productId, addresses, port } = device;
+  const { matches, payload } = setupPayload(code, longDiscriminator);
+  if (!matches || !compatible(payload.vendorId, vendorId) || !compatible(payload.productId, productId))
+    throw new MatterError("This setup code does not match the selected device.");
+  const selected: SelectedCommissioningRequest = { passcode: payload.passcode, longDiscriminator };
+  const [ip] = addresses;
+  return ip === undefined ? selected : { ...selected, knownAddress: { ip, port } };
 }
 
 /** Whether an error (or any error in its cause chain) is a matter.js node id collision. */
 function isIdentityConflict(error: unknown): boolean {
-  for (let current: unknown = error; current instanceof Error; current = current.cause) {
-    if (current instanceof MatterJsError && current.id === "identity-conflict") {
-      return true;
-    }
+  const seen = new Set<Error>();
+  let reason = error;
+  while (reason instanceof Error && !seen.has(reason)) {
+    if (reason instanceof MatterJsError && reason.id === "identity-conflict") return true;
+    seen.add(reason);
+    reason = reason.cause;
   }
   return false;
 }
