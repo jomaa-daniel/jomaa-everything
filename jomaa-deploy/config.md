@@ -78,6 +78,7 @@ it, and a declaration may not contain other keys.
 | `health.path` | Service | Path requested from the origin; the answer must be HTTP 200. |
 | `health.json` | Service | JSON fields the answer must contain, with their values. |
 | `routes` | Service, External | Public routes to the origin. |
+| `previewHostname` | Hub | Dedicated host for the preview UI and API. DNS and ingress use the same path restrictions and probes as the public application. |
 | `routes[].hostname` | Service, External | Public hostname. Deployment creates its DNS record. |
 | `routes[].path` | Service, External | Anchored cloudflared regular expression; without it the route takes the whole hostname. |
 | `routes[].probes` | Service, External | Request paths that must reach the origin when the tunnel configuration is validated; required with `path`, `["/"]` otherwise. |

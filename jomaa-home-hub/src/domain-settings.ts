@@ -62,7 +62,8 @@ export function parseDomain(source: string) {
 }
 const deployment = new Fields(parseJson(readFileSync(deployFile, "utf8")), "deployment");
 const origin = deployment.string("origin");
-const applicationHosts = new Set<string>();
+export const previewHostname = text(deployment.value("previewHostname"), "previewHostname");
+const applicationHosts = new Set([previewHostname]);
 for (const item of deployment.list("routes")) {
   const route = new Fields(item, "route");
   const name = route.string("hostname");

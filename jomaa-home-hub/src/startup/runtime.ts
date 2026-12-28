@@ -1,3 +1,4 @@
+import { splitHosts } from "./hosts.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Api } from "../api.js";
@@ -82,8 +83,10 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
     const organization = life.own(new Organization(adjacent(runtime.organizationDatabase)));
     const accounts = life.own(new Accounts(adjacent(settings.accounts.databaseFile)));
     const clicks = life.own(new Clicks(adjacent(settings.prefetch.databaseFile)));
+    const hub = Hub.build(cfg, govee, matter);
+    const images = imaging(log);
     const api = new Api(
-      Hub.build(cfg, govee, matter),
+      hub,
       matter,
       password,
       accounts,
@@ -94,12 +97,31 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
         health,
         organization,
         layoutPath: options.config,
-        picos: imaging(log),
+        picos: images,
         secrets: secrets(),
       },
       new Federation(catalog, options.node, env),
     );
-    await listen(cfg.listen, api.handle, env, life);
+    let handle = api.handle;
+    if (options.splitHosts) {
+      const { production } = await import("../production/application.js");
+      const live = production(
+        options,
+        life,
+        matter,
+        images,
+        log,
+        password,
+        key,
+        adjacent,
+        healthPath,
+        health.retentionDays,
+      );
+      live.hub.pair(hub);
+      hub.pair(live.hub);
+      handle = splitHosts(live.api.handle, api.handle);
+    }
+    await listen(cfg.listen, handle, env, life);
     maintenance(log, health, accounts, life);
     log.info("hub listening", { addr: cfg.listen, devices: cfg.devices.length, rooms: cfg.rooms.length });
     await untilStopped(stop);

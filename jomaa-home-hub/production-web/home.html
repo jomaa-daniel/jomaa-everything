@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Your Jomaa home devices and tools in one place." />
+    <title>Home · Jomaa</title>
+    <link rel="stylesheet" href="/home/base.css" />
+    <link rel="stylesheet" href="/home/style.css" />
+    <link rel="stylesheet" href="/home/ui.css" />
+    <script type="module" src="/home/ui.js"></script>
+    <script type="module" src="/home/prefetch.js"></script>
+    <script type="module" src="/home/host.js"></script>
+  </head>
+  <body class="tui-page home-page">
+    <header><a href="/home">Jomaa Home</a></header>
+    <main>
+      <div class="home-intro">
+        <h1>Home</h1>
+        <p>Your devices and home tools, in one place.</p>
+      </div>
+      <nav aria-label="Home pages">
+        <ul class="home-links" data-tui-nav="vertical">
+          <li>
+            <a href="/lights" aria-labelledby="lights-title" aria-describedby="lights-description">
+              <div>
+                <h2 id="lights-title">Lights</h2>
+                <p id="lights-description">Control your rooms, adjust brightness, and set the color.</p>
+              </div>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </li>
+          <li>
+            <a href="/manage" aria-labelledby="manage-title" aria-describedby="manage-description">
+              <div>
+                <h2 id="manage-title">Devices</h2>
+                <p id="manage-description">Organize devices, inspect health reports, and manage access.</p>
+              </div>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </li>
+          <li>
+            <a href="/debug" aria-labelledby="debug-title" aria-describedby="debug-description">
+              <div>
+                <h2 id="debug-title">Pico Debug</h2>
+                <p id="debug-description">Wire a board, simulate a circuit, or inspect live Pico signals.</p>
+              </div>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </li>
+          <li>
+            <a href="/cameras" aria-labelledby="cameras-title" aria-describedby="cameras-description">
+              <div>
+                <h2 id="cameras-title">Cameras</h2>
+                <p id="cameras-description">Watch your live camera feeds together.</p>
+              </div>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </li>
+          <li>
+            <a href="/accounts" aria-labelledby="accounts-title" aria-describedby="accounts-description">
+              <div>
+                <h2 id="accounts-title">Accounts</h2>
+                <p id="accounts-description">Invite people and choose which pages each account can open.</p>
+              </div>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </li>
+          <li>
+            <a href="/secrets" aria-labelledby="secrets-title" aria-describedby="secrets-description">
+              <div>
+                <h2 id="secrets-title">Secrets</h2>
+                <p id="secrets-description">
+                  From the home network or the tailnet, view and edit the server's environment files, then redeploy.
+                </p>
+              </div>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </li>
+        </ul>
+      </nav>
+      <section id="host" class="home-host" aria-labelledby="host-title" hidden>
+        <h2 id="host-title">Server</h2>
+        <p id="host-name"></p>
+        <ul id="host-addresses"></ul>
+      </section>
+    </main>
+  </body>
+</html>

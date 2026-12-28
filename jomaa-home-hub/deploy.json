@@ -29,6 +29,7 @@
       "matterConnected": true
     }
   },
+  "previewHostname": "test.jomaa.org",
   "routes": [
     {
       "hostname": "hub.jomaa.org"

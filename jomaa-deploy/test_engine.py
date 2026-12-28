@@ -473,12 +473,13 @@ class FirstRunTest(ModuleTestCase):
         rules = [{"hostname": "hub.jomaa.org", "path": "^/deploy$", "service": "http://127.0.0.1:8091"},
                  {"hostname": "hub.jomaa.org", "service": "http://127.0.0.1:8080"},
                  {"hostname": "jomaa.org", "service": "http://127.0.0.1:8080", "path": hub["routes"][1]["path"]},
+                 {"hostname": hub["previewHostname"], "service": hub["origin"], "path": hub["routes"][1]["path"]},
                  {"hostname": "ssh.jomaa.org", "service": "ssh://127.0.0.1:2222"},
                  {"hostname": "sarah.jomaa.org", "service": "http://127.0.0.1:8090"},
                  {"service": "http_status:404"}]
         previous_tunnel = routing.render(TUNNEL_HEADER + "ingress:\n", rules)
         self.tunnel.write_text(previous_tunnel)
-        hosts = ("hub.jomaa.org", "jomaa.org", "ssh.jomaa.org", "sarah.jomaa.org")
+        hosts = ("hub.jomaa.org", "jomaa.org", hub["previewHostname"], "ssh.jomaa.org", "sarah.jomaa.org")
         self.cloudflare.records = {str(i): {"id": str(i), **cname(h)} for i, h in enumerate(hosts)}
         jobs = {f"check ({name})": "success" for name in ("hub", "static", "ssh", "tailnet", "health",
                                                           "pico-imaging-bench")}

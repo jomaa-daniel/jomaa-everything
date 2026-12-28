@@ -29,7 +29,9 @@ export async function startMatter(cliOptions: CliOptions, log: Log): Promise<Mat
     return noMatter;
   }
   // Loaded only when wanted: matter.js sets up its runtime as soon as it loads.
-  const { Matter } = await import("../matter/controller.js");
+  const { Matter } = cliOptions.splitHosts
+    ? await import("../production/matter/controller.js")
+    : await import("../matter/controller.js");
   const controller = new Matter({
     storagePath: cliOptions.matterStorage,
     bluetoothAdapter: cliOptions.bluetoothAdapter,
