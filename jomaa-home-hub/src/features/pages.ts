@@ -8,8 +8,8 @@ import { pages } from "../web.js";
 
 export class PageRoutes {
   constructor(
-    private readonly matter: MatterAdmin,
-    private readonly clicks: Clicks,
+    private readonly matter: Pick<MatterAdmin, "ready">,
+    private readonly clicks: Pick<Clicks, "record" | "counts">,
   ) {}
   register(router: Router) {
     const publicPages = router.json(Entry.Public);

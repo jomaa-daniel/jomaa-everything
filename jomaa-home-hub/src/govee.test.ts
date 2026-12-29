@@ -115,3 +115,25 @@ test("offline lights cannot report cached power as current state", async () => {
     assert.equal(calls.length, 1);
   }
 });
+
+test("invalid power and brightness readings cannot drive corrections", async () => {
+  for (const [power, brightness] of [
+    [2, 50],
+    [1, 101],
+    [1, -1],
+  ]) {
+    const { client } = await fakeGovee(() => [
+      200,
+      JSON.stringify({
+        code: 200,
+        payload: {
+          capabilities: [
+            { instance: "powerSwitch", state: { value: power } },
+            { instance: "brightness", state: { value: brightness } },
+          ],
+        },
+      }),
+    ]);
+    await assert.rejects(lamp(client).state(signal), /Invalid Govee/);
+  }
+});

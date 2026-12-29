@@ -1,11 +1,14 @@
+import { sameWiring } from "/debug/wiring-save.js";
 import {
   Signal,
+  enabledButtonTargets,
   pinBus,
   sensorPinsMatch,
   supportsI2c,
   validPixelCount,
   validSensorAddress,
   validStripColor,
+  wiringFields,
   wiringGroups,
   wiringParts,
 } from "/debug/pico-pins.js";
@@ -126,17 +129,23 @@ function draftProblem(wiring, board) {
       (encoder.sw !== undefined && !pins.available(encoder.sw)))
   )
     return "Choose available CLK and DT pins.";
+  if (!WiringDraft.restorable(wiring, board.catalog)) return "Invalid wiring settings.";
   const conflict = pins.conflict(wiring);
   return conflict ? conflict + "." : "";
 }
 
 // The simulator receives only complete connections. Fan tach and the encoder switch are optional.
-function previewWiring(wiring, board, validPixels) {
+function previewWiring(wiring, board) {
+  const validPixels = validPixelCount(wiring.strip.pixels, board.catalog.strip.maxPixels);
   const defaults = board.catalog.defaults;
   const ready = structuredClone(wiring);
   for (const group of wiringGroups) {
     const part = wiringParts[group];
-    if (!part.connected(wiring) || (part === wiringParts.strip && !validPixels)) {
+    if (
+      !part.connected(wiring) ||
+      (part === wiringParts.strip && !validPixels) ||
+      (part === wiringParts.sensor && !sensorPinsMatch(wiring.sensor))
+    ) {
       if (Object.hasOwn(defaults, group)) ready[group] = defaults[group];
       else delete ready[group];
     }
@@ -151,24 +160,32 @@ function previewWiring(wiring, board, validPixels) {
 export class WiringDraft {
   /** Draft pins may be disconnected. Unknown addresses, signals and outputs cannot be edited safely. */
   static restorable(wiring, catalog) {
-    if (!wiring || !validSensorAddress(wiring.sensor?.address) || !validStripColor(wiring.strip?.color)) return false;
-    if (Object.keys(wiring).some((key) => !Object.hasOwn(wiringParts, key))) return false;
+    if (!wiring) return false;
+    try {
+      wiringFields(wiring, catalog);
+    } catch {
+      return false;
+    }
+    if (!validSensorAddress(wiring.sensor.address) || !validStripColor(wiring.strip.color)) return false;
+    if (!wiring.strip.enabled && !validPixelCount(wiring.strip.pixels, catalog.strip.maxPixels)) return false;
+    if (!catalog.loggingBuses.some(({ id }) => id === wiring.sensor.bus)) return false;
     for (const group of Object.keys(catalog.defaults)) {
       if (typeof wiring[group]?.enabled !== "boolean") return false;
     }
     for (const [group, part] of Object.entries(wiringParts)) {
       const component = wiring[group];
       if (component === undefined) continue;
-      if (!component || typeof component !== "object" || Array.isArray(component)) return false;
       for (const signal of part.signals) {
         const pin = component[signal];
-        if (pin === null || (signal === Signal.Sw && pin === undefined)) continue;
+        if (signal === Signal.Sw && pin === undefined) continue;
+        if (pin === null && (signal === Signal.Tach || (part.active(wiring) && signal !== Signal.Sw))) continue;
         if (!Number.isInteger(pin) || !catalog.header.includes(pin)) return false;
+        if (part === wiringParts.sensor && !supportsI2c(signal, pin, wiring.sensor.bus)) return false;
       }
     }
     if (wiring.button && !catalog.buttonTargets.includes(wiring.button.target)) return false;
     const { sw, target } = wiring.encoder;
-    return target === undefined || (Number.isInteger(sw) && catalog.buttonTargets.includes(target));
+    return target === undefined || (Number.isInteger(sw) && enabledButtonTargets(catalog, wiring).includes(target));
   }
   constructor(value) {
     this.value = structuredClone(value);
@@ -215,12 +232,12 @@ export class WiringDraft {
     if (validStripColor(color)) this.value.strip.color = color;
   }
   matches(value) {
-    return JSON.stringify(this.value) === JSON.stringify(value);
+    return sameWiring(this.value, value);
   }
   problem(board) {
     return draftProblem(this.value, board);
   }
-  preview(board, validPixels) {
-    return previewWiring(this.value, board, validPixels);
+  preview(board) {
+    return previewWiring(this.value, board);
   }
 }

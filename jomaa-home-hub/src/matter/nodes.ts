@@ -98,3 +98,9 @@ export async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Pr
     signal.removeEventListener("abort", cancel);
   }
 }
+
+export function nodeName(name: string) {
+  const label = name.trim();
+  if (!label || label.length > 80) throw new RangeError("name must contain 1 to 80 characters");
+  return label;
+}

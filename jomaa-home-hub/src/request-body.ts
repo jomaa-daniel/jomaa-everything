@@ -6,6 +6,15 @@ export class BodyLimitError extends Error {
   }
 }
 
+/** A session can expire while the caller uploads data or waits for another edit. */
+const access = new WeakMap<IncomingMessage, () => void>();
+export function guardRequest(request: IncomingMessage, check: () => void) {
+  access.set(request, check);
+}
+export function checkRequest(request: IncomingMessage) {
+  access.get(request)?.();
+}
+
 const reads = new WeakMap<IncomingMessage, Promise<Buffer>>();
 
 async function consume(request: IncomingMessage, max: number) {
@@ -28,5 +37,6 @@ export async function requestBody(request: IncomingMessage, max: number) {
   }
   const body = await pending;
   if (body.length > max) throw new BodyLimitError();
+  checkRequest(request);
   return body;
 }

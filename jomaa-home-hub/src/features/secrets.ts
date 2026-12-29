@@ -1,3 +1,4 @@
+import { checkRequest } from "../request-body.js";
 import type { EnvFiles } from "../secrets.js";
 import { HttpError, readBody, requireService } from "../http/message.js";
 import { Entry, type Router } from "../http/router.js";
@@ -43,6 +44,7 @@ export class SecretsRoutes {
       const file = body.string("file") ?? "",
         key = body.string("key") ?? "";
       const value = await files.reveal(file, key);
+      checkRequest(req);
       this.log.info("secret revealed", { file, key });
       return { value };
     });
@@ -54,7 +56,7 @@ export class SecretsRoutes {
       const changes = edits.map(envEdit);
       this.sessions.confirmOwner(req, res, body.string("password") ?? "");
       const file = body.string("file") ?? "";
-      await files.save(file, changes);
+      await files.save(file, changes, checkRequest.bind(undefined, req));
       this.log.info("secrets saved", { file, keys: changes.map((change) => change.key) });
       return { files: await files.list() };
     });
@@ -63,7 +65,9 @@ export class SecretsRoutes {
       async ({ req, res }) => {
         const body = (await readBody(req)).exact("password");
         this.sessions.confirmOwner(req, res, body.string("password") ?? "");
-        const run = await this.#withWorkflow((workflow, token) => workflow.rerunLatest(token));
+        const run = await this.#withWorkflow((workflow, token) =>
+          workflow.rerunLatest(token, checkRequest.bind(undefined, req)),
+        );
         this.log.info("redeploy requested", { run: run.id, attempt: run.attempt });
         return run;
       },

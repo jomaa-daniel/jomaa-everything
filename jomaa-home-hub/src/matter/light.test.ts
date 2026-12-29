@@ -5,7 +5,7 @@ import { noChange, noFeatures, RGB } from "../device.js";
 import { parseConfig } from "../config.js";
 import { GoveeClient } from "../govee.js";
 import { Hub } from "../hub.js";
-import type { Invocation } from "./protocol.js";
+import { lightCommand, type Invocation } from "./protocol.js";
 import { MatterLight } from "./light.js";
 import { MatterError, MatterNotReadyError, summarize, type MatterNode, type MatterNodes } from "./nodes.js";
 
@@ -293,3 +293,28 @@ test("an invalid sync does not send a correction or retire an earlier revision",
     ["moveToLevelWithOnOff"],
   );
 });
+
+for (const replacement of ["layout", "command"])
+  test("a newer " + replacement + " retires a correction between Matter operations", async () => {
+    const config = parseConfig('{"devices":[{"id":"lamp","name":"Lamp","driver":"matter","nodeId":1}]}');
+    const matter = new FakeMatter({ ...colorBulb(), attributes: { ...colorBulb().attributes, "1/6/0": false } });
+    const hub = Hub.build(config, new GoveeClient("test", "http://127.0.0.1:1"), matter);
+    const send = matter.invoke.bind(matter);
+    matter.invoke = async (node, endpoint, ...operation) => {
+      await send(node, endpoint, ...operation);
+      if (operation[1] === lightCommand.power(true)[1]) {
+        if (replacement === "layout") hub.reload(parseConfig("{}"));
+        else await hub.command("lamp", { ...noChange, on: false }, "phone", 2, signal);
+      }
+    };
+    const result = await hub.sync(
+      "lamp",
+      { clientId: "phone", revision: 1, on: true, brightness: 90, colorTemperaturePct: null },
+      signal,
+    );
+    assert.deepEqual(
+      matter.sent.map((item) => item.command),
+      replacement === "layout" ? ["on"] : ["on", "off"],
+    );
+    assert.equal(result.stale, true);
+  });

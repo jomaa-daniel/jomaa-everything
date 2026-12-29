@@ -20,3 +20,15 @@ export function online(device: Reporter) {
 export function revoked(device: Reporter) {
   return reporterState(device.status) === ReporterState.Revoked;
 }
+
+export enum CloudConnection {
+  Online = "online",
+  Offline = "offline",
+  Unknown = "unknown",
+}
+
+export function cloudConnection(value: unknown) {
+  const state = Object.values(CloudConnection).find((item) => item === value);
+  if (!state) throw new Error("Invalid cloud connection");
+  return state;
+}

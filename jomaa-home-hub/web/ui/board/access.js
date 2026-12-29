@@ -27,11 +27,11 @@ export function bindAccess(client, page, link) {
     return authentication.run(
       async (signal) => {
         if (credentials) {
-          await client.request("/api/login", { method: "POST", body: credentials, signal });
+          await client.login(credentials, signal);
           if (signal.aborted) return;
           $("password").value = "";
         }
-        return client.request("/api/session", { signal });
+        return client.session(signal);
       },
       ({ owner, scopes, username }, request) => {
         $("login-section").hidden = true;
@@ -50,7 +50,7 @@ export function bindAccess(client, page, link) {
   $("logout").onclick = () => {
     if (page.canLeave())
       void authentication.run(
-        (signal) => client.request("/api/logout", { method: "POST", signal }),
+        (signal) => client.logout(signal),
         () => {
           page.forget();
           clear();

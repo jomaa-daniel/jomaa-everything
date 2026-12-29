@@ -1,5 +1,4 @@
-import { readPart } from "./storage.js";
-import { components } from "/manage/circuit.js";
+import { validPart } from "/manage/circuit.js";
 import { wiringParts } from "/debug/pico-pins.js";
 
 import { virtualGroups } from "./board.js";
@@ -15,7 +14,7 @@ export class Diagram {
     this.grid = saved?.grid;
   }
   add(item) {
-    if (!readPart(item, components) || this.items.some((other) => other.id === item.id)) return false;
+    if (!validPart(item) || this.items.some((other) => other.id === item.id)) return false;
     this.items.push(item);
     return true;
   }

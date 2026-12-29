@@ -65,7 +65,7 @@ export class Api {
       new CameraRoutes(cameras ?? null, federation),
       this.management,
       new LightRoutes(hub, log),
-      new MatterRoutes(matter, hub, layout),
+      new MatterRoutes(matter, hub, this.management),
       new ImageRoutes(picos, health),
       new BoardShares(accounts, federation),
       new HealthHttp(health, catalog, log.with({ component: "device-health" })),

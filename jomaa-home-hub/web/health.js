@@ -61,13 +61,19 @@ export function createHealth(client, nodeURL, scope, { receive, select, denied }
       (local) => gateway.inventory(signal ? AbortSignal.any([signal, local]) : local),
       (result) => {
         if (signal?.aborted) return;
+        const previous = settings;
         settings = result;
+        try {
+          receive(result);
+        } catch (error) {
+          settings = previous;
+          throw error;
+        }
         discovery.configure(result.health);
         $("retention").textContent = `${result.retentionDays} days retained · ${result.health.refreshSeconds}s refresh`;
         $("add").hidden = false;
         clearInterval(timer);
         timer = setInterval(poll, result.health.refreshSeconds * 1000);
-        receive(result);
       },
       (error) => {
         if (signal?.aborted) return;

@@ -6,7 +6,6 @@ import { settings } from "../settings.js";
 import type { Log } from "../log.js";
 import type { DeviceCatalog } from "../layout/catalog.js";
 import { wiringCatalog } from "../pico-wiring.js";
-import { PicoDebug } from "./pico-debug.js";
 import { simulate } from "./pico-simulator.js";
 import { HealthError, type HealthStore } from "./store.js";
 import { openCapture } from "./live.js";
@@ -19,70 +18,88 @@ function secure({ req }: RequestContext) {
     throw new HealthError(426, "credential issuance requires HTTPS or local access");
 }
 
-export class HealthHttp {
+type Upload = Pick<RequestContext, "req" | "res" | "signal">;
+
+function reportRoute(
+  path: string,
+  commit: (
+    store: HealthStore,
+    id: string,
+    body: Readonly<Record<string, unknown>>,
+    res: Upload["res"],
+    log: Log,
+  ) => object,
+  limit?: number,
+) {
+  return { path, commit, limit };
+}
+
+export const heartbeatRoute = reportRoute("/health", (store, id, body, res, log) => {
+  const status = store.record(id, body);
+  if (status.registered) {
+    res.statusCode = 201;
+    log.info("health device registered", { deviceId: id });
+  }
+  return { ok: true, ...status };
+});
+export const reportRoutes = [
+  heartbeatRoute,
+  reportRoute("/configuration/report", (store, id, data) => ({ ok: true, ...store.configurations.report(id, data) })),
+  reportRoute("/fan/report", (store, id, data) => store.fan.record(id, data)),
+  reportRoute(
+    "/i2c",
+    (store, id, data) => ({ ok: true, duplicate: store.i2c.record(id, data).duplicate }),
+    settings.i2c.maxRequestBytes,
+  ),
+];
+
+/** Verify credentials before accepting bytes and again immediately before committing the report. */
+export class ReportReceiver {
   readonly #limiter = new LoginLimiter();
-  readonly #capture: PicoDebug | null;
+  constructor(
+    private readonly store: HealthStore | null,
+    private readonly log: Log,
+  ) {}
+  async receive(route: ReturnType<typeof reportRoute>, id: string, { req, res, signal }: Upload) {
+    if (!isHTTPS(req)) throw new HealthError(426, "device health reports require HTTPS");
+    const client = clientIP(req);
+    if (!this.#limiter.allow(client).ok) throw new HealthError(429, "too many invalid device credentials");
+    const authorization = req.headers.authorization;
+    const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
+    const store = this.store;
+    if (!store) throw new HealthError(404, "not found");
+    try {
+      store.authenticate(id, token);
+    } catch (error) {
+      this.#limiter.fail(client);
+      throw error;
+    }
+    const data = await reportBody(req, route.limit);
+    signal.throwIfAborted();
+    store.authenticate(id, token);
+    return route.commit(store, id, data, res, this.log);
+  }
+}
+
+export class HealthHttp {
+  readonly #receiver: ReportReceiver;
   constructor(
     private readonly local: HealthStore | null,
     private readonly catalog: DeviceCatalog,
     private readonly log: Log,
   ) {
-    this.#capture = local ? new PicoDebug(local) : null;
+    this.#receiver = new ReportReceiver(local, log);
   }
 
   get #store() {
     if (!this.local) throw new HealthError(404, "not found");
     return this.local;
   }
-  get #debug() {
-    if (!this.#capture) throw new HealthError(404, "not found");
-    return this.#capture;
-  }
 
   register(router: Router) {
     const reports = router.json(Entry.Reporter, member);
-    const receive =
-      (
-        commit: (id: string, body: Readonly<Record<string, unknown>>, context: RequestContext) => object,
-        limit?: number,
-      ) =>
-      async (context: RequestContext) => {
-        const { id, token } = this.#authenticate(context);
-        const data = await reportBody(context.req, limit);
-        context.signal.throwIfAborted();
-        this.#store.authenticate(id, token);
-        return commit(id, data, context);
-      };
-    reports.post(
-      "/health",
-      receive((id, body, { res }) => {
-        const status = this.#store.record(id, body);
-        if (status.registered) {
-          res.statusCode = 201;
-          this.log.info("health device registered", { deviceId: id });
-        }
-        return { ok: true, ...status };
-      }),
-    );
-    reports.post(
-      "/configuration/report",
-      receive((id, { debug, ...report }) => {
-        const command = this.#store.configurations.report(id, report);
-        const capture = this.#debug.report(id, debug, String(report["installId"]), command.revision);
-        return { ok: true, ...command, debug: capture };
-      }),
-    );
-    reports.post(
-      "/fan/report",
-      receive((id, data) => this.#store.fan.record(id, data)),
-    );
-    reports.post(
-      "/i2c",
-      receive(
-        (id, data) => ({ ok: true, duplicate: this.#store.i2c.record(id, data).duplicate }),
-        settings.i2c.maxRequestBytes,
-      ),
-    );
+    for (const route of reportRoutes)
+      reports.post(route.path, (context) => this.#receiver.receive(route, context.params[0] ?? "", context));
 
     const collection = router.json(Capability.Devices, devices);
     const device = router.json(Capability.Devices, member);
@@ -120,12 +137,12 @@ export class HealthHttp {
     router.stream(member + "/i2c/events", Capability.Devices, (ctx) => {
       openCapture(this.#store.i2c, ctx.params[0] ?? "", ctx);
     });
-    device.post("/debug", ({ params: [id = ""] }) => this.#debug.view(id));
+    device.post("/debug", ({ params: [id = ""] }) => this.#store.debug.view(id));
     device.get("/configuration", ({ params: [id = ""] }) => ({ configuration: this.#store.configurations.get(id) }));
     device.put(
       "/configuration",
       async ({ req, params: [id = ""] }) => ({
-        configuration: this.#store.configurations.write(id, await reportBody(req)),
+        configuration: this.#store.configurations.write(id, await reportBody(req), req.headers["if-match"]),
       }),
       202,
     );
@@ -135,21 +152,6 @@ export class HealthHttp {
       async ({ req, params: [id = ""] }) => ({ fan: this.#store.fan.write(id, await reportBody(req)) }),
       202,
     );
-  }
-
-  #authenticate({ req, params: [id = ""] }: RequestContext) {
-    if (!isHTTPS(req)) throw new HealthError(426, "device health reports require HTTPS");
-    const client = clientIP(req);
-    if (!this.#limiter.allow(client).ok) throw new HealthError(429, "too many invalid device credentials");
-    const authorization = req.headers.authorization;
-    const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
-    try {
-      this.#store.authenticate(id, token);
-      return { id, token };
-    } catch (error) {
-      this.#limiter.fail(client);
-      throw error;
-    }
   }
 }
 

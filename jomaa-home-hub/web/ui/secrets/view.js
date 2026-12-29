@@ -110,7 +110,7 @@ export class SecretView {
     } else value.textContent = summary.hasValue ? summary.masked : "(empty)";
     item.append(value);
     const title = `${key} in ${file.name}`;
-    if (summary && !change) {
+    if (file.canReveal(key)) {
       item.append(
         shown === undefined
           ? action("Reveal", "Reveal " + title, "", () => this.#controller.reveal(file, key))

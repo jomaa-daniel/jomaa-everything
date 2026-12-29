@@ -1,6 +1,7 @@
+import { cloudConnection, CloudConnection, reporterState } from "../dist/health/reporter-state.js";
 import { deviceSources, deviceSource } from "./ui/devices/actions.js";
 
-export const emptyFilter = "";
+export const emptyFilter = Symbol();
 export const emptyFilters = () => ({ capability: null, group: null, status: null });
 const options = (values) => (values.length ? values : [emptyFilter]);
 const facets = {
@@ -20,15 +21,19 @@ function reported(profile, device, id, details) {
     ...details,
   };
 }
-const cloud = (device) => reported(deviceSources.govee, device, device.id, { connection: device });
-const matter = (device) =>
-  reported(deviceSources.matter, device, device.nodeId, {
+const cloud = (device) =>
+  reported(deviceSources.govee, device, device.id, { connection: device, status: cloudConnection(device.status) });
+const matter = (device) => {
+  if (typeof device.available !== "boolean") throw new Error("Invalid Matter availability");
+  return reported(deviceSources.matter, device, device.nodeId, {
     name: device.label || device.product || `Matter device ${device.nodeId}`,
-    status: device.available ? "online" : "offline",
+    status: device.available ? CloudConnection.Online : CloudConnection.Offline,
   });
+};
 const reporter = (device) =>
   reported(deviceSources.health, device, device.id, {
     reporterId: device.id,
+    status: reporterState(device.status),
     reportedType: deviceSources.health.label,
   });
 const inSearch = (device, term) =>

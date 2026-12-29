@@ -25,8 +25,24 @@ export class AccountDirectory {
     for (const account of unlinked) this.entries.push(new DirectoryEntry(null, account));
     this.entries.sort((a, b) => b.createdAt - a.createdAt || a.hash.localeCompare(b.hash));
   }
-  find(hash) {
-    return this.entries.find((entry) => entry.hash === hash);
+  fromLocation(hash) {
+    const address = readSelection(hash);
+    if (address === null) return null;
+    return this.entries.find((entry) => entry.hash === address);
+  }
+  grantsFor(choices) {
+    const selected = new Map();
+    const assigned = new Set();
+    for (const { home, scope } of choices) {
+      const option = this.options.find((item) => item.scope === scope);
+      if (!option) throw new Error("Invalid grant scope");
+      if (home === null) continue;
+      if (!option.homes.includes(home) || (option.single && assigned.has(scope))) throw new Error("Invalid grant home");
+      assigned.add(scope);
+      if (!selected.has(home)) selected.set(home, new Set());
+      selected.get(home).add(scope);
+    }
+    return [...selected].map(([home, scopes]) => ({ node: home.id, scopes: [...scopes].map((scope) => scope.id) }));
   }
 }
 
@@ -79,19 +95,9 @@ class DirectoryEntry {
   }
 }
 
-export function readSelection(hash) {
+function readSelection(hash) {
   const params = new URLSearchParams(hash.slice(1));
   if (params.has("invite")) return new URLSearchParams({ invite: params.get("invite") }).toString();
   if (params.has("account")) return new URLSearchParams({ account: params.get("account") }).toString();
   return null;
-}
-
-export function grantsFor(choices) {
-  const selected = new Map();
-  for (const { node, scope } of choices) {
-    if (!node) continue;
-    if (!selected.has(node)) selected.set(node, []);
-    selected.get(node).push(scope);
-  }
-  return [...selected].map(([node, scopes]) => ({ node, scopes }));
 }

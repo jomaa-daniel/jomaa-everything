@@ -1370,17 +1370,76 @@ test("an invalid stored Pico address cannot become a writable draft after reconn
   await page.locator('[data-signal="pwm"]').click();
   await page.locator('[data-gpio="22"]').click();
   await page.locator("#selection-status", { hasText: "Draft saved in this browser" }).waitFor();
-  await page.evaluate(`(() => {
- const key = Object.keys(localStorage).find(k=>k.includes('"draft"'));
- const saved = JSON.parse(localStorage.getItem(key));
- saved.wiring.sensor.address = 0;
- localStorage.setItem(key,JSON.stringify(saved));
- })()`);
+  const original = await page.evaluate<{ wiring: PicoWiring }>(`(() => {
+    const key = Object.keys(localStorage).find(k=>k.includes('"draft"'));
+    return JSON.parse(localStorage.getItem(key));
+  })()`);
+  const { sensor, fan, strip, encoder } = original.wiring;
+  const restore = async (change: object) => {
+    const saved = { ...original, wiring: { ...original.wiring, ...change } };
+    await page.evaluate(`(() => {
+      const key = Object.keys(localStorage).find(k=>k.includes('"draft"'));
+      localStorage.setItem(key,${JSON.stringify(JSON.stringify(saved))});
+    })()`);
+    await page.reload();
+    await page.locator("#debug-toggle").waitFor();
+  };
   online = true;
-  await page.reload();
-  await page.locator("#sensor-fields").waitFor();
-  await page.locator("#debug-toggle").waitFor();
+  for (const invalid of [
+    { sensor: { ...sensor, address: 0 } },
+    { sensor: { ...sensor, unexpected: true } },
+    { sensor: { ...sensor, bus: 1 - sensor.bus } },
+    { strip: { ...strip, pixels: null } },
+    { fan: { ...fan, enabled: false, pwm: null } },
+    { encoder: { ...encoder, sw: 10, target: "strip" } },
+  ]) {
+    await restore(invalid);
+    await page.locator("#sensor-fields").waitFor();
+    assert.ok(await page.locator("#save").isDisabled(), JSON.stringify(invalid));
+    assert.ok(await page.locator("#fan-fields").isHidden(), JSON.stringify(invalid));
+    assert.equal(await page.locator('[data-gpio="4"]').getAttribute("data-wire"), "sda");
+  }
+  await restore({ fan: { ...fan, pwm: null } });
+  await page.locator("#fan-fields").waitFor();
   assert.ok(await page.locator("#save").isDisabled());
-  assert.equal(await page.locator('[data-gpio="4"]').getAttribute("data-wire"), "sda");
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator('[data-gpio="22"]').click();
+  assert.ok(await page.locator("#save").isEnabled());
   assert.equal(site.network.requests.filter((x) => x.method === "PUT").length, 0);
+});
+
+test("restored simulator pin conflicts stop requests until the wiring is repaired", async (t) => {
+  const site = await MockBrowser.open({ path: "/debug", modules: [configurationMock()] });
+  t.after(() => site.close());
+  const path = "/api/devices/picos/simulate";
+  site.network.use({
+    name: "Pico simulator",
+    routes: [{ path, method: "POST", respond: async ({ body }) => ({ json: await simulate(body) }) }],
+  });
+  const { page } = site;
+  const requests = () => site.network.requests.filter((request) => request.url.pathname === path).length;
+  await page.locator("#open-simulator").click();
+  const ran = page.locator("#sim-state", { hasText: "Ran " });
+  await ran.waitFor();
+  const initial = requests();
+  const catalog = wiringCatalog();
+  for (const [pwm, problem] of [
+    [catalog.defaults.fan.tach, "separate GPIO"],
+    [catalog.reserved[0], "radio pins"],
+  ] as const) {
+    await page.evaluate(`(()=>{
+      const key=Object.keys(localStorage).find(k=>k.includes('"diagram"')&&k.includes('"simulator"'));
+      const saved=JSON.parse(localStorage.getItem(key));
+      saved.wiring.fan.pwm=${pwm};
+      localStorage.setItem(key,JSON.stringify(saved));
+    })()`);
+    await page.reload();
+    await page.locator("#sim-state", { hasText: problem }).waitFor();
+    assert.equal(requests(), initial);
+  }
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator('[data-signal="pwm"]').click();
+  await page.locator(`[data-gpio="${catalog.defaults.fan.pwm}"]`).click();
+  await ran.waitFor();
+  assert.ok(requests() > initial);
 });

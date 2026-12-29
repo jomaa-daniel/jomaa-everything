@@ -26,6 +26,7 @@ interface Authorization {
   url: string;
   contentType: string;
   range: string;
+  ifMatch: string | undefined;
   body: string;
   expires: number;
   nonce: string;
@@ -148,6 +149,7 @@ export class Federation {
       claims.method !== req.method ||
       claims.url !== req.url ||
       claims.contentType !== (req.headers["content-type"] ?? "") ||
+      claims.ifMatch !== req.headers["if-match"] ||
       claims.range !== (req.headers.range ?? "") ||
       !Number.isSafeInteger(claims.expires) ||
       claims.expires <= now ||
@@ -189,6 +191,7 @@ export class Federation {
       url: path,
       contentType,
       range: req.headers.range ?? "",
+      ifMatch: req.headers["if-match"],
       body: hash(body),
       expires: this.now() + this.config.transport.delegationLifetimeSeconds * 1000,
       nonce: randomBytes(16).toString("hex"),
@@ -199,6 +202,7 @@ export class Federation {
       "accept-encoding": "identity",
     };
     if (contentType) headers["content-type"] = contentType;
+    if (claims.ifMatch !== undefined) headers["if-match"] = claims.ifMatch;
     if (claims.range) headers["range"] = claims.range;
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.transport.requestTimeoutSeconds * 1000)]);
     let response: Response;

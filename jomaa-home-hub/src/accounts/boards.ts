@@ -13,8 +13,6 @@ export class BoardShares {
   create(node: string, username: string | null, snapshot: string) {
     const invitation = username === null ? this.invites.issue([{ node, scopes: [ScopeId.Pico] }]) : null;
     if (username !== null) {
-      if (!this.db.prepare("SELECT 1 FROM accounts WHERE username=?").get(username))
-        throw new AccountError(404, "Account not found");
       this.db.prepare("INSERT OR IGNORE INTO account_grants VALUES (?,?,?)").run(username, node, ScopeId.Pico);
     }
     const id = randomBytes(16).toString("hex");

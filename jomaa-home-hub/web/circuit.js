@@ -1,3 +1,4 @@
+import { Signal } from "../dist/pico-pins.js";
 import { element, ground, sensorSupply } from "./ui/board/dom.js";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
@@ -45,10 +46,10 @@ export const rail = Object.freeze({
   ground,
   sensorSupply,
   analog: "analog",
-  tach: "tach",
-  pwm: "pwm",
-  sda: "sda",
-  scl: "scl",
+  tach: Signal.Tach,
+  pwm: Signal.Pwm,
+  sda: Signal.Sda,
+  scl: Signal.Scl,
 });
 const supplyNames = new Map([
   [rail.external, "DC +"],
@@ -207,6 +208,10 @@ export const picoParts = {
 };
 
 const splice = (name, branched) => ({
+  insertion: {
+    label: branched ? "Parallel branch" : name,
+    accepts: (conductor) => !branched || ![Signal.Tach, rail.analog].includes(conductor),
+  },
   name,
   inline: true,
   build(view, item) {
@@ -214,7 +219,9 @@ const splice = (name, branched) => ({
     if (branched) view.output("Branch", "branch", item.rail);
   },
 });
-const converter = (name, accepts, warning) => ({
+const powerInsertion = (label) => ({ label, accepts: (conductor) => conductor === rail.external });
+const converter = (name, label, accepts, warning) => ({
+  insertion: powerInsertion(label),
   oppositeTerminals: true,
   name,
   build: (view) => view.converter(),
@@ -233,14 +240,20 @@ export const components = {
     },
     measure: (reading) => reading.supply(),
   },
-  buck: converter("Buck converter", (source, output) => source > output, "Buck output must be lower."),
-  boost: converter("Boost converter", (source, output) => source < output, "Boost output must be higher."),
   switch: {
+    insertion: powerInsertion("Insert switch"),
     oppositeTerminals: true,
     name: "Slide switch",
     build: (view) => view.adjustable(),
     measure: (reading) => reading.switch(),
   },
+  buck: converter("Buck converter", "Insert buck", (source, output) => source > output, "Buck output must be lower."),
+  boost: converter(
+    "Boost converter",
+    "Insert boost",
+    (source, output) => source < output,
+    "Boost output must be higher.",
+  ),
   oled: {
     name: "I²C OLED",
     build: (view, item, model) => view.display(model),
@@ -255,6 +268,22 @@ export const components = {
   },
   fan: { name: picoParts.fan.name, build: (view) => view.fan(), measure: (reading) => reading.fan() },
 };
+
+export function validPart(item) {
+  if (
+    typeof item?.id !== "string" ||
+    !/^part-[0-9a-f-]+$/.test(item.id) ||
+    typeof item.kind !== "string" ||
+    !Object.hasOwn(components, item.kind)
+  )
+    return false;
+  const spec = components[item.kind];
+  if (item.rail === undefined) return !spec.inline && item.signal === undefined;
+  if (item.signal === undefined) {
+    if (!Object.values(rail).includes(item.rail)) return false;
+  } else if (item.signal !== item.rail || !Object.values(Signal).includes(item.signal)) return false;
+  return !!spec.insertion?.accepts(item.rail);
+}
 
 export function componentFor(part) {
   const key = part?.dataset.kind;

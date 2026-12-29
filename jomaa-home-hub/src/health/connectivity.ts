@@ -2,11 +2,7 @@ import type { GoveeLight } from "../govee.js";
 import type { Hub, DeviceTarget } from "../hub.js";
 import { settings } from "../settings.js";
 
-export enum CloudConnection {
-  Online = "online",
-  Offline = "offline",
-  Unknown = "unknown",
-}
+import { CloudConnection } from "./reporter-state.js";
 export interface ConnectionStatus {
   status: CloudConnection;
   checkedAt: number;

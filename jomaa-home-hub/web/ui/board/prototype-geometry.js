@@ -103,22 +103,18 @@ export function prototypeGeometry(model) {
   const endpoints = ({ from, to }) => [from, to].map((point) => name(point, true)).join(" → ");
 
   function placement(part, origin, target) {
-    if (onBoard(part)) {
-      const candidate = {
-        ...part,
-        x: part.x + Math.round(target.x - origin.x),
-        y: part.y + Math.round(target.y - origin.y),
+    return (turns) => {
+      if (onBoard(part))
+        return {
+          x: part.x + Math.round(target.x - origin.x),
+          y: part.y + Math.round(target.y - origin.y),
+        };
+      const body = footprintBody({ ...part, turns, x: 0, y: 0 }, library, pitchMillimeters);
+      return {
+        x: Math.round(target.x - x0 - body.x - body.width / 2),
+        y: Math.round(target.y - y0 - body.y - body.height / 2),
       };
-      return model.fits(candidate) ? candidate : null;
-    }
-    for (let turns = 0; turns < 4; turns++) {
-      const origin = { ...part, turns, x: 0, y: 0 };
-      const body = footprintBody(origin, library, pitchMillimeters);
-      const x = Math.round(target.x - x0 - body.x - body.width / 2);
-      const y = Math.round(target.y - y0 - body.y - body.height / 2);
-      const candidate = { ...part, turns, x, y };
-      if (model.fits(candidate)) return candidate;
-    }
+    };
   }
   function measurements(wire, index) {
     if (requiresMeasurement(wire)) return null;

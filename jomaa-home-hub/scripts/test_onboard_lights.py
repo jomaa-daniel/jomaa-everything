@@ -65,6 +65,12 @@ class RegistrationTest(unittest.TestCase):
             onboarding.register(self.layout, self.light, "desk-lamp", "Desk")
         self.assertEqual(self.layout["devices"], [])
 
+    def test_onboarding_rejects_duplicate_group_names_like_the_layout_editor(self):
+        self.layout["rooms"].append({"id": "office", "name": "Office", "members": []})
+        with self.assertRaisesRegex(HubError, "already exists"):
+            onboarding.register(self.layout, self.light, "other", "OFFICE")
+        self.assertEqual(self.layout["devices"], [])
+
     def test_distinct_endpoints_of_a_bridge_can_be_registered(self):
         lamp = {"id": "a", "name": "A", "driver": "matter", "nodeId": 7, "endpoint": 2}
         layout = onboarding.register(self.layout, lamp, None, None)
@@ -72,6 +78,15 @@ class RegistrationTest(unittest.TestCase):
         with self.assertRaisesRegex(HubError, "already registered as a"):
             onboarding.register(layout, {**lamp, "id": "c"}, None, None)
         self.assertEqual(len(layout["devices"]), 2)
+
+    def test_default_endpoint_matches_the_hub_layout_decoder(self):
+        lamp = {"id": "a", "name": "A", "driver": "matter", "nodeId": 7}
+        for endpoint in (None, 0):
+            with self.subTest(endpoint=endpoint):
+                layout = onboarding.register(self.layout, {**lamp, "endpoint": endpoint}, None, None)
+                onboarding.validate_layout(HUB_DIR, layout)
+                with self.assertRaisesRegex(HubError, "already registered"):
+                    onboarding.register(layout, {**lamp, "id": "other"}, None, None)
 
     def test_nonlights_missing_controls_and_bad_temperature_ranges_are_rejected(self):
         cases = [

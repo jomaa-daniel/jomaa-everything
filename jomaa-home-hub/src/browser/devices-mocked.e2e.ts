@@ -216,7 +216,26 @@ test("discovery can close or open enrollment, which can cancel or issue a mock c
   await page.locator("#enroll-name").fill("Basement reporter");
   await page.locator("#enroll-id").fill("basement-fixture");
   await page.locator("#enroll-interval").fill("90");
-  await page.getByRole("button", { name: "Create credential", exact: true }).click();
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/devices/enroll*", async (route) => {
+    await waiting;
+    await route.fallback();
+  });
+  const create = page.getByRole("button", { name: "Create credential", exact: true });
+  try {
+    await create.click();
+    assert.ok(await create.isDisabled());
+    for (const field of ["enroll-name", "enroll-id", "enroll-interval", "cancel-enroll"])
+      assert.ok(await page.locator("#" + field).isDisabled());
+    await page.keyboard.press("Escape");
+    assert.ok(await page.locator("#enroll-dialog").isVisible());
+    await page.evaluate('document.getElementById("enroll-form").requestSubmit()');
+  } finally {
+    release();
+  }
   await page.locator("#credential-dialog").waitFor();
   assert.equal(await page.locator("#credential-value").inputValue(), "fixture-issued-credential");
   const [download] = await Promise.all([

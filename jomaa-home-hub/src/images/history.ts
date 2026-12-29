@@ -13,7 +13,7 @@ import {
 
 /** Owns persisted runs. Request credentials never enter a run. */
 export class ImageHistory {
-  readonly #runs = new Map<string, ImageVerification>();
+  #runs = new Map<string, ImageVerification>();
   constructor(
     private readonly path: string | null,
     private readonly limit: number,
@@ -65,17 +65,20 @@ export class ImageHistory {
     return { targets: items, activeRunId: runs.find((r) => !terminal(r.status))?.id ?? null, pollMilliseconds };
   }
   #flush() {
+    const retained = new Map(this.#runs);
     const counts = new Map<string, number>();
     for (const run of Array.from(this.#runs.values()).reverse()) {
       const board = run.board;
       const count = 1 + (counts.get(board) ?? 0);
       counts.set(board, count);
-      if (count > this.limit && terminal(run.status)) this.#runs.delete(run.id);
+      if (count > this.limit && terminal(run.status)) retained.delete(run.id);
     }
-    if (this.path === null) return;
-    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-    const next = this.path + ".new";
-    writeFileSync(next, JSON.stringify(Array.from(this.#runs.values(), (run) => run.snapshot())), { mode: 0o600 });
-    renameSync(next, this.path);
+    if (this.path !== null) {
+      mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+      const next = this.path + ".new";
+      writeFileSync(next, JSON.stringify(Array.from(retained.values(), (run) => run.snapshot())), { mode: 0o600 });
+      renameSync(next, this.path);
+    }
+    this.#runs = retained;
   }
 }

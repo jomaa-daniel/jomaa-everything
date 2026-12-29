@@ -1,6 +1,14 @@
 import { accessDenied } from "./json-client.js";
 import { monitorRuns, active, reportRun, updateInventory } from "./ui/imaging/runs.js";
-import { Panel, BootMode, canEdit, canFlash, flashOptions, imageSelection } from "./ui/imaging/selection.js";
+import {
+  Panel,
+  BootMode,
+  canEdit,
+  canFlash,
+  flashOptions,
+  imageSelection,
+  wifiChoice,
+} from "./ui/imaging/selection.js";
 export { Panel, BootMode, usesWifi, canFlash, selectedFeatures, missingFeatureChoice } from "./ui/imaging/selection.js";
 
 function initialState() {
@@ -19,6 +27,7 @@ function initialState() {
 function beginInspection(target) {
   return {
     target,
+    inspection: Symbol(),
     features: [],
     selected: new Set(),
     phase: Panel.loading,
@@ -162,8 +171,8 @@ export class PicoController {
     if (!canEdit(this.state)) return;
     this.#patchPanel({ selected: this.state.panel.selected.change(id, checked) });
   }
-  setWifi({ ssid, transport, reuseWifi }) {
-    if (canEdit(this.state)) this.#patchPanel({ ssid, transport, reuseWifi });
+  setWifi(choice) {
+    if (canEdit(this.state)) this.#patchPanel(wifiChoice(this.state.panel, choice));
   }
   flash(password) {
     if (!canFlash(this.state)) return;
@@ -176,7 +185,7 @@ export class PicoController {
       (run) => this.#submitted(run),
       (error) => {
         if (this.#restricted(error)) return;
-        if (this.state.panel?.target.id === id) this.#patchPanel({ message: error.message });
+        if (this.state.panel?.inspection === panel.inspection) this.#patchPanel({ message: error.message });
         void this.refresh();
       },
       () => this.#update({ submitting: false }),

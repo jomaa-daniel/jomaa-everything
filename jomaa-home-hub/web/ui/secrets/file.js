@@ -28,7 +28,19 @@ export class SecretFile {
     }));
   }
   get changes() {
-    return [...this.#changes].map(([key, change]) => ({ key, ...change }));
+    return [...this.#changes.values()];
+  }
+  matches(changes) {
+    return changes.length === this.count && changes.every((change) => this.#changes.get(change.key) === change);
+  }
+  acknowledge(changes) {
+    for (const change of changes) {
+      if (this.#changes.get(change.key) === change) this.#changes.delete(change.key);
+      this.hide(change.key);
+    }
+  }
+  canReveal(key) {
+    return this.exists && !this.#changes.has(key) && this.#summary.keys.some((entry) => entry.key === key);
   }
   show(key, value) {
     this.#reveals.set(key, value);
@@ -43,11 +55,11 @@ export class SecretFile {
     this.#editing = undefined;
   }
   keep(key, value) {
-    this.#changes.set(key, { value });
+    this.#changes.set(key, Object.freeze({ key, value }));
     this.cancel();
   }
   remove(key) {
-    this.#changes.set(key, { delete: true });
+    this.#changes.set(key, Object.freeze({ key, delete: true }));
     this.cancel();
   }
   undo(key) {

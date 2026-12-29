@@ -2,6 +2,7 @@ import { BootMode } from "../imaging/selection.js";
 import { online } from "../../../dist/health/reporter-state.js";
 import { RequestScope } from "/home/request-scope.js";
 import { BoardSelection } from "./board.js";
+import { WiringDraft } from "/debug/wiring-draft.js";
 import { BoardStorage, simulatorKey } from "./storage.js";
 import { denied } from "./dom.js";
 import { example } from "./examples.js";
@@ -239,10 +240,16 @@ export class BoardSession {
   openExample(reset = false, display = false) {
     if (!this.catalog || this.pending) return;
     const stored = this.shared?.drawing ?? (!reset && this.storage.load(this.storage.drawingKey(simulatorKey, false)));
-    const drawing = stored?.wiring ? stored : example(this.catalog, display);
+    let drawing = stored;
+    if (!this.shared && stored && !WiringDraft.restorable(stored.wiring, this.catalog)) {
+      if (!confirm("The simulator wiring is invalid. Replace this drawing with the example?")) return;
+      drawing = null;
+    }
+    drawing ||= example(this.catalog, display);
+    const selection = BoardSelection.example(this.catalog, drawing, this.shared);
     this.view.leaveSelection();
     this.#scope.reset();
-    this.selection = BoardSelection.example(this.catalog, drawing, this.shared);
+    this.selection = selection;
     if (!this.shared) this.storage.select(simulatorKey);
     this.view.selected();
     this.view.example(drawing, display);

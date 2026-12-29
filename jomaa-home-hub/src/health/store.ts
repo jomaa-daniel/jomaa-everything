@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { domain } from "../domain-settings.js";
+import { PicoDebug } from "./pico-debug.js";
 import { PicoConfigurations } from "./pico-configuration.js";
 import { FanStore } from "./fan.js";
 import { I2CStore } from "./i2c.js";
@@ -13,6 +14,7 @@ export class HealthStore {
   readonly #db: DatabaseSync;
   readonly #credentials: Credentials;
   readonly #history: ReporterHistory;
+  readonly debug = new PicoDebug(this);
   readonly i2c: I2CStore;
   readonly fan: FanStore;
   readonly configurations: PicoConfigurations;
@@ -32,7 +34,7 @@ export class HealthStore {
       this.#history = new ReporterHistory(this.#db, this.#credentials, now);
       this.i2c = new I2CStore(this.#db, device, now);
       this.fan = new FanStore(this.#db, device, now);
-      this.configurations = new PicoConfigurations(this.#db, device);
+      this.configurations = new PicoConfigurations(this.#db, device, this.debug);
       this.prune();
     } catch (error) {
       this.#db.close();
@@ -52,10 +54,14 @@ export class HealthStore {
     this.#credentials.authenticate(id, token);
   }
   revoke(id: string) {
-    return this.#credentials.revoke(id);
+    const device = this.#credentials.revoke(id);
+    this.debug.retire(id);
+    return device;
   }
   rotate(id: string) {
-    return this.#credentials.rotate(id);
+    const issued = this.#credentials.rotate(id);
+    this.debug.retire(id);
+    return issued;
   }
   record(id: string, body: Record<string, unknown>) {
     return this.#history.record(id, body);
@@ -72,8 +78,8 @@ export class HealthStore {
   }
   #board(device: ManagedDevice) {
     const { id, name, status, latest } = device;
-    const configuration = this.configurations.get(id);
-    const uniqueId = configuration?.uniqueId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
+    const { configuration, uniqueId: reportedId } = this.configurations.inventory(id);
+    const uniqueId = reportedId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
     return {
       id,
       name,
@@ -105,6 +111,7 @@ export class HealthStore {
     this.i2c.prune(cutoff);
   }
   close() {
+    this.debug.close();
     this.#db.close();
   }
 }

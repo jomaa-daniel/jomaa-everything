@@ -1,18 +1,26 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { refusal, type Access } from "../accounts.js";
-import { isHTTPS, LoginLimiter, clientIP } from "../limiter.js";
+import { isHTTPS } from "../limiter.js";
 import type { Log } from "../log.js";
 import type { MatterAdmin } from "../matter/nodes.js";
 import type { Hub } from "../hub.js";
 import type { Organization } from "../../organization.js";
 import { DeviceIdentity } from "../../layout/identity.js";
-import { HealthError, type HealthStore } from "./store.js";
+import { HealthError, type HealthStore } from "../../health/store.js";
 import { settings } from "../settings.js";
 import { wiringCatalog } from "../pico-wiring.js";
 import { requestBody } from "../../request-body.js";
 import { simulate } from "./pico-simulator.js";
-import { PicoDebug } from "./pico-debug.js";
+import { heartbeatRoute, reportRoutes, ReportReceiver } from "../../health/http.js";
+import { decodeParam } from "../../http/router.js";
 import { Connectivity } from "./connectivity.js";
+
+function reportTarget(path: string) {
+  const match = /^\/api\/devices\/([^/]+)(\/.+)$/.exec(path);
+  if (!match) return null;
+  const route = reportRoutes.find((item) => item.path === match[2]);
+  return route ? { route, id: match[1] ?? "" } : null;
+}
 
 /** Serves device health to sessions with the devices scope, while pings use only device credentials. */
 export class HealthHttp {
@@ -20,13 +28,11 @@ export class HealthHttp {
   static capability(req: IncomingMessage): "devices" | null | undefined {
     const path = new URL(req.url ?? "/", "http://hub").pathname;
     if (path !== "/api/devices" && !path.startsWith("/api/devices/")) return undefined;
-    if (req.method === "POST" && /^\/api\/devices\/[^/]+\/(health|i2c|fan\/report|configuration\/report)$/.test(path))
-      return null;
+    if (req.method === "POST" && reportTarget(path)) return null;
     return "devices";
   }
 
-  readonly #limiter = new LoginLimiter();
-  readonly #debug: PicoDebug;
+  readonly #receiver: ReportReceiver;
   readonly #connectivity: Connectivity;
   constructor(
     private readonly store: HealthStore,
@@ -35,7 +41,7 @@ export class HealthHttp {
     private readonly hub: Hub,
     private readonly organization: Pick<Organization, "assignedType" | "groups">,
   ) {
-    this.#debug = new PicoDebug(store);
+    this.#receiver = new ReportReceiver(store, log);
     this.#connectivity = new Connectivity(hub);
   }
 
@@ -43,45 +49,18 @@ export class HealthHttp {
   async handle(
     req: IncomingMessage,
     res: ServerResponse,
+    signal: AbortSignal,
     access: Access,
     currentAccess: () => Access = () => access,
   ): Promise<boolean> {
     const url = new URL(req.url ?? "/", "http://hub");
     if (url.pathname !== "/api/devices" && !url.pathname.startsWith("/api/devices/")) return false;
     res.setHeader("Cache-Control", "no-store");
-    const ping = /^\/api\/devices\/([^/]+)\/(health|i2c|fan\/report|configuration\/report)$/.exec(url.pathname);
-    if (ping && (ping[2] === "health" || req.method === "POST")) {
+    const target = reportTarget(url.pathname);
+    if (target && (target.route === heartbeatRoute || req.method === "POST")) {
       if (req.method !== "POST") throw new HealthError(405, "method not allowed");
-      // Forwarded HTTPS is trusted only from the existing local tunnel (limiter.ts).
-      if (!isHTTPS(req)) throw new HealthError(426, "device health reports require HTTPS");
-      const client = clientIP(req);
-      if (!this.#limiter.allow(client).ok) throw new HealthError(429, "too many invalid device credentials");
-      const id = decodeURIComponent(ping[1] ?? "");
-      try {
-        const authorization = req.headers.authorization;
-        this.store.authenticate(id, authorization?.startsWith("Bearer ") ? authorization.slice(7) : "");
-      } catch (err) {
-        this.#limiter.fail(client);
-        throw err;
-      }
-      if (ping[2] === "configuration/report") {
-        const { debug, ...report } = await body(req);
-        const command = this.store.configurations.report(id, report);
-        json(res, 200, {
-          ok: true,
-          ...command,
-          debug: this.#debug.report(id, debug, String(report["installId"]), command.revision),
-        });
-      } else if (ping[2] === "fan/report") {
-        json(res, 200, this.store.fan.record(id, await body(req)));
-      } else if (ping[2] === "i2c") {
-        const result = this.store.i2c.record(id, await body(req, settings.i2c.maxRequestBytes));
-        json(res, 200, { ok: true, duplicate: result.duplicate });
-      } else {
-        const result = this.store.record(id, await body(req));
-        if (result.registered) this.log.info("health device registered", { deviceId: id });
-        json(res, result.registered ? 201 : 200, { ok: true, ...result });
-      }
+      const result = await this.#receiver.receive(target.route, decodeParam(target.id), { req, res, signal });
+      json(res, res.statusCode, result);
       return true;
     }
     if (access === "signed-out") throw new HealthError(401, "sign in first");
@@ -135,7 +114,7 @@ export class HealthHttp {
     const debug = /^\/api\/devices\/([^/]+)\/debug$/.exec(url.pathname);
     if (debug) {
       if (req.method !== "POST") throw new HealthError(405, "method not allowed");
-      json(res, 200, this.#debug.view(decodeURIComponent(debug[1] ?? "")));
+      json(res, 200, this.store.debug.view(decodeURIComponent(debug[1] ?? "")));
       return true;
     }
     const configuration = /^\/api\/devices\/([^/]+)\/configuration$/.exec(url.pathname);
@@ -143,7 +122,9 @@ export class HealthHttp {
       const id = decodeURIComponent(configuration[1] ?? "");
       if (req.method === "GET") json(res, 200, { configuration: this.store.configurations.get(id) });
       else if (req.method === "PUT")
-        json(res, 202, { configuration: this.store.configurations.write(id, await body(req)) });
+        json(res, 202, {
+          configuration: this.store.configurations.write(id, await body(req), req.headers["if-match"]),
+        });
       else throw new HealthError(405, "method not allowed");
       return true;
     }

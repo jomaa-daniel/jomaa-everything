@@ -141,7 +141,7 @@ test("a health-only viewer cannot start a cloud device rename that requires mana
     groups: [],
     devices: [],
     matterNodes: [],
-    goveeDevices: [{ id: "lamp", name: "Lamp", groups: [], capabilities: ["Power"] }],
+    goveeDevices: [{ id: "lamp", name: "Lamp", status: "online", groups: [], capabilities: ["Power"] }],
   });
   const [device] = controller.catalog.devices;
   assert.equal(device.profile.canRename(controller.access), false);
@@ -180,4 +180,41 @@ test("health access permits a reporter rename and refuses a cloud light rename",
   await controller.save(reporter.rename({ id: "desk" }, "Office"), hooks);
   await controller.save(cloud.rename({ key: "target:lamp" }, "Lamp"), hooks);
   assert.deepEqual(writes, [{ path: "/api/devices/desk", method: "PATCH", body: { name: "Office" } }]);
+});
+
+import { Workspace } from "./ui/devices/workspace.js";
+
+test("losing device health access removes the now hidden status filter", async (t) => {
+  globalThis.location = { hash: "" };
+  t.after(() => delete globalThis.location);
+  let actor = owner;
+  const controller = manage({
+    session: async () => actor,
+    catalog: async () => ({
+      ...empty,
+      devices: [{ source: "govee", key: "target:lamp", name: "Lamp", groupIds: [], capabilities: [] }],
+    }),
+  });
+  const workspace = new Workspace(controller, emptyFilters);
+  await controller.load(() => {});
+  workspace.filters.status = "offline";
+  actor = { owner: false, scopes: ["manage"] };
+  await controller.load(() => {});
+  assert.equal(workspace.visible().length, 1);
+  assert.equal(workspace.filters.status, null);
+});
+
+test("an invalid connection report cannot replace the previous inventory", () => {
+  const catalog = new DeviceCatalog();
+  const data = { groups: [], devices: [], goveeDevices: [{ id: "lamp", status: "unknown" }], matterNodes: [] };
+  catalog.loadHealth(data);
+  const saved = catalog.devices;
+  for (const invalid of [
+    { goveeDevices: [{ id: "lamp", status: "pending" }] },
+    { devices: [{ id: "fan", status: "unknown" }] },
+    { matterNodes: [{ nodeId: 2, available: "false" }] },
+  ]) {
+    assert.throws(() => catalog.loadHealth({ ...data, ...invalid }), /invalid/i);
+    assert.equal(catalog.devices, saved);
+  }
 });

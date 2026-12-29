@@ -1,3 +1,4 @@
+import { accountCreatedAt } from "../accounts/creation.js";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -161,10 +162,15 @@ export class Accounts {
   }
 
   /** A one-use invitation or an existing account owns each immutable copy. */
-  shareBoard(node: string, username: string | null, snapshot: string) {
-    if (username !== null && !this.account(username)) throw new AccountError(404, "Account not found");
+  shareBoard(node: string, username: string | null, snapshot: string, createdAt?: number) {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
+      if (username !== null) {
+        const selected = this.account(username);
+        if (createdAt !== undefined && createdAt !== selected?.createdAt)
+          throw new AccountError(412, "Board recipient changed");
+        if (!selected) throw new AccountError(404, "Account not found");
+      }
       const invitation = username === null ? this.createInvite([{ node, scopes: ["pico"] }]) : null;
       if (username !== null)
         this.#db.prepare("INSERT OR IGNORE INTO account_grants VALUES (?, ?, 'pico')").run(username, node);
@@ -321,7 +327,7 @@ export class Accounts {
       const invite = this.checkInvite(token);
       if (this.#db.prepare("SELECT 1 FROM accounts WHERE username=?").get(name))
         throw new AccountError(409, "That username is taken");
-      const createdAt = this.now();
+      const createdAt = accountCreatedAt(this.#db, name, this.now());
       this.#db.prepare("INSERT INTO accounts VALUES (?, ?, ?)").run(name, hash, createdAt);
       for (const grant of invite.grants)
         for (const scope of grant.scopes)

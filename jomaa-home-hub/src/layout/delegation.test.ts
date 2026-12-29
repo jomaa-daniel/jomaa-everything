@@ -30,7 +30,7 @@ test("production delegation and the shared management handler read the same requ
       .authenticate(req, ScopeId.Manage)
       .then(async () => {
         const body = await readBody(req);
-        res.end(body.string("name"));
+        res.end((body.string("name") ?? "") + String(req.headers["if-match"]));
       })
       .catch(() => {
         res.writeHead(400);
@@ -46,9 +46,9 @@ test("production delegation and the shared management handler read the same requ
   });
   const response = await fetch(origin + path, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "if-match": '"13"' },
     body: JSON.stringify({ action: "group.create", name: "Office" }),
   });
   assert.equal(response.status, 200);
-  assert.equal(await response.text(), "Office");
+  assert.equal(await response.text(), 'Office"13"');
 });

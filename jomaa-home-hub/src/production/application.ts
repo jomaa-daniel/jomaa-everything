@@ -6,14 +6,13 @@ import { catalog } from "./nodes.js";
 import { loadConfig } from "./config.js";
 import { GoveeClient, defaultBaseURL } from "./govee.js";
 import { Hub } from "./hub.js";
-import { HealthStore } from "./health/store.js";
+import type { HealthStore } from "../health/store.js";
 import type { Organization } from "../organization.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
-import { deploySettings, releaseRoot, settings } from "./settings.js";
-import { EnvFiles } from "./secrets.js";
+import { deploySettings, settings } from "./settings.js";
+import type { SecretsAdmin } from "./api.js";
 import { DeployWorkflow, GitHubCli } from "./redeploy.js";
-import { fileURLToPath } from "node:url";
 
 import type { PicoRuns } from "../picos.js";
 import type { MatterAdmin, MatterNodes } from "./matter/nodes.js";
@@ -30,14 +29,13 @@ export function production(
   password: string,
   goveeKey: string,
   besideHealth: (name: string) => string,
-  healthPath: string,
-  retention: number,
+  health: HealthStore,
   management: Management,
   organization: Organization,
+  files: SecretsAdmin["files"],
 ) {
   const cfg = loadConfig(cliOptions.config);
   const govee = new GoveeClient(goveeKey, process.env["GOVEE_BASE_URL"] || defaultBaseURL);
-  const store = life.own(new HealthStore(healthPath, retention));
   const people = life.own(new Accounts(besideHealth(settings.accounts.databaseFile)));
   const followed = life.own(new Clicks(besideHealth(settings.prefetch.databaseFile)));
   const hub = Hub.build(cfg, govee, matter);
@@ -51,11 +49,11 @@ export function production(
     log,
     {
       cameras: Cameras.load(),
-      health: store,
+      health,
       management,
       organization,
       secrets: {
-        files: new EnvFiles(fileURLToPath(releaseRoot), settings.secrets.envFiles, deploySettings.hubPasswordMinLength),
+        files,
         workflow: new DeployWorkflow({
           api: deploySettings.githubApi,
           repo: deploySettings.repo,
@@ -68,6 +66,6 @@ export function production(
     },
     federation,
   );
-  management.changes.attach(hub);
+  management.attach(hub);
   return api;
 }

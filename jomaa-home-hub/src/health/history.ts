@@ -39,6 +39,7 @@ export class ReporterHistory {
       const nextIntervalSeconds = device.intervalSeconds;
       if (typeof boot?.["sequence"] === "number" && ping.sequence <= boot["sequence"])
         return { duplicate: true, registered: false, nextIntervalSeconds };
+      if (boot && device.latest?.bootId !== ping.bootId) throw new HealthError(409, "This boot has been replaced");
       const now = this.now();
       if (device.lastSeen !== null && now - device.lastSeen < domain.health.reportMinimumMs)
         throw new HealthError(429, "health reports must be at least five seconds apart");

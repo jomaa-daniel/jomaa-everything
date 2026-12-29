@@ -27,14 +27,18 @@ export function throughTunnel(request: IncomingMessage) {
   return forwarded(request, "cf-connecting-ip") !== undefined;
 }
 
-export function visitorScheme(request: IncomingMessage): "http" | "https" | null {
+export enum VisitorScheme {
+  Plain = "http",
+  Secure = "https",
+}
+export function visitorScheme(request: IncomingMessage): VisitorScheme | null {
   const raw = forwarded(request, "cf-visitor");
   if (!raw) return null;
   try {
     const metadata = parseJson(raw);
     if (isObject(metadata)) {
       const scheme = metadata["scheme"];
-      if (scheme === "http" || scheme === "https") return scheme;
+      if (scheme === VisitorScheme.Plain || scheme === VisitorScheme.Secure) return scheme;
     }
   } catch {
     return null;
@@ -42,5 +46,5 @@ export function visitorScheme(request: IncomingMessage): "http" | "https" | null
   return null;
 }
 export function isHTTPS(req: IncomingMessage) {
-  return req.socket instanceof TLSSocket || visitorScheme(req) === "https";
+  return req.socket instanceof TLSSocket || visitorScheme(req) === VisitorScheme.Secure;
 }

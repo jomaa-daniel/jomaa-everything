@@ -1,11 +1,14 @@
-import { element } from "../dom.js";
-import { grantsFor } from "./directory.js";
+import { element, notify } from "../dom.js";
 
 function homePicker({ scope, homes }, grants, identity) {
   const select = element("select");
   select.dataset.scope = scope.id;
   select.setAttribute("aria-label", `${identity} ${scope.name} home`);
-  select.append(new Option("No access", ""), ...homes.map((home) => new Option(home.name, home.id)));
+  const options = new Map([
+    [new Option("No access", ""), null],
+    ...homes.map((home) => [new Option(home.name, home.id), home]),
+  ]);
+  select.append(...options.keys());
   const assigned = grants.filter((grant) => grant.scopes.includes(scope.id));
   if (assigned.length === 1) select.value = assigned[0].node;
   if (assigned.length > 1) {
@@ -18,10 +21,10 @@ function homePicker({ scope, homes }, grants, identity) {
   return {
     label,
     control: select,
-    choice: () => ({ scope: scope.id, node: select.value }),
+    choice: () => ({ scope, home: options.get(select.selectedOptions[0]) }),
     save: () => {
-      const saved = select.value;
-      return () => (select.value = saved);
+      const saved = select.selectedIndex;
+      return () => (select.selectedIndex = saved);
     },
   };
 }
@@ -38,7 +41,7 @@ function permission(scope, home, grants, prefix) {
   return {
     label,
     control: box,
-    choice: () => ({ scope: scope.id, node: box.checked ? home.id : null }),
+    choice: () => ({ scope, home: box.checked ? home : null }),
     save: () => {
       const saved = box.checked;
       return () => (box.checked = saved);
@@ -46,8 +49,8 @@ function permission(scope, home, grants, prefix) {
   };
 }
 
-export function bindGrants(container, options, grants, identity, prefix, commit) {
-  const choices = options.flatMap((option) =>
+export function bindGrants(container, directory, grants, identity, prefix, commit) {
+  const choices = directory.options.flatMap((option) =>
     option.single
       ? [homePicker(option, grants, identity)]
       : option.homes.map((home) => permission(option.scope, home, grants, prefix)),
@@ -61,8 +64,11 @@ export function bindGrants(container, options, grants, identity, prefix, commit)
     item.control.onchange = async () => {
       lock(true);
       try {
-        if (await commit(grantsFor(choices.map((item) => item.choice())))) restore = item.save();
+        if (await commit(directory.grantsFor(choices.map((item) => item.choice())))) restore = item.save();
         else restore();
+      } catch (error) {
+        restore();
+        notify(error.message);
       } finally {
         lock(false);
       }

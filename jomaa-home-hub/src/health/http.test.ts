@@ -282,9 +282,15 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       (await call(configurationPath, "PUT", wiring, admin, false, { Origin: "https://attacker.invalid" })).status,
       403,
     );
-    const configuration = await call(configurationPath, "PUT", wiring, admin);
+    const expectedWiring = { "If-Match": `"${configurationReport.installId}.0"` };
+    const configuration = await call(configurationPath, "PUT", wiring, admin, false, expectedWiring);
     assert.equal(configuration.status, 202);
     assert.equal(store.configurations.get("pico-api")?.revision, 1);
+    const saved = store.configurations.get("pico-api");
+    for (const headers of [expectedWiring, { "If-Match": `"${"b".repeat(32)}.1"` }, { "If-Match": "invalid" }]) {
+      assert.equal((await call(configurationPath, "PUT", wiring, admin, false, headers)).status, 412);
+      assert.deepEqual(store.configurations.get("pico-api"), saved);
+    }
     await call(configurationPath + "/report", "POST", { ...configurationReport, appliedRevision: 1 }, token);
     assert.equal(store.configurations.get("pico-api")?.appliedRevision, 1);
     assert.equal((await call("/api/devices/picos", "GET", undefined, guest)).status, 200);
@@ -304,6 +310,18 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       bootId: ping.bootId,
       samples: [sample, [1, 100, null, null, "No response", 65535, 25000, 4, 1, null]],
     };
+    const delayed = await call(configurationPath + "/report", "POST", { ...configurationReport, debug: batch }, token);
+    assert.equal(delayed.status, 200);
+    assert.equal(delayed.body["debug"], null);
+    const changed = { ...wiring, sensor: { ...wiring.sensor, enabled: true, sda: 8, scl: 9 } };
+    const conflicting = await call(
+      configurationPath + "/report",
+      "POST",
+      { ...configurationReport, appliedRevision: 1, wiring: changed, debug: batch },
+      token,
+    );
+    assert.equal(conflicting.status, 409);
+    assert.deepEqual((await call(debugPath, "POST", {}, admin)).body["samples"], []);
     assert.equal((await debugReport({ ...batch, samples: [[0, 1]] })).status, 400);
     await debugReport({ ...batch, bootId: "old" });
     assert.deepEqual((await call(debugPath, "POST", {}, admin)).body["samples"], []);
@@ -526,6 +544,10 @@ await test("device inventory includes registered Matter nodes without issuing Pi
     "Content-Type": "application/json",
   };
   try {
+    for (const id of ["0", "01", "-1", "9007199254740992"]) {
+      const response = await fetch(origin + "/api/matter/nodes/" + id, { method: "DELETE", headers });
+      assert.equal(response.status, 400);
+    }
     const registration = await fetch(origin + "/api/matter/register", {
       method: "POST",
       headers,

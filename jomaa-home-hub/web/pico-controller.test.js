@@ -365,3 +365,59 @@ test("USB inventory and run reads reject invalid imaging states before rendering
   await assert.rejects(gateway.inventory());
   await assert.rejects(gateway.flash("A", {}));
 });
+
+test("unknown radios cannot be restored or submitted from an edited panel", async () => {
+  const f = fixture();
+  const { controller } = f;
+  await load(f, [target("A")]);
+  await open(f, "A", { features: ["wifi"], wifi: { ...savedWifi, transport: "unknown" } });
+  assert.equal(canFlash(controller.state), false);
+  await open(f, "A", { features: ["wifi"], wifi: null });
+  controller.setWifi({ ssid: savedWifi.ssid, transport: "unknown", reuseWifi: false });
+  assert.equal(canFlash(controller.state), false);
+  assert.equal(controller.flash(""), undefined);
+  controller.setWifi({ ...savedWifi, reuseWifi: false });
+  assert.equal(canFlash(controller.state), true);
+  const flashing = controller.flash("");
+  const request = f.next("flash", "A");
+  assert.deepEqual(request.params[1].wifi, { ...savedWifi, password: "" });
+  request.resolve(imageRun("A", "queued"));
+  await flashing;
+});
+
+test("an old flash error cannot overwrite a new inspection of the same target", async () => {
+  const f = fixture();
+  const { controller } = f;
+  await load(f, [target("A")]);
+  await open(f, "A");
+  const flashing = controller.flash("");
+  const request = f.next("flash", "A");
+  controller.close();
+  await open(f, "A");
+  request.reject(new Error("Old request failed"));
+  await flashing;
+  assert.equal(controller.state.panel.message, "");
+  f.next("inventory").resolve(result([target("A")]));
+});
+
+test("Pico save acknowledgement compares actual wiring across serialization order", async () => {
+  const { WiringSave, pending } = await import("./wiring-save.js");
+  const { wiringCatalog } = await import("../dist/pico-wiring.js");
+  const wiring = wiringCatalog().defaults;
+  const reportedWiring = Object.fromEntries(
+    Object.entries(wiring)
+      .reverse()
+      .map(([key, value]) => [key, Object.fromEntries(Object.entries(value).reverse())]),
+  );
+  const save = new WiringSave();
+  const queued = { installId: "A", revision: 1, appliedRevision: 0, wiring, reportedWiring };
+  save.observe(queued);
+  const confirmed = { ...queued, appliedRevision: 1 };
+  assert.equal(pending(confirmed), false);
+  assert.equal(save.observe(confirmed), true);
+  assert.equal(save.observe(confirmed), false);
+  reportedWiring.fan.enabled = !wiring.fan.enabled;
+  assert.equal(pending(confirmed), true);
+  save.observe(queued);
+  assert.equal(save.observe({ ...confirmed, installId: "B", reportedWiring: wiring }), false);
+});

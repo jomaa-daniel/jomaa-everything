@@ -1,7 +1,7 @@
 import { wiringCatalog } from "./pico-wiring.js";
 import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -491,4 +491,26 @@ test("a failed function cannot be overwritten by a later success", async () => {
   await tick();
   assert.equal(runs.get(run.id).status, "failed");
   assert.equal(runs.get(run.id).checks[0]?.message, "Not installed");
+});
+
+test("a failed history save leaves the last verified image in memory and on disk", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "pico-history-"));
+  t.after(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const file = join(directory, "runs.json");
+  const imager = new Imager();
+  const settings = { ...imageSettings(), historyLimit: 1 };
+  const runs = new PicoRuns(imager, settings, file);
+  const request = { features: ["temperature"], wifi: null };
+  const run = await runs.start(target.id, request);
+  imager.events = passedTemperature;
+  imager.release();
+  await tick();
+  const before = readFileSync(file, "utf8");
+  mkdirSync(file + ".new");
+  await assert.rejects(runs.start(target.id, request));
+  assert.equal(imager.calls.length, 1);
+  assert.equal(readFileSync(file, "utf8"), before);
+  assert.equal(runs.get(run.id).status, "passed");
 });

@@ -32,6 +32,7 @@ export class Workspace {
     this.tab = tab.allowed(this.owner.access) ? tab : panels.devices;
   }
   visible() {
+    if (!this.owner.access.health) this.filters.status = null;
     const rows = this.owner.catalog.visible(this.search, this.filters);
     if (!rows.some((row) => row.key === this.selected)) this.select(rows[0]?.key ?? null);
     return rows;

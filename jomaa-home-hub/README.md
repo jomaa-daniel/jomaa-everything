@@ -311,6 +311,11 @@ The locally managed Cloudflare tunnel also routes hostname `jomaa.org`, paths `/
 points to the same tunnel as `hub.jomaa.org`. The apex `/` redirects to `/home`;
 the hub subdomain's `/` opens Devices.
 
+The preview Accounts page sends the selected account’s quoted creation time
+in `If-Match` when it changes grants or deletes the account. A stale tag
+returns HTTP 412. The page reloads the directory without replaying the edit.
+Requests without a tag address the current holder of the username.
+
 ## Device organization
 
 `https://jomaa.org/manage` manages custom device types, groups, and assignments

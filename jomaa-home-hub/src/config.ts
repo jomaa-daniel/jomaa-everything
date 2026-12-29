@@ -94,15 +94,12 @@ function parseDevice(raw: unknown, i: number): DeviceConfig {
       if (nodeId <= 0) {
         throw new JsonShapeError(`matter device ${JSON.stringify(id)} needs nodeId`);
       }
-      return {
-        driver,
-        id,
-        name,
-        nodeId,
-        endpoint: f.int("endpoint") || domain.matter.endpoint,
-        minKelvin: f.int("minKelvin") || domain.matter.minKelvin,
-        maxKelvin: f.int("maxKelvin") || domain.matter.maxKelvin,
-      };
+      const endpoint = f.int("endpoint") || domain.matter.endpoint;
+      const minKelvin = f.int("minKelvin") || domain.matter.minKelvin;
+      const maxKelvin = f.int("maxKelvin") || domain.matter.maxKelvin;
+      if (endpoint < 1) throw new JsonShapeError("Invalid Matter endpoint");
+      if (minKelvin <= 0 || maxKelvin <= minKelvin) throw new JsonShapeError("Invalid Matter white range");
+      return { driver, id, name, nodeId, endpoint, minKelvin, maxKelvin };
     }
     default:
       throw new JsonShapeError(`device ${JSON.stringify(id)} has unknown driver ${JSON.stringify(driver)}`);

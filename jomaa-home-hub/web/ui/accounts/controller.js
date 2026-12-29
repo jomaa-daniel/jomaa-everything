@@ -1,4 +1,4 @@
-import { AccountDirectory, readSelection } from "./directory.js";
+import { AccountDirectory } from "./directory.js";
 import { directoryApi } from "./gateway.js";
 export class AccountsController {
   #directory;
@@ -17,7 +17,7 @@ export class AccountsController {
     this.#grant = session.operation();
   }
   get current() {
-    return this.#directory?.find(this.#selected);
+    return this.#selected;
   }
   close() {
     this.#created = null;
@@ -29,18 +29,18 @@ export class AccountsController {
     this.#details.cancel();
     return this.#inventory.run(directoryApi.read, async (snapshot) => {
       this.#directory = new AccountDirectory(snapshot);
-      this.#selected = readSelection(location.hash);
+      this.#selected = this.#directory?.fromLocation(location.hash);
       this.#view.rows(this.#directory.entries, this.current);
       await this.#inspect();
     });
   }
   navigate() {
-    this.#selected = readSelection(location.hash);
+    this.#selected = this.#directory?.fromLocation(location.hash);
     return this.#inspect();
   }
   select(entry) {
     if (!this.#directory?.entries.includes(entry)) return;
-    this.#selected = entry.hash;
+    this.#selected = entry;
     history.replaceState(null, "", "#" + entry.hash);
     return this.#inspect(true);
   }
@@ -56,7 +56,7 @@ export class AccountsController {
     this.#grant.cancel();
     const entry = this.current;
     this.#view.select(entry);
-    if (!this.#selected) return;
+    if (entry === null || !this.#directory) return;
     if (!entry) {
       this.#view.detailError("This link or account was not found.");
       return;
@@ -102,11 +102,15 @@ export class AccountsController {
   }
   async remove(entry) {
     if (!this.#directory?.entries.includes(entry) || !entry.account) return;
-    return this.#session.operation().run(directoryApi.remove(entry), () => {
-      if (!entry.invite && this.current === entry) this.dismiss();
-      this.#view.saved(`Deleted ${entry.account.username}.`);
-      return this.load();
-    });
+    return this.#session.operation().run(
+      directoryApi.remove(entry),
+      () => {
+        if (!entry.invite && this.current === entry) this.dismiss();
+        this.#view.saved(`Deleted ${entry.account.username}.`);
+        return this.load();
+      },
+      (error) => this.#writeFailed(entry, error),
+    );
   }
   expire(expiresAt) {
     const entry = this.current;
@@ -142,12 +146,13 @@ export class AccountsController {
         apply(result);
         return true;
       },
-      async (error) => {
-        this.#view.failed(error.message);
-        if (error.status === 404 || error.status === 409) await this.load();
-        if (this.current === entry) this.#view.detailError(error.message);
-        return false;
-      },
+      (error) => this.#writeFailed(entry, error),
     );
+  }
+  async #writeFailed(entry, error) {
+    this.#view.failed(error.message);
+    if ([404, 409, 412].includes(error.status)) await this.load();
+    if (this.current === entry) this.#view.detailError(error.message);
+    return false;
   }
 }

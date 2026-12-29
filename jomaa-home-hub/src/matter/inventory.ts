@@ -1,3 +1,4 @@
+import { nodeName } from "./nodes.js";
 import { openStore } from "../database.js";
 import type { DatabaseSync } from "node:sqlite";
 export { MatterMonitor, uptimeAttribute, uptimeSeconds, type ObservationReader } from "./monitor.js";
@@ -37,8 +38,7 @@ export class MatterInventory {
     };
   }
   rename(nodeId: number, name: string) {
-    const label = name.trim();
-    if (!label || label.length > 80) throw new RangeError("name must contain 1 to 80 characters");
+    const label = nodeName(name);
     const update = this.#db.prepare(`INSERT INTO matter_inventory(node_id,name)
       VALUES (?,?) ON CONFLICT(node_id) DO UPDATE SET name=excluded.name`);
     update.run(nodeId, label);

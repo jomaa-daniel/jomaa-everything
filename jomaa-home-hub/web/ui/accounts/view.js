@@ -167,7 +167,7 @@ export class AccountsView {
       $("account-access").hidden = false;
       bindGrants(
         $("account-grants"),
-        directory.options,
+        directory,
         account.grants,
         account.username,
         account.username + " can open",
@@ -180,7 +180,7 @@ export class AccountsView {
     $("link-access").hidden = $("link-details").hidden = false;
     const identity = `Link ${invite.id}`;
     if (entry.canChangeInvitation) {
-      bindGrants($("invite-grants"), directory.options, invite.grants, identity, identity + " includes", (grants) =>
+      bindGrants($("invite-grants"), directory, invite.grants, identity, identity + " includes", (grants) =>
         this.#controller.updateInvite(entry, grants),
       );
       $("link-access-help").textContent =

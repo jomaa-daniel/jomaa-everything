@@ -74,7 +74,6 @@ export class BoardCanvas {
       $("add-" + kind).replaceChildren(partIcon(kind), paletteName);
       buildBody($(kind + "-fields"), name);
     }
-    for (const button of $("wire-menu").querySelectorAll("[data-mode]")) button.prepend(partIcon(button.dataset.mode));
     for (const [kind, spec] of Object.entries(components)) {
       if (spec.inline) continue;
       const add = addPartButton(kind, spec === components.fan ? "Extra fan" : spec.name, () => {

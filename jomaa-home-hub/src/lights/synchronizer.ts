@@ -30,14 +30,29 @@ function correction(device: Device, current: State, want: Desired) {
 
 /** Every target commanded by the same client participates in its revision sequence. */
 export class Synchronizer {
-  readonly #latest = new Map<string, number>();
-  note(clientId: string, revision: number | null) {
-    if (revision !== null && revision > (this.#latest.get(clientId) ?? 0)) this.#latest.set(clientId, revision);
-    return () => revision !== null && revision < (this.#latest.get(clientId) ?? 0);
+  readonly #latest = new Map<string, { revision: number; pending: AbortController }>();
+  #layout = new AbortController();
+  retireLayout() {
+    const previous = this.#layout;
+    this.#layout = new AbortController();
+    previous.abort();
   }
-  async sync(target: Device, want: Desired, signal: AbortSignal, current: () => boolean): Promise<SyncResult> {
+  note(clientId: string, revision: number | null) {
+    if (revision === null) return this.#layout.signal;
+    const latest = this.#latest.get(clientId);
+    if (revision < (latest?.revision ?? 0)) return AbortSignal.abort();
+    if (revision === latest?.revision) return AbortSignal.any([this.#layout.signal, latest.pending.signal]);
+    const pending = new AbortController();
+    this.#latest.set(clientId, { revision, pending });
+    const lifetime = AbortSignal.any([this.#layout.signal, pending.signal]);
+    latest?.pending.abort();
+    return lifetime;
+  }
+  async sync(target: Device, want: Desired, request: AbortSignal): Promise<SyncResult> {
     validateLevels(want);
-    const stale = this.note(want.clientId, want.revision);
+    const lifetime = this.note(want.clientId, want.revision);
+    const stale = () => lifetime.aborted;
+    const signal = AbortSignal.any([request, lifetime]);
     const cancelled = (observed: Record<string, State>): SyncResult => ({
       synchronized: false,
       stale: true,
@@ -61,7 +76,7 @@ export class Synchronizer {
         corrected[device.id] = fields;
       }
     }
-    if (!current() || (fixes.size && stale())) return cancelled(observed);
+    if (stale()) return cancelled(observed);
     await Promise.all(
       [...fixes].map(async ([device, command]) => {
         try {
@@ -72,6 +87,7 @@ export class Synchronizer {
         }
       }),
     );
+    if (stale()) return cancelled(observed);
     return {
       synchronized: fixes.size === 0 && Object.keys(failed).length === 0,
       stale: false,

@@ -270,8 +270,8 @@ class DrawingIndex {
   }
   #register(part) {
     const { grid, library } = this.mounts;
-    const spec = part && Object.hasOwn(library, part.type) && library[part.type];
-    const usable = spec && typeof part.id === "string" && !this.parts.has(part.id);
+    const spec = part && typeof part.type === "string" && Object.hasOwn(library, part.type) && library[part.type];
+    const usable = spec && typeof part.id === "string" && part.id.length > 0 && !this.parts.has(part.id);
     const positioned =
       usable &&
       (!onBoard(part) ||
@@ -280,7 +280,7 @@ class DrawingIndex {
     this.parts.set(part.id, part);
   }
   #valid(point) {
-    if (!point || typeof point !== "object") return false;
+    if (!point || typeof point !== "object" || Object.keys(point).length !== 2) return false;
     const { library, grid } = this.mounts;
     if (Object.hasOwn(point, "part")) {
       const owner = this.parts.get(point.part);
@@ -299,12 +299,15 @@ class DrawingIndex {
     if (!this.links.has(a)) this.links.set(a, { signal, targets: new Set() });
     const link = this.links.get(a);
     if (link.signal !== signal) throw new Error("Different signals share a solder pad.");
+    if (link.targets.has(b)) throw new Error("Those pads are already connected.");
     link.targets.add(b);
   }
   #install(wire, nets) {
     const valid =
       typeof wire?.id === "string" &&
+      wire.id.length > 0 &&
       !this.#wires.has(wire.id) &&
+      typeof wire.signal === "string" &&
       Object.hasOwn(nets, wire.signal) &&
       this.#valid(wire.from) &&
       this.#valid(wire.to);
@@ -356,7 +359,8 @@ export class PrototypeBoard {
   reset() {
     this.replace(starterDrawing(this.config, this.header));
   }
-  #replacePart(replacement) {
+  #replacePart(part, replacement) {
+    if (this.part(part.id) !== part) throw new Error("This part has changed. Select it again.");
     const { parts, wires } = this.#index.drawing;
     this.replace({ parts: parts.map((item) => (item.id === replacement.id ? replacement : item)), wires });
   }
@@ -368,25 +372,27 @@ export class PrototypeBoard {
     });
   }
   unmount(part) {
-    this.#replacePart({ id: part.id, type: part.type });
+    this.#replacePart(part, { id: part.id, type: part.type });
   }
   rotate(part) {
     const turns = (part.turns + this.library[part.type].rotationStep) % 4;
-    this.#replacePart({ ...part, turns });
+    this.#replacePart(part, { ...part, turns });
   }
-  placement(part, x, y) {
+  placement(part, locate) {
     const directions = onBoard(part) ? [part.turns] : [0, 1, 2, 3];
-    return directions.map((turns) => ({ ...part, x, y, turns })).find((candidate) => this.fits(candidate));
+    for (const turns of directions) {
+      const { x, y } = locate(turns);
+      const candidate = { ...part, turns, x, y };
+      if (this.#index.mounts.fits(candidate)) return candidate;
+    }
   }
-  fits(candidate) {
-    return this.#index.mounts.fits(candidate);
-  }
-  position(part, x, y) {
-    const placement = this.placement(part, x, y);
+  position(part, locate) {
+    const placement = this.placement(part, locate);
     if (!placement) throw new Error("Parts overlap or extend beyond the holes.");
-    this.#replacePart(placement);
+    this.#replacePart(part, placement);
   }
   add(type, external) {
+    if (typeof type !== "string" || !Object.hasOwn(this.library, type)) throw new Error("Unknown footprint.");
     const part = { id: crypto.randomUUID(), type };
     const place = (candidate) => this.replace({ ...this.drawing, parts: [...this.drawing.parts, candidate] });
     if (external || !this.library[type].mountable) {
@@ -395,7 +401,7 @@ export class PrototypeBoard {
     }
     const { columns, rows } = this.config.grid;
     for (let i = 0; i < rows * columns; i++) {
-      const candidate = this.placement(part, i % columns, Math.floor(i / columns));
+      const candidate = this.placement(part, () => hole(i % columns, Math.floor(i / columns)));
       if (!candidate) continue;
       try {
         place(candidate);
@@ -410,7 +416,6 @@ export class PrototypeBoard {
     const start = pointKey(from);
     const end = pointKey(to);
     const { wires, parts } = this.#index.drawing;
-    if (this.#index.links.get(start)?.targets.has(end)) throw new Error("Those pads are already connected.");
     const signal = this.#index.links.get(start)?.signal ?? this.#index.links.get(end)?.signal ?? selectedSignal;
     this.replace({ parts, wires: [...wires, { id: crypto.randomUUID(), signal, from, to }] });
     return signal;

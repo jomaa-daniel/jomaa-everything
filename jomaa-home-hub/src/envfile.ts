@@ -22,12 +22,19 @@ export type EnvChange = { key: string; value: string } | { key: string; delete: 
 /** A change the rules refuse. Messages name keys, never values. */
 export class EnvError extends Error {}
 
+/** The deployment reader uses Python's splitlines() to separate entries. */
+const lineBreaks = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029";
+function hasLineBreak(value: string) {
+  for (const separator of lineBreaks) if (value.includes(separator)) return true;
+  return false;
+}
+
 function lineFromText(row: string): EnvLine {
   const separator = row.indexOf("=");
   if (separator <= 0) return { text: row };
   const key = row.slice(0, separator);
   const value = row.slice(separator + 1);
-  return keyPattern.test(key) && !/[\r\n\u2028\u2029]/.test(value) ? { key, value } : { text: row };
+  return keyPattern.test(key) && !hasLineBreak(value) ? { key, value } : { text: row };
 }
 export function parseEnv(text: string): EnvFile {
   const rows = text.split("\n");
@@ -69,7 +76,7 @@ export function applyEnvChanges(file: EnvFile, changes: readonly EnvChange[], mi
     if (!keyPattern.test(key)) throw new EnvError("invalid key " + JSON.stringify(key));
     if (edits.has(key)) throw new EnvError(key + " is changed more than once");
     if ("value" in change) {
-      if (/[\r\n]/.test(change.value)) throw new EnvError(key + ": values may not contain line breaks");
+      if (hasLineBreak(change.value)) throw new EnvError(key + ": values may not contain line breaks");
       if (key === hubPasswordKey && effectiveValue(change.value).length < minimum)
         throw new EnvError(`${hubPasswordKey} must have at least ${minimum} characters`);
     } else {

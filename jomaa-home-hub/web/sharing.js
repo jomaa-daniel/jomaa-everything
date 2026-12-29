@@ -1,3 +1,4 @@
+import { accountTag } from "../dist/access/protocol.js";
 import { RequestScope } from "/home/request-scope.js";
 import { $, element } from "./ui/board/dom.js";
 
@@ -37,6 +38,7 @@ export async function sharedLinks(client, active, signal) {
 }
 
 class SharingDialog {
+  #recipients = new WeakMap();
   requests = new RequestScope();
   refresh = this.requests.operation();
   copyLink = this.requests.operation();
@@ -90,7 +92,11 @@ class SharingDialog {
     return this.update(async (signal) => {
       const { accounts } = await this.client.request("/api/accounts", { signal });
       return () => {
-        const recipients = accounts.map(({ username }) => new Option(username, username));
+        const recipients = accounts.map((account) => {
+          const option = new Option(account.username, account.username);
+          this.#recipients.set(option, account);
+          return option;
+        });
         this.account.replaceChildren(new Option("Invite a new account", ""), ...recipients);
         this.describe();
       };
@@ -100,8 +106,14 @@ class SharingDialog {
     this.result.hidden = true;
     this.message("Creating copy…");
     return this.update(async (signal) => {
-      const body = { username: this.account.value || null, ...this.snapshot() };
-      const { id, token } = await this.client.request(resource, { method: "POST", body, signal });
+      const recipient = this.#recipients.get(this.account.selectedOptions[0]);
+      const body = { username: recipient?.username ?? null, ...this.snapshot() };
+      const { id, token } = await this.client.request(resource, {
+        method: "POST",
+        body,
+        signal,
+        ifMatch: recipient ? accountTag(recipient) : undefined,
+      });
       return () => {
         this.latest = id;
         this.link.value = token ? new URL("/join#" + token, location.origin).href : boardUrl(id);

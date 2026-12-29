@@ -135,3 +135,23 @@ test("reporter status agrees across live and stored consumers and rejects unknow
   }
   for (const value of ["healthy", "unreachable", null, undefined]) assert.throws(() => reporterState(value));
 });
+
+test("a delayed heartbeat with a higher sequence cannot reactivate a previous boot", (t) => {
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    store.close();
+  });
+  const id = "pico-test";
+  let now = 0;
+  store.now = () => now;
+  store.enroll({ id, name: "Test" });
+  store.record(id, ping);
+  now += 60000;
+  const reboot = { ...ping, bootId: "f".repeat(16) };
+  store.record(id, reboot);
+  now += 60000;
+  assert.throws(() => store.record(id, { ...ping, sequence: 1 }), { status: 409 });
+  assert.deepEqual(store.get(id).latest, reboot);
+  assert.equal(store.logs(id).logs.length, 2);
+  assert.equal(store.record(id, { ...reboot, sequence: 1 }).duplicate, false);
+});

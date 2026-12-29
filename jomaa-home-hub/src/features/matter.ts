@@ -2,8 +2,8 @@ import { HttpError, readBody, withTimeout } from "../http/message.js";
 import { Capability, type RequestContext, type Router } from "../http/router.js";
 import { runtime } from "../runtime-settings.js";
 import { type Hub } from "../hub.js";
-import { type MatterAdmin, MatterError, MatterNotReadyError } from "../matter/nodes.js";
-import { type LayoutChanges } from "../layout/changes.js";
+import { nodeName, type MatterAdmin, MatterError, MatterNotReadyError } from "../matter/nodes.js";
+import type { LayoutRequests } from "./management.js";
 
 function positiveNode(raw = "") {
   const value = Number(raw);
@@ -14,7 +14,7 @@ export class MatterRoutes {
   constructor(
     private readonly matter: MatterAdmin,
     private readonly hub: Hub,
-    private readonly layout: LayoutChanges,
+    private readonly layout: Pick<LayoutRequests, "assignNode" | "removeNode">,
   ) {}
 
   register(router: Router) {
@@ -28,15 +28,14 @@ export class MatterRoutes {
     matter.patch("/nodes/{nodeId}/group", async ({ req, params }) => {
       const nodeId = positiveNode(params[0]);
       const groupId = (await readBody(req)).exact("groupId").string("groupId");
-      await this.layout.assignNode(nodeId, groupId);
+      await this.layout.assignNode(req, nodeId, groupId);
       return {
         node: { nodeId, groups: this.hub.groupsForMatter(nodeId), groupIds: this.hub.directGroupsForMatter(nodeId) },
       };
     });
-    matter.delete("/nodes/{nodeId}", async ({ params: [raw = ""], signal }) => {
-      const id = Number(raw);
-      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) throw new HttpError(400, "nodeId must be a number");
-      await this.#matterCall(() => this.layout.removeNode(id, withTimeout(signal, runtime.commandTimeoutMs)));
+    matter.delete("/nodes/{nodeId}", async ({ req, params: [raw = ""], signal }) => {
+      const id = positiveNode(raw);
+      await this.#matterCall(() => this.layout.removeNode(req, id, withTimeout(signal, runtime.commandTimeoutMs)));
       return { ok: true };
     });
     matter.post("/commission", async ({ req, signal }) => {
@@ -85,8 +84,14 @@ export class MatterRoutes {
 
   async #matterRename({ req, params }: RequestContext) {
     const nodeId = positiveNode(params[0]);
-    const name = ((await readBody(req)).only("name").string("name") ?? "").trim();
-    if (name.length < 1 || name.length > 80) throw new HttpError(400, "name must contain 1 to 80 characters");
+    const raw = (await readBody(req)).only("name").string("name") ?? "";
+    let name;
+    try {
+      name = nodeName(raw);
+    } catch (error) {
+      if (error instanceof RangeError) throw new HttpError(400, error.message);
+      throw error;
+    }
     const node = await this.#matterCall(() => {
       const subject = this.matter.nodes().find(({ nodeId: id }) => id === nodeId);
       if (!subject) throw new HttpError(404, "Matter node not found");

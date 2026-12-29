@@ -61,3 +61,8 @@ type AccountIdentity = { username: string; createdAt: number };
 export function sameAccount(expected: AccountIdentity | null, actual: AccountIdentity | null) {
   return !!expected && !!actual && expected.username === actual.username && expected.createdAt === actual.createdAt;
 }
+
+/** The request path identifies the username, the tag identifies its creation. */
+export function accountTag(account: AccountIdentity) {
+  return '"' + String(account.createdAt) + '"';
+}

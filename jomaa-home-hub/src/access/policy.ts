@@ -1,5 +1,6 @@
 import { isScope, refusal, type Scope } from "../accounts.js";
 import { delegationHeader, requestedNode, NodeError, type Federation } from "../federation.js";
+import { guardRequest } from "../request-body.js";
 import { throughTunnel } from "../limiter.js";
 import { serveWeb } from "../web.js";
 import { HttpError, requireSameOrigin } from "../http/message.js";
@@ -64,7 +65,13 @@ export class Dispatch {
           const current = this.sessions.principal(req);
           return !!current && this.federation.permits(current.session.grants, requires, target);
         };
-        if (mutation) requireSameOrigin(req);
+        if (mutation) {
+          requireSameOrigin(req);
+          guardRequest(req, () => {
+            signal.throwIfAborted();
+            if (!canContinue()) throw new HttpError(403, "Access changed. Refresh and try again.");
+          });
+        }
         if (target.id !== local.id) {
           await this.federation.forward(req, res, target, requires, signal, canContinue, operation?.responseLimit);
           return;
@@ -78,7 +85,14 @@ export class Dispatch {
       throw new HttpError(404, "not found");
     }
     if (requires === Entry.Session && !principal) throw new HttpError(401, "sign in first");
-    if (requires === Entry.Owner) authorize(principal, Entry.Owner);
+    if (requires === Entry.Owner) {
+      authorize(principal, Entry.Owner);
+      if (mutation)
+        guardRequest(req, () => {
+          signal.throwIfAborted();
+          authorize(this.sessions.principal(req), Entry.Owner);
+        });
+    }
     if (mutation && !isScope(requires) && requires !== Entry.Reporter) requireSameOrigin(req);
     if (within(path, devicesPrefix)) res.setHeader("Cache-Control", "no-store");
     signal.throwIfAborted();

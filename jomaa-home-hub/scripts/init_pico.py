@@ -30,8 +30,15 @@ STREAM_SETTINGS = FIRMWARE.with_name("stream.json")
 
 
 class Radio(str, Enum):
-    NATIVE = "native"
-    UART = "esp8285"
+    NATIVE = "native", "import network; assert hasattr(network, 'WLAN')", ()
+    UART = "esp8285", "import machine, io; assert hasattr(machine, 'UART'); assert hasattr(io, 'IOBase')", (ESP_FIRMWARE,)
+
+    def __new__(cls, transport, probe, modules):
+        radio = str.__new__(cls, transport)
+        radio._value_ = transport
+        radio.probe = probe
+        radio.modules = modules
+        return radio
 
 
 class ProvisionError(ValueError):
@@ -102,14 +109,15 @@ def private_write(path: Path, data: bytes) -> None:
 
 
 def prepare_firmware(output, transport):
+    radio = Radio(transport)
     settings = json.loads(STREAM_SETTINGS.read_text())
     hub_settings = json.loads((HUB_DIR / "settings.json").read_text())
     settings["maxDataBytes"] = hub_settings["i2c"]["maxDataBytes"]
     private_write(output / "stream.json", (json.dumps(settings, indent=2) + "\n").encode())
     private_write(output / "stream.py", STREAM_FIRMWARE.read_bytes())
     private_write(output / "main.py", FIRMWARE.read_bytes())
-    if Radio(transport) is Radio.UART:
-        private_write(output / "esp8285.py", ESP_FIRMWARE.read_bytes())
+    for module in radio.modules:
+        private_write(output / module.name, module.read_bytes())
 
 
 def install(port: str, output: Path, *, env=None) -> None:
@@ -122,13 +130,9 @@ def install(port: str, output: Path, *, env=None) -> None:
     radio = Radio(config["wifi_transport"])
     remote("exec", "import ssl; assert hasattr(ssl, 'CERT_REQUIRED'); "
            "assert hasattr(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), 'load_verify_locations')")
-    if radio is Radio.UART:
-        remote("exec", "import machine, io; assert hasattr(machine, 'UART'); assert hasattr(io, 'IOBase')")
-    else:
-        remote("exec", "import network; assert hasattr(network, 'WLAN')")
+    remote("exec", radio.probe)
     names = ["device_config.json", "health_ca.der", "stream.json", "stream.py"]
-    if radio is Radio.UART:
-        names.append("esp8285.py")
+    names.extend(module.name for module in radio.modules)
     for name in names + ["main.py"]:
         remote("fs", "cp", str(output / name), ":" + name)
     # mpremote soft-reset leaves the board in raw REPL and does not run main.py.
@@ -159,6 +163,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def check_wifi_text(value: str) -> None:
+    if any(char in value for char in "\r\n\0"):
+        raise ProvisionError("Wi-Fi settings cannot contain line breaks or NUL")
+
+
 def verify_options(args):
     origin = hub_origin(args.hub_url)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", args.id):
@@ -167,6 +176,7 @@ def verify_options(args):
         raise ProvisionError("interval must be from 15 to 3600 seconds")
     if not 1 <= len(args.name.strip()) <= 80 or any(ord(c) < 32 for c in args.name):
         raise ProvisionError("device name must be 1–80 printable characters")
+    check_wifi_text(args.ssid)
     if not 1 <= len(args.ssid.encode()) <= 32:
         raise ProvisionError("Wi-Fi SSID must be 1–32 bytes")
     if args.install and not args.port:
@@ -209,6 +219,7 @@ def issue_credential(args, ca):
 
 def board_settings(args, origin, ca):
     password = secret(args.wifi_password_file, "Wi-Fi password: ")
+    check_wifi_text(password)
     if len(password.encode()) > 64:
         raise ProvisionError("Wi-Fi password must be at most 64 bytes")
     token, interval = saved_credential(args) if args.credential_file else issue_credential(args, ca)

@@ -13,9 +13,11 @@ export function bindDiscovery({ gateway, scope, refresh, choose, fail }) {
     progress = $("matter-pair-progress"),
     problem = $("matter-pair-error");
   let interval, timer, device;
+  let candidates = [];
   function stop() {
     clearTimeout(timer);
     scan.cancel();
+    candidates = [];
   }
   function start() {
     stop();
@@ -36,7 +38,8 @@ export function bindDiscovery({ gateway, scope, refresh, choose, fail }) {
       (signal) => gateway.scan(signal),
       ({ devices }) => {
         if (!dialog.open) return;
-        renderDiscovered(devices, select);
+        candidates = devices;
+        renderDiscovered(devices, select, canPair);
         $("scan-error").hidden = true;
         timer = setTimeout(discover, interval);
       },
@@ -53,7 +56,16 @@ export function bindDiscovery({ gateway, scope, refresh, choose, fail }) {
       },
     );
   }
+  function canPair(target) {
+    return (
+      dialog.open &&
+      candidates.includes(target) &&
+      Number.isInteger(target.commissioningMode) &&
+      target.commissioningMode > 0
+    );
+  }
   function select(target) {
+    if (!canPair(target)) return;
     stop();
     dialog.close();
     device = target;
@@ -103,7 +115,7 @@ export function bindDiscovery({ gateway, scope, refresh, choose, fail }) {
     problem.textContent = "";
     progress.textContent = "Pairing and registering… This can take a few minutes.";
     void pair.run(
-      () => gateway.pair(device, code.value),
+      (signal) => gateway.pair(device, code.value, signal),
       async ({ node }, request) => {
         pairDialog.close();
         notify("Matter device registered.", true);

@@ -1,23 +1,39 @@
 import type { IncomingMessage } from "node:http";
-import { BodyLimitError } from "../request-body.js";
+import { BodyLimitError, checkRequest } from "../request-body.js";
 import type { DeviceCatalog } from "../layout/catalog.js";
 import { DeviceEdit, RoomEdit, TypeEdit } from "../layout/protocol.js";
-import type { LayoutChanges } from "../layout/changes.js";
+import type { LayoutChanges, LayoutView } from "../layout/changes.js";
 import { OrganizationError } from "../organization.js";
 import { JsonShapeError, type Fields } from "../json.js";
 import type { Log } from "../log.js";
 import { Capability, type Router } from "../http/router.js";
 import { HttpError, readBody } from "../http/message.js";
 
-export type LayoutRequests = Pick<Management, "update"> & {
-  readonly changes: Pick<LayoutChanges, "assignNode" | "removeNode">;
-};
+export type LayoutRequests = Pick<Management, "update" | "assignNode" | "removeNode">;
 
-/** Decode each management request into a single operation before queueing it. */
+/** Both hosts recheck access and resolve live device identities at the start of each queued edit. */
 export class Management {
+  #tail = Promise.resolve();
+  #write(req: IncomingMessage, edit: () => Promise<void>) {
+    const task = this.#tail.then(() => {
+      checkRequest(req);
+      return edit();
+    });
+    this.#tail = task.catch(() => {});
+    return task;
+  }
+  attach(view: LayoutView) {
+    this.changes.attach(view);
+  }
+  assignNode(req: IncomingMessage, id: number, groupId: string | null) {
+    return this.#write(req, () => this.changes.assignNode(id, groupId));
+  }
+  removeNode(req: IncomingMessage, id: number, signal: AbortSignal) {
+    return this.#write(req, () => this.changes.removeNode(id, signal));
+  }
   constructor(
-    private readonly catalog: DeviceCatalog,
-    readonly changes: LayoutChanges,
+    private readonly catalog: Pick<DeviceCatalog, "management" | "resolve">,
+    private readonly changes: LayoutChanges,
     private readonly log: Log,
   ) {}
   register(router: Router) {
@@ -27,7 +43,8 @@ export class Management {
   }
   async update(req: IncomingMessage) {
     try {
-      await this.#apply(await readBody(req));
+      const body = await readBody(req);
+      await this.#write(req, () => this.#apply(body));
     } catch (error) {
       if (error instanceof JsonShapeError) throw new HttpError(400, "bad request body: " + error.message);
       if (error instanceof BodyLimitError) throw new HttpError(413, error.message);

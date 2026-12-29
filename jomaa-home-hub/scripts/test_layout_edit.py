@@ -39,3 +39,31 @@ class LayoutEditTest(unittest.TestCase):
             room["members"] = [member for member in room["members"] if member != self.room["id"]]
         self.assertEqual(result, expected)
         self.assertEqual(json.loads(self.path.read_text()), expected)
+
+    def test_assignment_checks_the_whole_selection_under_the_lock(self):
+        light = self.room["members"][0]
+        change = {"action": "assign", "nodeId": None, "endpoints": [], "name": "Light",
+                  "groupIds": [], "targetIds": [light]}
+        for invalid in ({"targetIds": [light, "gone"]}, {"targetIds": light},
+                        {"groupIds": ""}, {"nodeId": 1}, {"action": "group.assign"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                apply(self.path, HUB_DIR, {**change, **invalid})
+            self.assertEqual(self.path.read_bytes(), self.original)
+        saved = apply(self.path, HUB_DIR, change)
+        self.assertNotIn(light, saved["rooms"][0]["members"])
+        self.assertEqual(json.loads(self.path.read_bytes()), saved)
+
+    def test_cloud_edits_cannot_change_matter_targets(self):
+        devices = json.loads(self.original)["devices"]
+        matter = next(item for item in devices if item["driver"] == "matter")
+        light = next(item for item in devices if item["driver"] == "govee")
+        rename = {"action": "device.rename", "name": "Updated", "id": matter["id"]}
+        assign = {"action": "assign", "nodeId": None, "endpoints": [], "name": "Light",
+                  "groupIds": [], "targetIds": [matter["id"]]}
+        for invalid in (rename, assign, {**assign, "targetIds": [light["id"], matter["id"]]}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "Device not found"):
+                apply(self.path, HUB_DIR, invalid)
+            self.assertEqual(self.path.read_bytes(), self.original)
+        saved = apply(self.path, HUB_DIR, {**rename, "id": light["id"]})
+        self.assertIn({**light, "name": "Updated"}, saved["devices"])
+        self.assertIn(matter, saved["devices"])

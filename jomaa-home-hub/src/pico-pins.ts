@@ -1,3 +1,4 @@
+import { Fields } from "./json.js";
 import type { PicoWiring, wiringCatalog } from "./pico-wiring.js";
 
 export const Radio = { Native: "native", Esp8285: "esp8285" } as const;
@@ -5,6 +6,11 @@ export type WifiTransport = (typeof Radio)[keyof typeof Radio];
 
 export function isWifiTransport(value: unknown): value is WifiTransport {
   return Object.values(Radio).some((radio) => radio === value);
+}
+
+/** The HTTP precondition identifies the installed image and its desired wiring revision. */
+export function configurationTag({ installId, revision }: { installId: string; revision: number }) {
+  return `"${installId}.${revision}"`;
 }
 
 export enum PicoFeature {
@@ -104,6 +110,29 @@ export function sensorPinsMatch({ bus, sda, scl }: PicoWiring["sensor"]): boolea
 
 type Catalog = ReturnType<typeof wiringCatalog>;
 
+/** Stored drafts and submitted wiring have the same fields, including disabled components. */
+export function wiringFields(value: unknown, catalog: Catalog) {
+  const root = new Fields(value, "Pico wiring").only(...wiringGroups).required(...Object.keys(catalog.defaults));
+  function part(group: keyof PicoWiring, ...keys: string[]) {
+    const definition = wiringParts[group];
+    return new Fields(root.value(group), definition.name).exact("enabled", ...definition.signals, ...keys);
+  }
+  const sensor = part("sensor", "bus", "address");
+  const fan = part("fan");
+  const encoder = new Fields(root.value("encoder"), "rotary encoder")
+    .only("enabled", ...wiringParts.encoder.signals, "target")
+    .required("enabled", Signal.Clk, Signal.Dt);
+  const strip = part("strip", "pixels", "color");
+  const button = root.has("button")
+    ? new Fields(root.value("button"), "momentary button").exact("gpio", "target")
+    : null;
+  return { sensor, fan, encoder, strip, button };
+}
+
+export function enabledButtonTargets(catalog: Catalog, wiring: PicoWiring) {
+  return catalog.buttonTargets.filter((key) => wiringParts[key].active(wiring));
+}
+
 export function validFeatures(values: unknown, catalog: Catalog["features"]): values is readonly string[] {
   return (
     Array.isArray(values) &&
@@ -138,7 +167,7 @@ export class PicoBoard {
   }
 
   buttonTargets(wiring: PicoWiring) {
-    return this.catalog.buttonTargets.filter((key) => wiringParts[key].active(wiring));
+    return enabledButtonTargets(this.catalog, wiring);
   }
 
   validButtonTarget(wiring: PicoWiring, target: unknown): target is Catalog["buttonTargets"][number] {

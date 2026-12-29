@@ -20,14 +20,13 @@ function displayName(value: string) {
   return name;
 }
 
-/** Both APIs validate inside one queue and publish only a successfully persisted graph. */
+/** Prepare every view of the persisted layout before switching any target. */
 export class LayoutChanges {
   readonly #views = new Set<LayoutView>();
-  #tail = Promise.resolve();
   constructor(
     hub: LayoutView,
-    private readonly matter: MatterAdmin,
-    private readonly catalog: DeviceCatalog,
+    private readonly matter: Pick<MatterAdmin, "nodes" | "ready" | "removeNode">,
+    private readonly catalog: Pick<DeviceCatalog, "rooms" | "find" | "lightId">,
     private readonly organization: Organization | null,
     private readonly path: string | null,
     private readonly log: Log,
@@ -39,25 +38,15 @@ export class LayoutChanges {
     this.#views.add(view);
   }
 
-  removeNode(id: number, signal: AbortSignal) {
-    return this.#serialize(async () => {
-      signal.throwIfAborted();
-      await this.matter.removeNode(id, signal);
-      this.organization?.removeDevice(DeviceIdentity.matter(id));
-    });
+  async removeNode(id: number, signal: AbortSignal) {
+    signal.throwIfAborted();
+    await this.matter.removeNode(id, signal);
+    this.organization?.removeDevice(DeviceIdentity.matter(id));
   }
 
-  #serialize(change: () => Promise<void>) {
-    const task = this.#tail.then(change);
-    this.#tail = task.catch(() => {});
-    return task;
-  }
-  #manage(change: (org: Organization) => void | Promise<void>) {
-    const org = this.organization;
-    if (!org || !this.path) throw new HttpError(503, "Management is unavailable");
-    return this.#serialize(async () => {
-      await change(org);
-    });
+  async #manage(change: (org: Organization) => void | Promise<void>) {
+    if (!this.organization || !this.path) throw new HttpError(503, "Management is unavailable");
+    await change(this.organization);
   }
   #path() {
     if (!this.path) throw new HttpError(503, "group editing is unavailable");
@@ -139,17 +128,15 @@ export class LayoutChanges {
       if (typeId !== undefined) org.assign(device.key, typeId);
     });
   }
-  assignNode(nodeId: number, groupId: string | null) {
-    return this.#serialize(async () => {
-      const path = this.#path();
-      if (groupId !== null && !this.catalog.rooms().some((room) => room.id === groupId))
-        throw new HttpError(400, "selected group does not exist");
-      if (!this.matter.ready) throw new HttpError(503, new MatterNotReadyError().message);
-      const node = this.matter.nodes().find((n) => n.nodeId === nodeId);
-      if (!node) throw new HttpError(404, "Matter node not found");
-      if (groupId !== null && !node.lightEndpoints.length)
-        throw new HttpError(400, "this device has no light or plug endpoints");
-      await this.#publish(assignMatterGroup(path, node, groupId));
-    });
+  async assignNode(nodeId: number, groupId: string | null) {
+    const path = this.#path();
+    if (groupId !== null && !this.catalog.rooms().some((room) => room.id === groupId))
+      throw new HttpError(400, "selected group does not exist");
+    if (!this.matter.ready) throw new HttpError(503, new MatterNotReadyError().message);
+    const node = this.matter.nodes().find((n) => n.nodeId === nodeId);
+    if (!node) throw new HttpError(404, "Matter node not found");
+    if (groupId !== null && !node.lightEndpoints.length)
+      throw new HttpError(400, "this device has no light or plug endpoints");
+    await this.#publish(assignMatterGroup(path, node, groupId));
   }
 }

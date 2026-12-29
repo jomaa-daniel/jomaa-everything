@@ -41,6 +41,13 @@ class CaptureLease {
 export class PicoDebug {
   readonly #active = new Map<string, CaptureLease>();
   constructor(private readonly store: HealthStore) {}
+  retire(id: string) {
+    this.#active.get(id)?.close();
+    this.#active.delete(id);
+  }
+  close() {
+    for (const id of this.#active.keys()) this.retire(id);
+  }
   view(id: string) {
     const device = this.store.get(id);
     const config = this.store.configurations.get(id);
@@ -50,7 +57,7 @@ export class PicoDebug {
     const previous = this.#active.get(id);
     const boot = device.latest.bootId;
     if (previous?.matches(boot, installId, revision)) return previous.view();
-    previous?.close();
+    this.retire(id);
     const lease = new CaptureLease(boot, installId, revision, () => {
       if (this.#active.get(id) === lease) this.#active.delete(id);
     });

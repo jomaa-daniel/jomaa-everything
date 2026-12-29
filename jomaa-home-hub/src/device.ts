@@ -88,6 +88,7 @@ export function applicable(command: Command, capabilities: Features): Command {
 export async function applyLight(
   command: Command,
   features: Features,
+  signal: AbortSignal,
   output: {
     power(on: boolean): Promise<void>;
     level(brightness: number): Promise<void>;
@@ -96,9 +97,13 @@ export async function applyLight(
   },
 ) {
   const change = applicable(command, features);
+  signal.throwIfAborted();
   if (change.on !== null) await output.power(change.on);
+  signal.throwIfAborted();
   if (change.brightness !== null) await output.level(change.brightness);
+  signal.throwIfAborted();
   if (change.colorTemperaturePct !== null) await output.white(change.colorTemperaturePct);
+  signal.throwIfAborted();
   if (change.color !== null) await output.color(change.color);
 }
 

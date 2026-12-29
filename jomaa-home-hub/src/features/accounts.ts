@@ -1,3 +1,4 @@
+import { expectedCreation } from "../access/selection.js";
 import { HttpError, readBody } from "../http/message.js";
 import { Entry, type RequestContext, type Router } from "../http/router.js";
 import { sameAccount, isScope, scopes, passwordLength, type Grant, type Accounts } from "../accounts.js";
@@ -9,7 +10,7 @@ import { pages } from "../web.js";
 export class AccountRoutes {
   constructor(
     private readonly accounts: Accounts,
-    private readonly federation: Federation,
+    private readonly federation: Pick<Federation, "available" | "validateGrants" | "assignedByAccount" | "config">,
     private readonly log: Log,
   ) {}
 
@@ -52,12 +53,16 @@ export class AccountRoutes {
     }));
     accounts.put("/{username}/grants", async (context) => {
       const grants = await this.#grants(context);
-      const account = people.setGrants(context.params[0] ?? "", grants);
+      const account = people.setGrants(
+        context.params[0] ?? "",
+        grants,
+        expectedCreation(context.req.headers["if-match"]),
+      );
       this.log.info("account grants changed", { username: account.username, grants: account.grants });
       return { account };
     });
-    accounts.delete("/{username}", ({ params: [username = ""] }) => {
-      people.deleteAccount(username);
+    accounts.delete("/{username}", ({ req, params: [username = ""] }) => {
+      people.deleteAccount(username, expectedCreation(req.headers["if-match"]));
       this.log.info("account deleted", { username });
       return { ok: true };
     });

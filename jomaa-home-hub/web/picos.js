@@ -55,9 +55,9 @@ export class PicoPanel {
     $("pico-retry").onclick = () => this.#inspect(controller.state.panel?.target.id);
     $("pico-form").onsubmit = (event) => {
       event.preventDefault();
+      wifi();
       const state = controller.state;
       if (!canFlash(state) || !confirmErase(state.panel)) return;
-      wifi();
       const field = $("pico-password");
       const secret = field.value;
       field.value = "";

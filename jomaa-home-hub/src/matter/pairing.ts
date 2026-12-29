@@ -51,11 +51,16 @@ export class Pairing {
 
   async commission(code: string, networkOnly: boolean, signal: AbortSignal) {
     const request = code.startsWith("MT:") ? { qrCode: code } : { manualCode: code };
-    return this.#commission(request, networkOnly, signal);
+    return abortable(this.#commission(request, networkOnly, signal), signal);
   }
 
   /** Hold the advertisement while rechecking its pairing window. */
   async register(code: string, instanceName: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    return abortable(this.#register(code, instanceName, signal), signal);
+  }
+
+  async #register(code: string, instanceName: string, signal: AbortSignal) {
     const busy = this.#registering;
     if (busy.has(instanceName)) throw new MatterError("This device is already being paired.");
     busy.add(instanceName);
@@ -78,7 +83,8 @@ export class Pairing {
     signal.throwIfAborted();
     const running = this.requireRunning();
     const operation = this.#allocate(running, request, networkOnly, signal);
-    const paired = await call(abortable(operation, signal));
+    const paired = await call(operation);
+    signal.throwIfAborted();
     const { available, is_bridge } = running.handler.getNodeDetails(paired);
     return { node_id: Number(paired), available, is_bridge };
   }

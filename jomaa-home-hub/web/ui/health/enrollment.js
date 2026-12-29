@@ -9,24 +9,35 @@ export function bindEnrollment({ gateway, refresh, choose, scope, fail }) {
   const dialog = $("enroll-dialog"),
     form = $("enroll-form"),
     errors = $("enroll-error");
-  const submit = form.querySelector("button:not([type=button])");
+  let issuing = false;
+  function busy(value) {
+    issuing = value;
+    for (const field of form.elements) field.disabled = value;
+  }
+  dialog.oncancel = (event) => {
+    if (issuing) event.preventDefault();
+  };
   let selected;
   $("manual-enroll").onclick = () => {
+    if (issuing) return;
     $("discover-dialog").close();
     errors.replaceChildren();
     dialog.showModal();
   };
-  $("cancel-enroll").onclick = () => dialog.close();
+  $("cancel-enroll").onclick = () => {
+    if (!issuing) dialog.close();
+  };
   form.onsubmit = (event) => {
     event.preventDefault();
-    submit.disabled = true;
+    if (issuing || !dialog.open) return;
+    busy(true);
     const details = {
       id: $("enroll-id").value,
       name: $("enroll-name").value,
       intervalSeconds: Number($("enroll-interval").value),
     };
     void issue.run(
-      () => gateway.enroll(details),
+      (signal) => gateway.enroll(details, signal),
       (result, request) => {
         dialog.close();
         form.reset();
@@ -34,13 +45,15 @@ export function bindEnrollment({ gateway, refresh, choose, scope, fail }) {
         return choose(request, deviceSources.health.key(result.device.id));
       },
       (error) => fail(error, () => (errors.textContent = error.message)),
-      () => (submit.disabled = false),
+      () => busy(false),
     );
   };
   function change(question, send, accept) {
-    if (!selected || !confirm(question)) return;
+    const device = selected;
+    if (!device || !confirm(question)) return;
     return update.run(
-      () => send(selected),
+      // The request scope retires the result when the device or session changes.
+      () => send(device),
       (result) => {
         accept?.(result);
         return refresh();
@@ -64,7 +77,7 @@ export function bindEnrollment({ gateway, refresh, choose, scope, fail }) {
     credential.close();
     dialog.close();
     form.reset();
-    submit.disabled = false;
+    busy(false);
   }
   return { select, close };
 }

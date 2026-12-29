@@ -1,6 +1,6 @@
-import { terminalFor } from "/debug/wiring-draft.js";
-
-export const simulatorKey = "simulator";
+export const simulatorKey = Symbol();
+const simulatorName = "simulator";
+const serialize = (board) => (board === simulatorKey ? simulatorName : board);
 
 export class BoardStorage {
   #key;
@@ -27,10 +27,11 @@ export class BoardStorage {
     }
   }
   selected() {
-    return this.#read(this.#key);
+    const stored = this.#read(this.#key);
+    return stored === simulatorName ? simulatorKey : stored;
   }
   select(key) {
-    this.#write(this.#key, key || null);
+    this.#write(this.#key, serialize(key) || null);
   }
   draftKey(board) {
     return JSON.stringify([this.#key, "draft", board]);
@@ -46,7 +47,7 @@ export class BoardStorage {
     return this.#write(this.draftKey(board), snapshot, "This browser cannot save the wiring draft.");
   }
   drawingKey(board, simulated) {
-    return JSON.stringify([this.#key, "diagram", board, ...(simulated ? [simulatorKey] : [])]);
+    return JSON.stringify([this.#key, "diagram", serialize(board), ...(simulated ? [simulatorName] : [])]);
   }
 
   load(key) {
@@ -60,10 +61,4 @@ export class BoardStorage {
   save(key, drawing) {
     this.#write(key, drawing, "This browser cannot save the diagram.");
   }
-}
-
-export function readPart(item, library) {
-  if (!item || !Object.hasOwn(library, item.kind) || !/^part-[0-9a-f-]+$/.test(item.id)) return false;
-  if (item.signal !== undefined && (!terminalFor(item.signal) || item.signal !== item.rail)) return false;
-  return !library[item.kind].inline || typeof item.rail === "string";
 }

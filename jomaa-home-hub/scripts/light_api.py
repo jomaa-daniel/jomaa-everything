@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from hub_client import CLIENT, DEPLOY, Hub
+from hub_client import CLIENT, DEPLOY, Driver, Hub, HubError
 
 
 def health(hub: Hub):
@@ -12,6 +12,19 @@ def health(hub: Hub):
 
 def targets(hub: Hub):
     return hub.call("GET", "/api/targets")["targets"]
+
+
+def verify_registration(hub: Hub, device_id: str, room_id: str | None):
+    inventory = {entry["id"]: entry for entry in targets(hub)}
+    try:
+        Driver(inventory[device_id]["kind"])
+    except (KeyError, ValueError):
+        raise HubError("light is missing from the running hub") from None
+    if room_id and device_id not in inventory.get(room_id, {}).get("members", []):
+        raise HubError("room membership is missing from the running hub")
+    report = state(hub, device_id)
+    if report.get("failed"):
+        raise HubError(f"state could not be read: {report['failed']}")
 
 
 def state(hub: Hub, identifier: str):

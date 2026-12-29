@@ -1,12 +1,13 @@
 import { $, showStrip, setText, denied } from "./dom.js";
 import { clearMonitor } from "/manage/pin-monitor.js";
 import { RequestScope } from "/home/request-scope.js";
-import { fanChoices } from "./fan-controls.js";
+import { fanChoices, populateFanControls } from "./fan-controls.js";
 import { simulationInputs, inputControls } from "./simulation-input.js";
 import { displayResults } from "./simulation-view.js";
 
 export function simulator(scene, session, observations) {
   const request = new RequestScope().operation();
+  populateFanControls($("sim-mode"), $("sim-polarity"));
   let timer;
   function stop() {
     clearTimeout(timer);
@@ -76,12 +77,8 @@ export function simulator(scene, session, observations) {
     stop();
     scene.draw();
     const input = simulationInputs(scene, controls);
+    if (input.problem) return setText("sim-state", input.problem);
     showStrip(null, input.stripFault);
-    const limit = selection.catalog.simulation.maxFans;
-    if (input.body.fans.length > limit) {
-      setText("sim-state", `Connect up to ${limit} simulated fans.`);
-      return;
-    }
     return request.run(
       (signal) => session.gateway.simulate(input.body, selection.shared, signal),
       (result) => {
@@ -102,7 +99,8 @@ export function simulator(scene, session, observations) {
     if (!selection.virtual) controls(diagram.controls);
     const selected = inputControls();
     if (!selected) throw new Error(missingChoice);
-    const { body } = simulationInputs(scene, selected, true);
+    const { body, problem } = simulationInputs(scene, selected, true);
+    if (problem) throw new Error(problem);
     return {
       drawing: {
         ...diagram,

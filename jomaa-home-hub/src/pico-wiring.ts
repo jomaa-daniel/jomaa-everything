@@ -9,6 +9,7 @@ import {
   validStripColor,
   sensorPinsMatch,
   validPixelCount,
+  wiringFields,
   wiringGroups,
   wiringParts,
 } from "./pico-pins.js";
@@ -102,17 +103,7 @@ export function simulatedWiring(value: unknown, transport: WifiTransport | null)
 
 function readWiring(value: unknown, board: PicoBoard): PicoWiring {
   const { catalog } = board;
-  const root = new Fields(value, "Pico wiring").only(...wiringGroups).required(...Object.keys(catalog.defaults));
-  function part(group: keyof PicoWiring, ...keys: string[]) {
-    const definition = wiringParts[group];
-    return new Fields(root.value(group), definition.name).exact("enabled", ...definition.signals, ...keys);
-  }
-  const sensor = part("sensor", "bus", "address");
-  const fan = part("fan");
-  const encoder = new Fields(root.value("encoder"), "rotary encoder")
-    .only("enabled", ...wiringParts.encoder.signals, "target")
-    .required("enabled", Signal.Clk, Signal.Dt);
-  const strip = part("strip", "pixels", "color");
+  const { sensor, fan, encoder, strip, button } = wiringFields(value, catalog);
   const enabled = (f: Fields) => {
     const state = f.value("enabled");
     if (state === true || state === false) return state;
@@ -145,8 +136,7 @@ function readWiring(value: unknown, board: PicoBoard): PicoWiring {
       ...(encoder.has("target") ? { target: buttonTarget(encoder) } : {}),
     };
   } else if (encoder.has("target")) throw new Error("Connect SW before choosing an encoder switch target");
-  if (root.has("button")) {
-    const button = new Fields(root.value("button"), "momentary button").exact("gpio", "target");
+  if (button) {
     result.button = { gpio: pin(button, Signal.Gpio), target: buttonTarget(button) };
   }
   if (!sensorPinsMatch(result.sensor)) throw new Error("SDA and SCL must support the selected hardware I²C bus");

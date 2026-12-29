@@ -1,3 +1,5 @@
+import { configurationTag } from "/debug/pico-pins.js";
+import { accessDenied } from "../../json-client.js";
 import { simulateSharedDrawing } from "/debug/sharing.js";
 export const devicesPath = "/api/devices";
 const picos = "/api/picos";
@@ -16,7 +18,7 @@ export class BoardGateway {
     ]);
     if (wifi.status === "rejected") throw wifi.reason;
     if (wired.status === "fulfilled") return { catalog: wifi.value, ...wired.value, warning: "" };
-    if ([401, 403].includes(wired.reason.status)) throw wired.reason;
+    if (accessDenied(wired.reason)) throw wired.reason;
     return {
       catalog: wifi.value,
       targets: [],
@@ -30,8 +32,13 @@ export class BoardGateway {
   inspect(id, signal) {
     return this.client.request(usb(id) + "/state", { signal });
   }
-  async queue(id, body, signal) {
-    const reply = await this.client.request(configuration(device(id)), { method: "PUT", body, signal });
+  async queue({ id, configuration: current }, body, signal) {
+    const reply = await this.client.request(configuration(device(id)), {
+      method: "PUT",
+      body,
+      signal,
+      ifMatch: configurationTag(current),
+    });
     return reply.configuration;
   }
   configure(id, body, signal) {

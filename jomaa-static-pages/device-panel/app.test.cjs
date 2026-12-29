@@ -19,7 +19,7 @@ const powerOnly = { brightness: false, color: false, colorTemperature: false };
 const device = (id, features) => ({
   id,
   name: id,
-  kind: "light",
+  kind: "test",
   members: [],
   features,
 });
@@ -646,6 +646,8 @@ test("Lights refuses an unknown driver, ambiguous ID or invalid room before issu
   const { createLightsGateway } = await gatewayModule;
   const cases = [
     [{ ...targets[0], kind: "unrecognized" }],
+    [{ ...targets[0], kind: "light" }],
+    [{ ...targets[0], kind: "device" }],
     [targets[0], targets[0]],
     [room("orphan", ["missing"])],
     [room("cycle", ["other"]), room("other", ["cycle"])],
@@ -695,4 +697,66 @@ test("a room membership change drops the prior devices before a delayed power to
   read.resolve(observation({ plug: light(false) }));
   await refresh;
   assert.deepEqual(gateway.calls, [command("plug", { on: true })]);
+});
+
+test("a different room's observation cannot change the selected room's power decision", async () => {
+  const { controller, gateway } = await panel();
+  gateway.observations.set(
+    "nested",
+    observation({ plug: light(false), white: light(false), bulb: light(true) }),
+  );
+  await controller.select(["nested"]);
+  assert.equal(Object.hasOwn(controller.state.devices, "bulb"), false);
+  await controller.togglePower();
+  assert.deepEqual(
+    gateway.calls,
+    ["plug", "white"].map((id) => command(id, { on: true })),
+  );
+});
+
+test("Lights accepts the target inventory from both hub implementations", async () => {
+  const { parseTargets } = await import("./decoders.mjs");
+  const { testKind, Driver } =
+    await import("../../jomaa-home-hub/dist/lights/protocol.js");
+  const config = JSON.parse(
+    readFileSync(
+      join(__dirname, "../../jomaa-home-hub/config.example.json"),
+      "utf8",
+    ),
+  );
+  for (const runtime of ["dist", "dist/production"]) {
+    const { Hub } = await import("../../jomaa-home-hub/" + runtime + "/hub.js");
+    const { GoveeLight } = await import(
+      "../../jomaa-home-hub/" + runtime + "/govee.js"
+    );
+    const { Group } = await import(
+      "../../jomaa-home-hub/" + runtime + "/group.js"
+    );
+    const light = new GoveeLight(
+      undefined,
+      config.devices.find((device) => device.driver === Driver.Govee),
+    );
+    const hub = new Hub();
+    hub.addDevice(testKind, light);
+    hub.addRoom(new Group("gallery", "Gallery", [light]));
+    const targets = hub.list();
+    const parsed = parseTargets({ targets });
+    assert.deepEqual(
+      parsed.map((item) => item.id),
+      targets.map((item) => item.id),
+    );
+    assert.deepEqual(parsed[1].members, [light.id]);
+  }
+});
+
+test("the haptic setting is documented and a positive integer", () => {
+  const config = JSON.parse(
+    readFileSync(join(__dirname, "haptics.json"), "utf8"),
+  );
+  const documentation = readFileSync(join(__dirname, "haptics.md"), "utf8");
+  assert.deepEqual(Object.keys(config), ["tapMilliseconds"]);
+  assert.ok(
+    Number.isSafeInteger(config.tapMilliseconds) && config.tapMilliseconds > 0,
+  );
+  assert.ok(documentation.includes("`tapMilliseconds`"));
 });

@@ -1,3 +1,4 @@
+import { PicoBoard } from "/debug/pico-pins.js";
 import { readFanControls } from "./fan-controls.js";
 import { $, element } from "./dom.js";
 import { componentFor, components } from "/manage/circuit.js";
@@ -99,9 +100,14 @@ export function simulationInputs(scene, { automatic, drawing: controls }, snapsh
   const { selection, diagram, canvas, power } = scene;
   const { draft, board, wiring } = selection;
   const supply = power.boardPower();
-  const { ready, targetReady } = draft.preview(board, $("strip-pixels").validity.valid);
+  const { ready, targetReady } = draft.preview(board);
+  const virtual = new PicoBoard(selection.catalog, board.transport, []);
+  const conflict = virtual.pins(ready.sensor).conflict(ready);
+  if (conflict) return { problem: conflict };
   const stripFault = stripWarning(wiring, ready, scene, supply);
   const { fans, active, driven, undriven } = collectFans(scene, supply, snapshot);
+  const limit = selection.catalog.simulation.maxFans;
+  if (fans.length > limit) return { problem: `Connect up to ${limit} simulated fans.` };
   const connected = (selector) => reachesHeader(canvas.querySelector(selector), power.powerTarget);
   const sensorPowered =
     ready.sensor.enabled && connected('[data-port="vdd"]') && connected('[data-port="sensor-ground"]');

@@ -1,13 +1,20 @@
 import { $, setText } from "./dom.js";
-import { components, rail } from "/manage/circuit.js";
+import { components, addPartButton } from "/manage/circuit.js";
 import { terminalFor } from "/debug/wiring-draft.js";
-import { Signal } from "/debug/pico-pins.js";
 export function spliceMenu(scene) {
   const {
     canvas,
     power: { attached, powerType, powerTarget, sourceKey },
   } = scene;
   const menu = $("wire-menu");
+  const choices = [];
+  for (const [kind, { insertion }] of Object.entries(components)) {
+    if (!insertion) continue;
+    const button = addPartButton(kind, insertion.label);
+    button.dataset.mode = kind;
+    menu.append(button);
+    choices.push({ button, kind, insertion });
+  }
   let menuAnchor;
   function closeWireMenu() {
     if (menu.matches(":popover-open")) menu.hidePopover();
@@ -22,11 +29,8 @@ export function spliceMenu(scene) {
     if (!available()) return;
     const source = read();
     setText("wire-name", port.getAttribute("aria-label"));
-    for (const button of menu.querySelectorAll("button")) {
-      const kind = button.dataset.mode;
-      button.hidden =
-        (!components[kind].inline && conductor !== rail.external) ||
-        (components[kind] === components.parallel && [Signal.Tach, rail.analog].includes(conductor));
+    for (const { button, kind, insertion } of choices) {
+      button.hidden = !insertion.accepts(conductor);
       button.onclick = () => {
         closeWireMenu();
         if (!available() || source !== read()) return;
@@ -36,8 +40,8 @@ export function spliceMenu(scene) {
         if (!signal) {
           const input = part.querySelector("[data-port]");
           const through = part.querySelector("[data-source]");
-          scene.diagram.power[input.dataset.port] = sourceKey(source);
-          scene.diagram.power[port.dataset.port] = sourceKey(through);
+          scene.diagram.connect(input.dataset.port, sourceKey(source));
+          scene.diagram.connect(port.dataset.port, sourceKey(through));
         }
         scene.index();
         scene.viewport.positionParts();

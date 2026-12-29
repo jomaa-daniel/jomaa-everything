@@ -3,6 +3,7 @@ import { assign } from "./actions.js";
 import { panels } from "./workspace.js";
 import { deviceCount } from "./labels.js";
 export function inventoryView({ controller, workspace, health, setBusy, update, showTab, emptyFilter }) {
+  const optionValues = new WeakMap();
   const filters = Object.keys(workspace.filters).map((field) => ({ field, control: $(field + "-filter") }));
   const filtered = () => Object.values(workspace.filters).some((value) => value !== null);
   function renderFilters() {
@@ -11,18 +12,23 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
       const selected = workspace.filters[field];
       const empty = control === $("group-filter") ? "No group" : "Not reported";
       const distinct = new Set(choices[field]);
-      const values = [null, ...Array.from(distinct).sort()];
+      const values = [
+        null,
+        ...Array.from(distinct).sort((a, b) => (a === emptyFilter ? -1 : b === emptyFilter ? 1 : a.localeCompare(b))),
+      ];
       if (selected !== null && !distinct.has(selected)) values.push(selected);
       const changed =
         values.length !== control.options.length ||
-        values.some((item, index) => JSON.stringify(item) !== control.options[index].value);
+        values.some((item, index) => optionValues.get(control.options[index]) !== item);
       if (changed) {
-        const options = values.map(
-          (value) => new Option(value === null ? "All" : value === emptyFilter ? empty : value, JSON.stringify(value)),
-        );
+        const options = values.map((value) => {
+          const option = new Option(value === null ? "All" : value === emptyFilter ? empty : value);
+          optionValues.set(option, value);
+          return option;
+        });
         control.replaceChildren(...options);
       }
-      control.value = JSON.stringify(selected);
+      control.selectedIndex = values.indexOf(selected);
     }
     $("status-filter-field").hidden = !controller.access.health;
     const counts = controller.catalog.statusCounts();
@@ -130,8 +136,8 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
     return row;
   }
   function render() {
-    renderFilters();
     const visible = workspace.visible();
+    renderFilters();
     const count = controller.catalog.devices.length;
     const matches = visible.length;
     const limited = workspace.search || filtered();
@@ -204,7 +210,9 @@ export function inventoryView({ controller, workspace, health, setBusy, update, 
   $("editor-back").onclick = closeEditor;
   for (const { control, field } of filters) {
     control.onchange = () => {
-      workspace.filters[field] = JSON.parse(control.value);
+      const option = control.selectedOptions[0];
+      if (!optionValues.has(option)) return;
+      workspace.filters[field] = optionValues.get(option);
       workspace.editorOpen = false;
       render();
     };

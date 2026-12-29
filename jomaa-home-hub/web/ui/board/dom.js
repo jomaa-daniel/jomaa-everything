@@ -23,4 +23,4 @@ export function showStrip(state, fault = "") {
   const info = state ? [state.pixels + " pixels", state.color].join(" · ") : "";
   setText("strip-reading", fault || info);
 }
-export const denied = (error) => [401, 403].includes(error.status);
+export { accessDenied as denied } from "../../json-client.js";

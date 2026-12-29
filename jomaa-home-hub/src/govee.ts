@@ -113,10 +113,14 @@ class Observation {
       if (value === undefined) throw new Error(`govee state for ${config.id}: no ${key} value`);
       return value;
     };
+    const power = requireValue(Instance.Power);
+    const brightness = requireValue(Instance.Brightness);
+    if (power !== 0 && power !== 1) throw new Error("Invalid Govee power state");
+    if (brightness < 0 || brightness > 100) throw new Error("Invalid Govee brightness");
     const kelvin = this.#values.get(Instance.White) ?? 0;
     return {
-      on: requireValue(Instance.Power) === 1,
-      brightness: Math.trunc(requireValue(Instance.Brightness)),
+      on: power === 1,
+      brightness: Math.trunc(brightness),
       colorTemperaturePct: kelvin > 0 ? pctFromKelvin(config.minKelvin, config.maxKelvin, Math.trunc(kelvin)) : 0,
     };
   }
@@ -154,7 +158,7 @@ export class GoveeLight implements Device {
       const capability: Control["capability"] = { type: kinds[instance], instance, value };
       await this.client.post(Endpoint.Control, { ...this.#target, capability }, signal);
     };
-    return applyLight(command, this.features(), {
+    return applyLight(command, this.features(), signal, {
       power: (on) => send(Instance.Power, Number(on)),
       level: (value) => send(Instance.Brightness, value),
       white: (percent) => send(Instance.White, kelvinAtPct(this.config.minKelvin, this.config.maxKelvin, percent)),

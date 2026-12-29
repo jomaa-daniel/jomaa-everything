@@ -50,9 +50,9 @@ export function openPrototype(storage) {
     say();
     view.render();
   }
-  function position(part, point) {
+  function position(part, locate) {
     change(() => {
-      model.position(part, point.x, point.y);
+      model.position(part, locate);
       state.selected = part.id;
       state.moving = false;
     });
@@ -67,7 +67,7 @@ export function openPrototype(storage) {
   function choose(point, location) {
     if (state.moving) {
       if (!location) return say("Choose a hole to place the part.", true);
-      return position(model.part(state.selected), location);
+      return position(model.part(state.selected), () => location);
     }
     if (!state.start) {
       state.selectedSignal = model.signalAt(point) ?? state.selectedSignal;

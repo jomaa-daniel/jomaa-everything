@@ -108,6 +108,17 @@ test("management edits categories, rooms and assignments without changing report
       ).status,
       403,
     );
+    const retiring = ownerSession(accounts, "management-test");
+    onRead = () => {
+      accounts.endSession(retiring);
+    };
+    const revoked = await fetch(origin + "/api/manage", {
+      method: "POST",
+      headers: { ...headers, Authorization: "Bearer " + retiring },
+      body: JSON.stringify({ action: "type.create", name: "Revoked" }),
+    });
+    assert.equal(revoked.status, 403);
+    assert.deepEqual(organization.types(), []);
     assert.equal((await save({ action: "type.create", name: "Light strips" })).status, 200);
     assert.equal((await save({ action: "group.create", name: "Office" })).status, 200);
     let state = await read();

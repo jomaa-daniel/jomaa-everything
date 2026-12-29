@@ -6,4 +6,7 @@ export class Rejection extends Error {
   ) {
     super(message);
   }
+  response() {
+    return { error: this.message };
+  }
 }

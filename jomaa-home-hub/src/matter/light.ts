@@ -84,7 +84,7 @@ export class MatterLight implements Device {
     const node = this.#available();
     const invoke = (operation: LightCommand) =>
       this.matter.invoke(this.nodeId, this.config.endpoint, ...operation, signal);
-    await applyLight(command, this.#endpoint.supported(node), {
+    await applyLight(command, this.#endpoint.supported(node), signal, {
       power: (on) => invoke(lightCommand.power(on)),
       level: (brightness) => invoke(lightCommand.level(pctToLevel(brightness))),
       white: (percent) => {

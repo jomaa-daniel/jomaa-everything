@@ -1,4 +1,4 @@
-import { $, element, say } from "./prototype-dom.js";
+import { $, element } from "./prototype-dom.js";
 import { footprintBody, onBoard } from "/debug/prototype-model.js";
 import { bindPointerDrag, arrowStep } from "/debug/pointer-drag.js";
 function handleKeys(pads, editor, event) {
@@ -64,7 +64,7 @@ class MovePreview {
     const { x, y } = this.active;
     this.ghost.style.transform = "translate(" + (event.clientX - x) + "px, " + (event.clientY - y) + "px)";
     const mounted = over(this.plate, event);
-    const placement = mounted && this.drop(event);
+    const placement = mounted && this.editor.model.placement(this.active.part, this.drop(event));
     const { placementPreview, placeBody } = this.view;
     placementPreview.hidden = !placement;
     if (placement) {
@@ -77,14 +77,14 @@ class MovePreview {
     const { part } = this.active;
     const inside = over(this.viewport, event),
       mounted = over(this.plate, event);
-    const candidate = inside && mounted && this.drop(event);
+    const locate = inside && mounted && this.drop(event);
     this.cancel();
     if (!inside) return;
+    if (this.editor.model.part(part.id) !== part) return;
     this.editor.state.selected = part.id;
     if (!mounted) {
       if (onBoard(part)) this.editor.unmount(part);
-    } else if (!candidate) say("Parts overlap or extend beyond the holes.", true);
-    else this.editor.position(candidate, candidate);
+    } else this.editor.position(part, locate);
   }
   cancel() {
     this.ghost.hidden = true;

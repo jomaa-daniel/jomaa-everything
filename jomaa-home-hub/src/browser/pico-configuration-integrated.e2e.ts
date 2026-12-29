@@ -17,6 +17,7 @@ import { silentLog } from "../log.js";
 import type { MatterAdmin } from "../matter/nodes.js";
 import { catalog } from "../nodes.js";
 import { imageSettings, PicoRuns, type PicoImager, type PicoState, type PicoTarget } from "../picos.js";
+import { configurationTag } from "../pico-pins.js";
 import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 
 const matter: MatterAdmin = {
@@ -569,7 +570,11 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   }
   assert.equal(fixture.store().configurations.get(wifiId)?.revision, 0);
   await page.locator("#open-simulator").click();
+  const writing = page.waitForRequest(
+    (request) => request.method() === "PUT" && request.url() === origin + `/api/devices/${wifiId}/configuration`,
+  );
   await page.getByRole("button", { name: "Save connections", exact: true }).click();
+  assert.equal(await (await writing).headerValue("if-match"), configurationTag(before));
   await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
   const queued = fixture.store().configurations.get(wifiId);
   assert.ok(queued);

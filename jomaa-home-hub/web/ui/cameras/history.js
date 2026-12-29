@@ -93,7 +93,14 @@ export class CameraHistory {
         if (
           message === undefined ||
           !Array.isArray(result.items) ||
-          result.items.some((item) => !available || !kinds.some((kind) => kind.value === item?.kind))
+          (result.before !== null && !Number.isFinite(result.before)) ||
+          result.items.some(
+            (item) =>
+              !available ||
+              item?.camera !== history.cameraId ||
+              !Number.isFinite(item.start) ||
+              !kinds.some((kind) => kind.matches(item)),
+          )
         ) {
           this.#emit({
             history: {
@@ -127,7 +134,7 @@ export class CameraHistory {
     if (!this.canPlay()) return;
     const { inventory, history } = this.#current();
     const end = start + duration;
-    if (!Number.isFinite(start) || end > this.#clock.now() / 1000)
+    if (!Number.isFinite(start) || start < 0 || end > this.#clock.now() / 1000)
       return this.#emit({ recordingError: "Choose a recording time in the past." });
     if (!Number.isFinite(duration) || duration <= 0 || duration > inventory.monitoring.maxClipSeconds)
       return this.#emit({ recordingError: "Choose a clip length within the allowed range." });

@@ -53,9 +53,10 @@ export class BoardSelection {
   }
   static example(catalog, drawing, shared) {
     const selection = new BoardSelection({ key: simulatorKey }, catalog, null, shared);
+    if (!WiringDraft.restorable(drawing.wiring, catalog)) throw new Error("Invalid simulator wiring");
     selection.acceptUsb({
       features: allFeatures,
-      wiring: { ...catalog.defaults, ...drawing.wiring },
+      wiring: drawing.wiring,
       wifi: { transport: shared?.transport ?? catalog.defaultWifiTransport },
     });
     selection.discard();
@@ -170,7 +171,8 @@ export class BoardSelection {
     this.syncDraft();
   }
   restoreSimulation(wiring) {
-    if (this.virtualDrawing) this.draft = new WiringDraft(wiring ?? this.catalog.defaults);
+    if (this.virtualDrawing)
+      this.draft = new WiringDraft(WiringDraft.restorable(wiring, this.catalog) ? wiring : this.catalog.defaults);
   }
   edited() {
     if (this.dirty) this.#save.edited();
@@ -182,7 +184,7 @@ export class BoardSelection {
     this.saving = true;
     try {
       if (this.wifiReady) {
-        const reply = await gateway.queue(this.wifi.id, this.wiring, signal);
+        const reply = await gateway.queue(this.wifi, this.wiring, signal);
         if (signal.aborted) return;
         this.acceptWifi(reply);
         this.#save.observe(reply);

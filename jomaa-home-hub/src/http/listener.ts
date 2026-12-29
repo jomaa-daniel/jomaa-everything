@@ -5,7 +5,7 @@ import { NotFoundError } from "../hub.js";
 import type { Dispatch } from "../access/policy.js";
 import { HealthError } from "../health/store.js";
 import { JsonShapeError } from "../json.js";
-import { visitorScheme } from "../limiter.js";
+import { VisitorScheme, visitorScheme } from "../limiter.js";
 import type { Log } from "../log.js";
 import { BodyLimitError } from "../request-body.js";
 import { runtime } from "../runtime-settings.js";
@@ -33,11 +33,12 @@ function failure(error: unknown, log: Log): Rejection {
 export function listener(dispatch: Dispatch, log: Log) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const scheme = visitorScheme(req);
-    if (scheme === "http") {
+    if (scheme === VisitorScheme.Plain) {
       refuse(req, res);
       return;
     }
-    if (scheme === "https") res.setHeader("Strict-Transport-Security", `max-age=${deploySettings.hstsMaxAgeSeconds}`);
+    if (scheme === VisitorScheme.Secure)
+      res.setHeader("Strict-Transport-Security", `max-age=${deploySettings.hstsMaxAgeSeconds}`);
     const lifetime = new AbortController();
     res.once("close", () => {
       if (!res.writableFinished) lifetime.abort();
@@ -51,7 +52,7 @@ export function listener(dispatch: Dispatch, log: Log) {
       const result = failure(error, log);
       if (result instanceof HealthError && result.status === 429)
         res.setHeader("Retry-After", String(runtime.reportRetrySeconds));
-      writeJSON(res, result.status, { error: result.message });
+      writeJSON(res, result.status, result.response());
     });
   };
 }

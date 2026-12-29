@@ -1,6 +1,6 @@
 import {
   roomKind,
-  lightKinds,
+  isLightKind,
 } from "../../jomaa-home-hub/dist/lights/protocol.js";
 class BadResponse extends SyntaxError {
   name = "BadResponse";
@@ -32,7 +32,7 @@ export function roomMembers(target) {
     expect(Array.isArray(target.members));
     return target.members;
   }
-  expect(lightKinds.has(target.kind));
+  expect(isLightKind(target.kind));
   return null;
 }
 function inventoryItem(item) {

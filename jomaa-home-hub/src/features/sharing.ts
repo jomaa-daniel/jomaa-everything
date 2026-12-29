@@ -1,3 +1,5 @@
+import { selectAccount } from "../access/selection.js";
+import { checkRequest } from "../request-body.js";
 import { HttpError, readBody } from "../http/message.js";
 import { Entry, Capability, type RequestContext, type Router } from "../http/router.js";
 import type { Principal } from "../access/principal.js";
@@ -44,10 +46,12 @@ export class BoardShares {
       .required("wiring", "items", "power", "settings");
     this.federation.validateGrants([{ node, scopes: [Capability.Pico] }]);
     const inputs = new Fields(simulation, "simulation");
+    const recipient = username === null ? undefined : selectAccount(this.accounts, username, req.headers["if-match"]);
     await simulate(simulation);
+    checkRequest(req);
     const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport") });
     res.setHeader("Cache-Control", "no-store");
-    return this.accounts.shareBoard(node, username, snapshot);
+    return this.accounts.shareBoard(node, username, snapshot, recipient);
   }
 }
 function boardUser(principal: Principal | null) {

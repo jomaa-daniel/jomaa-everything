@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
 import { Fields, isObject, JsonShapeError, parseJson } from "./json.js";
-import { SecretsError } from "./secrets.js";
+import { SecretsError } from "../secrets.js";
 
 /** The branch the receiver deploys from. */
 export const deployBranch = "main";
@@ -90,13 +90,15 @@ export class DeployWorkflow {
   constructor(private readonly options: WorkflowOptions) {}
 
   /** Reruns the latest push run of the workflow on the deploy branch; returns it as the new attempt, queued. */
-  async rerunLatest(token: string): Promise<WorkflowRun> {
+  async rerunLatest(token: string, check: () => void): Promise<WorkflowRun> {
+    check();
     const workflow = encodeURIComponent(basename(this.options.workflow));
     const query = new URLSearchParams({ branch: deployBranch, event: "push", per_page: "1" });
     const answer = await this.#request(token, "GET", `/actions/workflows/${workflow}/runs?${query.toString()}`);
     const latest = fromGitHub(() => new Fields(answer, "workflow runs").list("workflow_runs")[0]);
     if (latest === undefined) throw new SecretsError(404, `no push run of the deploy workflow on ${deployBranch} yet`);
     const run = parseRun(latest);
+    check();
     await this.#request(token, "POST", `/actions/runs/${run.id}/rerun`);
     return { ...run, attempt: run.attempt + 1, status: "queued", conclusion: null };
   }

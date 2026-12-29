@@ -14,8 +14,10 @@ const inventory = (refreshSeconds = 10) => ({
   monitoring: { enabled: true, maxClipSeconds: 30 },
 });
 const emptyPage = { state: "ready", items: [], before: null };
-const clip = { id: "motion-20", kind: "motion", label: "Motion", clip: "/recent.mp4", start: 20 };
+const clip = { camera: "front", id: "motion-20", kind: "motion", label: "Motion", clip: "/recent.mp4", start: 20 };
+const backClip = { ...clip, camera: "back" };
 const latestPage = { state: "ready", items: [clip], before: 19 };
+const backHistory = { ...latestPage, items: [backClip] };
 const denied = (status) => Object.assign(new Error("Access ended"), { status });
 
 class DelayedCameraGateway {
@@ -132,27 +134,27 @@ test("camera changes cancel history, and pagination uses the selected camera's c
   await receiveInventory(controller.start());
   const front = gateway.take("history", ["front", null]);
   const backPage = controller.selectCamera("back");
-  gateway.take("history", ["back", null]).resolve(latestPage);
+  gateway.take("history", ["back", null]).resolve(backHistory);
   await backPage;
 
   assert.equal(front.signal.aborted, true);
   front.reject(denied(403));
   await Promise.resolve();
   assert.equal(snapshot().phase, CameraPhase.ready);
-  assert.deepEqual(snapshot().history.result, latestPage);
+  assert.deepEqual(snapshot().history.result, backHistory);
 
-  controller.playClip(clip);
-  assert.equal(snapshot().recording.src, clip.clip);
+  controller.playClip(backClip);
+  assert.equal(snapshot().recording.src, backClip.clip);
   const older = controller.older();
-  const pending = gateway.take("history", ["back", latestPage.before]);
+  const pending = gateway.take("history", ["back", backHistory.before]);
   assert.equal(snapshot().history.result, null);
-  assert.equal(snapshot().recording.src, clip.clip);
+  assert.equal(snapshot().recording.src, backClip.clip);
   const latest = controller.latest();
   assert.equal(pending.signal.aborted, true);
   pending.resolve(emptyPage);
-  gateway.take("history", ["back", null]).resolve(latestPage);
+  gateway.take("history", ["back", null]).resolve(backHistory);
   await Promise.all([older, latest]);
-  assert.deepEqual(snapshot().history.result, latestPage);
+  assert.deepEqual(snapshot().history.result, backHistory);
 
   controller.playRange(33, 12);
   assert.equal(snapshot().recording.src, "memory:back/33-45");
@@ -247,9 +249,9 @@ test("removing the selected camera during pagination clears playback and falls b
   await receiveInventory(controller.start());
   gateway.take("history", ["front", null]).resolve(emptyPage);
   const select = controller.selectCamera("back");
-  gateway.take("history", ["back", null]).resolve(latestPage);
+  gateway.take("history", ["back", null]).resolve(backHistory);
   await select;
-  controller.playClip(clip);
+  controller.playClip(backClip);
   const older = controller.older();
   const removed = gateway.take("history", ["back", latestPage.before]);
 
@@ -315,6 +317,8 @@ test("a camera's monitoring response can disable playback without changing the l
 test("unknown history responses cannot present playable activity", async () => {
   for (const page of [
     { ...latestPage, state: "invalid" },
+    { ...latestPage, before: "123" },
+    { ...latestPage, items: [{ ...clip, camera: undefined }] },
     { ...latestPage, items: [{ ...clip, kind: "invalid" }] },
   ]) {
     const { controller, gateway, snapshot, receiveInventory } = setup();
@@ -359,11 +363,24 @@ test("a delayed play action cannot open a different camera's clip with the same 
   await Promise.resolve();
   const [first] = snapshot().activity;
   const next = controller.selectCamera("back");
-  const replacement = { ...clip, clip: "/back.mp4" };
+  const replacement = { ...backClip, clip: "/back.mp4" };
   gateway.take("history", ["back", null]).resolve({ ...latestPage, items: [replacement] });
   await next;
   controller.playClip(first);
   assert.equal(snapshot().recording, null);
   controller.playClip(replacement);
   assert.equal(snapshot().recording.src, replacement.clip);
+});
+
+test("activity belonging to a different camera cannot open its clip or advance the cursor", async () => {
+  const { controller, gateway, snapshot, receiveInventory } = setup();
+  await receiveInventory(controller.start());
+  const wrong = { ...clip, camera: "back" };
+  gateway.take("history", ["front", null]).resolve({ ...latestPage, items: [wrong] });
+  await Promise.resolve();
+  controller.playClip(wrong);
+  controller.older();
+  assert.equal(snapshot().recording, null);
+  assert.equal(snapshot().playbackAvailable, false);
+  assert.deepEqual(gateway.calls, []);
 });

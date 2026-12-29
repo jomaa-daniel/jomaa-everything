@@ -76,14 +76,16 @@ function observations(state, answers) {
   if (answers.every((answer) => answer.status === "rejected"))
     throw answers[0].reason;
   for (const [index, answer] of answers.entries()) {
+    const members = deviceIds(state.targets, state.selected[index]);
     if (answer.status === "fulfilled") {
-      Object.assign(confirmed, answer.value.devices);
-      for (const [id, text] of Object.entries(answer.value.failed))
-        failed[id] = reportedFailure(text);
+      const { devices, failed: issues } = answer.value;
+      for (const id of members) {
+        if (Object.hasOwn(devices, id)) confirmed[id] = devices[id];
+        if (Object.hasOwn(issues, id)) failed[id] = reportedFailure(issues[id]);
+      }
     } else {
       const reason = requestFailure(answer.reason);
-      for (const id of deviceIds(state.targets, state.selected[index]))
-        failed[id] = reason;
+      for (const id of members) failed[id] = reason;
     }
   }
   return { confirmed: { ...confirmed }, failed: { ...failed }, stale: false };

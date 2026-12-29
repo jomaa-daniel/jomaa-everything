@@ -21,6 +21,7 @@ function envelope(req: IncomingMessage, node: NodeConfig, scope: Scope, path: st
     url: path,
     contentType: req.headers["content-type"] ?? "",
     range: req.headers.range ?? "",
+    ifMatch: req.headers["if-match"],
   };
 }
 
@@ -89,6 +90,7 @@ export class DelegatedRequests {
       "accept-encoding": "identity",
     };
     if (request.contentType) headers["content-type"] = request.contentType;
+    if (request.ifMatch !== undefined) headers["if-match"] = request.ifMatch;
     if (request.range) headers["range"] = request.range;
     return { method: request.method, headers, ...(bytes.length ? { body: new Uint8Array(bytes) } : {}) };
   }

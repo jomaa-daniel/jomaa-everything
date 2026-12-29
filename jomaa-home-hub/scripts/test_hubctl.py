@@ -73,6 +73,11 @@ class CheckSetupTest(unittest.TestCase):
         self.write_config([{"id": "a", "driver": "matter", "nodeId": 1}])
         self.assertEqual(hubctl.check_setup(self.dir, {"HUB_PASSWORD": "pw"}), [])
 
+    def test_invalid_device_shapes_and_unknown_drivers_are_not_ready(self):
+        for devices in ([{"driver": "unsupported"}], [{}], [None], "matter"):
+            self.write_config(devices)
+            self.assertTrue(hubctl.check_setup(self.dir, {"HUB_PASSWORD": "pw"}))
+
     def test_bad_json(self):
         (self.dir / "config.json").write_text("{")
         problems = hubctl.check_setup(self.dir, {"HUB_PASSWORD": "pw"})

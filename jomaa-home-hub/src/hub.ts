@@ -76,6 +76,7 @@ export class Hub {
     const graph = this.#build(config);
     return () => {
       this.#graph = graph;
+      this.#sync.retireLayout();
     };
   }
   addDevice(...binding: DeviceBinding) {
@@ -130,7 +131,6 @@ export class Hub {
     }
   }
   async sync(id: string, want: Desired, signal: AbortSignal): Promise<SyncResult> {
-    const graph = this.#graph;
-    return this.#sync.sync(graph.require(id), want, signal, () => graph === this.#graph);
+    return this.#sync.sync(this.#graph.require(id), want, signal);
   }
 }

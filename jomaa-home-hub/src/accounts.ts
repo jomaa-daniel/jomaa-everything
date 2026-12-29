@@ -1,3 +1,4 @@
+import { accountCreatedAt } from "./accounts/creation.js";
 import type { DatabaseSync } from "node:sqlite";
 import { openStore, transaction } from "./database.js";
 import { AccountError, type Account, type Grant } from "./accounts/access.js";
@@ -55,8 +56,11 @@ export class Accounts {
   checkInvite(token: string) {
     return this.#invites.checkInvite(token);
   }
-  shareBoard(node: string, username: string | null, snapshot: string) {
-    return transaction(this.#db, () => this.#boards.create(node, username, snapshot));
+  shareBoard(node: string, username: string | null, snapshot: string, createdAt?: number) {
+    return transaction(this.#db, () => {
+      if (username !== null) this.#selected(username, createdAt);
+      return this.#boards.create(node, username, snapshot);
+    });
   }
   boards(username: string | null) {
     return this.#boards.boards(username);
@@ -78,7 +82,7 @@ export class Accounts {
     return transaction(this.#db, () => {
       const invite = this.checkInvite(token);
       if (this.account(name)) throw new AccountError(409, "That username is taken");
-      const createdAt = this.now();
+      const createdAt = accountCreatedAt(this.#db, name, this.now());
       this.#db.prepare("INSERT INTO accounts VALUES (?,?,?)").run(name, hash, createdAt);
       this.#grants.replace(name, invite.grants);
       this.#invites.claim(invite.id, name, createdAt);
@@ -107,18 +111,26 @@ export class Accounts {
         return { username, createdAt: Number(row["created_at"]), grants: this.#grants.read(username) };
       });
   }
-  setGrants(username: string, granted: Grant[]): Account {
-    const name = username.trim().toLowerCase();
+  #selected(username: string, createdAt: number | undefined) {
+    const account = this.account(username.trim().toLowerCase());
+    if (createdAt !== undefined && account?.createdAt !== createdAt)
+      throw new AccountError(412, "Account changed. Refresh before editing.");
+    if (!account) throw new AccountError(404, "Account not found");
+    return account;
+  }
+  setGrants(username: string, granted: Grant[], createdAt?: number): Account {
     return transaction(this.#db, () => {
-      const account = this.account(name);
-      if (!account) throw new AccountError(404, "Account not found");
+      const account = this.#selected(username, createdAt);
+      const name = account.username;
       this.#grants.replace(name, granted);
       return { ...account, grants: this.#grants.read(name) };
     });
   }
-  deleteAccount(username: string) {
-    const result = this.#db.prepare("DELETE FROM accounts WHERE username=?").run(username.trim().toLowerCase());
-    if (!result.changes) throw new AccountError(404, "Account not found");
+  deleteAccount(username: string, createdAt?: number) {
+    transaction(this.#db, () => {
+      const account = this.#selected(username, createdAt);
+      this.#db.prepare("DELETE FROM accounts WHERE username=?").run(account.username);
+    });
   }
   createSession(username: string) {
     return this.#sessions.issue(username);

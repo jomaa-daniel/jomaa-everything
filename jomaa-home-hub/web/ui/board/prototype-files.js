@@ -55,18 +55,23 @@ export function prototypeFiles(storage, model, geometry) {
       }
     },
     bind(on, signal, replace) {
+      let pending;
       on($("import"), "click", () => $("file").click());
       on($("file"), "change", async () => {
         const file = $("file").files[0];
         $("file").value = "";
         if (!file) return;
+        pending = file;
         const before = model.drawing;
+        const current = () => !signal.aborted && pending === file && before === model.drawing;
         try {
           const next = JSON.parse(await file.text());
-          if (signal.aborted || before !== model.drawing) return;
+          if (!current()) return;
           replace(() => model.replace(next), "Layout imported.");
         } catch (error) {
-          if (!signal.aborted) say(error.message, true);
+          if (current()) say(error.message, true);
+        } finally {
+          if (pending === file) pending = undefined;
         }
       });
       on($("export"), "click", () =>

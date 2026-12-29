@@ -58,3 +58,28 @@ test("invalid setup codes do not appear in error messages", () => {
     );
   }
 });
+
+test("cancellation stops the caller while the outstanding registration still owns its selection", async () => {
+  const { Pairing } = await import("./pairing.js");
+  const { silentLog } = await import("../log.js");
+  const pairing = new Pairing(() => {
+    throw new Error("Unexpected commission");
+  }, silentLog);
+  let finish: () => void = () => {};
+  pairing.discover = () =>
+    new Promise((resolve) => {
+      finish = () => {
+        resolve([]);
+      };
+    });
+  const controller = new AbortController();
+  const pending = pairing.register("code", device.instanceName, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  const signal = new AbortController().signal;
+  await assert.rejects(pairing.register("code", device.instanceName, signal), /already being paired/);
+  finish();
+  await Promise.resolve();
+  pairing.discover = () => Promise.resolve([]);
+  await assert.rejects(pairing.register("code", device.instanceName, signal), /no longer accepting/);
+});

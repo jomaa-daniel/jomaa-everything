@@ -1,3 +1,4 @@
+import { Radio } from "../../../dist/pico-pins.js";
 import { ImageStatus } from "../../../dist/images/types.js";
 import { $, element } from "../dom.js";
 import { Panel, BootMode, canFlash, canEdit, missingFeatureChoice, usesWifi } from "./selection.js";
@@ -128,6 +129,10 @@ export class ImagingView {
   constructor(controller, open) {
     this.#controller = controller;
     this.#open = open;
+    $("pico-radio").replaceChildren(
+      new Option("External ESP8285", Radio.Esp8285),
+      new Option("Native Pico W", Radio.Native),
+    );
   }
   focus({ id }) {
     this.#buttons.get(id)?.focus();

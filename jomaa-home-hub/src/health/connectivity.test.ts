@@ -4,7 +4,8 @@ import { GoveeClient, GoveeLight } from "../govee.js";
 import { Hub } from "../hub.js";
 import { settings } from "../settings.js";
 import { serve, readBody } from "../testing.js";
-import { CloudConnection, Connectivity } from "./connectivity.js";
+import { CloudConnection } from "./reporter-state.js";
+import { Connectivity } from "./connectivity.js";
 
 async function setup() {
   let online: unknown = true;

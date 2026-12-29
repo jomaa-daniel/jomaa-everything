@@ -69,11 +69,12 @@ class EditableFile {
     if (value !== null) return value;
     throw new SecretsError(404, `${key} is not in ${this.file}`);
   }
-  async update(changes: readonly EnvChange[]) {
+  async update(changes: readonly EnvChange[], check: () => void) {
+    check();
     const { target, env } = await this.#require();
     try {
       const edited = applyEnvChanges(env, changes, this.minPassword);
-      await replaceFile(target, serializeEnv(edited));
+      await replaceFile(target, serializeEnv(edited), check);
     } catch (error) {
       if (error instanceof EnvError) throw new SecretsError(400, error.message);
       throw error;
@@ -104,10 +105,10 @@ export class EnvFiles {
     return this.#entry(file).value(key);
   }
   /** Every queued update opens the latest contents after the previous write has completed. */
-  async save(file: string, changes: readonly EnvChange[]) {
+  async save(file: string, changes: readonly EnvChange[], check: () => void) {
     const entry = this.#entry(file);
     const edits = changes.map((change) => ({ ...change }));
-    const operation = this.#pending.then(() => entry.update(edits));
+    const operation = this.#pending.then(() => entry.update(edits, check));
     this.#pending = operation.catch(() => undefined);
     await operation;
   }

@@ -1,8 +1,18 @@
+export function sameWiring(left, right) {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && sameWiring(left[key], right[key]))
+  );
+}
+
 export function pending(configuration) {
   return Boolean(
     configuration &&
     (configuration.appliedRevision !== configuration.revision ||
-      JSON.stringify(configuration.reportedWiring) !== JSON.stringify(configuration.wiring)),
+      !sameWiring(configuration.reportedWiring, configuration.wiring)),
   );
 }
 
@@ -23,7 +33,7 @@ export class WiringSave {
       previous &&
       configuration.installId === previous.installId &&
       configuration.revision === previous.revision &&
-      JSON.stringify(configuration.wiring) === JSON.stringify(previous.wiring);
+      sameWiring(configuration.wiring, previous.wiring);
     if (!sameSave || pending(configuration)) {
       this.#saved = false;
       return false;

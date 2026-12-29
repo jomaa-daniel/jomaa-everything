@@ -45,8 +45,16 @@ def check_setup(hub_dir: Path, env: dict[str, str]) -> list[str]:
         problems.append("HUB_PASSWORD is not set: copy .env.example to .env and set it")
     elif password == "change-me":
         problems.append("HUB_PASSWORD is still the placeholder from .env.example")
-    uses_govee = any(d.get("driver") == Driver.GOVEE.value for d in config.get("devices", []))
-    if uses_govee and not env.get("GOVEE_API_KEY"):
+    devices = config.get("devices") if isinstance(config, dict) else config
+    if not isinstance(config, dict) or (devices is not None and not isinstance(devices, list)):
+        problems.append("config.json must contain an object with a list of devices")
+        return problems
+    try:
+        drivers = {Driver(device["driver"]) for device in devices or ()}
+    except (KeyError, TypeError, ValueError):
+        problems.append("config.json contains a device with a missing or unknown driver")
+        return problems
+    if Driver.GOVEE in drivers and not env.get("GOVEE_API_KEY"):
         problems.append("config.json has Govee devices but GOVEE_API_KEY is not set")
     return problems
 

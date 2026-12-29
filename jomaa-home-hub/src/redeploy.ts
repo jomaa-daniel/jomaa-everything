@@ -1,3 +1,5 @@
+import { workflowRun, RunState, type WorkflowRun } from "./secrets/workflow.js";
+export type { WorkflowRun } from "./secrets/workflow.js";
 import { basename } from "node:path";
 export { GitHubCli, type CliToken } from "./secrets/cli.js";
 import { Fields, isObject, JsonShapeError, parseJson } from "./json.js";
@@ -5,14 +7,6 @@ import { SecretsError } from "./secrets.js";
 
 /** The branch the receiver deploys from. */
 export const deployBranch = "main";
-
-export interface WorkflowRun {
-  id: number;
-  url: string;
-  attempt: number;
-  status: string;
-  conclusion: string | null;
-}
 
 export interface WorkflowOptions {
   /** GitHub API base URL. */
@@ -24,36 +18,49 @@ export interface WorkflowOptions {
   timeoutMs: number;
 }
 
+class InvalidWorkflow extends SecretsError {
+  constructor(message: string) {
+    super(502, message);
+  }
+  override response() {
+    return { ...super.response(), retryable: false };
+  }
+}
+
 function githubResponse<T>(read: () => T): T {
   try {
     return read();
   } catch (cause) {
     if (!(cause instanceof JsonShapeError)) throw cause;
-    throw new SecretsError(502, "GitHub sent an unexpected answer: " + cause.message);
+    throw new InvalidWorkflow("GitHub sent an unexpected answer: " + cause.message);
   }
 }
 
-function workflowRun(raw: unknown): WorkflowRun {
+function githubRun(raw: unknown): WorkflowRun {
   const run = new Fields(raw, "workflow run").required("id", "html_url", "run_attempt", "status");
-  const id = run.int("id"),
-    attempt = run.int("run_attempt");
-  if (id === null || id < 1 || attempt === null || attempt < 1)
-    throw new JsonShapeError("workflow run must have a positive id and attempt");
-  const status = run.string("status") ?? "",
-    url = run.string("html_url") ?? "";
-  return { id, attempt, status, url, conclusion: run.string("conclusion") };
+  return workflowRun({
+    id: run.value("id"),
+    url: run.value("html_url"),
+    attempt: run.value("run_attempt"),
+    status: run.value("status"),
+    conclusion: run.value("conclusion"),
+  });
 }
 
 function githubError(status: number, raw: string, token: string) {
   let message = "GitHub answered HTTP " + String(status);
+  const refusal = () =>
+    status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+      ? new InvalidWorkflow(message)
+      : new SecretsError(502, message);
   try {
     const parsed = parseJson(raw);
     if (isObject(parsed) && typeof parsed["message"] === "string" && !parsed["message"].includes(token))
       message += ": " + parsed["message"];
   } catch {
-    return new SecretsError(502, message);
+    return refusal();
   }
-  return new SecretsError(502, message);
+  return refusal();
 }
 
 class Actions {
@@ -86,7 +93,7 @@ class Actions {
     return githubResponse(() => {
       const [entry] = new Fields(result, "workflow runs").list("workflow_runs");
       if (entry === undefined) throw new SecretsError(404, `no push run of the deploy workflow on ${deployBranch} yet`);
-      return workflowRun(entry);
+      return githubRun(entry);
     });
   }
   retry(token: string, id: number) {
@@ -95,7 +102,7 @@ class Actions {
   async status(token: string, id: number) {
     const result = await this.#send(token, `/runs/${id}`, {});
     return githubResponse(() => {
-      const run = workflowRun(result);
+      const run = githubRun(result);
       if (run.id !== id) throw new JsonShapeError("unexpected workflow run id");
       return run;
     });
@@ -107,12 +114,14 @@ export class DeployWorkflow {
   constructor(options: WorkflowOptions) {
     this.#actions = new Actions(options);
   }
-  async rerunLatest(token: string): Promise<WorkflowRun> {
+  async rerunLatest(token: string, check: () => void): Promise<WorkflowRun> {
+    check();
     const previous = await this.#actions.latest(token);
     if (!Number.isSafeInteger(previous.attempt + 1)) throw new SecretsError(502, "Invalid next workflow attempt");
+    check();
     await this.#actions.retry(token, previous.id);
     const { url, id, attempt } = previous;
-    return { url, id, attempt: attempt + 1, status: "queued", conclusion: null };
+    return { url, id, attempt: attempt + 1, status: RunState.Queued, conclusion: null };
   }
   run(token: string, id: number) {
     return this.#actions.status(token, id);

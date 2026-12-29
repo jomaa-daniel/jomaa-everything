@@ -1,3 +1,4 @@
+import { selectAccount } from "../access/selection.js";
 // The hub's HTTP interface serves the web panel and scripts across device brands.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -10,21 +11,22 @@ import type { Log } from "./log.js";
 import { simulate } from "./health/pico-simulator.js";
 import { wiringCatalog } from "./pico-wiring.js";
 import { HealthHttp } from "./health/http.js";
-import { HealthError, type HealthStore } from "./health/store.js";
+import { HealthError, type HealthStore } from "../health/store.js";
+import { JsonShapeError as SharedJsonShapeError } from "../json.js";
 import { MatterError, MatterNotReadyError, type MatterAdmin } from "./matter/nodes.js";
 import { pages, serveWeb } from "./web.js";
 import type { Clicks } from "./clicks.js";
 import type { LayoutRequests } from "../features/management.js";
-import { HttpError as LayoutError } from "../http/message.js";
+import { HttpError as SharedHttpError } from "../http/message.js";
 import type { Organization } from "../organization.js";
 import { DeviceIdentity } from "../layout/identity.js";
-import type { EnvChange } from "./envfile.js";
-import { SecretsError, type EnvFiles } from "./secrets.js";
+import type { EnvChange } from "../envfile.js";
+import { SecretsError, type EnvFiles } from "../secrets.js";
 import type { DeployWorkflow, GitHubCli } from "./redeploy.js";
 import { deploySettings, settings } from "./settings.js";
 import { Cameras, CameraError } from "./cameras.js";
 import { Federation, NodeError, delegationHeader, nodeQuery } from "./federation.js";
-import { BodyLimitError, requestBody } from "../request-body.js";
+import { BodyLimitError, requestBody, guardRequest, checkRequest } from "../request-body.js";
 import { PicoError, type PicoRuns } from "../picos.js";
 import {
   AccountError,
@@ -86,7 +88,7 @@ type Requirement = Scope | "owner" | null;
 
 /** What the Secrets page edits and reruns. */
 export interface SecretsAdmin {
-  files: EnvFiles;
+  files: Pick<EnvFiles, "list" | "reveal" | "save">;
   workflow: DeployWorkflow;
   /** The source of the token that reruns the workflow. */
   cli: GitHubCli;
@@ -285,7 +287,7 @@ export class Api {
     });
     this.#dispatch(req, res, gone.signal).catch((err: unknown) => {
       if (
-        err instanceof LayoutError ||
+        err instanceof SharedHttpError ||
         err instanceof CameraError ||
         err instanceof NodeError ||
         err instanceof HttpError ||
@@ -302,7 +304,7 @@ export class Api {
         writeError(res, 413, err.message);
         return;
       }
-      if (err instanceof JsonShapeError) {
+      if (err instanceof JsonShapeError || err instanceof SharedJsonShapeError) {
         writeError(res, 400, `bad request body: ${err.message}`);
         return;
       }
@@ -324,7 +326,7 @@ export class Api {
     if (local.mode === "node") {
       if (this.federation.publicRequest(req)) {
         if (await this.#serve(this.#public, req, res, path, signal, false, null)) return;
-        if (await this.#healthHttp?.handle(req, res, "signed-out")) return;
+        if (await this.#healthHttp?.handle(req, res, signal, "signed-out")) return;
         throw new HttpError(404, "not found");
       }
       if (!isScope(capability)) throw new NodeError(403, "This node accepts delegated capabilities only");
@@ -335,13 +337,27 @@ export class Api {
         throw new NodeError(403, "The gateway does not accept delegated requests");
       if (serveWeb(req, res)) return;
       principal = this.#principal(req);
+      if (capability === "owner")
+        guardRequest(req, () => {
+          signal.throwIfAborted();
+          requireAccess(this.#principal(req), capability);
+        });
       if (isScope(capability)) {
         requireAccess(principal, capability);
         const grants = principal?.kind === "account" ? principal.account.grants : null;
         const requested = url.searchParams.getAll(nodeQuery);
         if (requested.length > 1) throw new HttpError(400, "Select one node");
         const target = this.federation.target(grants, capability, requested[0] ?? null);
-        if (!["GET", "HEAD"].includes(req.method ?? "")) requireSameOrigin(req);
+        if (!["GET", "HEAD"].includes(req.method ?? "")) {
+          requireSameOrigin(req);
+          guardRequest(req, () => {
+            signal.throwIfAborted();
+            const current = this.#principal(req);
+            const granted = current?.kind === "account" ? current.account.grants : null;
+            if (!current || !this.federation.available(granted, capability).some((home) => home.id === target.id))
+              throw new SharedHttpError(403, "Access changed. Refresh and try again.");
+          });
+        }
         if (target.id !== local.id) {
           await this.federation.forward(req, res, target, capability, signal, route?.responseLimit);
           return;
@@ -349,7 +365,7 @@ export class Api {
       }
     }
     if (
-      await this.#healthHttp?.handle(req, res, access(principal, "devices"), () => {
+      await this.#healthHttp?.handle(req, res, signal, access(principal, "devices"), () => {
         if (local.mode === "node") return access(principal, "devices");
         const current = this.#principal(req);
         const allowed = access(current, "devices");
@@ -656,10 +672,12 @@ export class Api {
     const username = body.string("username");
     const node = this.federation.local.id;
     this.federation.validateGrants([{ node, scopes: ["pico"] }]);
+    const recipient = username === null ? undefined : selectAccount(this.accounts, username, req.headers["if-match"]);
     await simulate(simulation);
+    checkRequest(req);
     const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport") });
     res.setHeader("Cache-Control", "no-store");
-    writeJSON(res, 201, this.accounts.shareBoard(node, username, snapshot));
+    writeJSON(res, 201, this.accounts.shareBoard(node, username, snapshot, recipient));
   }
 
   #boardUser(principal: Principal | null) {
@@ -804,6 +822,7 @@ export class Api {
   async #accountGrants({ req, res, params }: RequestContext): Promise<void> {
     requireSameOrigin(req);
     const grants = this.#readGrants((await readBody(req)).only("grants").required("grants"));
+    selectAccount(this.accounts, params[0] ?? "", req.headers["if-match"]);
     const account = this.accounts.setGrants(params[0] ?? "", grants);
     this.log.info("account grants changed", { username: account.username, grants: account.grants });
     writeJSON(res, 200, { account });
@@ -812,6 +831,7 @@ export class Api {
   async #accountDelete({ req, res, params }: RequestContext): Promise<void> {
     requireSameOrigin(req);
     const username = params[0] ?? "";
+    selectAccount(this.accounts, username, req.headers["if-match"]);
     this.accounts.deleteAccount(username);
     this.log.info("account deleted", { username });
     writeJSON(res, 200, { ok: true });
@@ -863,6 +883,7 @@ export class Api {
     const file = body.string("file") ?? "";
     const key = body.string("key") ?? "";
     const value = await files.reveal(file, key);
+    checkRequest(req);
     this.log.info("secret revealed", { file, key });
     writeJSON(res, 200, { value });
   }
@@ -886,7 +907,7 @@ export class Api {
     });
     this.#confirmOwner(req, res, body.string("password") ?? "");
     const file = body.string("file") ?? "";
-    await files.save(file, changes);
+    await files.save(file, changes, checkRequest.bind(undefined, req));
     this.log.info("secrets saved", { file, keys: changes.map((change) => change.key) });
     writeJSON(res, 200, { files: await files.list() });
   }
@@ -906,7 +927,7 @@ export class Api {
     const body = (await readBody(req)).only("password").required("password");
     this.#confirmOwner(req, res, body.string("password") ?? "");
     const { token, workflow } = await this.#redeployToken();
-    const run = await workflow.rerunLatest(token);
+    const run = await workflow.rerunLatest(token, checkRequest.bind(undefined, req));
     this.log.info("redeploy requested", { run: run.id, attempt: run.attempt });
     writeJSON(res, 202, run);
   }
@@ -1083,19 +1104,19 @@ export class Api {
     const nodeId = Number(raw);
     if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(nodeId)) throw new HttpError(400, "invalid Matter node ID");
     const groupId = (await readBody(req)).only("groupId").required("groupId").string("groupId");
-    await this.management.changes.assignNode(nodeId, groupId);
+    await this.management.assignNode(req, nodeId, groupId);
     writeJSON(res, 200, {
       node: { nodeId, groups: this.hub.groupsForMatter(nodeId), groupIds: this.hub.directGroupsForMatter(nodeId) },
     });
   }
 
-  async #matterRemove({ res, params, signal }: RequestContext): Promise<void> {
+  async #matterRemove({ req, res, params, signal }: RequestContext): Promise<void> {
     const raw = params[0] ?? "";
     const id = Number(raw);
     if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) {
       throw new HttpError(400, "nodeId must be a number");
     }
-    await this.#matterCall(() => this.management.changes.removeNode(id, withTimeout(signal, commandTimeoutMs)));
+    await this.#matterCall(() => this.management.removeNode(req, id, withTimeout(signal, commandTimeoutMs)));
     writeJSON(res, 200, { ok: true });
   }
 

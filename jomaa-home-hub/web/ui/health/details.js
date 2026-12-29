@@ -45,12 +45,15 @@ export function bindDetails({ gateway, scope, refresh, fail }) {
   };
   $("matter-group-form").onsubmit = (event) => {
     event.preventDefault();
-    if (choice.selectedOptions[0]?.disabled || !device?.lightEndpoints?.length) return;
-    void write(() => gateway.setGroup(device, choice.value || null), "Matter device group saved.");
+    if (!choice.selectedOptions.length || choice.selectedOptions[0].disabled || !device?.lightEndpoints?.length) return;
+    const group = groups.find((group) => group.id === choice.value);
+    if (choice.value && !group) return;
+    void write((signal) => gateway.setGroup(device, group?.id ?? null, signal), "Matter device group saved.");
   };
   $("edit-form").onsubmit = (event) => {
     event.preventDefault();
-    if (device?.reporterId) void write(() => gateway.setInterval(device.id, Number(interval.value)), "Device saved.");
+    if (device?.reporterId)
+      void write((signal) => gateway.setInterval(device.id, Number(interval.value), signal), "Device saved.");
   };
   return {
     reset,

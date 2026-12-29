@@ -6,7 +6,7 @@ import { Fields, parseJson } from "../json.js";
 import { imageConfigFile, imageSettings } from "../../picos.js";
 import { picoWiring, type PicoWiring } from "../pico-wiring.js";
 import { releaseRoot } from "../settings.js";
-import { HealthError } from "./store.js";
+import { HealthError } from "../../health/store.js";
 
 const config = new Fields(parseJson(readFileSync(imageConfigFile, "utf8")), "images");
 const simulator = new Fields(config.value("simulation"), "simulation");

@@ -85,6 +85,7 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
     const clicks = life.own(new Clicks(adjacent(settings.prefetch.databaseFile)));
     const hub = Hub.build(cfg, govee, matter);
     const images = imaging(log);
+    const admin = secrets();
     const api = new Api(
       hub,
       matter,
@@ -98,7 +99,7 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
         organization,
         layoutPath: options.config,
         picos: images,
-        secrets: secrets(),
+        secrets: admin,
       },
       new Federation(catalog, options.node, env),
     );
@@ -114,10 +115,10 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
         password,
         key,
         adjacent,
-        healthPath,
-        health.retentionDays,
+        health,
         api.management,
         organization,
+        admin.files,
       );
       handle = splitHosts(live.handle, api.handle);
     }
