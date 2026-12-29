@@ -4,7 +4,7 @@ import { nodeURL, refreshNodePicker } from "/home/nodes.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 import config from "/lights/config.mjs";
-import { LightsController } from "/lights/controller.mjs";
+import { LightsController, Status } from "/lights/controller.mjs";
 import { createLightsGateway } from "/lights/hub-gateway.mjs";
 import { lightsView } from "./lights-view.mjs";
 const controller = new LightsController({
@@ -16,7 +16,16 @@ const controller = new LightsController({
   requests: new RequestScope(),
 });
 
-const { canRefreshQuietly } = lightsView(controller);
+const { canRefreshQuietly } = lightsView(controller, {
+  mixed: "Mixed",
+  devices: new Map([
+    [Status.on, { className: "on", label: "on" }],
+    [Status.off, { className: "off", label: "off" }],
+    [Status.offline, { className: "offline", label: "not answering" }],
+    [Status.pending, { className: "pending", label: "updating" }],
+    [Status.unknown, { className: "unknown", label: "unknown" }],
+  ]),
+});
 function quietRefresh() {
   if (canRefreshQuietly()) void controller.refresh(true);
 }

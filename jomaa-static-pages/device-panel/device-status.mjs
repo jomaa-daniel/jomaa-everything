@@ -14,20 +14,21 @@ function problem({ name, status, error, reason }) {
   return entry;
 }
 
-export function renderDevices(app, opened) {
+export function renderDevices(app, opened, presentation) {
   const labels = [],
     dots = [],
     issues = [];
   for (const id of selectedDevices(app)) {
     const name = app.targets.get(id)?.name ?? id;
-    const status = deviceStatus(app, id);
+    const state = deviceStatus(app, id);
+    const status = presentation.get(state);
     const { label } = status,
       error = app.failed[id];
     labels.push([name, label].join(" "));
     const indicator = dot(status);
     indicator.title = name + ": " + (error ?? label);
     dots.push(indicator);
-    if (status === Status.offline)
+    if (state === Status.offline)
       issues.push({ name, status, error, reason: app.problem(id) });
   }
   const display = document.getElementById("device-dots");
