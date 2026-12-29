@@ -1,8 +1,10 @@
 import { CloudLight, MatterDevice, Reporter, DeviceEdit, TypeEdit, RoomEdit } from "../../../dist/layout/protocol.js";
 
 const management = "/api/manage";
-const change = (body) => ({ path: management, method: "POST", body });
-const patch = (path, body) => ({ path, method: "PATCH", body });
+const manage = (access) => access.manage;
+const health = (access) => access.health;
+const change = (body) => ({ allowed: manage, path: management, method: "POST", body });
+const patch = (path, body) => ({ allowed: health, path, method: "PATCH", body });
 const reporter = (id) => "/api/devices/" + encodeURIComponent(id);
 const matter = (id) => "/api/matter/nodes/" + encodeURIComponent(id);
 
@@ -18,24 +20,24 @@ export function createDeviceGateway({ session, login, logout, get, request }, pr
 }
 
 export const deviceSources = {
-  [Reporter.source]: {
+  health: {
     ...Reporter,
     label: "Health reporter",
-    canRename: (access) => access.health,
+    canRename: health,
     rename: (device, name) => patch(reporter(device.id), { name }),
     inspect: (details, device) => details.reporter(device),
   },
-  [MatterDevice.source]: {
+  matter: {
     ...MatterDevice,
     label: "Matter",
-    canRename: (access) => access.health,
+    canRename: health,
     rename: (device, name) => patch(matter(device.nodeId) + "/name", { name }),
     inspect: (details, device) => details.matter(device),
   },
-  [CloudLight.source]: {
+  govee: {
     ...CloudLight,
     label: "Govee",
-    canRename: (access) => access.manage,
+    canRename: manage,
     rename: (device, name) => change({ action: DeviceEdit.Rename, key: device.key, name }),
     inspect: (details, device) => details.govee(device),
   },
@@ -65,7 +67,9 @@ export const groups = {
   warning: "The room will be removed from Lights and parent groups. Devices will lose this group assignment.",
 };
 
+const sourcesById = new Map(Object.values(deviceSources).map((profile) => [profile.source, profile]));
 export function deviceSource(value) {
-  if (!Object.hasOwn(deviceSources, value)) throw new Error("Unknown device source");
-  return deviceSources[value];
+  const profile = sourcesById.get(value);
+  if (!profile) throw new Error("Unknown device source");
+  return profile;
 }

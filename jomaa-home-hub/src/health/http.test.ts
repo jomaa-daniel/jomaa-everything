@@ -453,6 +453,16 @@ await test("HTTPS API separates admin and device auth and persists authenticated
       403,
     );
     assert.equal((await call("/api/devices/pico-api/logs?limit=500", "GET", undefined, admin)).status, 400);
+    secure.once("request", (incoming) => {
+      incoming.once("data", () => {
+        store.rotate("pico-api");
+      });
+    });
+    assert.equal(
+      (await call(path, "POST", ping, token)).status,
+      401,
+      "a rotated credential cannot finish an in-flight report",
+    );
     assert.equal((await call("/api/devices/pico-api/revoke", "POST", {}, admin)).status, 200);
     assert.equal((await call(path, "POST", ping, token)).status, 401);
     assert.equal((await call(capturePath, "POST", { ...capture, sequence: 1 }, token)).status, 401);

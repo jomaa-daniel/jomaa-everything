@@ -167,19 +167,13 @@ export class Hub {
   }
 
   /** Rebuilds configured targets and rooms while retaining client revisions. */
-  #peer: { applyLayout(config: Config): void } | undefined;
-  pair(peer: { applyLayout(config: Config): void }) {
-    this.#peer = peer;
-  }
-  reload(config: Config) {
-    this.applyLayout(config);
-    this.#peer?.applyLayout(config);
-  }
-  applyLayout(config: Config) {
+  prepareLayout(config: Config) {
     if (this.#build === null) throw new Error("hub has no configured device factory");
     const next = this.#build(config);
-    this.#entries.clear();
-    for (const [id, entry] of next.#entries) this.#entries.set(id, entry);
+    return () => {
+      this.#entries.clear();
+      for (const [id, entry] of next.#entries) this.#entries.set(id, entry);
+    };
   }
 
   /** Reads the target and every device under it. */
@@ -241,8 +235,8 @@ export class Hub {
       }
     }
 
-    // A newer command may have landed while we were reading state.
-    if (fixes.size > 0 && this.#revs.stale(clientId, want.revision)) {
+    // A layout edit or newer command can invalidate the observations.
+    if (this.#entries.get(id)?.device !== d || (fixes.size > 0 && this.#revs.stale(clientId, want.revision))) {
       return { synchronized: false, stale: true, corrected: {}, failed: {}, observed: states };
     }
 

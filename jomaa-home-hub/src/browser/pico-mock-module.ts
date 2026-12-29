@@ -1,3 +1,4 @@
+import { ImageStatus, terminal } from "../images/types.js";
 import assert from "node:assert/strict";
 import type { Feature, ImageRun, PicoState, PicoTarget } from "../picos.js";
 import type { MockModule } from "./mock-browser.js";
@@ -44,7 +45,7 @@ export function createPicoUsbMock({ attached: initiallyAttached = true } = {}) {
         respond: () => ({
           json: {
             pollMilliseconds: 20,
-            activeRunId: run?.status === "running" ? run.id : null,
+            activeRunId: run && !terminal(run.status) ? run.id : null,
             targets: attached
               ? [
                   { ...usbTarget, history: run ? [run] : [] },
@@ -82,13 +83,18 @@ export function createPicoUsbMock({ attached: initiallyAttached = true } = {}) {
             targetId: usbTarget.id,
             runtimeTargetId: null,
             features: requestFeatures,
-            status: "running",
+            status: ImageStatus.Running,
             wifiTransport: "native",
             stage: "imaging",
             message: "Fixture writing image",
             createdAt: fixtureTime,
             updatedAt: fixtureTime,
-            checks: [],
+            checks: requestFeatures.map((feature) => ({
+              feature,
+              status: ImageStatus.Pending,
+              message: "Waiting",
+              evidence: null,
+            })),
           };
           return { status: 202, json: { run } };
         },
@@ -114,17 +120,15 @@ export function createPicoUsbMock({ attached: initiallyAttached = true } = {}) {
       assert.ok(run);
       run = {
         ...run,
-        status: "passed",
+        status: ImageStatus.Passed,
         stage: "complete",
         message: "The Pico started with all selected software",
-        checks: [
-          {
-            feature: "wifi",
-            status: "passed",
-            message: "Started",
-            evidence: { bootId: "a".repeat(32) },
-          },
-        ],
+        checks: run.features.map((feature) => ({
+          feature,
+          status: ImageStatus.Passed,
+          message: "Started",
+          evidence: { bootId: "a".repeat(32) },
+        })),
       };
     },
   };

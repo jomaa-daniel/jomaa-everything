@@ -8,7 +8,7 @@ import { Federation, delegationHeader } from "./federation.js";
 import { Hub } from "./hub.js";
 import { silentLog } from "./log.js";
 import { MatterNotReadyError, type MatterAdmin } from "./matter/nodes.js";
-import { catalog, type NodeCatalog } from "./nodes.js";
+import { catalog, parseCatalog, type NodeCatalog } from "./nodes.js";
 import { HealthStore } from "./health/store.js";
 import { Organization } from "./organization.js";
 import { ownerSession, serve } from "./testing.js";
@@ -40,6 +40,12 @@ const config: NodeCatalog = {
   ],
   defaultNode: "gateway",
 };
+
+test("the node catalog accepts configured modes and refuses an unknown mode", () => {
+  assert.deepEqual(parseCatalog(JSON.stringify(config)), config);
+  const nodes = config.nodes.map((node) => (node.id === other.id ? { ...node, mode: "relay" } : node));
+  assert.throws(() => parseCatalog(JSON.stringify({ ...config, nodes })), /mode/);
+});
 
 class Lamp implements Device {
   readonly id = "lamp";
@@ -328,6 +334,7 @@ test("different capabilities can use different assigned and request-selected nod
   assert.equal((await env.call("/api/targets?node=remote&node=gateway", bob)).status, 400);
   const session = (await (await env.call("/api/session?node=remote", bob)).json()) as { scopes: string[] };
   assert.deepEqual(session.scopes, ["lights"]);
+  assert.equal((await env.call("/api/session?node=remote&node=gateway", bob)).status, 400);
 });
 
 test("account lighting assignments reject multiple targets and change routing without a new session", async () => {
@@ -409,45 +416,58 @@ test("a malformed device request does not echo any request data", async () => {
   assert.deepEqual(await response.json(), { error: "invalid JSON" });
 });
 
-test("a gateway stops forwarding live captures after the grant is revoked", { timeout: 10000 }, async () => {
-  const data = structuredClone(config);
-  const remote = data.nodes[1];
-  assert.ok(remote);
-  remote.scopes = ["devices"];
-  const env = await setup(data);
-  const token = await env.guest("viewer", [{ node: "remote", scopes: ["devices"] }]);
-  env.remoteHealth.enroll({ id: "pico-test", name: "Pico" });
-  const response = await env.call("/api/devices/pico-test/i2c/events?node=remote", token);
-  assert.equal(response.status, 200);
-  assert.ok(response.body);
-  const reader = (response.body as ReadableStream<Uint8Array>).getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  try {
-    while (!text.includes("event: snapshot")) {
-      const row = await reader.read();
-      assert.equal(row.done, false);
-      text += decoder.decode(row.value);
+for (const revoke of [
+  { reason: "the grant is revoked", apply: (accounts: Accounts) => accounts.setGrants("viewer", []) },
+  {
+    reason: "access moves to another node",
+    apply: (accounts: Accounts) => accounts.setGrants("viewer", [{ node: "gateway", scopes: ["devices"] }]),
+  },
+  {
+    reason: "the session ends",
+    apply: (accounts: Accounts, token: string) => {
+      accounts.endSession(token);
+    },
+  },
+])
+  test("a gateway stops forwarding live captures when " + revoke.reason, { timeout: 10000 }, async () => {
+    const data = structuredClone(config);
+    const remote = data.nodes[1];
+    assert.ok(remote);
+    remote.scopes = ["devices"];
+    const env = await setup(data);
+    const token = await env.guest("viewer", [{ node: "remote", scopes: ["devices"] }]);
+    env.remoteHealth.enroll({ id: "pico-test", name: "Pico" });
+    const response = await env.call("/api/devices/pico-test/i2c/events?node=remote", token);
+    assert.equal(response.status, 200);
+    assert.ok(response.body);
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    try {
+      while (!text.includes("event: snapshot")) {
+        const row = await reader.read();
+        assert.equal(row.done, false);
+        text += decoder.decode(row.value);
+      }
+      revoke.apply(env.accounts, token);
+      env.remoteHealth.i2c.record("pico-test", {
+        bootId: "abcdef0123456789",
+        sequence: 0,
+        bus: 0,
+        startUs: 0,
+        endUs: 1000000,
+        data: "ffeedd",
+        dropped: 0,
+      });
+      while (!text.includes("event: denied") && !text.includes("event: capture")) {
+        const row = await reader.read();
+        if (row.done) break;
+        text += decoder.decode(row.value);
+      }
+      assert.doesNotMatch(text, /ffeedd|event: capture/);
+      assert.match(text, /event: denied/);
+      assert.ok((await reader.read()).done);
+    } finally {
+      await reader.cancel();
     }
-    env.accounts.setGrants("viewer", []);
-    env.remoteHealth.i2c.record("pico-test", {
-      bootId: "abcdef0123456789",
-      sequence: 0,
-      bus: 0,
-      startUs: 0,
-      endUs: 1000000,
-      data: "ffeedd",
-      dropped: 0,
-    });
-    while (!text.includes("event: denied") && !text.includes("event: capture")) {
-      const row = await reader.read();
-      if (row.done) break;
-      text += decoder.decode(row.value);
-    }
-    assert.doesNotMatch(text, /ffeedd|event: capture/);
-    assert.match(text, /event: denied/);
-    assert.ok((await reader.read()).done);
-  } finally {
-    await reader.cancel();
-  }
-});
+  });

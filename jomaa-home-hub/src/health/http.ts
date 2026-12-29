@@ -47,9 +47,10 @@ export class HealthHttp {
         limit?: number,
       ) =>
       async (context: RequestContext) => {
-        const id = this.#authenticate(context);
+        const { id, token } = this.#authenticate(context);
         const data = await reportBody(context.req, limit);
         context.signal.throwIfAborted();
+        this.#store.authenticate(id, token);
         return commit(id, data, context);
       };
     reports.post(
@@ -141,9 +142,10 @@ export class HealthHttp {
     const client = clientIP(req);
     if (!this.#limiter.allow(client).ok) throw new HealthError(429, "too many invalid device credentials");
     const authorization = req.headers.authorization;
+    const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
     try {
-      this.#store.authenticate(id, authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "");
-      return id;
+      this.#store.authenticate(id, token);
+      return { id, token };
     } catch (error) {
       this.#limiter.fail(client);
       throw error;

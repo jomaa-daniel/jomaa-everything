@@ -1,13 +1,14 @@
+import { ImageStatus } from "../../../dist/images/types.js";
 import { $, element } from "../dom.js";
 import { Panel, BootMode, canFlash, canEdit, missingFeatureChoice, usesWifi } from "./selection.js";
 
 const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const progress = "Imaging in progress";
 const descriptions = {
-  queued: { status: "Queued", summary: progress },
-  running: { status: "Imaging", summary: progress },
-  passed: { status: "Installed", summary: "Image installed", style: "success" },
-  failed: { status: "Failed", summary: "Imaging failed", style: "pico-error" },
+  [ImageStatus.Queued]: { status: "Queued", summary: progress },
+  [ImageStatus.Running]: { status: "Imaging", summary: progress },
+  [ImageStatus.Passed]: { status: "Installed", summary: "Image installed", style: "success" },
+  [ImageStatus.Failed]: { status: "Failed", summary: "Imaging failed", style: "pico-error" },
 };
 
 function historyRow(run, label) {
@@ -45,9 +46,10 @@ function showRun(run, label) {
   const items = [];
   for (const check of run.checks) {
     const row = element("li", undefined, "pico-check " + check.status);
-    const outcome = check.status === "passed" ? "installed" : check.status;
+    const outcome = check.status === ImageStatus.Passed ? "installed" : check.status;
     row.append(element("strong", label(check.feature) + " · " + outcome));
-    if (check.status === "failed" && check.message !== run.message) row.append(element("span", check.message));
+    if (check.status === ImageStatus.Failed && check.message !== run.message)
+      row.append(element("span", check.message));
     items.push(row);
   }
   checks.replaceChildren(...items);

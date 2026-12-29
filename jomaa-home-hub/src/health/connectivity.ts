@@ -2,8 +2,13 @@ import type { GoveeLight } from "../govee.js";
 import type { Hub, DeviceTarget } from "../hub.js";
 import { settings } from "../settings.js";
 
+export enum CloudConnection {
+  Online = "online",
+  Offline = "offline",
+  Unknown = "unknown",
+}
 export interface ConnectionStatus {
-  status: "online" | "offline" | "unknown";
+  status: CloudConnection;
   checkedAt: number;
   statusSource: "Govee cloud";
   reason: string | null;
@@ -52,10 +57,10 @@ export class Connectivity {
     });
     try {
       const state = await device.connection(signal);
-      if (state === null) return observed("unknown", "Govee did not return connection status.");
-      return observed(state ? "online" : "offline", null);
+      if (state === null) return observed(CloudConnection.Unknown, "Govee did not return connection status.");
+      return observed(state ? CloudConnection.Online : CloudConnection.Offline, null);
     } catch {
-      return observed("unknown", "The Govee status check failed.");
+      return observed(CloudConnection.Unknown, "The Govee status check failed.");
     }
   }
 }

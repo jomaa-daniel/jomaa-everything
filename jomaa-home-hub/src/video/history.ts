@@ -1,6 +1,6 @@
 import { isObject } from "../json.js";
 import { CameraError, type MonitoringConfig } from "./config.js";
-import { RecordingService, eventPath, motionPath, eventID } from "./recordings.js";
+import { type RecordingService, clip, snapshot, eventID } from "./recordings.js";
 import { ActivityType, HistoryState } from "./protocol.js";
 export function number(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -41,9 +41,9 @@ class Timeline {
         camera: this.camera,
         start: range.start,
         end: range.finish,
-        clip: range.available ? resource + "/clip.mp4" : null,
+        clip: range.available ? resource + "/" + clip.file : null,
         clipSeconds: range.stop - range.start,
-        snapshot: record["has_snapshot"] === true ? resource + "/snapshot.jpg" : null,
+        snapshot: record["has_snapshot"] === true ? resource + "/" + snapshot.file : null,
       },
     ];
   }
@@ -63,8 +63,8 @@ class Timeline {
         start,
         end,
         clipSeconds: end - start,
-        clip: `${recording}/${end}/clip.mp4`,
-        snapshot: recording + "/snapshot.jpg",
+        clip: `${recording}/${end}/${clip.file}`,
+        snapshot: recording + "/" + snapshot.file,
       },
     ];
   }
@@ -73,19 +73,14 @@ class Timeline {
 export class ActivityHistory {
   constructor(
     private readonly config: MonitoringConfig,
-    private readonly service: RecordingService,
+    private readonly service: Pick<RecordingService, "activity">,
     private readonly now: () => number,
   ) {}
   async history(id: string, before: string | null, signal: AbortSignal) {
     const end = before === null ? this.now() : Number(before);
     if (!number(end) || end > this.now()) throw new CameraError(400, "Invalid history time");
     const start = Math.max(0, end - this.config.history.lookbackHours * 3600);
-    const params = { cameras: id, after: String(start), before: String(end) };
-    const [events, motion] = await Promise.all([
-      this.service.json(eventPath, { ...params, limit: String(this.config.history.limit) }, signal),
-      this.service.json(motionPath, { ...params, scale: String(this.config.history.motionBucketSeconds) }, signal),
-    ]);
-    if (!Array.isArray(events) || !Array.isArray(motion)) throw new CameraError(503, "Invalid camera history response");
+    const { events, motion } = await this.service.activity(id, start, end, signal);
     const timeline = new Timeline(id, end, this.now(), this.config.history);
     const items = [
       ...events.flatMap((item) => timeline.object(item)),

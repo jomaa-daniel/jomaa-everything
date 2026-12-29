@@ -4,11 +4,12 @@ import { isHTTPS, LoginLimiter, clientIP } from "../limiter.js";
 import type { Log } from "../log.js";
 import type { MatterAdmin } from "../matter/nodes.js";
 import type { Hub } from "../hub.js";
-import type { Organization } from "../organization.js";
+import type { Organization } from "../../organization.js";
+import { DeviceIdentity } from "../../layout/identity.js";
 import { HealthError, type HealthStore } from "./store.js";
 import { settings } from "../settings.js";
 import { wiringCatalog } from "../pico-wiring.js";
-import { requestBody } from "../request-body.js";
+import { requestBody } from "../../request-body.js";
 import { simulate } from "./pico-simulator.js";
 import { PicoDebug } from "./pico-debug.js";
 import { Connectivity } from "./connectivity.js";
@@ -32,7 +33,7 @@ export class HealthHttp {
     private readonly log: Log,
     private readonly matter: MatterAdmin,
     private readonly hub: Hub,
-    private readonly organization: Organization | null,
+    private readonly organization: Pick<Organization, "assignedType" | "groups">,
   ) {
     this.#debug = new PicoDebug(store);
     this.#connectivity = new Connectivity(hub);
@@ -161,7 +162,7 @@ export class HealthHttp {
           const groupIds = this.hub.directGroupsForTarget(device.id);
           return {
             ...device,
-            assignedType: this.organization?.assignedType(`target:${device.id}`) ?? null,
+            assignedType: this.organization.assignedType(DeviceIdentity.light(device.id)) ?? null,
             groupIds,
             groups: this.hub.groupNames(groupIds),
             type: "Light",
@@ -175,20 +176,20 @@ export class HealthHttp {
         }),
         devices: this.store.list().map((device) => ({
           ...device,
-          assignedType: this.organization?.assignedType(`health:${device.id}`) ?? null,
-          groupIds: this.organization?.groups(`health:${device.id}`) ?? [],
-          groups: this.hub.groupNames(this.organization?.groups(`health:${device.id}`) ?? []),
+          assignedType: this.organization.assignedType(DeviceIdentity.reporter(device.id)) ?? null,
+          groupIds: this.organization.groups(DeviceIdentity.reporter(device.id)),
+          groups: this.hub.groupNames(this.organization.groups(DeviceIdentity.reporter(device.id))),
         })),
         matterNodes: this.matter.ready
           ? this.matter.nodes().map((node) => ({
               ...node,
-              assignedType: this.organization?.assignedType(`matter:${node.nodeId}`) ?? null,
+              assignedType: this.organization.assignedType(DeviceIdentity.matter(node.nodeId)) ?? null,
               groups: node.lightEndpoints.length
                 ? this.hub.groupsForMatter(node.nodeId)
-                : this.hub.groupNames(this.organization?.groups(`matter:${node.nodeId}`) ?? []),
+                : this.hub.groupNames(this.organization.groups(DeviceIdentity.matter(node.nodeId))),
               groupIds: node.lightEndpoints.length
                 ? this.hub.directGroupsForMatter(node.nodeId)
-                : (this.organization?.groups(`matter:${node.nodeId}`) ?? []),
+                : this.organization.groups(DeviceIdentity.matter(node.nodeId)),
             }))
           : [],
         matterConnected: this.matter.ready,

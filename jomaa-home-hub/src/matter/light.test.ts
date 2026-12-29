@@ -5,6 +5,7 @@ import { noChange, noFeatures, RGB } from "../device.js";
 import { parseConfig } from "../config.js";
 import { GoveeClient } from "../govee.js";
 import { Hub } from "../hub.js";
+import type { Invocation } from "./protocol.js";
 import { MatterLight } from "./light.js";
 import { MatterError, MatterNotReadyError, summarize, type MatterNode, type MatterNodes } from "./nodes.js";
 
@@ -33,7 +34,7 @@ class FakeMatter implements MatterNodes {
     return this.nodes.get(nodeId) ?? null;
   }
 
-  invoke(nodeId: number, endpoint: number, cluster: number, command: string, payload: Record<string, unknown>) {
+  invoke(nodeId: number, endpoint: number, ...[cluster, command, payload]: Invocation) {
     this.sent.push({ nodeId, endpoint, cluster, command, payload });
     return this.fail.has(command) ? Promise.reject(new MatterError("device did not respond")) : Promise.resolve();
   }
@@ -242,5 +243,53 @@ test("living-room commands translate coffee-table and Govee controls through the
   assert.deepEqual(
     matter.sent.slice(count).map((call) => call.command),
     ["off"],
+  );
+});
+
+test("overlapping rooms issue one command per endpoint and report a refusal once", async () => {
+  const config = parseConfig(
+    JSON.stringify({
+      devices: [{ id: "lamp", name: "Lamp", driver: "matter", nodeId: 1, endpoint: 1 }],
+      rooms: [
+        { id: "corner", name: "Corner", members: ["lamp"] },
+        { id: "house", name: "House", members: ["corner", "lamp"] },
+      ],
+    }),
+  );
+  const matter = new FakeMatter(colorBulb());
+  const hub = Hub.build(config, new GoveeClient("test", "http://127.0.0.1:1"), matter);
+  assert.deepEqual(await hub.command("house", { ...noChange, on: true }, "phone", 1, signal), {});
+  matter.fail.add("off");
+  assert.deepEqual(await hub.command("house", { ...noChange, on: false }, "phone", 2, signal), {
+    lamp: "device did not respond",
+  });
+  assert.deepEqual(
+    matter.sent.map(({ command }) => command),
+    ["on", "off"],
+  );
+});
+
+test("an invalid sync does not send a correction or retire an earlier revision", async () => {
+  const config = parseConfig(
+    JSON.stringify({
+      devices: [{ id: "lamp", name: "Lamp", driver: "matter", nodeId: 1, endpoint: 1 }],
+    }),
+  );
+  const matter = new FakeMatter(colorBulb());
+  const hub = Hub.build(config, new GoveeClient("test", "http://127.0.0.1:1"), matter);
+  const desired = { on: null, brightness: null, colorTemperaturePct: null, clientId: "phone", revision: 1 };
+  await assert.rejects(hub.sync("lamp", { ...desired, brightness: 101, revision: 2 }, signal), /brightness/);
+  await assert.rejects(
+    hub.sync("lamp", { ...desired, colorTemperaturePct: -1, revision: 2 }, signal),
+    /colorTemperaturePct/,
+  );
+  assert.equal(matter.sent.length, 0);
+  assert.ok((await hub.sync("lamp", desired, signal)).synchronized);
+  assert.deepEqual((await hub.sync("lamp", { ...desired, brightness: 100 }, signal)).corrected, {
+    lamp: ["brightness"],
+  });
+  assert.deepEqual(
+    matter.sent.map(({ command }) => command),
+    ["moveToLevelWithOnOff"],
   );
 });

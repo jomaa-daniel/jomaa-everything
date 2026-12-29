@@ -1,7 +1,8 @@
 import { $, showStrip, setText, denied } from "./dom.js";
 import { clearMonitor } from "/manage/pin-monitor.js";
 import { RequestScope } from "/home/request-scope.js";
-import { simulationInputs, inputControls, isAutomatic } from "./simulation-input.js";
+import { fanChoices } from "./fan-controls.js";
+import { simulationInputs, inputControls } from "./simulation-input.js";
 import { displayResults } from "./simulation-view.js";
 
 export function simulator(scene, session, observations) {
@@ -26,23 +27,34 @@ export function simulator(scene, session, observations) {
     $("sim-temp").min = profile.minCelsius;
     $("sim-temp").max = profile.maxCelsius;
     $("sim-temp").value = controls?.temperature ?? (profile.idleCelsius + profile.fullCelsius) / 2;
-    $("sim-mode").value = controls?.mode === "manual" ? "manual" : "auto";
     $("sim-duty").value = controls?.duty ?? $("sim-duty").defaultValue;
     const inverted = standalone ? controls?.pwmInverted : (target.wifi?.fanInverted ?? profile.pwmInverted);
-    $("sim-polarity").value = inverted ? "inverted" : "normal";
+    const choices = fanChoices(controls?.mode, inverted);
+    $("sim-mode").value = choices.mode ?? "";
+    $("sim-polarity").value = choices.polarity ?? "";
   }
 
+  const missingChoice = "Choose a fan control mode and PWM polarity.";
+  function selectedControls() {
+    const values = inputControls();
+    if (!values) {
+      stop();
+      setText("sim-state", missingChoice);
+    }
+    return values;
+  }
   function schedule() {
     const selected = scene.selection;
     if (!selected?.virtual) return;
-    const values = inputControls();
+    const controls = selectedControls();
+    if (!controls) return;
+    const { automatic, drawing: values } = controls;
     scene.diagram.controls = { ...scene.diagram.controls, ...values };
     scene.save();
     clearTimeout(timer);
     request.cancel();
     const sensor = selected.wiring.sensor.enabled;
     const profile = selected.catalog.simulation;
-    const automatic = isAutomatic(values);
     $("sim-manual").hidden = automatic;
     $("sim-temperature").hidden = !sensor;
     setText("sim-percent", values.duty + "%");
@@ -59,9 +71,11 @@ export function simulator(scene, session, observations) {
   async function run() {
     const selection = scene.selection;
     if (!selection?.virtual) return;
+    const controls = selectedControls();
+    if (!controls) return;
     stop();
     scene.draw();
-    const input = simulationInputs(scene);
+    const input = simulationInputs(scene, controls);
     showStrip(null, input.stripFault);
     const limit = selection.catalog.simulation.maxFans;
     if (input.body.fans.length > limit) {
@@ -86,7 +100,9 @@ export function simulator(scene, session, observations) {
     const { diagram, selection } = scene;
     if (!owner || shared || !diagram || pending || !selection) throw new Error("Select a board first.");
     if (!selection.virtual) controls(diagram.controls);
-    const { body } = simulationInputs(scene, true);
+    const selected = inputControls();
+    if (!selected) throw new Error(missingChoice);
+    const { body } = simulationInputs(scene, selected, true);
     return {
       drawing: {
         ...diagram,

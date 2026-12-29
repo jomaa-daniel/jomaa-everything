@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Fields } from "../json.js";
-import { HealthError, online } from "./reporter.js";
+import { HealthError, online, requireReporter } from "./reporter.js";
 import type { HealthStore } from "./store.js";
 import { capture, SampleWindow } from "../images/samples.js";
 
@@ -60,7 +60,7 @@ export class PicoDebug {
   report(id: string, value: unknown, installId: string, revision: number) {
     const lease = this.#active.get(id);
     if (!lease) return null;
-    const reporter = this.store.get(id);
+    const reporter = requireReporter(this.store.get(id));
     if (!lease.matches(reporter.latest?.bootId, installId, revision)) return null;
     return lease.receive(value, () => this.store.fan.forDevice(reporter)?.report.inverted ?? capture.inverted);
   }

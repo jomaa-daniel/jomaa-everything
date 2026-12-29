@@ -1,6 +1,5 @@
 import { configuredWiring, type PicoWiring } from "./pico-wiring.js";
 import { ImageHistory } from "./images/history.js";
-import { ImageVerification } from "./images/verification.js";
 import { flashRequest } from "./images/selection.js";
 import { PicoError, type ImageSettings, type PicoImager } from "./images/types.js";
 
@@ -39,17 +38,10 @@ export class PicoRuns {
       const target = (await this.imager.discover()).find((item) => item.id === targetId);
       if (!target) throw new PicoError(404, "The selected Pico is no longer connected");
       if (!target.available) throw new PicoError(503, target.unavailableReason ?? "The Pico is not accessible");
-      const run = this.#history.begin(targetId, request);
-      const snapshot = this.get(run.id);
-      void new ImageVerification(run, this.#history)
-        .flash(this.imager, request)
-        .catch(() => {
-          run.status = "failed";
-          run.message = "Unable to persist the imaging result";
-        })
-        .finally(() => {
-          this.#busy = false;
-        });
+      const { snapshot, completion } = this.#history.begin(targetId, request, this.imager);
+      void completion.finally(() => {
+        this.#busy = false;
+      });
       return snapshot;
     } catch (error) {
       this.#busy = false;

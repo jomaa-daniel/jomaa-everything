@@ -1,5 +1,5 @@
 import { ConfigStorage, type MatterController } from "@matter-server/ws-controller";
-import { MatterError as MatterJsError, NodeId } from "@matter/main";
+import { IdentityConflictError, MatterError as MatterJsError, NodeId } from "@matter/main";
 import { ManualPairingCodeCodec, QrPairingCodeCodec } from "@matter/main/types";
 import type { Log } from "../log.js";
 import { domain } from "../domain-settings.js";
@@ -169,7 +169,7 @@ function isIdentityConflict(error: unknown): boolean {
   const seen = new Set<Error>();
   let reason = error;
   while (reason instanceof Error && !seen.has(reason)) {
-    if (reason instanceof MatterJsError && reason.id === "identity-conflict") return true;
+    if (reason instanceof MatterJsError && reason.id === IdentityConflictError.id) return true;
     seen.add(reason);
     reason = reason.cause;
   }

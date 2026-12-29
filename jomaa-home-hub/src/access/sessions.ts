@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError, readBody } from "../http/message.js";
 import { Entry, type RequestContext, type Router } from "../http/router.js";
 import { sessionLifetimeMs, type Accounts } from "../accounts.js";
-import { type Federation, nodeQuery } from "../federation.js";
+import { type Federation, requestedNode } from "../federation.js";
 import { type Log } from "../log.js";
 import { clientIP, isHTTPS, LoginLimiter } from "../limiter.js";
 
@@ -45,7 +45,7 @@ export class Sessions {
     });
     session.get("/api/session", (ctx) => {
       const { owner, username, grants } = identity(ctx);
-      const home = ctx.url.searchParams.get(nodeQuery);
+      const home = requestedNode(ctx.url);
       const nodes = this.federation.available(grants).filter((node) => home === null || node.id === home);
       if (home !== null && !nodes.length) throw new HttpError(403, "Node access refused");
       return { owner, username, scopes: [...new Set(nodes.flatMap((node) => node.scopes))] };
@@ -87,11 +87,7 @@ export class Sessions {
     if (this.accounts.isOwnerSession(token, this.#passwordTag)) return SessionPrincipal.owner();
     const account = this.accounts.session(token);
     if (!account) return null;
-    const grants = this.federation.available(account.grants);
-    return SessionPrincipal.member(
-      account,
-      grants.flatMap((node) => node.scopes),
-    );
+    return SessionPrincipal.member(account, this.federation);
   }
 
   confirmOwner(req: IncomingMessage, res: ServerResponse, password: string): void {

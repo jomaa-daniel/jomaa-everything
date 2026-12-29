@@ -92,6 +92,7 @@ const noMatter: MatterAdmin = {
 
 /** A fake GitHub API with one push run of the deploy workflow on main. */
 class FakeGitHub {
+  id = 42;
   attempt = 1;
   status = "completed";
   conclusion: string | null = "success";
@@ -110,7 +111,7 @@ class FakeGitHub {
     const base = `/repos/${deploySettings.repo}/actions`;
     const workflow = deploySettings.workflow.split("/").at(-1) ?? "";
     const run = () => ({
-      id: 42,
+      id: this.id,
       html_url: "https://example.test/runs/42",
       run_attempt: this.attempt,
       status: this.status,
@@ -375,6 +376,12 @@ test("redeploy reruns the latest push run on main and reports its status", async
   assert.equal((await call(env, env.owner, "GET", "/api/secrets/redeploy/0")).status, 400);
   assert.equal((await call(env, env.owner, "GET", "/api/secrets/redeploy/7")).status, 502, "GitHub's 404 is a 502");
 
+  env.fake.id = 43;
+  assert.equal((await call(env, env.owner, "GET", "/api/secrets/redeploy/42")).status, 502);
+  env.fake.id = 42;
+  env.fake.attempt = 0;
+  assert.equal((await call(env, env.owner, "POST", "/api/secrets/redeploy", { password: ownerPassword })).status, 502);
+  assert.equal(env.fake.reruns, 1, "invalid attempts cannot trigger another rerun");
   env.fake.runs = false;
   const none = await call(env, env.owner, "POST", "/api/secrets/redeploy", { password: ownerPassword });
   assert.equal(none.status, 404);

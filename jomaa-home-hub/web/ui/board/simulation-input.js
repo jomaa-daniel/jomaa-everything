@@ -1,3 +1,4 @@
+import { readFanControls } from "./fan-controls.js";
 import { $, element } from "./dom.js";
 import { componentFor, components } from "/manage/circuit.js";
 import { loadPath, fanPower, fanVoltages, reachesHeader } from "./power.js";
@@ -51,15 +52,19 @@ function collectFans(scene, board, snapshot) {
 }
 
 export function inputControls() {
+  const mode = $("sim-mode").value;
+  const fan = readFanControls(mode, $("sim-polarity").value);
+  if (!fan) return null;
   return {
-    temperature: $("sim-temp").value,
-    mode: $("sim-mode").value,
-    duty: $("sim-duty").value,
-    pwmInverted: $("sim-polarity").value === "inverted",
+    automatic: fan.automatic,
+    drawing: {
+      temperature: $("sim-temp").value,
+      duty: $("sim-duty").value,
+      mode,
+      pwmInverted: fan.pwmInverted,
+    },
   };
 }
-
-export const isAutomatic = (controls) => controls.mode === "auto";
 
 function renderInputs(selection, body, targetReady) {
   const { wiring, catalog, board } = selection;
@@ -90,7 +95,7 @@ function stripWarning(wiring, ready, scene, board) {
   return scene.power.stripPower(board);
 }
 
-export function simulationInputs(scene, snapshot = false) {
+export function simulationInputs(scene, { automatic, drawing: controls }, snapshot = false) {
   const { selection, diagram, canvas, power } = scene;
   const { draft, board, wiring } = selection;
   const supply = power.boardPower();
@@ -102,7 +107,6 @@ export function simulationInputs(scene, snapshot = false) {
     ready.sensor.enabled && connected('[data-port="vdd"]') && connected('[data-port="sensor-ground"]');
   const encoderPowered =
     ready.encoder.enabled && connected('[data-port="encoder-power"]') && connected('[data-port="encoder-ground"]');
-  const controls = inputControls();
   const body = {
     wiring: ready,
     transport: board.transport,
@@ -112,7 +116,7 @@ export function simulationInputs(scene, snapshot = false) {
     encoderSteps: diagram.controls?.encoderSteps ?? 0,
     temperature: Number(controls.temperature),
     percent: Number(controls.duty),
-    automatic: isAutomatic(controls),
+    automatic,
     pwmInverted: controls.pwmInverted,
   };
   if (encoderPowered && Number.isInteger(ready.encoder.sw)) body.encoderClicks = diagram.controls?.encoderClicks ?? 0;

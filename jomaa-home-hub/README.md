@@ -8,6 +8,9 @@ application paths and probes of the main site. All other hosts use the productio
 UI and API. Responses identify the handler in `X-Hub-Version`. A preview login
 uses a separate browser cookie. **Both sites operate the same home.** Accounts,
 devices, stored data, the Matter controller and USB imaging queue are shared.
+Both APIs use one queue for changes to rooms, assignments and device types.
+The hub prepares both views of a saved layout before publishing either view.
+A layout change cancels pending light corrections for the replaced targets.
 
 One hub for every light in the house, Matter or Govee. Send a command to a room
 and it goes to every device in that room at once. A sync pass then checks each
@@ -312,8 +315,10 @@ the hub subdomain's `/` opens Devices.
 
 `https://jomaa.org/manage` manages custom device types, groups, and assignments
 for configured Govee lights, paired Matter devices, and health reporters. It
-needs the owner or an account with the `manage` or `devices` scope. Organization
-actions require `manage`; health and diagnostics require `devices`. The Devices
+needs the owner or an account with the `manage` or `devices` scope. The
+organization API requires `manage`. The `devices` scope allows health checks,
+diagnostics and setting or clearing a Matter device’s group from its details
+pane. The Devices
 tab opens a compact inventory and a Details pane with renaming, groups, and
 connection facts. The pencil beside the name opens an input and Save button;
 saving returns to the name and pencil. Health logs, raw I²C logs, report settings,
@@ -418,11 +423,11 @@ link controls. Create link selects the new row and opens its access choices;
 its share URL and Copy link action are shown only for that selected link.
 Deleting an account uses its row's Delete account action.
 
-| Scope     | Grants                                                             |
-| --------- | ------------------------------------------------------------------ |
-| `lights`  | `/lights` and the target API                                       |
-| `devices` | `/devices`, health reports, device credentials, and Matter pairing |
-| `manage`  | `/manage`: types, groups, and assignments                          |
+| Scope     | Grants                                                                                    |
+| --------- | ----------------------------------------------------------------------------------------- |
+| `lights`  | `/lights` and the target API                                                              |
+| `devices` | `/devices`, health reports, device credentials, Matter pairing and Matter group selection |
+| `manage`  | `/manage`: types, groups, and assignments                                                 |
 
 Changes apply to signed-in accounts on their next request. Deleting an account
 signs it out everywhere. Accounts sign in on `/lights`, `/devices`, and

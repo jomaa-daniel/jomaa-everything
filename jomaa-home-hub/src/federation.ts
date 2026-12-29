@@ -1,13 +1,20 @@
+import { eventStream } from "./http/message.js";
 import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Homes, NodeError } from "./access/homes.js";
 import { DelegatedRequests } from "./access/delegation.js";
-import type { Scope, Access } from "./accounts.js";
-import { catalog, type NodeCatalog, type NodeConfig } from "./nodes.js";
+import type { Scope } from "./accounts.js";
+import { catalog, NodeMode, type NodeCatalog, type NodeConfig } from "./nodes.js";
 import { BodyLimitError } from "./request-body.js";
 export { delegationHeader } from "./access/delegation.js";
 export { NodeError };
 export const nodeQuery = "node";
+
+export function requestedNode(url: URL) {
+  const choices = url.searchParams.getAll(nodeQuery);
+  if (choices.length > 1) throw new NodeError(400, "Select one node");
+  return choices[0] ?? null;
+}
 
 function setResponse(res: ServerResponse, response: Response, node: NodeConfig) {
   res.statusCode = response.status;
@@ -29,7 +36,7 @@ async function relay(
   node: NodeConfig,
   remaining: number,
   deadline: AbortSignal,
-  check?: () => Access,
+  canContinue: () => boolean,
 ) {
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
@@ -37,14 +44,14 @@ async function relay(
   }
   setResponse(res, response, node);
   if (response.body) {
-    const events = response.headers.get("content-type")?.split(";")[0] === "text/event-stream";
+    const events = response.headers.get("content-type")?.split(";")[0] === eventStream.contentType;
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     try {
       for (;;) {
         const packet = await reader.read();
         if (packet.done) break;
-        if (events && check && check() !== "allowed") {
-          res.end("event: denied\ndata: {}\n\n");
+        if (events && !canContinue()) {
+          res.end(eventStream.denied);
           return;
         }
         remaining -= packet.value.byteLength;
@@ -69,7 +76,7 @@ export class Federation extends Homes {
   ) {
     super(config, node);
     this.#requests = new DelegatedRequests(config, keys, () => this.now());
-    if (this.local.enabled && this.local.mode === "node") this.#requests.checkProvisioned(this.local);
+    if (this.local.enabled && this.local.mode === NodeMode.Node) this.#requests.checkProvisioned(this.local);
   }
   authenticate(req: IncomingMessage, scope: Scope) {
     return this.#requests.verify(req, this.local, scope);
@@ -80,10 +87,10 @@ export class Federation extends Homes {
     node: NodeConfig,
     scope: Scope,
     signal: AbortSignal,
+    canContinue: () => boolean,
     responseLimit = this.config.transport.maxResponseBytes,
-    currentAccess?: () => Access,
   ) {
-    if (this.local.mode !== "gateway" || node.mode !== "node" || !node.hostname)
+    if (this.local.mode !== NodeMode.Gateway || node.mode !== NodeMode.Node || !node.hostname)
       throw new NodeError(403, "This node cannot forward requests");
     const url = new URL(req.url ?? "/", "http://hub");
     url.searchParams.delete(nodeQuery);
@@ -96,7 +103,7 @@ export class Federation extends Homes {
         redirect: "manual",
         signal: deadline,
       });
-      await relay(response, res, node, responseLimit, deadline, currentAccess);
+      await relay(response, res, node, responseLimit, deadline, canContinue);
     } catch (error) {
       if (res.headersSent) {
         res.destroy();

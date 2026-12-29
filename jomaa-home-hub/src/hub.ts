@@ -69,16 +69,14 @@ export class Hub {
     hub.reload(config);
     return hub;
   }
-  #peer: { applyLayout(config: Config): void } | undefined;
-  pair(peer: { applyLayout(config: Config): void }) {
-    this.#peer = peer;
-  }
   reload(config: Config) {
-    this.applyLayout(config);
-    this.#peer?.applyLayout(config);
+    this.prepareLayout(config)();
   }
-  applyLayout(config: Config) {
-    this.#graph = this.#build(config);
+  prepareLayout(config: Config) {
+    const graph = this.#build(config);
+    return () => {
+      this.#graph = graph;
+    };
   }
   addDevice(...binding: DeviceBinding) {
     this.#graph.register(...binding);

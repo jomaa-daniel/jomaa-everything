@@ -1,13 +1,14 @@
 import { permissions } from "./ui/access.js";
 import { ScopeId, refusal } from "../dist/access/protocol.js";
 import { accessDenied } from "./json-client.js";
+export { activityFilters } from "./ui/cameras/history.js";
 import { CameraHistory, allActivity, emptyHistory } from "./ui/cameras/history.js";
 export const CameraPhase = Object.freeze({
-  inactive: "inactive",
-  checking: "checking",
-  ready: "ready",
-  signedOut: "signed-out",
-  unavailable: "unavailable",
+  inactive: Symbol(),
+  checking: Symbol(),
+  ready: Symbol(),
+  signedOut: Symbol(),
+  unavailable: Symbol(),
 });
 
 function initialState() {
@@ -160,8 +161,8 @@ export class CameraController {
   latest() {
     return this.#history.change(this.#state.history.cameraId, null);
   }
-  playClip(id, kind) {
-    this.#history.playClip(id, kind);
+  playClip(item) {
+    this.#history.playClip(item);
   }
   playRange(start, duration) {
     this.#history.playRange(start, duration);

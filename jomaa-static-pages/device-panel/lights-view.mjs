@@ -164,12 +164,12 @@ class Settings {
   #temperature;
   #buttons = document.querySelectorAll("#controls button");
   #colored = false;
-  constructor(controller, labels) {
+  constructor(controller) {
     this.#brightness = new Slider(
       $("brightness"),
 
       100,
-      (value, mixed) => (mixed ? labels.mixed : value + "%"),
+      (value, mixed) => (mixed ? "Mixed" : value + "%"),
       (brightness) => controller.command({ on: true, brightness }),
     );
     this.#temperature = new Slider(
@@ -270,12 +270,12 @@ function renderSession({ authentication, loginMessage, reconnect }) {
   return signedIn;
 }
 
-export function lightsView(controller, labels) {
+export function lightsView(controller) {
   let state = controller.state;
   let expanded = false;
   const rooms = roomPicker(controller);
   const swatches = new Swatches(controller);
-  const settings = new Settings(controller, labels);
+  const settings = new Settings(controller);
   const password = $("password");
   function render(next) {
     const previous = state;
@@ -304,7 +304,7 @@ export function lightsView(controller, labels) {
       summary = summarize(state);
     const glow = colors(state.color, summary.temperature.value ?? 50);
     renderPower(state, selection, summary, glow);
-    renderDevices(state, expanded, labels.devices);
+    renderDevices(state, expanded);
     settings.render(state, selection, summary, glow);
     swatches.render(state, selection);
   }
@@ -321,7 +321,7 @@ export function lightsView(controller, labels) {
   power.onclick = () => controller.togglePower();
   $("status-toggle").onclick = () => {
     expanded = !expanded;
-    renderDevices(state, expanded, labels.devices);
+    renderDevices(state, expanded);
   };
   controller.subscribe(render);
   return {

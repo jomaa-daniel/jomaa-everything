@@ -1,9 +1,16 @@
+import { reporterState } from "../../../dist/health/reporter-state.js";
 const devices = "/api/devices";
 const matter = "/api/matter";
 const reporter = (id) => devices + "/" + encodeURIComponent(id);
 export function healthGateway({ get, post, patch, session }, route) {
   return {
-    inventory: (signal) => get(devices, signal),
+    inventory: async (signal) => {
+      const snapshot = await get(devices, signal);
+      return {
+        ...snapshot,
+        devices: snapshot.devices.map((device) => ({ ...device, status: reporterState(device.status) })),
+      };
+    },
     session,
     scan: (signal) => get(matter + "/discover", signal),
     pair: (device, code, signal) => post(matter + "/register", { code, instanceName: device.instanceName }, signal),

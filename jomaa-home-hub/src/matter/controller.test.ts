@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { silentLog } from "../log.js";
+import { lightCommand } from "./protocol.js";
 import { Matter } from "./controller.js";
 import { MatterError, MatterNotReadyError } from "./nodes.js";
 
@@ -42,7 +43,7 @@ test("rejects commands for unknown nodes", async () => {
     matter.removeNode(42, signal),
     (err: Error) => err instanceof MatterError && /42/.test(err.message),
   );
-  await assert.rejects(matter.invoke(42, 1, 6, "on", {}, signal), MatterError);
+  await assert.rejects(matter.invoke(42, 1, ...lightCommand.power(true), signal), MatterError);
 });
 
 test("rejects a malformed pairing code", async () => {

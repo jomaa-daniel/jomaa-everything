@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { Fields, parseJson } from "../json.js";
 import { isWifiTransport, PicoFeature, validFeatures } from "../pico-pins.js";
 import { configuredWiring, picoDeviceWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
-import { HealthError, online, type ManagedDevice } from "./reporter.js";
+import { HealthError, online, requireReporter, type ManagedDevice } from "./reporter.js";
 import { isDeepStrictEqual } from "node:util";
 
 type Configuration = ReturnType<typeof readReport> & { revision: number; reportedWiring: PicoWiring };
@@ -111,10 +111,11 @@ export class PicoConfigurations {
     return this.#save(id, { ...saved, wiring: desired, revision: revision + 1 });
   }
   report(id: string, value: unknown) {
+    requireReporter(this.device(id));
     const fields = new Fields(value, "Pico configuration report");
     const incoming = readReport(fields);
     fields.exact(...Object.keys(incoming));
-    const next = reconcile(this.get(id), incoming);
+    const next = reconcile(this.#read(id), incoming);
     const { revision, wiring } = this.#save(id, next);
     return { revision, wiring };
   }

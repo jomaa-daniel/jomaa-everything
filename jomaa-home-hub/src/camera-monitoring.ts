@@ -1,7 +1,7 @@
 import { HistoryState } from "./video/protocol.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CameraError, CameraSources, type CameraConfig, type MonitoringConfig } from "./video/config.js";
-import { RecordingService, eventPath } from "./video/recordings.js";
+import { RecordingService, eventMedia, snapshot } from "./video/recordings.js";
 import { ActivityHistory, eventWindow, number } from "./video/history.js";
 export { parseMonitoringConfig, type MonitoringConfig } from "./video/config.js";
 
@@ -52,11 +52,11 @@ export class CameraMonitoring {
     signal: AbortSignal,
   ) {
     if (this.#state(id)) throw new CameraError(503, "Camera monitoring is not configured");
-    if (file !== "snapshot.jpg" && file !== "clip.mp4") throw new CameraError(400, "Invalid activity media");
+    const media = eventMedia(file);
     const event = await this.#provider.event(id, eventID, signal);
-    if (file === "snapshot.jpg") {
+    if (media === snapshot) {
       if (event["has_snapshot"] !== true) throw new CameraError(404, "Snapshot not available");
-      await this.#provider.send(req, res, `${eventPath}/${encodeURIComponent(eventID)}/${file}`, file, signal);
+      await this.#provider.eventSnapshot(req, res, eventID, signal);
       return;
     }
     const range = eventWindow(event, this.now(), this.config.history.maxClipSeconds);
@@ -77,24 +77,12 @@ export class CameraMonitoring {
     const from = this.#time(start, problem),
       to = this.#time(end, problem);
     if (to <= from || to - from > this.config.history.maxClipSeconds) throw new CameraError(400, problem);
-    await this.#provider.send(
-      req,
-      res,
-      `/api/${encodeURIComponent(id)}/start/${from}/end/${to}/clip.mp4`,
-      "clip.mp4",
-      signal,
-    );
+    await this.#provider.recording(req, res, id, from, to, signal);
   }
 
   async snapshot(req: IncomingMessage, res: ServerResponse, id: string, start: string, signal: AbortSignal) {
     if (this.#state(id)) throw new CameraError(503, "Camera monitoring is not configured");
     const time = this.#time(start, "Invalid recording time");
-    await this.#provider.send(
-      req,
-      res,
-      `/api/${encodeURIComponent(id)}/recordings/${time}/snapshot.jpg`,
-      "snapshot.jpg",
-      signal,
-    );
+    await this.#provider.snapshot(req, res, id, time, signal);
   }
 }

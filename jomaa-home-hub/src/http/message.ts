@@ -4,6 +4,11 @@ import { Fields, isObject, JsonShapeError, parseJson } from "../json.js";
 import { requestBody } from "../request-body.js";
 import { runtime } from "../runtime-settings.js";
 
+export const eventStream = {
+  contentType: "text/event-stream",
+  denied: "event: denied\ndata: {}\n\n",
+} as const;
+
 export class HttpError extends Rejection {}
 export function writeJSON(res: ServerResponse, status: number, value: unknown) {
   if (res.headersSent || res.destroyed) return;

@@ -297,3 +297,22 @@ test("a reversed timestamp rejects the entire debug batch and a retry can still 
     [0, 1, 2],
   );
 });
+
+test("revoked Pico reports cannot replace the installation or read a pending command", () => {
+  const store = new HealthStore(":memory:");
+  try {
+    const id = "pico-test";
+    store.enroll({ id, name: "Office" });
+    store.configurations.report(id, report());
+    const saved = store.configurations.get(id);
+    store.revoke(id);
+    const replacement = { ...report(), installId: "b".repeat(32) };
+    assert.throws(() => store.configurations.report(id, replacement), { status: 401 });
+    assert.deepEqual(store.configurations.get(id), saved);
+    store.rotate(id);
+    store.configurations.report(id, replacement);
+    assert.equal(store.configurations.get(id)?.installId, replacement.installId);
+  } finally {
+    store.close();
+  }
+});

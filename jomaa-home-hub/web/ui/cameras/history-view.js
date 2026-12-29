@@ -19,7 +19,7 @@ function activityRow(item, play) {
   if (end === null) info.append(element("p", "In progress", "muted"));
   if (clip) {
     const duration = "Play " + Math.ceil(item.clipSeconds) + "s";
-    actions.append(action(duration, duration + " " + label + " recording", "", () => play(id, kind)));
+    actions.append(action(duration, duration + " " + label + " recording", "", () => play(item)));
   }
   if (snapshot) {
     const image = element("img", undefined, "activity-image");
@@ -75,7 +75,7 @@ function notice({ result, loading, message }, items) {
 }
 
 export class HistoryView {
-  #items;
+  #items = [];
   constructor(playClip) {
     this.play = playClip;
   }
@@ -92,10 +92,9 @@ export class HistoryView {
     $("history-loading").hidden = !initial;
     latest.hidden = before === null;
     older.hidden = !(history.next > 0);
-    const signature = JSON.stringify(items);
-    if (signature !== this.#items) {
+    if (items.length !== this.#items.length || items.some((item, i) => item !== this.#items[i])) {
       drawList(items, this.play);
-      this.#items = signature;
+      this.#items = items;
     }
     $("history-notice").textContent = recordingError ?? history.error ?? notice(history, items);
   }

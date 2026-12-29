@@ -2,13 +2,18 @@ import { Rejection } from "../rejection.js";
 import type { PicoWiring } from "../pico-wiring.js";
 import type { WifiTransport } from "../pico-pins.js";
 export const bootIdFormat = /^[a-f0-9]{32}$/;
-export const resultStatuses = ["passed", "failed"] as const;
-export const reportedStatuses = ["running", ...resultStatuses] as const;
-export const runStatuses = ["queued", ...reportedStatuses] as const;
-export const checkStatuses = ["pending", ...reportedStatuses] as const;
-export const terminal = (status: string) => oneOf(resultStatuses, status);
-export const oneOf = <T extends string>(values: readonly T[], value: string | null): value is T =>
-  values.some((x) => x === value);
+export enum ImageStatus {
+  Pending = "pending",
+  Queued = "queued",
+  Running = "running",
+  Passed = "passed",
+  Failed = "failed",
+}
+export const resultStatuses = [ImageStatus.Passed, ImageStatus.Failed] as const;
+export const reportedStatuses = [ImageStatus.Running, ...resultStatuses] as const;
+export const runStatuses = [ImageStatus.Queued, ...reportedStatuses] as const;
+export const checkStatuses = [ImageStatus.Pending, ...reportedStatuses] as const;
+export const terminal = (status: ImageStatus) => resultStatuses.some((choice) => choice === status);
 export const ssidMaxBytes = 32;
 export const passwordMaxBytes = 64;
 
@@ -47,7 +52,7 @@ export interface ImageCheck {
   feature: string;
   status: (typeof checkStatuses)[number];
   message: string;
-  evidence: Record<string, unknown> | null;
+  evidence: { bootId: string } | null;
 }
 export type ImageEvent = ReturnType<typeof import("./events.js").imageEvent>;
 export interface ImageRun {

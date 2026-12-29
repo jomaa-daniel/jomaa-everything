@@ -37,7 +37,8 @@ function workflowRun(raw: unknown): WorkflowRun {
   const run = new Fields(raw, "workflow run").required("id", "html_url", "run_attempt", "status");
   const id = run.int("id"),
     attempt = run.int("run_attempt");
-  if (id === null || attempt === null) throw new JsonShapeError("workflow run must have an id and an attempt");
+  if (id === null || id < 1 || attempt === null || attempt < 1)
+    throw new JsonShapeError("workflow run must have a positive id and attempt");
   const status = run.string("status") ?? "",
     url = run.string("html_url") ?? "";
   return { id, attempt, status, url, conclusion: run.string("conclusion") };
@@ -93,7 +94,11 @@ class Actions {
   }
   async status(token: string, id: number) {
     const result = await this.#send(token, `/runs/${id}`, {});
-    return githubResponse(() => workflowRun(result));
+    return githubResponse(() => {
+      const run = workflowRun(result);
+      if (run.id !== id) throw new JsonShapeError("unexpected workflow run id");
+      return run;
+    });
   }
 }
 
@@ -104,6 +109,7 @@ export class DeployWorkflow {
   }
   async rerunLatest(token: string): Promise<WorkflowRun> {
     const previous = await this.#actions.latest(token);
+    if (!Number.isSafeInteger(previous.attempt + 1)) throw new SecretsError(502, "Invalid next workflow attempt");
     await this.#actions.retry(token, previous.id);
     const { url, id, attempt } = previous;
     return { url, id, attempt: attempt + 1, status: "queued", conclusion: null };

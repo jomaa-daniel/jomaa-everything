@@ -1,7 +1,8 @@
 import { ActivityType, HistoryState } from "../../../dist/video/protocol.js";
-const kinds = Object.values(ActivityType);
-export const allActivity = { value: "all", matches: () => true };
-const filters = [allActivity, ...kinds.map((value) => ({ value, matches: (item) => item.kind === value }))];
+const activity = (value, label) => ({ value, label, matches: (item) => item.kind === value });
+const kinds = [activity(ActivityType.Object, "Objects"), activity(ActivityType.Motion, "Motion")];
+export const allActivity = { value: "all", label: "All activity", matches: () => true };
+export const activityFilters = [allActivity, ...kinds];
 const responses = new Map([
   [HistoryState.Ready, ""],
   [HistoryState.Unconfigured, "Connect this camera to see motion and recordings."],
@@ -69,7 +70,7 @@ export class CameraHistory {
     return this.load();
   }
   setKind(value) {
-    const filter = filters.find((option) => option.value === value);
+    const filter = activityFilters.find((option) => option.value === value);
     if (filter && this.canBrowse()) this.#emit({ filter });
   }
   visible() {
@@ -92,7 +93,7 @@ export class CameraHistory {
         if (
           message === undefined ||
           !Array.isArray(result.items) ||
-          result.items.some((item) => !available || !kinds.includes(item?.kind))
+          result.items.some((item) => !available || !kinds.some((kind) => kind.value === item?.kind))
         ) {
           this.#emit({
             history: {
@@ -117,9 +118,8 @@ export class CameraHistory {
       },
     );
   }
-  playClip(id, kind) {
-    if (!this.canPlay()) return;
-    const item = this.visible().find((item) => item.id === id && item.kind === kind);
+  playClip(item) {
+    if (!this.canPlay() || !this.visible().includes(item)) return;
     if (item?.clip)
       this.#emit({ recording: { src: item.clip, label: item.label, start: item.start }, recordingError: null });
   }

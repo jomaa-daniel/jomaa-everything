@@ -1,3 +1,5 @@
+import { BootMode } from "../imaging/selection.js";
+import { online } from "../../../dist/health/reporter-state.js";
 import { RequestScope } from "/home/request-scope.js";
 import { BoardSelection } from "./board.js";
 import { BoardStorage, simulatorKey } from "./storage.js";
@@ -11,12 +13,14 @@ function physicalBoards(usbTargets, wifiDevices) {
     if (!boards.has(key)) boards.set(key, { key, name: device.name, usb: null, wifi: null });
     return boards.get(key);
   };
-  for (const usb of usbTargets) board(usb, usb.uniqueId ?? "usb:" + usb.id).usb = usb;
-  const connected = new Set(["online", "degraded"]);
+  for (const usb of usbTargets) {
+    if (!Object.values(BootMode).includes(usb.mode)) throw new Error("Invalid USB mode");
+    board(usb, usb.uniqueId ?? "usb:" + usb.id).usb = usb;
+  }
   for (const wifi of wifiDevices) {
     const entry = board(wifi, wifi.uniqueId ?? "wifi:" + wifi.id);
     entry.name = wifi.name;
-    entry.wifi = { ...wifi, available: connected.has(wifi.status) };
+    entry.wifi = { ...wifi, available: online(wifi) };
   }
   return Array.from(boards.values());
 }
@@ -100,9 +104,9 @@ export class BoardSession {
     return this.#inventory.run(
       (signal) => this.gateway.discover(signal),
       async ({ catalog, activeRunId, targets, warning }, op) => {
+        this.boards = physicalBoards(targets, catalog.devices);
         this.catalog = catalog;
         this.activeRun = activeRunId;
-        this.boards = physicalBoards(targets, catalog.devices);
         if (!this.selection?.virtual && !this.pending) await this.#reconcile(automatic);
         if (!op.isCurrent()) return;
         this.view.inventory();

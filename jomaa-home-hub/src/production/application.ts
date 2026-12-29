@@ -1,3 +1,4 @@
+import type { Management } from "../features/management.js";
 import { Api } from "./api.js";
 import { Cameras } from "./cameras.js";
 import { Federation } from "./federation.js";
@@ -6,7 +7,7 @@ import { loadConfig } from "./config.js";
 import { GoveeClient, defaultBaseURL } from "./govee.js";
 import { Hub } from "./hub.js";
 import { HealthStore } from "./health/store.js";
-import { Organization } from "./organization.js";
+import type { Organization } from "../organization.js";
 import { Accounts } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { deploySettings, releaseRoot, settings } from "./settings.js";
@@ -31,11 +32,12 @@ export function production(
   besideHealth: (name: string) => string,
   healthPath: string,
   retention: number,
+  management: Management,
+  organization: Organization,
 ) {
   const cfg = loadConfig(cliOptions.config);
   const govee = new GoveeClient(goveeKey, process.env["GOVEE_BASE_URL"] || defaultBaseURL);
   const store = life.own(new HealthStore(healthPath, retention));
-  const organization = life.own(new Organization(besideHealth("organization.sqlite")));
   const people = life.own(new Accounts(besideHealth(settings.accounts.databaseFile)));
   const followed = life.own(new Clicks(besideHealth(settings.prefetch.databaseFile)));
   const hub = Hub.build(cfg, govee, matter);
@@ -50,7 +52,7 @@ export function production(
     {
       cameras: Cameras.load(),
       health: store,
-      layoutPath: cliOptions.config,
+      management,
       organization,
       secrets: {
         files: new EnvFiles(fileURLToPath(releaseRoot), settings.secrets.envFiles, deploySettings.hubPasswordMinLength),
@@ -66,5 +68,6 @@ export function production(
     },
     federation,
   );
-  return { api, hub };
+  management.changes.attach(hub);
+  return api;
 }

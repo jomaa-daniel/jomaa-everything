@@ -1,3 +1,4 @@
+import { BootMode } from "../imaging/selection.js";
 import { PicoBoard, wiringGroups, wiringParts } from "/debug/pico-pins.js";
 import { WiringDraft } from "/debug/wiring-draft.js";
 import { pending, WiringSave } from "/debug/wiring-save.js";
@@ -145,7 +146,7 @@ export class BoardSelection {
     this.catalog = catalog;
     this.target = target;
     this.disconnected = !this.standalone && !reachable(target);
-    this.usbReady = Boolean(target.usb?.available && target.usb.mode === "runtime" && !activeRun);
+    this.usbReady = Boolean(target.usb?.available && target.usb.mode === BootMode.runtime && !activeRun);
     this.#running = !!(target.usb?.available && activeRun);
     this.#resolveBoard();
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CameraController } from "./camera-controller.js";
+import { CameraController, CameraPhase } from "./camera-controller.js";
 import { RequestScope } from "./request-scope.js";
 
 const session = { owner: false, scopes: ["cameras"] };
@@ -123,7 +123,7 @@ test("an authorization error from an overtaken inventory refresh cannot end a ne
   assert.equal(late.signal.aborted, true);
   late.reject(denied(401));
   await first;
-  assert.equal(snapshot().phase, "ready");
+  assert.equal(snapshot().phase, CameraPhase.ready);
   assert.deepEqual(snapshot().history.result, latestPage);
 });
 
@@ -138,10 +138,10 @@ test("camera changes cancel history, and pagination uses the selected camera's c
   assert.equal(front.signal.aborted, true);
   front.reject(denied(403));
   await Promise.resolve();
-  assert.equal(snapshot().phase, "ready");
+  assert.equal(snapshot().phase, CameraPhase.ready);
   assert.deepEqual(snapshot().history.result, latestPage);
 
-  controller.playClip(clip.id, clip.kind);
+  controller.playClip(clip);
   assert.equal(snapshot().recording.src, clip.clip);
   const older = controller.older();
   const pending = gateway.take("history", ["back", latestPage.before]);
@@ -185,7 +185,7 @@ test("logout clears inventory and keeps delayed history from resurfacing", async
   pending.resolve(latestPage);
   await Promise.resolve();
   clock.tick(60000);
-  assert.equal(snapshot().phase, "signed-out");
+  assert.equal(snapshot().phase, CameraPhase.signedOut);
   assert.equal(snapshot().inventory, null);
   assert.equal(snapshot().history.result, null);
   assert.deepEqual(gateway.calls, []);
@@ -201,7 +201,7 @@ test("polling rechecks access while history is pending and uses the latest serve
   controller.stop();
   assert.equal(poll.signal.aborted, true);
   assert.equal(history.signal.aborted, true);
-  assert.equal(snapshot().phase, "inactive");
+  assert.equal(snapshot().phase, CameraPhase.inactive);
 
   poll.resolve(session);
   history.resolve(latestPage);
@@ -216,7 +216,7 @@ test("polling rechecks access while history is pending and uses the latest serve
   clock.tick(10000);
   gateway.take("session").reject(denied(403));
   await Promise.resolve();
-  assert.equal(snapshot().phase, "signed-out");
+  assert.equal(snapshot().phase, CameraPhase.signedOut);
   clock.tick(20000);
   assert.deepEqual(gateway.calls, []);
 });
@@ -230,7 +230,7 @@ test("a failed sign-in leaves the page retryable", async () => {
   const first = controller.signIn(credentials);
   gateway.take("sign in", [credentials]).reject(denied(401));
   await first;
-  assert.equal(snapshot().phase, "signed-out");
+  assert.equal(snapshot().phase, CameraPhase.signedOut);
   assert.equal(snapshot().authBusy, false);
 
   const retry = controller.signIn(credentials);
@@ -239,7 +239,7 @@ test("a failed sign-in leaves the page retryable", async () => {
   await receiveInventory(retry);
   gateway.take("history", ["front", null]).resolve(emptyPage);
   await Promise.resolve();
-  assert.equal(snapshot().phase, "ready");
+  assert.equal(snapshot().phase, CameraPhase.ready);
 });
 
 test("removing the selected camera during pagination clears playback and falls back to a valid camera", async () => {
@@ -249,7 +249,7 @@ test("removing the selected camera during pagination clears playback and falls b
   const select = controller.selectCamera("back");
   gateway.take("history", ["back", null]).resolve(latestPage);
   await select;
-  controller.playClip(clip.id, clip.kind);
+  controller.playClip(clip);
   const older = controller.older();
   const removed = gateway.take("history", ["back", latestPage.before]);
 
@@ -262,7 +262,7 @@ test("removing the selected camera during pagination clears playback and falls b
   gateway.take("history", ["front", null]).resolve(emptyPage);
   removed.reject(denied(403));
   await older;
-  assert.equal(snapshot().phase, "ready");
+  assert.equal(snapshot().phase, CameraPhase.ready);
   assert.deepEqual(snapshot().history.result, emptyPage);
 });
 
@@ -271,7 +271,7 @@ test("unconfiguring a selected camera invalidates its history request and remove
   await receiveInventory(controller.start());
   gateway.take("history", ["front", null]).resolve(latestPage);
   await Promise.resolve();
-  controller.playClip(clip.id, clip.kind);
+  controller.playClip(clip);
   assert.equal(snapshot().recording.src, clip.clip);
 
   clock.tick(10000);
@@ -333,10 +333,10 @@ test("a hidden activity cannot be started by a delayed play action", async () =>
   gateway.take("history", ["front", null]).resolve(latestPage);
   await Promise.resolve();
   controller.setKind("object");
-  controller.playClip(clip.id, clip.kind);
+  controller.playClip(clip);
   assert.equal(snapshot().recording, null);
   controller.setKind("motion");
-  controller.playClip(clip.id, clip.kind);
+  controller.playClip(clip);
   assert.equal(snapshot().recording.src, clip.clip);
 });
 
@@ -349,5 +349,21 @@ test("a malformed permission refresh clears an already loaded stream", async () 
   gateway.take("session").resolve({ owner: "false", scopes: [] });
   await pending;
   assert.equal(snapshot().inventory, null);
-  assert.equal(snapshot().phase, "signed-out");
+  assert.equal(snapshot().phase, CameraPhase.signedOut);
+});
+
+test("a delayed play action cannot open a different camera's clip with the same identity", async () => {
+  const { controller, gateway, snapshot, receiveInventory } = setup();
+  await receiveInventory(controller.start());
+  gateway.take("history", ["front", null]).resolve(latestPage);
+  await Promise.resolve();
+  const [first] = snapshot().activity;
+  const next = controller.selectCamera("back");
+  const replacement = { ...clip, clip: "/back.mp4" };
+  gateway.take("history", ["back", null]).resolve({ ...latestPage, items: [replacement] });
+  await next;
+  controller.playClip(first);
+  assert.equal(snapshot().recording, null);
+  controller.playClip(replacement);
+  assert.equal(snapshot().recording.src, replacement.clip);
 });

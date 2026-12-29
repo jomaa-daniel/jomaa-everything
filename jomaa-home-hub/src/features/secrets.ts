@@ -9,17 +9,17 @@ import { type DeployWorkflow, type GitHubCli } from "../redeploy.js";
 import { type Sessions } from "../access/sessions.js";
 
 export interface SecretsAdmin {
-  files: EnvFiles;
-  workflow: DeployWorkflow;
+  files: Pick<EnvFiles, "list" | "reveal" | "save">;
+  workflow: Pick<DeployWorkflow, "rerunLatest" | "run">;
   /** The source of the token that reruns the workflow. */
-  cli: GitHubCli;
+  cli: Pick<GitHubCli, "token">;
 }
 
 export class SecretsRoutes {
   constructor(
-    private readonly sessions: Sessions,
+    private readonly sessions: Pick<Sessions, "confirmOwner">,
     private readonly secrets: SecretsAdmin | null,
-    private readonly log: Log,
+    private readonly log: Pick<Log, "info" | "warn">,
   ) {}
 
   get #admin() {
@@ -75,7 +75,7 @@ export class SecretsRoutes {
       return this.#withWorkflow((workflow, token) => workflow.run(token, id));
     });
   }
-  async #withWorkflow<T>(request: (workflow: DeployWorkflow, token: string) => Promise<T>) {
+  async #withWorkflow<T>(request: (workflow: SecretsAdmin["workflow"], token: string) => Promise<T>) {
     const { cli, workflow } = this.#admin;
     const login = await cli.token();
     if ("token" in login) return request(workflow, login.token);

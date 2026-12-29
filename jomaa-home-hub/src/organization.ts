@@ -1,3 +1,4 @@
+import type { DeviceIdentity } from "./layout/identity.js";
 import { openStore, transaction } from "./database.js";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
@@ -96,46 +97,46 @@ export class Organization {
     this.#types.remove(id);
   }
 
-  assignedType(key: string) {
+  assignedType(key: DeviceIdentity) {
     const row = this.#db
       .prepare(
         `SELECT t.id,t.name,t.hue FROM device_categories c JOIN device_types t ON t.id=c.type_id WHERE c.device_key=?`,
       )
-      .get(key);
+      .get(key.toJSON());
     return row ? decodeType(row) : null;
   }
-  assign(key: string, typeId: string | null) {
+  assign(key: DeviceIdentity, typeId: string | null) {
     transaction(this.#db, () => {
       if (typeId !== null) this.#types.require(typeId);
       this.#db
         .prepare(
           `INSERT INTO device_categories VALUES(?,?) ON CONFLICT(device_key) DO UPDATE SET type_id=excluded.type_id`,
         )
-        .run(key, typeId);
+        .run(key.toJSON(), typeId);
     });
   }
-  groups(key: string) {
+  groups(key: DeviceIdentity) {
     const rows = this.#db
       .prepare("SELECT group_id FROM device_groups WHERE device_key=? ORDER BY group_id")
-      .iterate(key);
+      .iterate(key.toJSON());
     return Array.from(rows, (entry) => String(entry["group_id"]));
   }
-  #clearGroups(key: string) {
-    this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key);
+  #clearGroups(key: DeviceIdentity) {
+    this.#db.prepare("DELETE FROM device_groups WHERE device_key=?").run(key.toJSON());
   }
-  assignGroups(key: string, ids: string[]) {
+  assignGroups(key: DeviceIdentity, ids: string[]) {
     transaction(this.#db, () => {
       this.#clearGroups(key);
       const insert = this.#db.prepare("INSERT INTO device_groups VALUES (?,?)");
-      for (const id of new Set(ids)) insert.run(key, id);
+      for (const id of new Set(ids)) insert.run(key.toJSON(), id);
     });
   }
   removeGroup(id: string) {
     this.#db.prepare("DELETE FROM device_groups WHERE group_id=?").run(id);
   }
-  removeDevice(key: string) {
+  removeDevice(key: DeviceIdentity) {
     transaction(this.#db, () => {
-      this.#db.prepare("DELETE FROM device_categories WHERE device_key=?").run(key);
+      this.#db.prepare("DELETE FROM device_categories WHERE device_key=?").run(key.toJSON());
       this.#clearGroups(key);
     });
   }

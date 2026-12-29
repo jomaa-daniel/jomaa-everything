@@ -1,3 +1,4 @@
+import { revoked } from "../../../dist/health/reporter-state.js";
 import { $, element } from "../dom.js";
 
 const none = "—";
@@ -87,7 +88,7 @@ export function presentReporter(device, dirty) {
     Groups: groups.join(", ") || none,
   });
   if (!dirty) $("device-interval").value = intervalSeconds;
-  $("revoke").disabled = status === "revoked";
+  $("revoke").disabled = status === undefined || revoked(device);
 }
 
 export function presentGovee({

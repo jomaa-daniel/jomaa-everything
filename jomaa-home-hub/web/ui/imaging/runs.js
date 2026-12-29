@@ -1,6 +1,8 @@
-const running = new Set(["queued", "running"]);
+import { terminal } from "../../../dist/images/types.js";
+import { FeaturePlan } from "../../../dist/images/feature-plan.js";
+import { Panel } from "./selection.js";
 export function active(run) {
-  return running.has(run?.status);
+  return !!run && !terminal(run.status);
 }
 
 export function belongsTo(run, target) {
@@ -32,9 +34,10 @@ export function reportRun(state, run) {
   const panel = state.panel;
   if (!panel || !belongsTo(run, panel.target)) return { targets, activeRunId };
   const target = withRun(panel.target, run);
-  const options = active(run)
-    ? { selected: new Set(run.features), transport: run.wifiTransport ?? panel.transport }
-    : {};
+  const options =
+    active(run) && panel.phase === Panel.ready
+      ? { selected: FeaturePlan.restore(panel.features, run.features), transport: run.wifiTransport ?? panel.transport }
+      : {};
   return { targets, activeRunId, panel: { ...panel, ...options, target, run, pollError: null } };
 }
 

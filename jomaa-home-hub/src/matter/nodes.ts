@@ -1,3 +1,4 @@
+import type { Invocation } from "./protocol.js";
 import type { Observation } from "./inventory.js";
 export { summarize } from "./descriptors.js";
 /**
@@ -48,14 +49,7 @@ export interface MatterNodes {
   readonly ready: boolean;
   /** The node, or null if it isn't commissioned (or the controller isn't ready). */
   node(nodeId: number): MatterNode | null;
-  invoke(
-    nodeId: number,
-    endpoint: number,
-    cluster: number,
-    command: string,
-    payload: Record<string, unknown>,
-    signal: AbortSignal,
-  ): Promise<void>;
+  invoke(nodeId: number, endpoint: number, ...operation: Invocation): Promise<void>;
 }
 
 /** Pairing and fabric management, used by the API. */

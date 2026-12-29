@@ -2,11 +2,13 @@ import { positive, section, fileName } from "./schema.js";
 import { isScope, scopes, routingPolicy, type Scope } from "../access/protocol.js";
 import { Fields, isObject, parseJson } from "../json.js";
 
+export const NodeMode = { Gateway: "gateway", Node: "node" } as const;
+
 export interface NodeConfig {
   id: string;
   name: string;
   enabled: boolean;
-  mode: "gateway" | "node";
+  mode: (typeof NodeMode)[keyof typeof NodeMode];
   hostname: string | null;
   tunnelName: string | null;
   secretEnv: string | null;
@@ -82,10 +84,10 @@ function nodeConfig(raw: unknown): NodeConfig {
     enabled = fields.bool("enabled"),
     id = fields.string("id") ?? "",
     name = fields.string("name") ?? "";
-  if (!nodeID.test(id) || !name.trim() || enabled === null || (mode !== "gateway" && mode !== "node"))
+  if (!nodeID.test(id) || !name.trim() || enabled === null || (mode !== NodeMode.Gateway && mode !== NodeMode.Node))
     throw new Error("invalid node identity, name, enabled or mode");
   function connection(value: string | null, pattern: RegExp) {
-    if (value === null ? mode === "node" : !pattern.test(value))
+    if (value === null ? mode === NodeMode.Node : !pattern.test(value))
       throw new Error("invalid node hostname, tunnelName, secretEnv or deploySecret");
     return value;
   }
@@ -109,7 +111,7 @@ function nodeConfig(raw: unknown): NodeConfig {
     secretEnv: connection(fields.string("secretEnv"), envName),
     scopes: granted,
     publicRoutes: routes.map(publicRoute),
-    ...modulesFor(fields, mode === "node"),
+    ...modulesFor(fields, mode === NodeMode.Node),
   };
 }
 
@@ -123,7 +125,7 @@ function verifyHomes(nodes: NodeConfig[], defaultNode: string) {
       used.add(value);
     }
   }
-  const [gateway, ...rest] = nodes.filter((item) => item.mode === "gateway");
+  const [gateway, ...rest] = nodes.filter((item) => item.mode === NodeMode.Gateway);
   if (!gateway?.enabled || gateway.id !== defaultNode || rest.length)
     throw new Error("defaultNode must name the single enabled gateway");
 }

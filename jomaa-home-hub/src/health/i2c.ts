@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { settings } from "../settings.js";
 import { transaction } from "../database.js";
-import { HealthError, integer } from "./reporter.js";
+import { HealthError, integer, requireReporter, type ManagedDevice } from "./reporter.js";
 import { HistoryTable, logPage } from "./history.js";
 import { capture, condense, expand, type CaptureLog, type Capture } from "./capture.js";
 export { condense, expand, type Capture, type CaptureLog } from "./capture.js";
@@ -12,7 +12,7 @@ export class I2CStore {
 
   constructor(
     private readonly db: DatabaseSync,
-    private readonly requireDevice: (id: string) => unknown,
+    private readonly requireDevice: (id: string) => ManagedDevice,
     private readonly now: () => number,
   ) {
     db.exec(`
@@ -34,7 +34,7 @@ export class I2CStore {
   }
 
   record(id: string, body: Record<string, unknown>): { duplicate: boolean; entry?: CaptureLog } {
-    this.requireDevice(id);
+    requireReporter(this.requireDevice(id));
     const point = capture(body);
     const entry = transaction(this.db, () => this.#append(id, point));
     if (!entry) return { duplicate: true };

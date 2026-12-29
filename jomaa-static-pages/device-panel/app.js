@@ -16,17 +16,7 @@ const controller = new LightsController({
   requests: new RequestScope(),
 });
 
-const labels = {
-  mixed: "Mixed",
-  devices: {
-    on: "on",
-    off: "off",
-    offline: "not answering",
-    pending: "updating",
-    unknown: "unknown",
-  },
-};
-const { canRefreshQuietly } = lightsView(controller, labels);
+const { canRefreshQuietly } = lightsView(controller);
 function quietRefresh() {
   if (canRefreshQuietly()) void controller.refresh(true);
 }

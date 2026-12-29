@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { transaction } from "../database.js";
 import { domain } from "../domain-settings.js";
 import type { Credentials } from "./credentials.js";
-import { HealthError, ReporterState, heartbeat, integer, storedHeartbeat } from "./reporter.js";
+import { HealthError, requireReporter, heartbeat, integer, storedHeartbeat } from "./reporter.js";
 
 export enum HistoryTable {
   Health = "health_logs",
@@ -34,8 +34,7 @@ export class ReporterHistory {
   record(id: string, body: Record<string, unknown>) {
     const ping = heartbeat(body);
     return transaction(this.db, () => {
-      const device = this.credentials.get(id);
-      if (device.status === ReporterState.Revoked) throw new HealthError(401, "invalid device credential");
+      const device = requireReporter(this.credentials.get(id));
       const boot = this.db.prepare("SELECT sequence FROM boots WHERE device_id=? AND boot_id=?").get(id, ping.bootId);
       const nextIntervalSeconds = device.intervalSeconds;
       if (typeof boot?.["sequence"] === "number" && ping.sequence <= boot["sequence"])

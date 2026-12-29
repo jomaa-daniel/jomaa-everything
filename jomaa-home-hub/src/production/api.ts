@@ -14,15 +14,17 @@ import { HealthError, type HealthStore } from "./health/store.js";
 import { MatterError, MatterNotReadyError, type MatterAdmin } from "./matter/nodes.js";
 import { pages, serveWeb } from "./web.js";
 import type { Clicks } from "./clicks.js";
-import { assignMatterGroup, editLayout } from "./group-assignment.js";
-import { OrganizationError, type Organization } from "./organization.js";
+import type { LayoutRequests } from "../features/management.js";
+import { HttpError as LayoutError } from "../http/message.js";
+import type { Organization } from "../organization.js";
+import { DeviceIdentity } from "../layout/identity.js";
 import type { EnvChange } from "./envfile.js";
 import { SecretsError, type EnvFiles } from "./secrets.js";
 import type { DeployWorkflow, GitHubCli } from "./redeploy.js";
 import { deploySettings, settings } from "./settings.js";
 import { Cameras, CameraError } from "./cameras.js";
 import { Federation, NodeError, delegationHeader, nodeQuery } from "./federation.js";
-import { BodyLimitError, requestBody } from "./request-body.js";
+import { BodyLimitError, requestBody } from "../request-body.js";
 import { PicoError, type PicoRuns } from "../picos.js";
 import {
   AccountError,
@@ -94,8 +96,8 @@ export interface SecretsAdmin {
 export interface ApiServices {
   cameras?: Cameras | null;
   health: HealthStore | null;
-  layoutPath: string | null;
-  organization: Organization | null;
+  management: LayoutRequests;
+  organization: Pick<Organization, "types" | "groups" | "assignedType">;
   secrets: SecretsAdmin | null;
   picos: PicoRuns | null;
 }
@@ -143,12 +145,11 @@ export class Api {
   readonly #authed: Route[];
   readonly #healthHttp: HealthHttp | null;
   private readonly health: HealthStore | null;
-  private readonly layoutPath: string | null;
-  private readonly organization: Organization | null;
+  private readonly management: LayoutRequests;
+  private readonly organization: Pick<Organization, "types" | "groups" | "assignedType">;
   private readonly secrets: SecretsAdmin | null;
   private readonly picos: PicoRuns | null;
   private readonly cameras: Cameras | null;
-  #groupChange: Promise<void> = Promise.resolve();
 
   /**
    * password must be non-empty; the owner exchanges it for a session token at
@@ -165,7 +166,7 @@ export class Api {
     private readonly federation: Federation = new Federation(),
   ) {
     this.health = services.health;
-    this.layoutPath = services.layoutPath;
+    this.management = services.management;
     this.organization = services.organization;
     this.secrets = services.secrets;
     this.picos = services.picos;
@@ -284,6 +285,7 @@ export class Api {
     });
     this.#dispatch(req, res, gone.signal).catch((err: unknown) => {
       if (
+        err instanceof LayoutError ||
         err instanceof CameraError ||
         err instanceof NodeError ||
         err instanceof HttpError ||
@@ -928,7 +930,7 @@ export class Api {
     const lights = targets
       .filter((target) => target.kind === "govee")
       .map((target) => ({
-        key: `target:${target.id}`,
+        key: DeviceIdentity.light(target.id),
         name: target.name,
         source: "govee",
         reportedType: "Light",
@@ -938,34 +940,33 @@ export class Api {
           ...(target.features.color ? ["Color"] : []),
           ...(target.features.colorTemperature ? ["White temperature"] : []),
         ],
-        typeId: organization?.assignedType(`target:${target.id}`)?.id ?? null,
+        typeId: organization.assignedType(DeviceIdentity.light(target.id))?.id ?? null,
         groupIds: this.hub.directGroupsForTarget(target.id),
       }));
     const nodes = (this.matter.ready ? this.matter.nodes() : []).map((node) => ({
-      key: `matter:${node.nodeId}`,
+      key: DeviceIdentity.matter(node.nodeId),
       name: node.label || node.product || `Matter device ${node.nodeId}`,
       source: "matter",
       reportedType: node.type,
       capabilities: node.capabilities,
-      typeId: organization?.assignedType(`matter:${node.nodeId}`)?.id ?? null,
+      typeId: organization.assignedType(DeviceIdentity.matter(node.nodeId))?.id ?? null,
       groupIds: node.lightEndpoints.length
         ? this.hub.directGroupsForMatter(node.nodeId)
-        : (organization?.groups(`matter:${node.nodeId}`) ?? []),
+        : organization.groups(DeviceIdentity.matter(node.nodeId)),
     }));
     const reporters = (this.health?.list() ?? []).map((device) => ({
-      key: `health:${device.id}`,
+      key: DeviceIdentity.reporter(device.id),
       name: device.name,
       source: "health",
       reportedType: "Health reporter",
       capabilities: device.capabilities,
-      typeId: organization?.assignedType(`health:${device.id}`)?.id ?? null,
-      groupIds: organization?.groups(`health:${device.id}`) ?? [],
+      typeId: organization.assignedType(DeviceIdentity.reporter(device.id))?.id ?? null,
+      groupIds: organization.groups(DeviceIdentity.reporter(device.id)),
     }));
     return [...lights, ...nodes, ...reporters];
   }
 
   async #manageRead({ res }: RequestContext): Promise<void> {
-    if (!this.organization) throw new HttpError(503, "Management is unavailable");
     writeJSON(res, 200, {
       types: this.organization.types(),
       matterConnected: this.matter.ready,
@@ -977,91 +978,7 @@ export class Api {
 
   async #manageWrite({ req, res }: RequestContext): Promise<void> {
     requireSameOrigin(req);
-    const organization = this.organization;
-    const path = this.layoutPath;
-    if (!organization || !path) throw new HttpError(503, "Management is unavailable");
-    const fields = await readBody(req);
-    const change = this.#groupChange.then(async () => {
-      await this.#manageAction(fields, organization, path);
-    });
-    this.#groupChange = change.catch(() => {});
-    await change;
-    writeJSON(res, 200, { ok: true });
-  }
-
-  async #manageAction(fields: Fields, organization: Organization, path: string): Promise<void> {
-    const action = fields.string("action") ?? "";
-    try {
-      if (action === "type.create") organization.createType(fields.only("action", "name").string("name") ?? "");
-      else if (action === "type.rename")
-        organization.renameType(fields.only("action", "id", "name").string("id") ?? "", fields.string("name") ?? "");
-      else if (action === "type.delete") organization.deleteType(fields.only("action", "id").string("id") ?? "");
-      else if (["group.create", "group.rename", "group.delete"].includes(action)) {
-        fields.only("action", "id", "name");
-        const id = fields.string("id");
-        const name = (fields.string("name") ?? "").trim();
-        if (action !== "group.delete" && (!name || name.length > 80))
-          throw new HttpError(400, "Name must contain 1 to 80 characters");
-        await this.#applyLayout(path, { action, id, name });
-        if (action === "group.delete" && id) organization.removeGroup(id);
-      } else if (action === "device.rename") {
-        fields.only("action", "key", "name").required("key", "name");
-        const key = fields.string("key") ?? "";
-        const device = this.#managementDevices().find((device) => device.key === key && device.source === "govee");
-        if (!device) throw new HttpError(400, "Govee device not found");
-        const name = (fields.string("name") ?? "").trim();
-        if (!name || name.length > 80) throw new HttpError(400, "Name must contain 1 to 80 characters");
-        await this.#applyLayout(path, { action, id: key.slice("target:".length), name });
-      } else if (action === "device.assign") {
-        fields.only("action", "key", "typeId", "groupIds").required("key");
-        if (!fields.has("typeId") && !fields.has("groupIds"))
-          throw new HttpError(400, "No assignment changes supplied");
-        const key = fields.string("key") ?? "";
-        const device = this.#managementDevices().find((device) => device.key === key);
-        if (!device) throw new HttpError(400, "Device not found");
-        const typeId = fields.string("typeId");
-        if (fields.has("groupIds") && !Array.isArray(fields.value("groupIds")))
-          throw new HttpError(400, "groupIds must be a list");
-        if (fields.has("typeId") && typeId !== null && !organization.types().some((type) => type.id === typeId))
-          throw new HttpError(400, "Type not found");
-        const groupIds = fields.list("groupIds").map((value) => {
-          if (typeof value !== "string") throw new HttpError(400, "Invalid group");
-          return value;
-        });
-        const available = this.hub
-          .list()
-          .filter((target) => target.kind === "room")
-          .map((group) => group.id);
-        if (groupIds.some((id) => !available.includes(id))) throw new HttpError(400, "Group not found");
-        const node =
-          device.source === "matter" ? this.matter.nodes().find((node) => `matter:${node.nodeId}` === key) : undefined;
-        if (fields.has("groupIds") && (device.source === "govee" || node?.lightEndpoints.length)) {
-          await this.#applyLayout(path, {
-            action: "assign",
-            nodeId: node?.nodeId ?? null,
-            endpoints: node?.lightEndpoints ?? [],
-            name: device.name,
-            groupIds,
-            targetIds: device.source === "govee" ? [key.slice(7)] : [],
-          });
-        } else if (fields.has("groupIds")) organization.assignGroups(key, groupIds);
-        if (fields.has("typeId")) organization.assign(key, typeId);
-      } else throw new HttpError(400, "Unknown management action");
-    } catch (error) {
-      if (error instanceof JsonShapeError || error instanceof HttpError) throw error;
-      if (error instanceof OrganizationError) throw new HttpError(400, error.message);
-      this.log.error("management update failed", { action, error });
-      throw new HttpError(500, "Management update failed. Refresh and try again.");
-    }
-  }
-
-  async #applyLayout(path: string, operation: Record<string, unknown>): Promise<void> {
-    try {
-      this.hub.reload(await editLayout(path, operation));
-    } catch (error) {
-      this.log.warn("layout update failed", { operation: operation["action"], error });
-      throw new HttpError(409, "Group changes could not be saved. Refresh and try again.");
-    }
+    writeJSON(res, 200, await this.management.update(req));
   }
 
   async #targetState({ res, params, signal }: RequestContext): Promise<void> {
@@ -1162,33 +1079,11 @@ export class Api {
 
   async #matterGroup({ req, res, params }: RequestContext): Promise<void> {
     requireSameOrigin(req);
-    if (this.layoutPath === null) throw new HttpError(503, "group editing is unavailable");
     const raw = params[0] ?? "";
     const nodeId = Number(raw);
     if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(nodeId)) throw new HttpError(400, "invalid Matter node ID");
     const groupId = (await readBody(req)).only("groupId").required("groupId").string("groupId");
-    if (groupId !== null && !this.hub.list().some((target) => target.kind === "room" && target.id === groupId)) {
-      throw new HttpError(400, "selected group does not exist");
-    }
-    const node = await this.#matterCall(() => {
-      const value = this.matter.nodes().find((candidate) => candidate.nodeId === nodeId);
-      if (!value) throw new HttpError(404, "Matter node not found");
-      return Promise.resolve(value);
-    });
-    const path = this.layoutPath;
-    if (groupId !== null && !node.lightEndpoints.length)
-      throw new HttpError(400, "this device has no light or plug endpoints");
-    const change = this.#groupChange.then(async () => {
-      const config = await assignMatterGroup(path, node, groupId);
-      this.hub.reload(config);
-    });
-    this.#groupChange = change.catch(() => {});
-    try {
-      await change;
-    } catch (err) {
-      this.log.warn("matter group assignment failed", { nodeId, err });
-      throw new HttpError(409, "Group could not be saved. Refresh and try again.");
-    }
+    await this.management.changes.assignNode(nodeId, groupId);
     writeJSON(res, 200, {
       node: { nodeId, groups: this.hub.groupsForMatter(nodeId), groupIds: this.hub.directGroupsForMatter(nodeId) },
     });
@@ -1200,8 +1095,7 @@ export class Api {
     if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) {
       throw new HttpError(400, "nodeId must be a number");
     }
-    await this.#matterCall(() => this.matter.removeNode(id, withTimeout(signal, commandTimeoutMs)));
-    this.organization?.removeDevice(`matter:${id}`);
+    await this.#matterCall(() => this.management.changes.removeNode(id, withTimeout(signal, commandTimeoutMs)));
     writeJSON(res, 200, { ok: true });
   }
 

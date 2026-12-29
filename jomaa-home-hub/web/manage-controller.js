@@ -72,7 +72,7 @@ export class ManageController {
     return !!loaded;
   }
   async save(change, { onStart, onWrite, reload }) {
-    if (this.locked) return null;
+    if (this.locked || !change.allowed(this.#access)) return null;
     this.#saving = true;
     const result = await this.#save.run(
       (signal) => {

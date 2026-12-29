@@ -1,33 +1,31 @@
+import { ReporterState, revoked } from "./reporter-state.js";
+export { ReporterState, online, revoked } from "./reporter-state.js";
 import { Rejection } from "../rejection.js";
 import { isIP } from "node:net";
 import { isObject, parseJson } from "../json.js";
 export class HealthError extends Rejection {}
 
-const ReporterHealth = { Healthy: "healthy", Degraded: "degraded" } as const;
+export enum ReporterHealth {
+  Healthy = "healthy",
+  Degraded = "degraded",
+}
 
-export type Heartbeat = ReturnType<typeof heartbeat>;
-
-export const ReporterState = {
-  Pending: "pending",
-  Online: "online",
-  Degraded: ReporterHealth.Degraded,
-  Offline: "offline",
-  Revoked: "revoked",
-} as const;
+export type Heartbeat = Omit<ReturnType<typeof heartbeat>, "status"> & { status: `${ReporterHealth}` };
 
 export interface ManagedDevice {
   id: string;
   name: string;
   intervalSeconds: number;
-  status: (typeof ReporterState)[keyof typeof ReporterState];
+  status: `${ReporterState}`;
   enrolledAt: number;
   registeredAt: number | null;
   lastSeen: number | null;
   latest: Heartbeat | null;
 }
 
-export function online(device: Pick<ManagedDevice, "status">) {
-  return device.status === ReporterState.Online || device.status === ReporterState.Degraded;
+export function requireReporter(device: ManagedDevice) {
+  if (revoked(device)) throw new HealthError(401, "invalid device credential");
+  return device;
 }
 export function storedHeartbeat(payload: string): Heartbeat {
   const value = parseJson(payload);

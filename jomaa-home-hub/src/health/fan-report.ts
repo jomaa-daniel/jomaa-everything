@@ -27,15 +27,19 @@ export class FanProfile {
     this.#range.set(FanControl.FanMode.Medium, medium);
     this.#range.set(FanControl.FanMode.High, maxPercent);
   }
-  mode(percent: number): FanControl.FanMode {
+  command(value: unknown, duty: unknown): FanCommand {
+    const revision = integer(value, "revision");
+    const percentSetting = integer(duty, "percentSetting", 0, maxPercent);
+    return { revision, percentSetting, fanMode: this.#mode(percentSetting) };
+  }
+  #mode(percent: number): FanControl.FanMode {
     for (const [mode, limit] of this.#range) if (percent <= limit) return mode;
     throw new Error("Invalid stored fan duty");
   }
   request(body: Record<string, unknown>, current: FanState) {
-    const [key, ...others] = Object.keys(body);
-    if (others.length || (key !== "fanMode" && key !== "percentSetting"))
+    if (Object.keys(body).length !== 1 || (!Object.hasOwn(body, "fanMode") && !Object.hasOwn(body, "percentSetting")))
       throw new HealthError(400, "Write one of fanMode or percentSetting");
-    if (key === "percentSetting") {
+    if (Object.hasOwn(body, "percentSetting")) {
       const requested = body["percentSetting"];
       return requested === null ? current.percentSetting : integer(requested, "percentSetting", 0, maxPercent);
     }

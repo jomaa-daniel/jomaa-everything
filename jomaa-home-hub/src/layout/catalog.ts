@@ -6,15 +6,14 @@ import { Connectivity } from "../health/connectivity.js";
 import { settings } from "../settings.js";
 import { HttpError } from "../http/message.js";
 
-import { Reporter, MatterDevice, CloudLight, type DeviceSource } from "./protocol.js";
+import { DeviceIdentity } from "./identity.js";
 type HealthReport = ReturnType<HealthStore["list"]>[number];
 type Membership = { nodeId: number | null; endpoints: number[]; targetIds: string[] };
 export type Resource = {
-  key: string;
+  key: DeviceIdentity;
   name: string;
   reportedType: string;
   capabilities: string[];
-  source: DeviceSource;
   groupIds: string[];
   layout: Membership | null;
 };
@@ -45,9 +44,8 @@ export class DeviceCatalog {
 
   #light(target: DeviceTarget): Resource {
     return {
-      key: CloudLight.key(target.id),
+      key: DeviceIdentity.light(target.id),
       name: target.name,
-      source: CloudLight.source,
       reportedType: "Light",
       capabilities: lightFeatures(target),
       groupIds: this.hub.directGroupsForTarget(target.id),
@@ -55,12 +53,11 @@ export class DeviceCatalog {
     };
   }
   #node(node: NodeSummary): Resource {
-    const key = MatterDevice.key(node.nodeId);
+    const key = DeviceIdentity.matter(node.nodeId);
     const controllable = node.lightEndpoints.length > 0;
     return {
       key,
       name: node.label || node.product || `Matter device ${node.nodeId}`,
-      source: MatterDevice.source,
       reportedType: node.type,
       capabilities: node.capabilities,
       groupIds: controllable ? this.hub.directGroupsForMatter(node.nodeId) : (this.organization?.groups(key) ?? []),
@@ -68,11 +65,10 @@ export class DeviceCatalog {
     };
   }
   #reporter(device: HealthReport): Resource {
-    const key = Reporter.key(device.id);
+    const key = DeviceIdentity.reporter(device.id);
     return {
       key,
       name: device.name,
-      source: Reporter.source,
       reportedType: "Health reporter",
       capabilities: device.capabilities,
       groupIds: this.organization?.groups(key) ?? [],
@@ -92,20 +88,25 @@ export class DeviceCatalog {
       ...(this.store?.list() ?? []).map((d) => this.#reporter(d)),
     ];
   }
-  find(key: string) {
-    return this.#resources().find((d) => d.key === key);
+  resolve(encoded: string) {
+    const found = this.#resources().find((d) => d.key.toJSON() === encoded);
+    if (!found) throw new HttpError(400, "Device not found");
+    return found.key;
   }
-  lightId(key: string) {
-    return this.#lights().find((d) => d.key === key)?.layout?.targetIds[0];
+  find(key: DeviceIdentity) {
+    return this.#resources().find((d) => d.key.same(key));
+  }
+  lightId(key: DeviceIdentity) {
+    return this.#lights().find((d) => d.key.same(key))?.layout?.targetIds[0];
   }
 
   management() {
     const org = this.organization;
     if (!org) throw new HttpError(503, "Management is unavailable");
-    const devices = this.#resources().map(({ key, name, source, reportedType, capabilities, groupIds }) => ({
-      key,
+    const devices = this.#resources().map(({ key, name, reportedType, capabilities, groupIds }) => ({
+      key: key.toJSON(),
       name,
-      source,
+      source: key.source,
       reportedType,
       capabilities,
       groupIds,

@@ -2,7 +2,7 @@ import { FanControl } from "@matter/main/clusters";
 import type { DatabaseSync } from "node:sqlite";
 import { parseJson } from "../json.js";
 import { settings } from "../settings.js";
-import { HealthError, ReporterState, online, type ManagedDevice } from "./reporter.js";
+import { HealthError, revoked, integer, online, type ManagedDevice } from "./reporter.js";
 import { FanProfile, report, verifyReport, type FanCommand, type FanReport, type FanState } from "./fan-report.js";
 export type { FanState } from "./fan-report.js";
 
@@ -29,25 +29,21 @@ export class FanStore {
   }
   #authorized(id: string) {
     const device = this.device(id);
-    if (device.status === ReporterState.Revoked) throw new HealthError(403, "device credential revoked");
+    if (revoked(device)) throw new HealthError(403, "device credential revoked");
     return device;
   }
   #saved(id: string) {
     const row = this.db
       .prepare("SELECT revision,percent_setting,report,reported_at FROM fans WHERE device_id=?")
       .get(id);
-    const percentSetting = row ? Number(row["percent_setting"]) : this.#profile.startupPercent;
-    const command: FanCommand = {
-      revision: row ? Number(row["revision"]) : 0,
-      percentSetting,
-      fanMode: this.#profile.mode(percentSetting),
-    };
-    return {
-      command,
-      reading: row
-        ? { measured: report(parseJson(String(row["report"]))), reportedAt: Number(row["reported_at"]) }
-        : null,
-    };
+    const command = this.#profile.command(
+      row?.["revision"] ?? 0,
+      row?.["percent_setting"] ?? this.#profile.startupPercent,
+    );
+    if (!row) return { command, reading: null };
+    const measured = report(parseJson(String(row["report"])));
+    verifyReport(measured, undefined, command);
+    return { command, reading: { measured, reportedAt: integer(row["reported_at"], "reportedAt") } };
   }
   get(id: string): FanState {
     const state = this.forDevice(this.#authorized(id));
@@ -56,7 +52,7 @@ export class FanStore {
   }
 
   forDevice(device: ManagedDevice): FanState | null {
-    if (device.status === ReporterState.Revoked || !device.latest) return null;
+    if (revoked(device) || !device.latest) return null;
     const { command, reading } = this.#saved(device.id);
     if (reading?.measured.bootId !== device.latest.bootId) return null;
     const { measured, reportedAt } = reading;

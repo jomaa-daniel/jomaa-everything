@@ -4,7 +4,7 @@ import type { StateResult } from "../hub.js";
 
 /** Every read is shared by the summary and any subsequent correction of this snapshot. */
 export async function observe(target: Device, signal: AbortSignal) {
-  const lights = [...new Set(leaves(target))];
+  const lights = leaves(target);
   const devices: Record<string, State> = {};
   const failed: Record<string, string> = {};
   const readings = await Promise.allSettled(lights.map(async (light) => light.state(signal)));

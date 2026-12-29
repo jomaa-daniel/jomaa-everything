@@ -1,3 +1,4 @@
+import type { Homes } from "./homes.js";
 import type { Account, Grant, Scope } from "../accounts.js";
 
 /** A delegation can exercise a capability without gaining an account or its board library. */
@@ -11,16 +12,13 @@ type SessionIdentity =
 export class SessionPrincipal implements Principal {
   private constructor(
     readonly session: SessionIdentity,
-    private readonly scopes: ReadonlySet<Scope>,
+    readonly permits: (scope: Scope) => boolean,
   ) {}
   static owner() {
-    return new SessionPrincipal({ owner: true, username: null, grants: null }, new Set());
+    return new SessionPrincipal({ owner: true, username: null, grants: null }, () => true);
   }
-  static member({ username, grants }: Account, scopes: Iterable<Scope>) {
-    return new SessionPrincipal({ owner: false, username, grants }, new Set(scopes));
-  }
-  permits(scope: Scope) {
-    return this.session.owner || this.scopes.has(scope);
+  static member({ username, grants }: Account, homes: Homes) {
+    return new SessionPrincipal({ owner: false, username, grants }, (scope) => homes.permits(grants, scope));
   }
 }
 

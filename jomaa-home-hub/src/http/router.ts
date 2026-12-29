@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Scope, Access } from "../accounts.js";
+import type { Scope } from "../accounts.js";
 import { HttpError, writeJSON } from "./message.js";
 import type { Principal } from "../access/principal.js";
 
@@ -10,7 +10,7 @@ export interface RequestContext {
   principal: Principal | null;
   params: string[];
   url: URL;
-  currentAccess: () => Access;
+  canContinue: () => boolean;
 }
 
 export enum Entry {

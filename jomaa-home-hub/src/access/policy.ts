@@ -1,18 +1,20 @@
-import { isScope, refusal, type Access, type Scope } from "../accounts.js";
-import { delegationHeader, nodeQuery, NodeError, type Federation } from "../federation.js";
+import { isScope, refusal, type Scope } from "../accounts.js";
+import { delegationHeader, requestedNode, NodeError, type Federation } from "../federation.js";
 import { throughTunnel } from "../limiter.js";
 import { serveWeb } from "../web.js";
 import { HttpError, requireSameOrigin } from "../http/message.js";
 import { Capability, decodeParam, Entry, type Router } from "../http/router.js";
-import { Delegation, type Principal } from "./principal.js";
+import { NodeMode } from "../nodes.js";
+import type { Principal } from "./principal.js";
 import type { Sessions } from "./sessions.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 function authorize(principal: Principal | null, requirement: Scope | Entry.Owner) {
-  if (!principal) throw new HttpError(401, "sign in first");
+  if (!principal?.session) throw new HttpError(401, "sign in first");
   if (requirement === Entry.Owner) {
-    if (!principal.session?.owner) throw new HttpError(403, "Only the hub owner can manage accounts and invites");
+    if (!principal.session.owner) throw new HttpError(403, "Only the hub owner can manage accounts and invites");
   } else if (!principal.permits(requirement)) throw new HttpError(403, refusal(requirement));
+  return principal.session;
 }
 
 const secretsPrefix = "/api/secrets";
@@ -26,17 +28,6 @@ export class Dispatch {
     private readonly federation: Federation,
   ) {}
 
-  private liveAccess(req: IncomingMessage, initial: Principal | null, target = this.federation.local): Access {
-    const delegated = this.federation.local.mode === "node";
-    const principal = delegated ? initial : this.sessions.principal(req);
-    if (!principal) return "signed-out";
-    if (!principal.permits(Capability.Devices)) return "forbidden";
-    if (delegated) return "allowed";
-    return this.federation.permits(principal.session?.grants ?? null, Capability.Devices, target)
-      ? "allowed"
-      : "forbidden";
-  }
-
   async handle(req: IncomingMessage, res: ServerResponse, signal: AbortSignal) {
     const url = new URL(req.url ?? "/", "http://hub");
     const path = url.pathname;
@@ -49,14 +40,16 @@ export class Dispatch {
     const operation = match.operation;
     const requires = operation?.requires ?? (within(path, devicesPrefix) ? Capability.Devices : undefined);
     let principal: Principal | null = null;
+    let canContinue = () => false;
     const mutation = method !== "GET" && method !== "HEAD";
-    if (local.mode === "node") {
+    if (local.mode === NodeMode.Node) {
       if (this.federation.publicRequest(method, path)) {
         if (requires !== Entry.Public && requires !== Entry.Reporter) throw new HttpError(404, "not found");
       } else {
         if (!isScope(requires)) throw new NodeError(403, "This node accepts delegated capabilities only");
-        await this.federation.authenticate(req, requires);
-        principal = new Delegation(requires);
+        const delegation = await this.federation.authenticate(req, requires);
+        principal = delegation;
+        canContinue = () => delegation.permits(requires);
         if (mutation) requireSameOrigin(req);
       }
     } else {
@@ -65,14 +58,15 @@ export class Dispatch {
       if (!operation && serveWeb(req, res)) return;
       if (requires !== Entry.Reporter) principal = this.sessions.principal(req);
       if (isScope(requires)) {
-        authorize(principal, requires);
-        const choices = url.searchParams.getAll(nodeQuery);
-        if (choices.length > 1) throw new HttpError(400, "Select one node");
-        const target = this.federation.target(principal?.session?.grants ?? null, requires, choices[0] ?? null);
+        const { grants } = authorize(principal, requires);
+        const target = this.federation.target(grants, requires, requestedNode(url));
+        canContinue = () => {
+          const current = this.sessions.principal(req);
+          return !!current && this.federation.permits(current.session.grants, requires, target);
+        };
         if (mutation) requireSameOrigin(req);
         if (target.id !== local.id) {
-          const liveCheck = requires === Capability.Devices ? () => this.liveAccess(req, principal, target) : undefined;
-          await this.federation.forward(req, res, target, requires, signal, operation?.responseLimit, liveCheck);
+          await this.federation.forward(req, res, target, requires, signal, canContinue, operation?.responseLimit);
           return;
         }
       }
@@ -95,7 +89,7 @@ export class Dispatch {
       url,
       principal,
       params: match.params.map(decodeParam),
-      currentAccess: () => this.liveAccess(req, principal),
+      canContinue,
     });
   }
 }

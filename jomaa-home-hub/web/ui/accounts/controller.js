@@ -39,6 +39,7 @@ export class AccountsController {
     return this.#inspect();
   }
   select(entry) {
+    if (!this.#directory?.entries.includes(entry)) return;
     this.#selected = entry.hash;
     history.replaceState(null, "", "#" + entry.hash);
     return this.#inspect(true);
@@ -50,7 +51,7 @@ export class AccountsController {
     this.#inspect();
     this.#view.focusRow(row);
   }
-  async #inspect(focus = false) {
+  #inspect(focus = false) {
     this.#details.cancel();
     this.#grant.cancel();
     const entry = this.current;
@@ -60,19 +61,27 @@ export class AccountsController {
       this.#view.detailError("This link or account was not found.");
       return;
     }
+    const focusHeading = () => {
+      if (focus) this.#view.focusHeading();
+    };
     if (entry.invite) {
       this.#view.loading();
-      await this.#details.run(
+      return this.#details.run(
         directoryApi.inspect(entry),
         (result) => {
           entry.applyDetails(result);
           this.#view.rows(this.#directory.entries, entry);
           this.#view.details(entry, this.#directory, this.#created);
+          focusHeading();
         },
-        (error) => this.#view.detailError(error.message),
+        (error) => {
+          this.#view.detailError(error.message);
+          focusHeading();
+        },
       );
-    } else this.#view.details(entry, this.#directory);
-    if (focus && entry === this.current) this.#view.focusHeading();
+    }
+    this.#view.details(entry, this.#directory);
+    focusHeading();
   }
   create() {
     return this.#session.operation().run(directoryApi.create, async ({ invite, token }) => {
@@ -83,14 +92,16 @@ export class AccountsController {
       if (this.current?.invite?.id === invite.id) this.#view.focusHeading();
     });
   }
-  revoke(entry) {
+  async revoke(entry) {
+    if (!this.#directory?.entries.includes(entry) || !entry.canChangeInvitation) return;
     return this.#session.operation().run(directoryApi.revoke(entry), () => {
       if (this.#created?.id === entry.invite.id) this.#created = null;
       this.#view.saved("Invite revoked.");
       return this.load();
     });
   }
-  remove(entry) {
+  async remove(entry) {
+    if (!this.#directory?.entries.includes(entry) || !entry.account) return;
     return this.#session.operation().run(directoryApi.remove(entry), () => {
       if (!entry.invite && this.current === entry) this.dismiss();
       this.#view.saved(`Deleted ${entry.account.username}.`);
@@ -110,6 +121,7 @@ export class AccountsController {
     );
   }
   updateAccount(entry, grants) {
+    if (!entry.account) return;
     return this.#write(entry, directoryApi.grantAccount(entry, grants), ({ account }) => {
       entry.updateAccount(account);
       this.#view.saved(`Saved ${account.username}.`);
@@ -131,8 +143,8 @@ export class AccountsController {
         return true;
       },
       async (error) => {
-        if (error.status === 404 || error.status === 409) await this.load();
         this.#view.failed(error.message);
+        if (error.status === 404 || error.status === 409) await this.load();
         if (this.current === entry) this.#view.detailError(error.message);
         return false;
       },

@@ -20,7 +20,7 @@ export function roomState(members: readonly Device[], read: (id: string) => Stat
   return first;
 }
 
-/** A room's commands and reads run independently for each direct member. */
+/** Each physical device participates once, in layout order, even in overlapping rooms. */
 export class Group implements Device {
   constructor(
     readonly id: string,
@@ -28,21 +28,25 @@ export class Group implements Device {
     readonly members: readonly Device[],
   ) {}
   leaves() {
-    return this.members.flatMap(leaves);
+    return [...new Set(this.members.flatMap(leaves))];
   }
   async apply(command: Command, signal: AbortSignal): Promise<void> {
-    const error = await this.#across((member) => member.apply(command, signal));
+    const error = await this.#across(this.leaves(), (member) => member.apply(command, signal));
     if (error) throw error;
   }
   async state(signal: AbortSignal): Promise<State> {
-    const { states, error } = await this.memberStates(signal);
-    const result = roomState(this.members, (id) => states.get(id));
+    const lights = this.leaves();
+    const states = new Map<string, State>();
+    const error = await this.#across(lights, async (member) => {
+      states.set(member.id, await member.state(signal));
+    });
+    const result = roomState(lights, (id) => states.get(id));
     if (!result) throw error ?? new Error("group has no members");
     return result;
   }
   features(): Features {
     const result = { ...noFeatures };
-    for (const member of this.members) {
+    for (const member of this.leaves()) {
       const features = member.features();
       result.brightness ||= features.brightness;
       result.color ||= features.color;
@@ -50,18 +54,11 @@ export class Group implements Device {
     }
     return result;
   }
-  async memberStates(signal: AbortSignal) {
-    const states = new Map<string, State>();
-    const error = await this.#across(async (member) => {
-      states.set(member.id, await member.state(signal));
-    });
-    return { states, error };
-  }
-  async #across(run: (member: Device) => Promise<void>) {
-    const results = await Promise.allSettled(this.members.map(async (member) => run(member)));
+  async #across(lights: readonly Device[], run: (member: Device) => Promise<void>) {
+    const results = await Promise.allSettled(lights.map(async (member) => run(member)));
     const failed = new Map<string, unknown>();
     results.forEach((result, index) => {
-      const member = this.members[index];
+      const member = lights[index];
       if (member && result.status === "rejected") failed.set(member.id, result.reason);
     });
     return failed.size ? new GroupError(failed) : null;

@@ -39,6 +39,7 @@ export interface ApiServices {
 
 /** One dependency graph and one route table per listener. */
 export class Api {
+  readonly management: Management;
   readonly handle: ReturnType<typeof listener>;
   constructor(
     hub: Hub,
@@ -55,15 +56,16 @@ export class Api {
     const layout = new LayoutChanges(hub, matter, catalog, organization, layoutPath, log);
     const sessions = new Sessions(accounts, log, federation, password);
     const router = new Router();
+    this.management = new Management(catalog, layout, log);
     const features = [
       sessions,
       new PageRoutes(matter, clicks),
       new AccountRoutes(accounts, federation, log),
       new SecretsRoutes(sessions, secrets, log),
       new CameraRoutes(cameras ?? null, federation),
-      new Management(catalog, layout, log),
+      this.management,
       new LightRoutes(hub, log),
-      new MatterRoutes(matter, hub, layout, organization),
+      new MatterRoutes(matter, hub, layout),
       new ImageRoutes(picos, health),
       new BoardShares(accounts, federation),
       new HealthHttp(health, catalog, log.with({ component: "device-health" })),

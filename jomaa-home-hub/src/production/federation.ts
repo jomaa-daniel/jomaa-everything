@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Grant, Scope } from "./accounts.js";
 import { catalog, type NodeCatalog, type NodeConfig } from "./nodes.js";
-import { BodyLimitError, requestBody } from "./request-body.js";
+import { BodyLimitError, requestBody } from "../request-body.js";
 
 export const nodeQuery = "node";
 export const delegationHeader = "x-jomaa-delegation";

@@ -5,7 +5,7 @@ import { NodeId } from "@matter/main";
 import { DeviceClassification, Matter as MatterModel } from "@matter/main/model";
 import { ClusterId, EndpointNumber } from "@matter/main/types";
 import { domain } from "../domain-settings.js";
-import { call } from "./protocol.js";
+import { call, type Invocation } from "./protocol.js";
 import { Pairing } from "./pairing.js";
 import {
   abortable,
@@ -121,14 +121,7 @@ export class Matter implements MatterNodes, MatterAdmin {
   }
 
   /** Invokes a cluster command on one endpoint of a node. */
-  async invoke(
-    nodeId: number,
-    endpoint: number,
-    cluster: number,
-    command: string,
-    payload: Record<string, unknown>,
-    signal: AbortSignal,
-  ): Promise<void> {
+  async invoke(nodeId: number, endpoint: number, ...[cluster, command, payload, signal]: Invocation): Promise<void> {
     signal.throwIfAborted();
     const { handler } = this.#require();
     const request = {

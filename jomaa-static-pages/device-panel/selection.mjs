@@ -74,11 +74,11 @@ export function summarize({ devices, targets, failed }) {
 }
 
 export const Status = Object.freeze({
-  offline: "offline",
-  pending: "pending",
-  unknown: "unknown",
-  on: "on",
-  off: "off",
+  offline: Object.freeze({ className: "offline", label: "not answering" }),
+  pending: Object.freeze({ className: "pending", label: "updating" }),
+  unknown: Object.freeze({ className: "unknown", label: "unknown" }),
+  on: Object.freeze({ className: "on", label: "on" }),
+  off: Object.freeze({ className: "off", label: "off" }),
 });
 export function deviceStatus(state, id) {
   if (state.pending.has(id)) return Status.pending;

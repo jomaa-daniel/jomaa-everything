@@ -1,5 +1,6 @@
 """Exercise the deployed listener with both site names on one local socket."""
 import http.client
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -55,11 +56,41 @@ class SplitHosts(unittest.TestCase):
                         self.assertEqual(res.status, 401)
                         self.assertEqual(res.headers["X-Hub-Version"], version)
                     self.assertNotEqual(assets["production"], assets["preview"])
+                    cookies = {}
                     for host in ("jomaa.org", "test.jomaa.org"):
                         self.assertEqual(call(host, "/")[0].headers["Location"], "/home")
                         res, _ = call(host, "/api/login", json.dumps({"password": password}))
                         self.assertEqual(res.status, 200)
                         self.assertNotIn("domain=", res.headers["Set-Cookie"].lower())
+                        cookies[host] = res.headers["Set-Cookie"].split(";")[0]
+
+                    def manage(host, change=None, expected=200):
+                        client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                        try:
+                            headers = {"Host": host, "Cookie": cookies[host], "Content-Type": "application/json"}
+                            client.request("GET" if change is None else "POST", "/api/manage",
+                                           json.dumps(change) if change else None, headers)
+                            reply = client.getresponse()
+                            data = json.loads(reply.read())
+                            self.assertEqual(reply.status, expected, data)
+                            return data
+                        finally:
+                            client.close()
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        writes = [pool.submit(manage, host, {"action": "group.create", "name": name})
+                                  for host, name in zip(cookies, ("Office", "Study"))]
+                        for task in writes:
+                            self.assertTrue(task.result()["ok"])
+                    saved = json.loads(config.read_text())
+                    self.assertEqual({room["name"] for room in saved["rooms"]}, {"Office", "Study"})
+                    for host in cookies:
+                        self.assertEqual({room["name"] for room in manage(host)["groups"]}, {"Office", "Study"})
+                        manage(host, {"action": "device.assign", "key": "matter:unknown", "groupIds": []}, 400)
+                        manage(host, {"action": "group.create", "name": " "}, 400)
+                    self.assertEqual(json.loads(config.read_text()), saved)
+                    manage("test.jomaa.org", {"action": "group.delete", "id": saved["rooms"][0]["id"]})
+                    self.assertEqual(len(manage("jomaa.org")["groups"]), 1)
                 finally:
                     proc.terminate()
                     proc.wait(timeout=10)

@@ -22,10 +22,10 @@ export {
 export { HUB_TIMEOUT, HUB_UNREACHABLE } from "./feedback.mjs";
 
 export const Access = Object.freeze({
-  signedIn: "signedIn",
-  signedOut: "signedOut",
-  checking: "checking",
-  signingIn: "signingIn",
+  signedIn: Symbol(),
+  signedOut: Symbol(),
+  checking: Symbol(),
+  signingIn: Symbol(),
 });
 const clearMessage = Object.freeze({ text: "", error: false });
 
@@ -174,7 +174,7 @@ export class LightsController {
         if (!request.isCurrent()) return;
         const { inventory, selected } = refreshSelection(this.#state, list);
         this.#publish({
-          ...this.#selection(selected),
+          ...this.#selection(selected, inventory),
           targets: inventory,
           targetsLoaded: true,
           authentication: Access.signedIn,
@@ -188,18 +188,24 @@ export class LightsController {
       this.#state.targets.has(id),
     );
     const patch = this.#selection(next);
-    if (patch) await this.#observe({ ...patch, loading: !!next.length });
+    if (patch) await this.#observe(patch);
   }
-  #selection(next) {
+  #selection(next, targets = this.#state.targets) {
     const { selected } = this.#state;
+    const sameIds = (before, after) =>
+      after.length === before.length &&
+      after.every((id) => before.includes(id));
     if (
-      next.length === selected.length &&
-      next.every((id) => selected.includes(id))
+      sameIds(selected, next) &&
+      sameIds(
+        selectedDevices(this.#state),
+        selectedDevices({ targets, selected: next }),
+      )
     )
       return;
     this.#powerRequested = false;
     this.#queue.clear();
-    return clearView(next);
+    return { ...clearView(next), loading: !!next.length };
   }
   async #afterWrites(request) {
     if (!this.#active) return;

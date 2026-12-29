@@ -1,3 +1,4 @@
+import { DeviceIdentity } from "./layout/identity.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -151,7 +152,7 @@ test("management edits categories, rooms and assignments without changing report
     assert.equal((await save({ action: "device.assign", key: "target:lamp", typeId: type.id })).status, 200);
     assert.deepEqual(hub.directGroupsForTarget("lamp"), [office.id]);
     assert.equal((await save({ action: "device.assign", key: "target:lamp", groupIds: ["living-room"] })).status, 200);
-    assert.equal(organization.assignedType("target:lamp")?.id, type.id);
+    assert.equal(organization.assignedType(DeviceIdentity.light("lamp"))?.id, type.id);
     assert.equal((await save({ action: "device.rename", key: "target:lamp", name: "Desk Lamp" })).status, 200);
     assert.equal((await read()).devices.find((device) => device.key === "target:lamp")?.name, "Desk Lamp");
     assert.deepEqual(hub.directGroupsForTarget("lamp"), ["living-room"]);
@@ -169,18 +170,18 @@ test("management edits categories, rooms and assignments without changing report
       [200, 200],
     );
     assert.deepEqual(hub.groupsForMatter(3), ["Office"]);
-    assert.equal(organization.assignedType("matter:3"), null);
+    assert.equal(organization.assignedType(DeviceIdentity.matter(3)), null);
     // A later request for the deleted type must fail before it changes the room.
     assert.equal((await save({ ...assignment, groupIds: [] })).status, 400);
     assert.deepEqual(hub.groupsForMatter(3), ["Office"]);
-    assert.equal(organization.assignedType("matter:3"), null);
+    assert.equal(organization.assignedType(DeviceIdentity.matter(3)), null);
     assert.equal((await save({ action: "group.rename", id: office.id, name: "Study" })).status, 200);
     assert.deepEqual(hub.groupsForMatter(3), ["Study"]);
     assert.equal((await save({ action: "group.delete", id: office.id })).status, 200);
     assert.deepEqual(hub.groupsForMatter(3), []);
-    assert.deepEqual(organization.groups("health:pico-test"), []);
+    assert.deepEqual(organization.groups(DeviceIdentity.reporter("pico-test")), []);
     assert.equal((await save({ action: "type.delete", id: type.id })).status, 400);
-    assert.equal(organization.assignedType("matter:3"), null);
+    assert.equal(organization.assignedType(DeviceIdentity.matter(3)), null);
     const persisted = parseConfig(readFileSync(path, "utf8"));
     assert.equal(persisted.rooms.length, 1);
     assert.deepEqual(persisted.rooms[0]?.members, ["lamp"]);

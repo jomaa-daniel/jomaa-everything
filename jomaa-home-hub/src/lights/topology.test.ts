@@ -1,3 +1,5 @@
+import { Hub as ProductionHub } from "../production/hub.js";
+import { GoveeClient as ProductionCloud } from "../production/govee.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Hub } from "../hub.js";
@@ -58,29 +60,39 @@ test("an anonymous sync cannot retire a named client's revision", async () => {
   assert.equal(result.stale, false);
 });
 
-test("a layout change retires corrections for a detached device", async () => {
-  const empty = parseConfig("{}");
-  const hub = Hub.build(empty, new GoveeClient("", defaultBaseURL), nodes);
-  let commands = 0;
-  hub.addDevice(testKind, {
-    id: "light",
-    name: "Light",
-    features: () => noFeatures,
-    state: () => {
-      hub.reload(empty);
-      return Promise.resolve({ on: false, brightness: 0, colorTemperaturePct: 0 });
-    },
-    apply: () => {
-      commands++;
-      return Promise.resolve();
-    },
+const empty = parseConfig("{}");
+for (const [site, hub] of [
+  ["preview", Hub.build(empty, new GoveeClient("", defaultBaseURL), nodes)],
+  [
+    "production",
+    ProductionHub.build(empty, new ProductionCloud("", defaultBaseURL), {
+      ready: false,
+      node: () => null,
+      invoke: () => Promise.reject(new Error("Unexpected command")),
+    }),
+  ],
+] as const)
+  test(site + " retires corrections for a detached device", async () => {
+    let commands = 0;
+    hub.addDevice(testKind, {
+      id: "light",
+      name: "Light",
+      features: () => noFeatures,
+      state: () => {
+        hub.prepareLayout(empty)();
+        return Promise.resolve({ on: false, brightness: 0, colorTemperaturePct: 0 });
+      },
+      apply: () => {
+        commands++;
+        return Promise.resolve();
+      },
+    });
+    const result = await hub.sync(
+      "light",
+      { clientId: "phone", revision: 1, on: true, brightness: null, colorTemperaturePct: null },
+      new AbortController().signal,
+    );
+    assert.equal(commands, 0);
+    assert.equal(result.stale, true);
+    assert.deepEqual(result.corrected, {});
   });
-  const result = await hub.sync(
-    "light",
-    { clientId: "phone", revision: 1, on: true, brightness: null, colorTemperaturePct: null },
-    new AbortController().signal,
-  );
-  assert.equal(commands, 0);
-  assert.equal(result.stale, true);
-  assert.deepEqual(result.corrected, {});
-});

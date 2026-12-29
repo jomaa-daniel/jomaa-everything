@@ -41,8 +41,8 @@ export class Homes {
       scopes: [...permitted],
     }));
   }
-  permits(grants: Grant[] | null, scope: Scope, target: NodeConfig) {
-    return this.#visible(grants, scope).some(({ home }) => home.id === target.id);
+  permits(grants: Grant[] | null, scope: Scope, target?: NodeConfig) {
+    return this.#visible(grants, scope).some(({ home }) => !target || home.id === target.id);
   }
   target(grants: Grant[] | null, scope: Scope, requested: string | null): NodeConfig {
     const eligible = this.#visible(grants, scope);

@@ -323,3 +323,45 @@ test("a malformed installed feature list never enables flashing by substring", a
     assert.match(f.controller.state.panel.message, /features/i);
   }
 });
+
+test("a completed poll leaves the imaged features editable with dependency checks", async () => {
+  const f = fixture();
+  const { controller } = f;
+  await load(f, [target("A")]);
+  await open(f, "A");
+  const flashing = controller.flash("");
+  f.next("flash", "A").resolve(imageRun("A", "queued"));
+  await flashing;
+  f.poll();
+  f.next("run", "run-A").resolve(imageRun("A", "passed"));
+  await Promise.resolve();
+  f.next("inventory").resolve(result([target("A")]));
+  await Promise.resolve();
+  assert.equal(canFlash(controller.state), true);
+  controller.select("health", true);
+  assert.ok(controller.state.panel.selected.has("wifi"));
+});
+
+test("USB inventory and run reads reject invalid imaging states before rendering", async () => {
+  const { createPicoGateway } = await import("./ui/imaging/gateway.js");
+  const run = {
+    ...imageRun("A", "running"),
+    stage: "testing",
+    message: "Busy",
+    updatedAt: 0,
+    checks: [{ feature: "temperature", status: "pending", message: "Waiting", evidence: null }],
+  };
+  const gateway = createPicoGateway({
+    get: async (path) => (path === "/api/picos" ? result([target("A", [run])]) : { run }),
+    post: async () => ({ run }),
+  });
+  assert.deepEqual(await gateway.run(run.id), run);
+  assert.equal((await gateway.inventory()).targets[0].history[0].status, "running");
+  await assert.rejects(gateway.run("other"));
+  await assert.rejects(gateway.flash("other", {}));
+  run.status = "passed";
+  await assert.rejects(gateway.run(run.id));
+  run.status = "unknown";
+  await assert.rejects(gateway.inventory());
+  await assert.rejects(gateway.flash("A", {}));
+});

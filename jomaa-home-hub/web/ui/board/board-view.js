@@ -1,3 +1,4 @@
+import { BootMode } from "../imaging/selection.js";
 import { $, element, setText } from "./dom.js";
 import { reachable } from "./board.js";
 
@@ -5,7 +6,7 @@ function targetStatus(board) {
   if (!reachable(board)) return "Disconnected";
   const { wifi, usb } = board;
   const links = [];
-  if (usb?.available) links.push(usb.mode === "bootsel" ? "USB BOOTSEL" : "USB");
+  if (usb?.available) links.push(usb.mode === BootMode.bootloader ? "USB BOOTSEL" : "USB");
   if (wifi?.available) {
     links.push("Wi-Fi");
     if (!wifi.configuration && !usb?.available) links.push("Needs imaging");

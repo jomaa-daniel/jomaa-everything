@@ -4,6 +4,7 @@ import type { Scope } from "../accounts.js";
 import { isObject, parseJson } from "../json.js";
 import type { NodeCatalog, NodeConfig } from "../nodes.js";
 import { requestBody } from "../request-body.js";
+import { Delegation } from "./principal.js";
 import { NodeError } from "./homes.js";
 
 export const delegationHeader = "x-jomaa-delegation";
@@ -113,6 +114,7 @@ export class DelegatedRequests {
     if (digest(bytes) !== claims["body"]) throw new NodeError(403, "Invalid delegated request body");
     if (expires <= this.clock()) throw expired();
     this.#claim(nonce, expires);
+    return new Delegation(scope);
   }
   #claim(nonce: string, expires: number) {
     const now = this.clock();

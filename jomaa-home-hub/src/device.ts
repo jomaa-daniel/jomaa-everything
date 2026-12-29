@@ -57,6 +57,13 @@ export function validate(command: Command): void {
   const { on, brightness, colorTemperaturePct, color } = command;
   if ([on, brightness, colorTemperaturePct, color].every((value) => value === null))
     throw new InvalidCommandError("no fields set");
+  validateLevels(command);
+}
+
+export function validateLevels({
+  brightness,
+  colorTemperaturePct,
+}: Pick<Command, "brightness" | "colorTemperaturePct">) {
   function check(field: string, value: number | null, minimum: number) {
     if (value !== null && !(value >= minimum && value <= 100))
       throw new InvalidCommandError(`${field} must be ${minimum}-100`);

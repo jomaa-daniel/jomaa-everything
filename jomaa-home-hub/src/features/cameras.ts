@@ -3,10 +3,12 @@ import { requireService } from "../http/message.js";
 import type { Cameras } from "../cameras.js";
 import type { Federation } from "../federation.js";
 
+import { clip, snapshot } from "../video/recordings.js";
+
 export class CameraRoutes {
   constructor(
-    private readonly cameras: Cameras | null,
-    private readonly federation: Federation,
+    private readonly cameras: Pick<Cameras, "inventory" | "media" | "monitoring"> | null,
+    private readonly federation: Pick<Federation, "local">,
   ) {}
   get #source() {
     return requireService(this.cameras, "Camera streaming is unavailable on this hub");
@@ -38,14 +40,14 @@ export class CameraRoutes {
       limit,
     );
     router.stream(
-      media + "/recordings/{start}/{end}/clip.mp4",
+      media + "/recordings/{start}/{end}/" + clip.file,
       access,
       ({ req, res, params: [id = "", start = "", end = ""], signal }) =>
         this.#history.recording(req, res, id, start, end, signal),
       limit,
     );
     router.stream(
-      media + "/recordings/{start}/snapshot.jpg",
+      media + "/recordings/{start}/" + snapshot.file,
       access,
       ({ req, res, params: [id = "", time = ""], signal }) => this.#history.snapshot(req, res, id, time, signal),
     );

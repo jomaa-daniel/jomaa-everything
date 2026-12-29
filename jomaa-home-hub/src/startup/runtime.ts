@@ -116,10 +116,10 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
         adjacent,
         healthPath,
         health.retentionDays,
+        api.management,
+        organization,
       );
-      live.hub.pair(hub);
-      hub.pair(live.hub);
-      handle = splitHosts(live.api.handle, api.handle);
+      handle = splitHosts(live.handle, api.handle);
     }
     await listen(cfg.listen, handle, env, life);
     maintenance(log, health, accounts, life);

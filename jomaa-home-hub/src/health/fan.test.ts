@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -221,6 +222,38 @@ test("fan requests and report identities persist across a hub restart", () => {
     assert.deepEqual(store.fan.get("pico-fan").recentDuty, [report.percentCurrent]);
   } finally {
     store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("restoring a fan command checks both its bounds and its acknowledged duty", () => {
+  const directory = mkdtempSync(join(tmpdir(), "pico-fan-"));
+  const path = join(directory, "health.sqlite");
+  const id = "pico-fan";
+  try {
+    const initial = new HealthStore(path);
+    try {
+      initial.enroll({ id, name: "Fan" });
+      initial.record(id, heartbeat());
+      initial.fan.record(id, { ...report, appliedRevision: 0 });
+    } finally {
+      initial.close();
+    }
+    for (const percent of [-1, 0.5, config.fan.startupPercent === 0 ? 1 : 0]) {
+      const db = new DatabaseSync(path);
+      try {
+        db.prepare("UPDATE fans SET percent_setting=? WHERE device_id=?").run(percent, id);
+      } finally {
+        db.close();
+      }
+      const restored = new HealthStore(path);
+      try {
+        assert.throws(() => restored.fan.get(id));
+      } finally {
+        restored.close();
+      }
+    }
+  } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });

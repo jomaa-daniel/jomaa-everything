@@ -2,7 +2,7 @@ import { Status, selectedDevices, deviceStatus } from "/lights/controller.mjs";
 
 const span = (className, textContent = "") =>
   Object.assign(document.createElement("span"), { className, textContent });
-const dot = (state) => span("dot " + state);
+const dot = (state) => span("dot " + state.className);
 function problem({ name, status, error, reason }) {
   const entry = document.createElement("li");
   entry.title = error;
@@ -14,14 +14,14 @@ function problem({ name, status, error, reason }) {
   return entry;
 }
 
-export function renderDevices(app, opened, descriptions) {
+export function renderDevices(app, opened) {
   const labels = [],
     dots = [],
     issues = [];
   for (const id of selectedDevices(app)) {
     const name = app.targets.get(id)?.name ?? id;
     const status = deviceStatus(app, id);
-    const label = descriptions[status],
+    const { label } = status,
       error = app.failed[id];
     labels.push([name, label].join(" "));
     const indicator = dot(status);

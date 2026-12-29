@@ -4,7 +4,7 @@ import { GoveeClient, GoveeLight } from "../govee.js";
 import { Hub } from "../hub.js";
 import { settings } from "../settings.js";
 import { serve, readBody } from "../testing.js";
-import { Connectivity } from "./connectivity.js";
+import { CloudConnection, Connectivity } from "./connectivity.js";
 
 async function setup() {
   let online: unknown = true;
@@ -118,7 +118,7 @@ test("one deadline bounds the whole inventory even when cloud requests hang", as
   try {
     const results = await new Connectivity(hub).govee();
     assert.equal(results.length, 5);
-    assert.ok(results.every((result) => result.status === "unknown"));
+    assert.ok(results.every((result) => result.status === CloudConnection.Unknown));
     assert.equal(requests, settings.health.goveeStatusConcurrency);
   } finally {
     settings.health.goveeStatusTimeoutSeconds = old;

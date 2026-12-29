@@ -1,10 +1,8 @@
-import { MatterDevice } from "../layout/protocol.js";
 import { HttpError, readBody, withTimeout } from "../http/message.js";
 import { Capability, type RequestContext, type Router } from "../http/router.js";
 import { runtime } from "../runtime-settings.js";
 import { type Hub } from "../hub.js";
 import { type MatterAdmin, MatterError, MatterNotReadyError } from "../matter/nodes.js";
-import { type Organization } from "../organization.js";
 import { type LayoutChanges } from "../layout/changes.js";
 
 function positiveNode(raw = "") {
@@ -17,7 +15,6 @@ export class MatterRoutes {
     private readonly matter: MatterAdmin,
     private readonly hub: Hub,
     private readonly layout: LayoutChanges,
-    private readonly organization: Organization | null,
   ) {}
 
   register(router: Router) {
@@ -39,8 +36,7 @@ export class MatterRoutes {
     matter.delete("/nodes/{nodeId}", async ({ params: [raw = ""], signal }) => {
       const id = Number(raw);
       if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) throw new HttpError(400, "nodeId must be a number");
-      await this.#matterCall(() => this.matter.removeNode(id, withTimeout(signal, runtime.commandTimeoutMs)));
-      this.organization?.removeDevice(MatterDevice.key(id));
+      await this.#matterCall(() => this.layout.removeNode(id, withTimeout(signal, runtime.commandTimeoutMs)));
       return { ok: true };
     });
     matter.post("/commission", async ({ req, signal }) => {

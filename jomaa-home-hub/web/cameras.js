@@ -1,13 +1,13 @@
 import { $, bindLogin, mountPage } from "./ui/dom.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
-import { CameraController } from "/cameras/controller.js";
+import { CameraController, activityFilters } from "/cameras/controller.js";
 import { CameraView } from "/cameras/view.js";
 
 import { cameraGateway } from "./ui/cameras/gateway.js";
 const view = new CameraView({
   createPlayer: (video, options) => videojs(video, options),
-  playClip: (id, kind) => controller.playClip(id, kind),
+  playClip: (item) => controller.playClip(item),
 });
 
 const controller = new CameraController({
@@ -30,6 +30,7 @@ $("close-recording").onclick = () => controller.closeRecording();
 const camera = $("history-camera"),
   kind = $("history-kind");
 camera.onchange = () => controller.selectCamera(camera.value);
+kind.replaceChildren(...activityFilters.map(({ value, label }) => new Option(label, value)));
 kind.onchange = () => controller.setKind(kind.value);
 mountPage(
   () => controller.start(),

@@ -65,6 +65,7 @@ async function fixture() {
         ]),
       );
     } else if (url.pathname === "/api/events/event-1") res.end(JSON.stringify(event));
+    else if (url.pathname === "/api/events/replaced") res.end(JSON.stringify(event));
     else if (url.pathname === "/api/events/other") res.end(JSON.stringify({ ...event, camera: "camera2" }));
     else if (url.pathname.includes("missing")) res.writeHead(404).end("private-secret");
     else if (url.pathname.endsWith("snapshot.jpg"))
@@ -156,6 +157,11 @@ test("all history and media require Cameras access, enforce camera identity, ran
   assert.deepEqual(new Uint8Array(await clip.arrayBuffer()), new Uint8Array([0, 1, 2, 3]));
   assert.equal((await fetch(origin + paths[2], { headers: { ...headers, Range: "bytes=999-" } })).status, 416);
   assert.equal((await fetch(origin + paths[3].replace("clip.mp4", "clipXmp4"), { headers })).status, 404);
+  const beforeMismatch = f.calls.length;
+  for (const file of ["clip.mp4", "snapshot.jpg"]) {
+    assert.equal((await fetch(origin + "/api/cameras/camera1/events/replaced/" + file, { headers })).status, 404);
+  }
+  assert.equal(f.calls.length, beforeMismatch + 2, "a different event cannot supply media");
   const callCount = f.calls.length;
   assert.equal((await fetch(origin + "/api/cameras/camera1/events/other/clip.mp4", { headers })).status, 404);
   assert.equal(f.calls.length, callCount + 1);

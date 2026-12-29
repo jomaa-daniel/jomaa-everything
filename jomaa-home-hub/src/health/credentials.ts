@@ -1,7 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { domain } from "../domain-settings.js";
-import { HealthError, allowed, integer, text, ReporterState, storedHeartbeat, type ManagedDevice } from "./reporter.js";
+import {
+  HealthError,
+  allowed,
+  integer,
+  text,
+  ReporterState,
+  ReporterHealth,
+  storedHeartbeat,
+  type ManagedDevice,
+} from "./reporter.js";
 
 const deviceSelect = `SELECT c.id, c.name, c.interval_seconds, c.revoked, c.enrolled_at,
   d.registered_at, d.last_seen, d.latest FROM credentials c LEFT JOIN devices d ON d.id = c.id`;
@@ -51,7 +60,7 @@ export class Credentials {
       registeredAt: row["registered_at"] === null ? null : Number(row["registered_at"]),
       lastSeen,
       latest,
-      status: status(row["revoked"] === 1, lastSeen, interval, latest?.status === ReporterState.Degraded, this.now()),
+      status: status(row["revoked"] === 1, lastSeen, interval, latest?.status === ReporterHealth.Degraded, this.now()),
     };
   }
   get(id: string): ManagedDevice {

@@ -14,14 +14,7 @@ import {
 import { MatterError, MatterNotReadyError, type MatterNode, type MatterNodes } from "./nodes.js";
 
 import { Cluster, ColorAttribute } from "./descriptors.js";
-enum Action {
-  On = "on",
-  Off = "off",
-  Level = "moveToLevelWithOnOff",
-  White = "moveToColorTemperature",
-  Color = "moveToHueAndSaturation",
-}
-const transition = { transitionTime: 0, optionsMask: 0, optionsOverride: 0 };
+import { lightCommand, type LightCommand } from "./protocol.js";
 
 class Endpoint {
   constructor(private readonly config: MatterDeviceConfig) {}
@@ -89,19 +82,16 @@ export class MatterLight implements Device {
   }
   async apply(command: Command, signal: AbortSignal) {
     const node = this.#available();
-    const invoke = (cluster: Cluster, action: Action, body: Record<string, unknown>) =>
-      this.matter.invoke(this.nodeId, this.config.endpoint, cluster, action, body, signal);
+    const invoke = (operation: LightCommand) =>
+      this.matter.invoke(this.nodeId, this.config.endpoint, ...operation, signal);
     await applyLight(command, this.#endpoint.supported(node), {
-      power: (on) => invoke(Cluster.Power, on ? Action.On : Action.Off, {}),
-      level: (brightness) => invoke(Cluster.Level, Action.Level, { level: pctToLevel(brightness), ...transition }),
+      power: (on) => invoke(lightCommand.power(on)),
+      level: (brightness) => invoke(lightCommand.level(pctToLevel(brightness))),
       white: (percent) => {
         const kelvin = kelvinAtPct(...this.#endpoint.range(node), percent);
-        return invoke(Cluster.Color, Action.White, { colorTemperatureMireds: kelvinToMireds(kelvin), ...transition });
+        return invoke(lightCommand.white(kelvinToMireds(kelvin)));
       },
-      color: (rgb) => {
-        const [hue, saturation] = rgbToHueSat(rgb);
-        return invoke(Cluster.Color, Action.Color, { hue, saturation, ...transition });
-      },
+      color: (rgb) => invoke(lightCommand.color(...rgbToHueSat(rgb))),
     });
   }
 }

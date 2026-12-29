@@ -1,4 +1,12 @@
-import { applicable, errorMessage, noChange, type Command, type Device, type State } from "../device.js";
+import {
+  applicable,
+  validateLevels,
+  errorMessage,
+  noChange,
+  type Command,
+  type Device,
+  type State,
+} from "../device.js";
 import type { Desired, SyncResult } from "../hub.js";
 import { observe } from "./observation.js";
 
@@ -28,6 +36,7 @@ export class Synchronizer {
     return () => revision !== null && revision < (this.#latest.get(clientId) ?? 0);
   }
   async sync(target: Device, want: Desired, signal: AbortSignal, current: () => boolean): Promise<SyncResult> {
+    validateLevels(want);
     const stale = this.note(want.clientId, want.revision);
     const cancelled = (observed: Record<string, State>): SyncResult => ({
       synchronized: false,

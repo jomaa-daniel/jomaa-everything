@@ -3,9 +3,6 @@ import { settings } from "../settings.js";
 import type { Scope, InviteStatus } from "../access/protocol.js";
 export * from "../access/protocol.js";
 
-/** Whether a request may use a scope: signed out (401), signed in without the scope (403), or allowed. */
-export type Access = "signed-out" | "forbidden" | "allowed";
-
 export class AccountError extends Rejection {}
 
 export interface Grant {

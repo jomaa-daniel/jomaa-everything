@@ -1,3 +1,4 @@
+import { online, reporterState, revoked } from "./reporter-state.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,4 +125,13 @@ await test("invalid reports cannot register devices or enter logs", () => {
   } finally {
     store.close();
   }
+});
+
+test("reporter status agrees across live and stored consumers and rejects unknown states", () => {
+  for (const status of ["online", "degraded", "offline", "pending", "revoked"]) {
+    const device = { status: reporterState(status) };
+    assert.equal(online(device), status === "online" || status === "degraded");
+    assert.equal(revoked(device), status === "revoked");
+  }
+  for (const value of ["healthy", "unreachable", null, undefined]) assert.throws(() => reporterState(value));
 });
