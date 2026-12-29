@@ -64,7 +64,9 @@ class SharingDialog {
   clear() {
     this.requests.reset();
     this.latest = null;
+    this.#recipients = new WeakMap();
     this.account.replaceChildren();
+    this.create.disabled = true;
     this.access.replaceChildren();
     this.link.value = "";
     this.result.hidden = true;
@@ -82,7 +84,7 @@ class SharingDialog {
       },
       (error) => this.message(error.message),
       () => {
-        this.create.disabled = false;
+        this.create.disabled = !this.#recipients.has(this.account.selectedOptions[0]);
       },
     );
   }
@@ -97,16 +99,19 @@ class SharingDialog {
           this.#recipients.set(option, account);
           return option;
         });
-        this.account.replaceChildren(new Option("Invite a new account", ""), ...recipients);
+        const invitation = new Option("Invite a new account", "");
+        this.#recipients.set(invitation, null);
+        this.account.replaceChildren(invitation, ...recipients);
         this.describe();
       };
     });
   }
   share() {
+    const recipient = this.#recipients.get(this.account.selectedOptions[0]);
+    if (this.create.disabled || recipient === undefined) return;
     this.result.hidden = true;
     this.message("Creating copy…");
     return this.update(async (signal) => {
-      const recipient = this.#recipients.get(this.account.selectedOptions[0]);
       const body = { username: recipient?.username ?? null, ...this.snapshot() };
       const { id, token } = await this.client.request(resource, {
         method: "POST",

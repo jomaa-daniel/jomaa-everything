@@ -1143,6 +1143,17 @@ test("Home opens Pico Debug and a shared board only allows switches and voltage 
   await page.locator(".extra[data-kind=supply] [data-setting=amps]").fill("2");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.locator("#format-layout").click();
+  await page.route(
+    "**/api/accounts",
+    (route) => route.fulfill({ status: 503, json: { error: "Directory unavailable" } }),
+    { times: 1 },
+  );
+  await page.locator("#share-board").click();
+  await page.locator("#share-status", { hasText: "Directory unavailable" }).waitFor();
+  assert.ok(await page.locator("#create-board-link").isDisabled());
+  await page.locator("#create-share").dispatchEvent("submit");
+  await page.locator("#close-sharing").click();
+  assert.equal(requests.filter((r) => r.method === "POST" && r.path === "/api/pico-boards").length, 0);
   await page.locator("#share-board").click();
   await page.locator("#create-board-link").click();
   await page.locator("#board-url").waitFor();

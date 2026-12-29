@@ -240,13 +240,6 @@ export const components = {
     },
     measure: (reading) => reading.supply(),
   },
-  switch: {
-    insertion: powerInsertion("Insert switch"),
-    oppositeTerminals: true,
-    name: "Slide switch",
-    build: (view) => view.adjustable(),
-    measure: (reading) => reading.switch(),
-  },
   buck: converter("Buck converter", "Insert buck", (source, output) => source > output, "Buck output must be lower."),
   boost: converter(
     "Boost converter",
@@ -254,6 +247,13 @@ export const components = {
     (source, output) => source < output,
     "Boost output must be higher.",
   ),
+  switch: {
+    insertion: powerInsertion("Insert switch"),
+    oppositeTerminals: true,
+    name: "Slide switch",
+    build: (view) => view.adjustable(),
+    measure: (reading) => reading.switch(),
+  },
   oled: {
     name: "I²C OLED",
     build: (view, item, model) => view.display(model),

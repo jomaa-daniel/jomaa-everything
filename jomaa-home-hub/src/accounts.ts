@@ -58,7 +58,7 @@ export class Accounts {
   }
   shareBoard(node: string, username: string | null, snapshot: string, createdAt?: number) {
     return transaction(this.#db, () => {
-      if (username !== null) this.#selected(username, createdAt);
+      if (username !== null) username = this.#selected(username, createdAt).username;
       return this.#boards.create(node, username, snapshot);
     });
   }

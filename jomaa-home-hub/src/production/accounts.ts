@@ -166,10 +166,11 @@ export class Accounts {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       if (username !== null) {
-        const selected = this.account(username);
+        const selected = this.account(username.trim().toLowerCase());
         if (createdAt !== undefined && createdAt !== selected?.createdAt)
           throw new AccountError(412, "Board recipient changed");
         if (!selected) throw new AccountError(404, "Account not found");
+        username = selected.username;
       }
       const invitation = username === null ? this.createInvite([{ node, scopes: ["pico"] }]) : null;
       if (username !== null)
