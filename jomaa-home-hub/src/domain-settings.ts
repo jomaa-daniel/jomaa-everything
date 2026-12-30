@@ -60,24 +60,31 @@ export function parseDomain(source: string) {
   const { command, ...bounds } = layout;
   return { ...config, layout: { ...command, ...bounds } };
 }
-const deployment = new Fields(parseJson(readFileSync(deployFile, "utf8")), "deployment");
-const origin = deployment.string("origin");
-export const previewHostname = text(deployment.value("previewHostname"), "previewHostname");
-const applicationHosts = new Set([previewHostname]);
-for (const item of deployment.list("routes")) {
-  const route = new Fields(item, "route");
-  const name = route.string("hostname");
-  if (!name) throw new Error("Missing route hostname");
-  const pattern = route.string("path");
-  if (!pattern) continue;
-  const app = new RegExp(pattern);
-  if (app.test("/") && app.test("/home")) applicationHosts.add(name.toLowerCase());
+
+function readDeployment(source: string) {
+  const deployment = new Fields(parseJson(source), "deployment");
+  const origin = deployment.string("origin");
+  const preview = text(deployment.value("previewHostname"), "previewHostname");
+  const hosts = new Set([preview]);
+  for (const raw of deployment.list("routes")) {
+    const route = new Fields(raw, "route");
+    const name = route.string("hostname");
+    if (!name) throw new Error("Missing route hostname");
+    const pattern = route.string("path");
+    if (pattern) {
+      const match = new RegExp(pattern);
+      if (match.test("/") && match.test("/home")) hosts.add(name.toLowerCase());
+    }
+  }
+  const { port } = new URL(origin ?? "");
+  if (!port) throw new Error("Missing deployment port");
+  return { hosts, preview, listen: ":" + port };
 }
 
+const { hosts, preview, listen } = readDeployment(readFileSync(deployFile, "utf8"));
+export const previewHostname = preview;
+export const domain = { ...parseDomain(readFileSync(domainFile, "utf8")), listen };
 export function landingPage(host: string | undefined) {
-  const hostname = host?.split(":")[0]?.toLowerCase();
-  return hostname && applicationHosts.has(hostname) ? "/home" : "/manage";
+  const name = host?.split(":", 1)[0]?.toLowerCase();
+  return name && hosts.has(name) ? "/home" : "/manage";
 }
-const port = new URL(origin ?? "").port;
-if (!port) throw new Error("Missing deployment port");
-export const domain = { ...parseDomain(readFileSync(domainFile, "utf8")), listen: `:${port}` };

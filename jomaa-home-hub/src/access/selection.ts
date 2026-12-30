@@ -1,3 +1,4 @@
+import { selectedAccount } from "../accounts/creation.js";
 import { HttpError } from "../http/message.js";
 type Directory = { account(username: string): { createdAt: number } | null };
 
@@ -10,9 +11,5 @@ export function expectedCreation(tag: string | undefined) {
 
 export function selectAccount(directory: Directory, name: string, tag: string | undefined) {
   const selected = directory.account(name.trim().toLowerCase());
-  const expected = expectedCreation(tag);
-  if (expected !== undefined && selected?.createdAt !== expected)
-    throw new HttpError(412, "Account changed. Refresh before editing.");
-  if (!selected) throw new HttpError(404, "Account not found");
-  return selected.createdAt;
+  return selectedAccount(selected, expectedCreation(tag), HttpError).createdAt;
 }

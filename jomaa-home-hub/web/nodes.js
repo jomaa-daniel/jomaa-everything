@@ -3,71 +3,61 @@ import { assignedByAccount, grantedScopes } from "./ui/access.js";
 const homes = createJsonClient();
 const selectionKey = "node";
 
-/** Only the URL boundary carries the externally selected home. */
 export function nodeURL(path) {
-  const current = new URL(location.href);
-  if (!current.searchParams.has(selectionKey)) return path;
-  const destination = new URL(path, current.origin);
-  destination.searchParams.set(selectionKey, current.searchParams.get(selectionKey));
-  return destination.pathname + destination.search;
+  const home = new URL(location.href).searchParams.get(selectionKey);
+  if (home === null) return path;
+  const url = new URL(path, location.origin);
+  url.searchParams.set(selectionKey, home);
+  return url.pathname + url.search;
 }
 
-class HomeChoices {
-  constructor({ owner, nodes, routing }, scopes) {
-    if (typeof owner !== "boolean") throw new Error("Invalid home access");
-    this.homes = nodes.filter((node) => {
-      const grants = grantedScopes(node.scopes);
-      return scopes.some((scope) => grants.has(scope));
-    });
-    this.assigned = scopes
-      .map((scope) => (owner && !Object.hasOwn(routing, scope) ? false : assignedByAccount(routing, scope)))
-      .every(Boolean);
-    this.owner = owner;
-  }
-  project(url) {
-    if (this.assigned && !this.owner) {
-      url.searchParams.delete(selectionKey);
-      if (this.homes.length !== 1) return;
-      const label = document.createElement("p");
-      label.textContent = "Home: " + this.homes[0].name;
-      return label;
-    }
-    if (!this.homes.length || (this.assigned && this.homes.length === 1)) return;
-    const picker = document.createElement("select");
-    picker.setAttribute("aria-label", "Home");
-    for (const home of this.homes) picker.append(new Option(home.name, home.id));
-    const id = url.searchParams.get(selectionKey);
-    if (id === null) url.searchParams.set(selectionKey, this.homes[0].id);
-    else if (this.homes.some((home) => home.id === id)) picker.value = id;
-    else {
-      const unavailable = new Option("Choose an available home", "", true, true);
-      unavailable.disabled = true;
-      picker.prepend(unavailable);
-    }
-    picker.onchange = () => {
-      const target = new URL(location.href);
-      target.searchParams.set(selectionKey, picker.value);
-      location.assign(target.href);
-    };
-    return picker;
-  }
+function picker(url, nodes) {
+  const selected = url.searchParams.get(selectionKey);
+  const field = document.createElement("select");
+  field.setAttribute("aria-label", "Home");
+  const options = new Map(nodes.map((node) => [new Option(node.name, node.id), node]));
+  field.append(...options.keys());
+  if (selected === null) url.searchParams.set(selectionKey, nodes[0].id);
+  else if (nodes.some((node) => node.id === selected)) field.value = selected;
+  else field.prepend(Object.assign(new Option("Choose an available home", "", true, true), { disabled: true }));
+  field.onchange = () => {
+    const home = options.get(field.selectedOptions[0]);
+    if (!home) return;
+    const destination = new URL(location.href);
+    destination.searchParams.set(selectionKey, home.id);
+    location.assign(destination.href);
+  };
+  return field;
+}
+
+function homeControl(url, { nodes, routing, owner }, scopes) {
+  if (typeof owner !== "boolean") throw new Error("Invalid home access");
+  const available = nodes.filter((node) => {
+    const grants = grantedScopes(node.scopes);
+    return scopes.some((scope) => grants.has(scope));
+  });
+  const assigned = scopes
+    .map((scope) => (!owner || Object.hasOwn(routing, scope)) && assignedByAccount(routing, scope))
+    .every(Boolean);
+  if (assigned && !owner) {
+    url.searchParams.delete(selectionKey);
+    if (available.length === 1)
+      return Object.assign(document.createElement("p"), { textContent: "Home: " + available[0].name });
+  } else if (available.length && (!assigned || available.length > 1)) return picker(url, available);
 }
 
 export async function refreshNodePicker(scopes, { signal } = {}) {
   const mount = document.getElementById("node-picker");
   if (!mount) return;
   try {
-    const model = new HomeChoices(await homes.request("/api/nodes", { signal }), scopes);
+    const data = await homes.get("/api/nodes", signal);
     signal?.throwIfAborted();
-    const destination = new URL(location.href);
-    const next = model.project(destination);
-    if (destination.href !== location.href) history.replaceState(null, "", destination);
-    if (!next) {
-      mount.replaceChildren();
-      return;
-    }
-    const previous = mount.firstElementChild;
-    if (previous?.value !== next.value || !previous?.isEqualNode(next)) mount.replaceChildren(next);
+    const url = new URL(location.href);
+    const control = homeControl(url, data, scopes);
+    if (url.href !== location.href) history.replaceState(null, "", url);
+    if (!control) return mount.replaceChildren();
+    const current = mount.firstElementChild;
+    if (current?.value !== control.value || !current?.isEqualNode(control)) mount.replaceChildren(control);
   } catch (error) {
     signal?.throwIfAborted();
     if (!error.status) throw error;

@@ -1,30 +1,23 @@
-const curve = { value: "auto", label: "Temperature curve", automatic: true };
-const modes = [curve, { value: "manual", label: "Manual PWM", automatic: false }];
-const polarities = [
-  { value: "normal", label: "Normal", pwmInverted: false },
-  { value: "inverted", label: "Inverted", pwmInverted: true },
-];
-
+const modes = new Map([
+  ["auto", { label: "Temperature curve", automatic: true }],
+  ["manual", { label: "Manual PWM", automatic: false }],
+]);
+const polarities = new Map([
+  ["normal", { label: "Normal", pwmInverted: false }],
+  ["inverted", { label: "Inverted", pwmInverted: true }],
+]);
+const [defaultMode] = modes.keys();
 export function populateFanControls(mode, polarity) {
-  const option = ({ label, value }) => new Option(label, value);
-  mode.replaceChildren(...modes.map(option));
-  polarity.replaceChildren(...polarities.map(option));
+  const option = ([value, choice]) => new Option(choice.label, value);
+  mode.replaceChildren(...Array.from(modes, option));
+  polarity.replaceChildren(...Array.from(polarities, option));
 }
-
-function modeFor(value) {
-  return modes.find((option) => option.value === value);
+export function fanChoices(mode = defaultMode, pwmInverted = false) {
+  const option = [...polarities].find(([, item]) => item.pwmInverted === pwmInverted);
+  return { mode: modes.has(mode) ? mode : null, polarity: option?.[0] ?? null };
 }
-
-export function fanChoices(mode = curve.value, pwmInverted = false) {
-  return {
-    mode: modeFor(mode)?.value ?? null,
-    polarity: polarities.find((option) => option.pwmInverted === pwmInverted)?.value ?? null,
-  };
-}
-
 export function readFanControls(mode, polarity) {
-  const control = modeFor(mode);
-  const output = polarities.find((option) => option.value === polarity);
-  if (!control || !output) return null;
-  return { automatic: control.automatic, pwmInverted: output.pwmInverted };
+  const control = modes.get(mode),
+    output = polarities.get(polarity);
+  return control && output ? { automatic: control.automatic, pwmInverted: output.pwmInverted } : null;
 }

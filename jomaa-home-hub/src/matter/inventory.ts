@@ -46,24 +46,14 @@ export class MatterInventory {
 
   /** Contact without a diagnostic read preserves the last uptime sample. A null read clears it. */
   seen(nodeId: number, uptime?: number | null) {
-    const timestamp = this.now();
-    const updateSample = Number(uptime !== undefined);
-    this.#db
-      .prepare(
-        `INSERT INTO matter_inventory(node_id,last_seen,uptime_seconds,uptime_observed_at)
+    const now = this.now();
+    const measured = uptime !== undefined;
+    const save = this.#db.prepare(`INSERT INTO matter_inventory(node_id,last_seen,uptime_seconds,uptime_observed_at)
       VALUES(?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
         last_seen=excluded.last_seen,
         uptime_seconds=CASE WHEN ? THEN excluded.uptime_seconds ELSE uptime_seconds END,
-        uptime_observed_at=CASE WHEN ? THEN excluded.uptime_observed_at ELSE uptime_observed_at END`,
-      )
-      .run(
-        nodeId,
-        timestamp,
-        uptime ?? null,
-        typeof uptime === "number" ? timestamp : null,
-        updateSample,
-        updateSample,
-      );
+        uptime_observed_at=CASE WHEN ? THEN excluded.uptime_observed_at ELSE uptime_observed_at END`);
+    save.run(nodeId, now, uptime ?? null, uptime == null ? null : now, Number(measured), Number(measured));
   }
 
   remove(nodeId: number): void {

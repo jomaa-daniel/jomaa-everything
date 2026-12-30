@@ -1,4 +1,5 @@
 import { $, setText, denied } from "./dom.js";
+import { configurationTag } from "/debug/pico-pins.js";
 import { showSamples } from "./sample-view.js";
 import { RequestScope } from "/home/request-scope.js";
 
@@ -20,24 +21,32 @@ export function liveCapture(session, observations) {
     setText("debug-stats", "");
   }
 
-  function read() {
-    if (!owner) return;
-    if (owner !== session.selection || !owner.canCapture) return stop();
-    let delay = owner.catalog.pollMilliseconds;
+  function read(board) {
+    if (board !== owner) return;
+    if (board !== session.selection || !board.canCapture) return stop();
+    const { id } = board.wifi;
+    const version = configurationTag(board.configuration);
+    const again = (delay) => {
+      timer = setTimeout(() => read(board), delay);
+    };
+    const current = (publish) => (value) => {
+      if (board !== owner || board !== session.selection || !board.canCapture) return stop();
+      if (board.wifi.id !== id || version !== configurationTag(board.configuration))
+        return again(board.catalog.pollMilliseconds);
+      publish(value);
+    };
     return pending.run(
-      (signal) => session.gateway.capture(owner.wifi.id, signal),
-      (data) => {
-        delay = data.reportMilliseconds;
-        observations.capture(data, owner.applied);
-        showSamples(data, owner);
-      },
-      (error) => {
-        if (denied(error)) session.failed(error);
-        else setText("debug-state", "Stream paused · " + error.message);
-      },
-      () => {
-        timer = setTimeout(read, delay);
-      },
+      (signal) => session.gateway.capture(id, signal),
+      current((data) => {
+        observations.capture(data, board.applied);
+        showSamples(data, board);
+        again(data.reportMilliseconds);
+      }),
+      current((error) => {
+        if (denied(error)) return session.failed(error);
+        setText("debug-state", "Stream paused · " + error.message);
+        again(board.catalog.pollMilliseconds);
+      }),
     );
   }
   $("debug-toggle").onclick = () => {
@@ -48,7 +57,7 @@ export function liveCapture(session, observations) {
     setText("debug-toggle", "Stop debug");
     setText("debug-state", "Starting capture…");
     $("debug-view").hidden = false;
-    void read();
+    void read(owner);
   };
   return { stop };
 }

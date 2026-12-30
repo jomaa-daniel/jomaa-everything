@@ -1,7 +1,7 @@
 import { checkRequest } from "../request-body.js";
 import type { EnvFiles } from "../secrets.js";
 import { HttpError, readBody, requireService } from "../http/message.js";
-import { Entry, type Router } from "../http/router.js";
+import { Entry, type RequestContext, type Router } from "../http/router.js";
 import { Fields } from "../json.js";
 import { type Log } from "../log.js";
 import { settings } from "../settings.js";
@@ -26,6 +26,19 @@ export class SecretsRoutes {
   get #admin() {
     return requireService(this.secrets, "Secrets are unavailable");
   }
+  #confirm({ req, res }: RequestContext, body: Fields) {
+    this.sessions.confirmOwner(req, res, body.string("password") ?? "");
+    return () => {
+      checkRequest(req);
+    };
+  }
+  async #deployment() {
+    const { cli, workflow } = this.#admin;
+    const login = await cli.token();
+    if ("token" in login) return { workflow, token: login.token };
+    this.log.warn("redeploy unavailable", { reason: login.unavailable });
+    throw new HttpError(409, "redeploy is unavailable: " + login.unavailable);
+  }
   register(router: Router) {
     const admin = router.json(Entry.Owner, "/api/secrets");
     admin.get("", async () => {
@@ -37,54 +50,46 @@ export class SecretsRoutes {
         redeploy: { pollSeconds: settings.secrets.redeployPollSeconds, available: unavailable === null, unavailable },
       };
     });
-    admin.post("/reveal", async ({ req, res }) => {
+    admin.post("/reveal", async (context) => {
       const { files } = this.#admin;
-      const body = (await readBody(req)).exact("file", "key", "password");
-      this.sessions.confirmOwner(req, res, body.string("password") ?? "");
+      const body = (await readBody(context.req)).exact("file", "key", "password");
+      const check = this.#confirm(context, body);
       const file = body.string("file") ?? "",
         key = body.string("key") ?? "";
       const value = await files.reveal(file, key);
-      checkRequest(req);
+      check();
       this.log.info("secret revealed", { file, key });
       return { value };
     });
-    admin.put("", async ({ req, res }) => {
+    admin.put("", async (context) => {
       const { files } = this.#admin;
-      const body = (await readBody(req)).exact("file", "changes", "password");
+      const body = (await readBody(context.req)).exact("file", "changes", "password");
       const edits = body.value("changes");
       if (!Array.isArray(edits)) throw new HttpError(400, "changes must be a list");
       const changes = edits.map(envEdit);
-      this.sessions.confirmOwner(req, res, body.string("password") ?? "");
+      const check = this.#confirm(context, body);
       const file = body.string("file") ?? "";
-      await files.save(file, changes, checkRequest.bind(undefined, req));
+      await files.save(file, changes, check);
       this.log.info("secrets saved", { file, keys: changes.map((change) => change.key) });
       return { files: await files.list() };
     });
     admin.post(
       "/redeploy",
-      async ({ req, res }) => {
-        const body = (await readBody(req)).exact("password");
-        this.sessions.confirmOwner(req, res, body.string("password") ?? "");
-        const run = await this.#withWorkflow((workflow, token) =>
-          workflow.rerunLatest(token, checkRequest.bind(undefined, req)),
-        );
+      async (context) => {
+        const check = this.#confirm(context, (await readBody(context.req)).exact("password"));
+        const { workflow, token } = await this.#deployment();
+        const run = await workflow.rerunLatest(token, check);
         this.log.info("redeploy requested", { run: run.id, attempt: run.attempt });
         return run;
       },
       202,
     );
-    admin.get("/redeploy/{runId}", ({ params: [value = ""] }) => {
+    admin.get("/redeploy/{runId}", async ({ params: [value] }) => {
       const id = Number(value);
       if (!Number.isSafeInteger(id) || id < 1 || String(id) !== value) throw new HttpError(400, "invalid run ID");
-      return this.#withWorkflow((workflow, token) => workflow.run(token, id));
+      const { workflow, token } = await this.#deployment();
+      return workflow.run(token, id);
     });
-  }
-  async #withWorkflow<T>(request: (workflow: SecretsAdmin["workflow"], token: string) => Promise<T>) {
-    const { cli, workflow } = this.#admin;
-    const login = await cli.token();
-    if ("token" in login) return request(workflow, login.token);
-    this.log.warn("redeploy unavailable", { reason: login.unavailable });
-    throw new HttpError(409, "redeploy is unavailable: " + login.unavailable);
   }
 }
 

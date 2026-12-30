@@ -8,7 +8,7 @@ export { condense, expand, type Capture, type CaptureLog } from "./capture.js";
 
 /** Raw captures use the health connection, with separate sequence tracking and live notifications. */
 export class I2CStore {
-  readonly #viewers = new Set<{ id: string; listener: (entry: CaptureLog) => void }>();
+  readonly #viewers = new Set<(id: string, entry: CaptureLog) => void>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -38,66 +38,65 @@ export class I2CStore {
     const point = capture(body);
     const entry = transaction(this.db, () => this.#append(id, point));
     if (!entry) return { duplicate: true };
-    for (const viewer of this.#viewers) if (viewer.id === id) viewer.listener(entry);
+    for (const deliver of this.#viewers) deliver(id, entry);
     return { duplicate: false, entry };
   }
   #append(id: string, point: Capture) {
-    const { bus, bootId, sequence, startUs, endUs } = point;
+    const { bus, bootId, sequence, endUs } = point;
+    const key = [id, bootId, bus] as const;
     const last = this.db
       .prepare("SELECT end_us,sequence FROM i2c_boots WHERE device_id=? AND boot_id=? AND bus=?")
-      .get(id, bootId, bus);
-    if (last) {
-      if (Number(last["sequence"]) >= sequence) return null;
-      if (Number(last["end_us"]) > startUs) throw new HealthError(400, "capture times overlap");
-    }
+      .get(...key);
+    if (last && sequence <= Number(last["sequence"])) return null;
+    if (last && point.startUs < Number(last["end_us"])) throw new HealthError(400, "capture times overlap");
     const receivedAt = this.now();
-    const idle = this.#idleRun(id, point);
-    const entry = idle ? this.#extend(idle, point, receivedAt) : this.#insert(id, point, receivedAt);
+    const entry = this.#extendIdle(id, point, receivedAt) ?? this.#insert(id, point, receivedAt);
     this.db
       .prepare(
         `INSERT INTO i2c_boots (device_id,boot_id,bus,sequence,end_us)
       VALUES (?,?,?,?,?) ON CONFLICT(device_id,boot_id,bus)
       DO UPDATE SET end_us=excluded.end_us,sequence=excluded.sequence`,
       )
-      .run(id, bootId, bus, sequence, endUs);
+      .run(...key, sequence, endUs);
     return entry;
   }
-  #idleRun(id: string, next: Capture) {
-    if (next.data.length || next.dropped) return null;
-    const previous = this.db
-      .prepare(`SELECT * FROM i2c_logs WHERE device_id=? AND bus=? ORDER BY id DESC LIMIT 1`)
-      .get(id, next.bus);
-    if (!previous) return null;
-    const last = toLog(previous);
-    if (last.data.length || last.dropped || last.bootId !== next.bootId) return null;
-    return last.sequence + 1 === next.sequence && last.endUs === next.startUs ? last : null;
-  }
-  #extend(last: CaptureLog, { sequence, endUs }: Capture, receivedAt: number): CaptureLog {
-    const captures = last.captures + 1;
+  #extendIdle(id: string, point: Capture, receivedAt: number) {
+    if (point.data || point.dropped) return;
+    const row = this.db
+      .prepare("SELECT * FROM i2c_logs WHERE device_id=? AND bus=? ORDER BY id DESC LIMIT 1")
+      .get(id, point.bus);
+    if (!row) return;
+    const previous = toLog(row);
+    const contiguous =
+      previous.bootId === point.bootId && previous.sequence + 1 === point.sequence && previous.endUs === point.startUs;
+    if (!contiguous || previous.dropped || previous.data) return;
+    const captures = previous.captures + 1;
     const condensed = condense("", captures);
+    const { sequence, endUs } = point;
     this.db
-      .prepare(`UPDATE i2c_logs SET captures=?, condensed=?, end_us=?, sequence=?, received_at=? WHERE id=?`)
-      .run(captures, condensed, endUs, sequence, receivedAt, last.id);
-    return { ...last, sequence, endUs, receivedAt, captures, condensed };
+      .prepare("UPDATE i2c_logs SET captures=?,condensed=?,end_us=?,sequence=?,received_at=? WHERE id=?")
+      .run(captures, condensed, endUs, sequence, receivedAt, previous.id);
+    return { ...previous, captures, condensed, endUs, sequence, receivedAt };
   }
   #insert(device: string, point: Capture, receivedAt: number): CaptureLog {
     const { bootId, bus, sequence, startUs, endUs, dropped, data } = point;
     const condensed = condense(data, 1);
-    const result = this.db
-      .prepare(
-        `INSERT INTO i2c_logs
+    const insert = this.db.prepare(`INSERT INTO i2c_logs
       (device_id,boot_id,bus,first_sequence,sequence,start_us,end_us,received_at,captures,dropped,condensed)
-      VALUES(?,?,?,?,?,?,?,?,1,?,?)`,
-      )
-      .run(device, bootId, bus, sequence, sequence, startUs, endUs, receivedAt, dropped, condensed);
-    return {
-      ...point,
-      id: Number(result.lastInsertRowid),
+      VALUES(?,?,?,?,?,?,?,?,1,?,?)`);
+    const { lastInsertRowid } = insert.run(
+      device,
+      bootId,
+      bus,
+      sequence,
+      sequence,
+      startUs,
+      endUs,
       receivedAt,
-      firstSequence: sequence,
-      captures: 1,
+      dropped,
       condensed,
-    };
+    );
+    return { ...point, firstSequence: sequence, captures: 1, id: Number(lastInsertRowid), receivedAt, condensed };
   }
   logs(id: string, limit = settings.i2c.historyLimit, before?: number) {
     this.requireDevice(id);
@@ -110,7 +109,9 @@ export class I2CStore {
   subscribe(id: string, listener: (entry: CaptureLog) => void): () => void {
     this.requireDevice(id);
     if (this.#viewers.size >= settings.i2c.maxLiveClients) throw new HealthError(503, "too many live viewers");
-    const viewer = { id, listener };
+    const viewer = (source: string, entry: CaptureLog) => {
+      if (id === source) listener(entry);
+    };
     this.#viewers.add(viewer);
     return () => this.#viewers.delete(viewer);
   }

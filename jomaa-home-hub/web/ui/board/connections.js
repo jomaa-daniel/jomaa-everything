@@ -1,192 +1,165 @@
-import { ground, sensorSupply, vsys, $ } from "./dom.js";
+import { $, ground, sensorSupply, vsys } from "./dom.js";
 import { Signal } from "/debug/pico-pins.js";
-import { rail, componentFor, components, picoParts } from "/manage/circuit.js";
+import { rail, componentFor, components, picoParts, powerType, inputFor } from "/manage/circuit.js";
 import { matchesBus, terminalFor } from "/debug/wiring-draft.js";
 import { supplyVoltage, createsLoop, powerPath, reachesHeader, loadPath, hasCommonGround } from "./power.js";
 
+const owner = (node) => node.closest(".part");
+const gpio = (node) => (node.dataset.gpio === undefined ? null : Number(node.dataset.gpio));
+const sourceKey = (node) => node.dataset.source ?? gpio(node);
+const partner = new Map([
+  [Signal.Sda, Signal.Scl],
+  [Signal.Scl, Signal.Sda],
+]);
+const analogPins = new Set([26, 27, 28]);
+
 export function connectionsFor(scene) {
-  const canvas = scene.canvas;
-  const connectedPort = (source) => scene.ports.find((port) => powerTarget(port) === source);
-  function voltageWarning(pin) {
-    const volts = supplyVoltage(pin, powerTarget);
-    const { minVolts, maxVolts } = scene.selection.catalog.vsys;
-    if (volts && volts >= minVolts && volts <= maxVolts) return "";
-    return (
-      (volts ? volts + " V is outside the VSYS range." : "Set the source voltage.") +
-      " VSYS requires " +
-      minVolts +
-      "–" +
-      maxVolts +
-      " V."
-    );
-  }
-  function showSupplyWarning() {
-    const terminal = canvas.querySelector('[data-port="vsys"]');
-    const source = powerTarget(terminal);
-    const message = source ? voltageWarning(source) : "";
-    const warning = $("vsys-warning");
-    warning.hidden = !message;
-    warning.textContent = message;
-  }
-  const fixedPorts = new Map([
-    [vsys, rail.external],
-    ["fan-power", rail.external],
-    ["fan-ground", rail.negative],
-    ["vdd", sensorSupply],
-  ]);
-  function powerType({ dataset }) {
-    return dataset.source ? rail.negative : (dataset.kind ?? fixedPorts.get(dataset.port) ?? ground);
-  }
-  function sourceType(source) {
-    return (
-      source.dataset.kind ?? scene.selection.catalog.header[Number(source.dataset.source) - 1] ?? source.dataset.source
-    );
-  }
-  function sourceKey(pin) {
-    return pin.dataset.source ?? Number(pin.dataset.gpio);
-  }
-  function lookupSource(key) {
-    return typeof key === "number" ? scene.pins.get(key) : scene.sources.get(key);
-  }
-  function gpioSource(pin) {
-    const seen = new Set();
-    while (pin?.closest("[data-rail]")) {
-      const part = pin.closest("[data-rail]");
-      if (seen.has(part)) return null;
-      seen.add(part);
-      if (part.dataset.trunk) return terminalFor(part.dataset.trunk).assigned(scene.selection.wiring);
-      pin = lookupSource(scene.diagram.power[part.querySelector("[data-port]").dataset.port]);
-    }
-    return pin?.dataset.gpio === undefined ? null : Number(pin.dataset.gpio);
-  }
-  function gpioFor(port) {
-    return gpioSource(lookupSource(scene.diagram.power[port.dataset.port]));
-  }
-  function matchesPort(port, pin) {
-    const type = powerType(port);
-    if (pin.dataset.gpio === undefined) {
-      if (
-        pin.dataset.source === undefined ||
-        type !== sourceType(pin) ||
-        port.closest(".part") === pin.closest(".part")
-      )
-        return false;
-      if (type !== Signal.Sda && type !== Signal.Scl) return true;
-    }
-    const gpio = gpioSource(pin);
-    if (gpio === null) return Boolean(pin.dataset.source);
-    if (
-      !scene.selection.board.pins(scene.selection.wiring.sensor).available(gpio) ||
-      (pin.dataset.gpio !== undefined && scene.selection.draft.at(gpio))
-    )
-      return false;
-    if (type === Signal.Pwm || type === Signal.Tach) return true;
-    if (type === rail.analog) return [26, 27, 28].includes(gpio);
-    if (type !== Signal.Sda && type !== Signal.Scl) return false;
-    const other = port.closest(".part").querySelector(type === Signal.Sda ? '[data-kind="scl"]' : '[data-kind="sda"]');
-    const partner = other ? gpioFor(other) : null;
-    return matchesBus(type, gpio, partner);
-  }
-  function powerTarget(port) {
-    if (port.closest("[hidden]")) return null;
-    const source = lookupSource(scene.diagram.power[port.dataset.port]);
-    return source && !source.closest("[hidden]") && matchesPort(port, source) ? source : null;
-  }
-  function attached(button) {
-    const { gpio, signal, port, source } = button.dataset;
-    if (signal) return terminalFor(signal).assigned(scene.selection.wiring) !== null;
-    if (gpio !== undefined) return Boolean(scene.selection.draft.at(Number(gpio)) || connectedPort(button));
-    if (port && powerTarget(button)) return true;
-    return source !== undefined && Boolean(connectedPort(button));
-  }
-  function pair(a, b) {
-    if (!a || !b || a === b || attached(a) || attached(b)) return null;
-    // Header grounds accept a return lead and can also feed a ground terminal.
-    const input = ({ dataset }) => dataset.signal || (dataset.port && !dataset.source);
-    const terminal = input(a) ? a : input(b) ? b : a.dataset.port ? a : b;
-    const pin = terminal === a ? b : a;
-    const { signal, port } = terminal.dataset;
-    if (signal && pin.dataset.gpio !== undefined)
-      return terminalFor(signal).connection(scene.selection.wiring, scene.selection.board, Number(pin.dataset.gpio));
-    if (port && matchesPort(terminal, pin)) {
-      if (port === vsys && supplyVoltage(pin, powerTarget) && voltageWarning(pin)) return null;
-      if (pin.dataset.source !== undefined && createsLoop(terminal.closest(".part"), pin.closest(".part"), powerTarget))
-        return null;
-      return () => {
-        scene.diagram.connect(port, sourceKey(pin));
-        scene.save();
-      };
+  const lookupSource = (key) => (Number.isInteger(key) ? scene.pins.get(key) : scene.sources.get(key));
+  const sourceType = (pin) =>
+    pin.dataset.kind ?? scene.selection.catalog.header[Number(pin.dataset.source) - 1] ?? pin.dataset.source;
+  const upstream = (port) => lookupSource(scene.diagram.power[port.dataset.port]);
+
+  function signalPin(node) {
+    const visited = new Set();
+    while (node && !visited.has(node)) {
+      visited.add(node);
+      const splice = node.closest("[data-rail]");
+      if (!splice) return gpio(node);
+      const trunk = terminalFor(splice.dataset.trunk);
+      if (trunk) return trunk.assigned(scene.selection.wiring);
+      node = upstream(splice.querySelector("[data-port]"));
     }
     return null;
   }
-  function detach(button) {
-    const terminal = terminalFor(button.dataset.signal) ?? scene.selection.draft.at(Number(button.dataset.gpio));
-    if (terminal) terminal.disconnect(scene.selection.wiring);
-    else {
-      const port = button.dataset.port && powerTarget(button) ? button : connectedPort(button);
+  const gpioFor = (port) => signalPin(upstream(port));
+
+  function matchesPort(port, pin) {
+    const kind = powerType(port);
+    const bus = partner.get(kind);
+    const direct = gpio(pin) !== null;
+    if (!direct) {
+      if (!pin.dataset.source || sourceType(pin) !== kind || owner(port) === owner(pin)) return false;
+      if (!bus) return true;
+    }
+    const number = signalPin(pin);
+    if (number === null) return !direct;
+    const { board, wiring, draft } = scene.selection;
+    if ((direct && draft.at(number)) || !board.pins(wiring.sensor).available(number)) return false;
+    if (kind === rail.analog) return analogPins.has(number);
+    if (!bus) return kind === Signal.Pwm || kind === Signal.Tach;
+    const other = inputFor(owner(port), bus);
+    return matchesBus(kind, number, other ? gpioFor(other) : null);
+  }
+
+  function restore(saved) {
+    if (!saved) return;
+    const used = new Set();
+    for (const port of scene.ports) {
+      const key = saved[port.dataset.port];
+      const pin = lookupSource(key);
+      if (pin && !used.has(pin) && matchesPort(port, pin)) {
+        scene.diagram.connect(port.dataset.port, sourceKey(pin));
+        used.add(pin);
+      }
+    }
+  }
+  function powerTarget(port) {
+    if (!port || port.closest("[hidden]")) return null;
+    const source = upstream(port);
+    return source && !source.closest("[hidden]") && matchesPort(port, source) ? source : null;
+  }
+  const connectedPort = (source) => scene.ports.find((port) => powerTarget(port) === source);
+  function attachment(node) {
+    const { draft, wiring } = scene.selection;
+    const terminal = terminalFor(node.dataset.signal) ?? draft.at(gpio(node) ?? NaN);
+    if (terminal) return terminal.assigned(wiring) === null ? null : () => terminal.disconnect(wiring);
+    const port = node.dataset.port && powerTarget(node) ? node : connectedPort(node);
+    if (!port) return null;
+    return () => {
       scene.diagram.disconnect(port.dataset.port);
       scene.save();
-    }
+    };
+  }
+
+  function pair(a, b) {
+    if (!a || !b || a === b || attachment(a) || attachment(b)) return null;
+    const [port, pin] = [a, b].sort((a, b) => priority(b) - priority(a));
+    const terminal = terminalFor(port.dataset.signal);
+    const { wiring, board } = scene.selection;
+    if (terminal && gpio(pin) !== null) return terminal.connection(wiring, board, gpio(pin));
+    if (!port.dataset.port || !matchesPort(port, pin)) return null;
+    if (port.dataset.port === vsys && supplyVoltage(pin, powerTarget) && voltageWarning(pin)) return null;
+    if (pin.dataset.source && createsLoop(owner(port), owner(pin), powerTarget)) return null;
+    return () => {
+      scene.diagram.connect(port.dataset.port, sourceKey(pin));
+      scene.save();
+    };
+  }
+
+  function voltageWarning(pin) {
+    const voltage = supplyVoltage(pin, powerTarget);
+    const { minVolts, maxVolts } = scene.selection.catalog.vsys;
+    if (voltage && voltage >= minVolts && voltage <= maxVolts) return "";
+    const reason = voltage ? `${voltage} V is outside the VSYS range.` : "Set the source voltage.";
+    return `${reason} VSYS requires ${minVolts}–${maxVolts} V.`;
+  }
+  const supply = () => scene.ports.find((port) => port.dataset.port === vsys);
+  function showSupplyWarning() {
+    const source = powerTarget(supply());
+    const message = source ? voltageWarning(source) : "";
+    Object.assign($("vsys-warning"), { hidden: !message, textContent: message });
   }
   function boardPower() {
-    const input = canvas.querySelector('[data-port="vsys"]');
-    const source = powerTarget(input);
-    if (!source || voltageWarning(source)) return null;
-    return powerPath(
-      input,
-      scene.ports.filter((port) => port.dataset.source),
-      powerTarget,
-    );
+    const input = supply();
+    const pin = powerTarget(input);
+    return !pin || voltageWarning(pin)
+      ? null
+      : powerPath(
+          input,
+          scene.ports.filter((port) => port.dataset.source),
+          powerTarget,
+        );
   }
-
   function stripPower(board, path = loadPath($("strip-fields"), powerTarget)) {
     if (!path || !hasCommonGround(path, board, powerTarget)) return "Connect strip power and common ground";
-    const volts = supplyVoltage(powerTarget($("strip-power")), powerTarget);
-    return volts === scene.selection.catalog.strip.supplyVolts
+    const expected = scene.selection.catalog.strip.supplyVolts;
+    return supplyVoltage(powerTarget($("strip-power")), powerTarget) === expected
       ? ""
-      : `Set the strip supply to ${scene.selection.catalog.strip.supplyVolts} V`;
+      : `Set the strip supply to ${expected} V`;
   }
-  function headerCircuit(positive, negative) {
-    const path = new Set();
-    const trace = (port) => {
-      path.add(port);
-      return powerTarget(port);
-    };
-    return reachesHeader(positive, trace) && reachesHeader(negative, trace) ? path : null;
-  }
-
-  function poweredPorts(part, board) {
-    const high = part.querySelector('[data-port="vdd"],[data-port][data-kind="3V3"]');
-    if (high) {
-      const ground = part.querySelector('[data-port="sensor-ground"],[data-port][data-kind="GND"]');
-      return headerCircuit(high, ground);
-    }
-    const component = componentFor(part);
-    const path = loadPath(part, powerTarget);
-    if (component === components.fan) {
-      const spinning = !!path && (!scene.selection.virtual || scene.motorSpeeds.get(part) > 0);
-      part.querySelector(".rotor").classList.toggle("spinning", spinning);
-      if (!spinning) return null;
-    }
-    if (component === picoParts.strip && stripPower(board, path)) return null;
-    return path?.ports;
-  }
-
   function powerFlow() {
     const board = boardPower();
-    const visible = new Set(board?.ports);
+    const active = new Set(board?.ports);
     for (const part of scene.parts) {
-      if (!part.matches(".part:not([hidden]):not([data-rail])")) continue;
-      const circuit = poweredPorts(part, board);
-      if (circuit) for (const terminal of circuit) visible.add(terminal);
+      if (part.hidden || part.dataset.rail || !part.matches(".part")) continue;
+      const positive = inputFor(part, sensorSupply);
+      if (positive) {
+        const inputs = new Set();
+        const trace = (port) => {
+          inputs.add(port);
+          return powerTarget(port);
+        };
+        if (reachesHeader(positive, trace) && reachesHeader(inputFor(part, ground), trace))
+          for (const port of inputs) active.add(port);
+        continue;
+      }
+      const path = loadPath(part, powerTarget);
+      const spec = componentFor(part);
+      if (spec === components.fan) {
+        const spinning = !!path && (!scene.selection.virtual || scene.motorSpeeds.get(part) > 0);
+        part.querySelector(".rotor").classList.toggle("spinning", spinning);
+        if (!spinning) continue;
+      }
+      if (!path || (spec === picoParts.strip && stripPower(board, path))) continue;
+      for (const port of path.ports) active.add(port);
     }
-    return visible;
+    return active;
   }
-
   return {
-    attached,
+    attached: (node) => !!attachment(node),
+    detach: (node) => attachment(node)?.(),
     pair,
-    detach,
+    restore,
     connectedPort,
     voltageWarning,
     showSupplyWarning,
@@ -201,4 +174,10 @@ export function connectionsFor(scene) {
     stripPower,
     powerFlow,
   };
+}
+
+// A header ground can accept a supply return or serve as the source for a ground lead.
+function priority({ dataset: { port, signal, source } }) {
+  if (signal || (port && !source)) return 2;
+  return port ? 1 : 0;
 }

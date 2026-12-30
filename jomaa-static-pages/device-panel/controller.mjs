@@ -29,87 +29,99 @@ export const Access = Object.freeze({
 });
 const clearMessage = Object.freeze({ text: "", error: false });
 
-function clearView(selected = []) {
+function clearView(selected) {
   return {
     selected,
     confirmed: null,
     failed: {},
-    pending: new Map(),
     stale: false,
     color: null,
     swatch: null,
     announcement: "",
+    loading: selected.length > 0,
   };
 }
 function emptySession(authentication, session, loginMessage = clearMessage) {
   return {
-    ...clearView(),
+    ...clearView([]),
     authentication,
     session,
     loginMessage,
     targets: new Map(),
     targetsLoaded: false,
-    loading: false,
     reconnect: false,
   };
 }
-function viewState(state, busy) {
-  const { confirmed, pending, ...page } = state;
-  const devices = confirmed === null ? null : { ...confirmed };
-  if (devices) for (const [id, next] of pending) if (next) devices[id] = next;
-  const failed = Object.fromEntries(
-    Object.entries(state.failed).map(([id, issue]) => [id, issue.text]),
-  );
-  return {
-    ...page,
-    busy,
-    pending: new Set(pending.keys()),
-    devices,
-    failed,
-    problem: (id) => state.failed[id]?.reason,
-  };
+
+function sameMembers(a, b) {
+  return a.length === b.length && a.every((id) => b.includes(id));
 }
 
-function observations(state, answers) {
-  const confirmed = Object.create(null);
-  const failed = Object.create(null);
-  if (answers.every((answer) => answer.status === "rejected"))
-    throw answers[0].reason;
-  for (const [index, answer] of answers.entries()) {
-    const members = deviceIds(state.targets, state.selected[index]);
-    if (answer.status === "fulfilled") {
-      const { devices, failed: issues } = answer.value;
-      for (const id of members) {
-        if (Object.hasOwn(devices, id)) confirmed[id] = devices[id];
-        if (Object.hasOwn(issues, id)) failed[id] = reportedFailure(issues[id]);
+async function observe(gateway, { targets, selected }, signal, deny) {
+  const replies = await Promise.all(
+    selected.map(async (id) => {
+      const members = deviceIds(targets, id);
+      try {
+        const { devices, failed } = await gateway.state(id, { signal });
+        return { members, devices, failed };
+      } catch (error) {
+        if (isAuthError(error) && !signal.aborted) deny(error);
+        return { members, error };
       }
-    } else {
-      const reason = requestFailure(answer.reason);
-      for (const id of members) failed[id] = reason;
+    }),
+  );
+  if (replies.every((reply) => reply.error)) throw replies[0].error;
+  const confirmed = new Map(),
+    problems = new Map();
+  for (const { members, devices, failed, error } of replies) {
+    for (const id of members) {
+      if (error) problems.set(id, requestFailure(error));
+      else {
+        if (Object.hasOwn(devices, id)) confirmed.set(id, devices[id]);
+        if (Object.hasOwn(failed, id))
+          problems.set(id, reportedFailure(failed[id]));
+      }
     }
   }
-  return { confirmed: { ...confirmed }, failed: { ...failed }, stale: false };
+  return {
+    confirmed: Object.fromEntries(confirmed),
+    failed: Object.fromEntries(problems),
+    stale: false,
+  };
 }
 
 export class LightsController {
   #state = emptySession(Access.checking, 0);
-  #requests;
   #gateway;
   #read;
-  #login;
   #active;
+  #idle;
   #queue = new QueuedCommand();
-  #powerRequested = false;
+  #toggle = false;
   #listeners = new Set();
-
   constructor({ gateway, requests }) {
-    this.#requests = requests;
     this.#gateway = gateway;
     this.#read = requests.operation();
-    this.#login = requests.operation();
   }
   get state() {
-    return viewState(this.#state, !!this.#active);
+    const { confirmed, failed: issues, ...page } = this.#state;
+    const devices = confirmed && { ...confirmed };
+    const busy = !!this.#active;
+    const pending =
+      busy && this.#active.intent.selected === page.selected
+        ? this.#active.preview(devices)
+        : new Set();
+    const failed = Object.fromEntries(
+      Object.entries(issues).map(([id, issue]) => [id, issue.text]),
+    );
+    return {
+      ...page,
+      devices,
+      pending,
+      busy,
+      failed,
+      problem: (id) => issues[id]?.reason,
+    };
   }
   subscribe(listener) {
     listener(this.state);
@@ -118,63 +130,82 @@ export class LightsController {
   }
   #publish(patch) {
     this.#state = { ...this.#state, ...patch };
-    const next = this.state;
-    this.#listeners.forEach((fn) => fn(next));
+    const state = this.state;
+    for (const listener of this.#listeners) listener(state);
   }
-  #replaceSession(access, message) {
-    this.#active = undefined;
+  #newSession(access, message) {
+    this.#read.cancel();
     this.#queue.clear();
-    this.#powerRequested = false;
-    this.#requests.reset();
+    this.#active = undefined;
+    this.#idle?.resolve();
+    this.#idle = undefined;
+    this.#toggle = false;
     this.#publish(emptySession(access, this.#state.session + 1, message));
   }
   #deny(error) {
-    const refused = error.status === 403 && serverDetail(error);
+    const refusal = error.status === 403 && serverDetail(error);
     const expired = this.#state.authentication === Access.signedIn;
-    this.#replaceSession(Access.signedOut, {
-      text: refused || (expired ? "Your session ended. Sign in again." : ""),
-      error: !!refused,
+    this.#newSession(Access.signedOut, {
+      text: refusal || (expired ? "Your session ended. Sign in again." : ""),
+      error: !!refusal,
     });
   }
   async signIn(credentials) {
     if (this.#state.authentication !== Access.signedOut) return false;
-    this.#read.cancel();
     this.#publish({
-      loginMessage: clearMessage,
       authentication: Access.signingIn,
-      reconnect: false,
       loading: false,
+      loginMessage: clearMessage,
+      reconnect: false,
     });
-    const signedIn = await this.#login.run(
+    const accepted = await this.#read.run(
       (signal) => this.#gateway.signIn(credentials, { signal }),
       () => true,
       (error) =>
         this.#publish({
-          loginMessage: { error: true, text: requestFailure(error).text },
           authentication: Access.signedOut,
+          loginMessage: { error: true, text: requestFailure(error).text },
         }),
     );
-    if (!signedIn) return false;
-    this.#replaceSession(Access.signedIn);
+    if (!accepted) return false;
+    this.#newSession(Access.signedIn);
     await this.refresh();
     return this.#state.authentication === Access.signedIn;
   }
+  #selection(selected, targets = this.#state.targets) {
+    if (
+      sameMembers(selected, this.#state.selected) &&
+      sameMembers(
+        selectedDevices({ selected, targets }),
+        selectedDevices(this.#state),
+      )
+    )
+      return;
+    this.#queue.clear();
+    this.#toggle = false;
+    return clearView(selected);
+  }
+  async select(ids) {
+    if (this.#state.authentication !== Access.signedIn) return;
+    const patch = this.#selection(
+      [...new Set(ids)].filter((id) => this.#state.targets.has(id)),
+    );
+    if (patch) return this.#load(patch);
+  }
   async refresh(background = false) {
-    if (this.#state.authentication === Access.signingIn) return;
-    if (background && (this.#active || this.#state.loading)) return;
-    await this.#observe(
+    if (
+      this.#state.authentication === Access.signingIn ||
+      (background && (this.#active || this.#state.loading))
+    )
+      return;
+    return this.#load(
       { loading: !background, reconnect: false },
-      async (request) => {
-        const options = { signal: request.signal };
-        if (!background) {
-          await this.#afterWrites(request);
-          if (!request.isCurrent()) return;
-          await this.#gateway.prepare(options);
-        }
-        if (!request.isCurrent()) return;
-        const list = await this.#gateway.targets(options);
-        if (!request.isCurrent()) return;
-        const { inventory, selected } = refreshSelection(this.#state, list);
+      async (signal) => {
+        if (!background) await this.#gateway.prepare({ signal });
+        signal.throwIfAborted();
+        const targets = await this.#gateway.targets({ signal });
+        signal.throwIfAborted();
+        const { inventory, selected } = refreshSelection(this.#state, targets);
         this.#publish({
           ...this.#selection(selected, inventory),
           targets: inventory,
@@ -184,144 +215,102 @@ export class LightsController {
       },
     );
   }
-  async select(ids) {
-    if (this.#state.authentication !== Access.signedIn) return;
-    const next = Array.from(new Set(ids)).filter((id) =>
-      this.#state.targets.has(id),
-    );
-    const patch = this.#selection(next);
-    if (patch) await this.#observe(patch);
-  }
-  #selection(next, targets = this.#state.targets) {
-    const { selected } = this.#state;
-    const sameIds = (before, after) =>
-      after.length === before.length &&
-      after.every((id) => before.includes(id));
-    if (
-      sameIds(selected, next) &&
-      sameIds(
-        selectedDevices(this.#state),
-        selectedDevices({ targets, selected: next }),
-      )
-    )
-      return;
-    this.#powerRequested = false;
-    this.#queue.clear();
-    return { ...clearView(next), loading: !!next.length };
-  }
-  async #afterWrites(request) {
-    if (!this.#active) return;
-    const { promise, resolve } = Promise.withResolvers();
-    const { signal } = request;
-    signal.addEventListener("abort", resolve, { once: true });
-    try {
-      while (!signal.aborted && this.#active)
-        await Promise.race([promise, this.#active.done]);
-    } finally {
-      signal.removeEventListener("abort", resolve);
-    }
-  }
-  #observe(patch, prepare) {
+  #load(patch, prepare) {
     return this.#read.run(
-      async (_, request) => {
+      async (signal) => {
         this.#publish(patch);
-        if (prepare) await prepare(request);
-        if (!request.isCurrent() || !this.#state.selected.length) return;
-        await this.#afterWrites(request);
-        if (request.isCurrent())
-          return Promise.allSettled(
-            this.#state.selected.map((id) => this.#readTarget(id, request)),
+        if (this.#idle) {
+          const cancelled = Promise.withResolvers();
+          signal.addEventListener("abort", cancelled.resolve, { once: true });
+          try {
+            await Promise.race([this.#idle.promise, cancelled.promise]);
+          } finally {
+            signal.removeEventListener("abort", cancelled.resolve);
+          }
+        }
+        signal.throwIfAborted();
+        if (prepare) await prepare(signal);
+        signal.throwIfAborted();
+        if (this.#state.selected.length)
+          return observe(this.#gateway, this.#state, signal, (error) =>
+            this.#deny(error),
           );
       },
-      (replies) => {
-        if (replies) this.#publish(observations(this.#state, replies));
+      (result) => {
+        if (result) this.#publish(result);
       },
-      (error) => this.#unavailable(error),
+      (error) => this.#failure(error),
       () => {
-        const toggle = this.#powerRequested;
-        this.#powerRequested = false;
+        const toggle = this.#toggle;
+        this.#toggle = false;
         this.#publish({ loading: false });
         if (toggle && summarize(this.state).total) this.togglePower();
       },
     );
   }
-  async #readTarget(id, request) {
-    try {
-      return await this.#gateway.state(id, { signal: request.signal });
-    } catch (error) {
-      if (request.isCurrent() && isAuthError(error)) this.#deny(error);
-      throw error;
-    }
-  }
-  #unavailable(error) {
+  #failure(error) {
     if (isAuthError(error)) return this.#deny(error);
-    const problem = requestFailure(error);
-    if (this.#state.authentication !== Access.signedIn) {
-      this.#publish({
-        reconnect: true,
-        loginMessage: { text: problem.text, error: true },
+    const issue = requestFailure(error);
+    if (this.#state.authentication !== Access.signedIn)
+      return this.#publish({
         authentication: Access.signedOut,
+        reconnect: true,
+        loginMessage: { error: true, text: issue.text },
       });
-      return;
-    }
     const failed = Object.fromEntries(
-      selectedDevices(this.#state).map((id) => [id, problem]),
+      selectedDevices(this.#state).map((id) => [id, issue]),
     );
     this.#publish({ failed, stale: !!this.#state.confirmed });
   }
   togglePower() {
     if (!this.#state.selected.length) return;
-    if (this.#state.loading) this.#powerRequested = true;
+    if (this.#state.loading) this.#toggle = true;
     else return this.command({ on: !summarize(this.state).on });
   }
   command(changes, { swatch = null } = {}) {
     const { authentication, selected, loading } = this.#state;
     if (loading || !selected.length || authentication !== Access.signedIn)
       return;
-    const intent = { changes, swatch, selected };
+    const intent = { changes: { ...changes }, selected, swatch };
     if (this.#active) return this.#queue.put(intent);
     this.#read.cancel();
+    this.#idle = Promise.withResolvers();
     return this.#apply(intent);
   }
-  #apply(intent) {
+  async #apply(intent, previous) {
     const batch = new CommandBatch(this.#state, intent);
     this.#active = batch;
-    this.#publish(batch.start);
-    return batch.run(
-      (id, command) => this.#send(batch, id, command),
-      () => this.#release(batch),
+    this.#publish({ ...previous, ...batch.start(this.#state.failed) });
+    const current = () =>
+      this.#active === batch && this.#state.selected === intent.selected;
+    await batch.run(
+      this.#gateway,
+      (id, projection, issue) => {
+        if (!current()) return;
+        if (issue)
+          this.#publish({ failed: { ...this.#state.failed, [id]: issue } });
+        else
+          this.#publish(
+            projection
+              ? { confirmed: { ...this.#state.confirmed, [id]: projection } }
+              : {},
+          );
+      },
+      (error) => {
+        if (this.#active === batch) this.#deny(error);
+      },
     );
-  }
-  async #send(batch, id, command) {
     if (this.#active !== batch) return;
-    let problem = null;
-    try {
-      const failures = await this.#gateway.command(id, command);
-      const detail = Object.hasOwn(failures, id)
-        ? failures[id]
-        : (Object.values(failures)[0] ?? null);
-      if (detail !== null) problem = reportedFailure(detail);
-    } catch (error) {
-      if (this.#active !== batch) return;
-      if (isAuthError(error)) return this.#deny(error);
-      problem = requestFailure(error);
-    }
-    if (
-      batch === this.#active &&
-      batch.intent.selected === this.#state.selected
-    )
-      this.#publish(batch.settle(this.#state, id, problem));
-  }
-  #release(batch) {
-    if (batch !== this.#active) return;
-    this.#active = undefined;
+    const result = current() ? batch.result() : {};
     const next = this.#queue.take();
-    this.#publish(
-      this.#state.selected === batch.intent.selected ? batch.result() : {},
-    );
-    if (!next) return;
-    if (this.#active || next.intent.selected !== this.#state.selected)
-      next.resolve();
-    else this.#apply(next.intent).then(next.resolve, next.reject);
+    if (next && next.intent.selected === this.#state.selected) {
+      this.#apply(next.intent, result).then(next.resolve, next.reject);
+      return;
+    }
+    next?.resolve();
+    this.#active = undefined;
+    this.#idle.resolve();
+    this.#idle = undefined;
+    this.#publish(result);
   }
 }

@@ -17,178 +17,77 @@ export function matchesBus(signal, gpio, partner) {
   return supportsI2c(signal, gpio, partner === null ? null : pinBus(partner));
 }
 
-class Terminal {
-  constructor(group, signal) {
-    this.group = group;
-    this.part = wiringParts[group];
-    this.signal = signal;
-  }
-
-  assigned(wiring) {
-    const part = wiring[this.group];
-    return this.part.active(wiring) ? (part[this.signal] ?? null) : null;
-  }
-
-  disconnect(wiring) {
-    wiring[this.group][this.signal] = null;
-  }
-
-  connection(wiring, board, gpio) {
-    if (!board.supports(this.part) || !this.accepts(wiring, board.pins(wiring.sensor), gpio)) return null;
+function terminal(group, signal) {
+  const part = wiringParts[group];
+  const sensor = part === wiringParts.sensor;
+  const toggle = signal === Signal.Sw;
+  const assigned = (wiring) => (part.active(wiring) ? (wiring[group][signal] ?? null) : null);
+  function accepts(wiring, board, gpio) {
+    if (!board.supports(part)) return false;
     const taken = onPin(wiring, gpio);
-    if (taken && taken !== this) return null;
+    if (taken && taken.signal !== signal) return false;
+    const pins = board.pins(wiring.sensor);
+    if (!sensor) return pins.available(gpio);
+    const { enabled, sda, scl } = wiring.sensor;
+    const other = signal === Signal.Sda ? scl : sda;
+    return pins.availableForSensor(gpio) && matchesBus(signal, gpio, enabled ? other : null);
+  }
+  function connection(wiring, board, gpio) {
+    if (!accepts(wiring, board, gpio)) return null;
     return () => {
-      if (!this.part.active(wiring) || this.assigned(wiring) !== null || onPin(wiring, gpio)) return false;
-      if (!this.accepts(wiring, board.pins(wiring.sensor), gpio)) return false;
-      this.connect(wiring, gpio);
+      if (!part.active(wiring) || assigned(wiring) !== null || !accepts(wiring, board, gpio)) return false;
+      wiring[group][signal] = gpio;
+      if (sensor) wiring.sensor.bus = pinBus(gpio);
       return true;
     };
   }
-
-  accepts(wiring, pins, gpio) {
-    return pins.available(gpio);
+  function disconnect(wiring) {
+    if (!toggle) wiring[group][signal] = null;
+    else {
+      delete wiring.encoder.sw;
+      delete wiring.encoder.target;
+    }
   }
-
-  connect(wiring, gpio) {
-    wiring[this.group][this.signal] = gpio;
+  function restorable(wiring, catalog) {
+    if (wiring[group] === undefined) return true;
+    const gpio = wiring[group][signal];
+    if (toggle && gpio === undefined) return true;
+    if (gpio === null) return !toggle && (signal === Signal.Tach || part.active(wiring));
+    return (
+      Number.isInteger(gpio) &&
+      catalog.header.includes(gpio) &&
+      (!sensor || supportsI2c(signal, gpio, wiring.sensor.bus))
+    );
   }
+  return { group, signal, part, assigned, accepts, connection, disconnect, restorable };
 }
 
-class SensorTerminal extends Terminal {
-  accepts({ sensor }, pins, gpio) {
-    const partner = this.signal === Signal.Sda ? sensor.scl : sensor.sda;
-    return pins.availableForSensor(gpio) && matchesBus(this.signal, gpio, sensor.enabled ? partner : null);
-  }
-
-  connect(wiring, gpio) {
-    super.connect(wiring, gpio);
-    wiring.sensor.bus = pinBus(gpio);
-  }
-}
-
-class EncoderSwitch extends Terminal {
-  disconnect({ encoder }) {
-    delete encoder.sw;
-    delete encoder.target;
-  }
-}
-
-export const terminals = wiringGroups.flatMap((group) => {
-  const part = wiringParts[group];
-  return part.signals.map((signal) => {
-    if (part === wiringParts.sensor) return new SensorTerminal(group, signal);
-    if (signal === Signal.Sw) return new EncoderSwitch(group, signal);
-    return new Terminal(group, signal);
-  });
-});
-const bySignal = new Map(terminals.map((terminal) => [terminal.signal, terminal]));
-export const terminalFor = (signal) => bySignal.get(signal);
-
+export const terminals = wiringGroups.flatMap((group) =>
+  wiringParts[group].signals.map((signal) => terminal(group, signal)),
+);
+export const terminalFor = (signal) => terminals.find((item) => item.signal === signal);
 function onPin(wiring, gpio) {
-  return terminals.find((terminal) => terminal.assigned(wiring) === gpio);
+  return Number.isInteger(gpio) ? terminals.find((item) => item.assigned(wiring) === gpio) : undefined;
 }
 
-function addPart(wiring, group, board) {
-  if (wiringParts[group] === wiringParts.button) {
-    const { target } = board.catalog.button;
-    wiring.button = {
-      gpio: null,
-      target: board.validButtonTarget(wiring, target) ? target : (board.buttonTargets(wiring)[0] ?? target),
-    };
-  } else wiring[group].enabled = true;
-  for (const terminal of terminals) if (terminal.group === group) terminal.disconnect(wiring);
-}
+const incomplete = new Map([
+  [wiringParts.sensor, "Connect both SDA and SCL to finish the temperature sensor."],
+  [wiringParts.fan, "Connect PWM to finish the fan. Tach is optional."],
+  [wiringParts.encoder, "Connect both CLK and DT to finish the rotary encoder."],
+]);
+const unavailable = new Map([
+  [wiringParts.sensor, "Choose SDA and SCL pins on the selected I²C bus."],
+  [wiringParts.fan, "Choose available PWM and tach pins."],
+  [wiringParts.encoder, "Choose available CLK and DT pins."],
+]);
+const pixelsValid = (strip, catalog) => validPixelCount(strip.pixels, catalog.strip.maxPixels);
 
-function draftProblem(wiring, board) {
-  const { sensor, fan, encoder, strip, button } = wiring;
-  const missing = board.missingFeature(wiring);
-  if (missing) return missing + ".";
-  const pins = board.pins(sensor);
-  if (!validSensorAddress(sensor.address)) return "Choose a valid MCP9808 address.";
-  if (!validStripColor(strip.color)) return "Choose a valid RGB color.";
-  if (button && !board.validButtonTarget(wiring, button.target)) return "Choose an enabled button target.";
-  if (button && !pins.available(button.gpio)) return "Connect the button to an available GPIO.";
-  if (strip.enabled && !pins.available(strip.data)) return "Connect DIN to an available GPIO.";
-  if (strip.enabled && !validPixelCount(strip.pixels, board.catalog.strip.maxPixels))
-    return `Enter between 1 and ${board.catalog.strip.maxPixels} strip pixels.`;
-  if (sensor.enabled && !wiringParts.sensor.connected(wiring))
-    return "Connect both SDA and SCL to finish the temperature sensor.";
-  if (fan.enabled && !wiringParts.fan.connected(wiring)) return "Connect PWM to finish the fan. Tach is optional.";
-  if (encoder.enabled && !wiringParts.encoder.connected(wiring))
-    return "Connect both CLK and DT to finish the rotary encoder.";
-  if (encoder.enabled && encoder.target && !board.validButtonTarget(wiring, encoder.target))
-    return "Choose an enabled output for SW.";
-  if (sensor.enabled && (!sensorPinsMatch(sensor) || !pins.available(sensor.sda) || !pins.available(sensor.scl)))
-    return "Choose SDA and SCL pins on the selected I²C bus.";
-  if (fan.enabled && (!pins.available(fan.pwm) || (fan.tach !== null && !pins.available(fan.tach))))
-    return "Choose available PWM and tach pins.";
-  if (
-    encoder.enabled &&
-    (!pins.available(encoder.clk) ||
-      !pins.available(encoder.dt) ||
-      (encoder.sw !== undefined && !pins.available(encoder.sw)))
-  )
-    return "Choose available CLK and DT pins.";
-  if (!WiringDraft.restorable(wiring, board.catalog)) return "Invalid wiring settings.";
-  const conflict = pins.conflict(wiring);
-  return conflict ? conflict + "." : "";
-}
-
-// The simulator receives only complete connections. Fan tach and the encoder switch are optional.
-function previewWiring(wiring, board) {
-  const validPixels = validPixelCount(wiring.strip.pixels, board.catalog.strip.maxPixels);
-  const defaults = board.catalog.defaults;
-  const ready = structuredClone(wiring);
-  for (const group of wiringGroups) {
-    const part = wiringParts[group];
-    if (
-      !part.connected(wiring) ||
-      (part === wiringParts.strip && !validPixels) ||
-      (part === wiringParts.sensor && !sensorPinsMatch(wiring.sensor))
-    ) {
-      if (Object.hasOwn(defaults, group)) ready[group] = defaults[group];
-      else delete ready[group];
-    }
-  }
-  if (ready.encoder.target && !board.validButtonTarget(ready, ready.encoder.target)) delete ready.encoder.target;
-  const targetReady = Boolean(wiring.button && board.validButtonTarget(ready, wiring.button.target));
-  if (!targetReady) delete ready.button;
-  return { ready, targetReady };
-}
-
-/** Editable connections for one board. Snapshots and previews never share live hardware state. */
 export class WiringDraft {
-  /** Draft pins may be disconnected. Unknown addresses, signals and outputs cannot be edited safely. */
-  static restorable(wiring, catalog) {
-    if (!wiring) return false;
-    try {
-      wiringFields(wiring, catalog);
-    } catch {
-      return false;
-    }
-    if (!validSensorAddress(wiring.sensor.address) || !validStripColor(wiring.strip.color)) return false;
-    if (!wiring.strip.enabled && !validPixelCount(wiring.strip.pixels, catalog.strip.maxPixels)) return false;
-    if (!catalog.loggingBuses.some(({ id }) => id === wiring.sensor.bus)) return false;
-    for (const group of Object.keys(catalog.defaults)) {
-      if (typeof wiring[group]?.enabled !== "boolean") return false;
-    }
-    for (const [group, part] of Object.entries(wiringParts)) {
-      const component = wiring[group];
-      if (component === undefined) continue;
-      for (const signal of part.signals) {
-        const pin = component[signal];
-        if (signal === Signal.Sw && pin === undefined) continue;
-        if (pin === null && (signal === Signal.Tach || (part.active(wiring) && signal !== Signal.Sw))) continue;
-        if (!Number.isInteger(pin) || !catalog.header.includes(pin)) return false;
-        if (part === wiringParts.sensor && !supportsI2c(signal, pin, wiring.sensor.bus)) return false;
-      }
-    }
-    if (wiring.button && !catalog.buttonTargets.includes(wiring.button.target)) return false;
-    const { sw, target } = wiring.encoder;
-    return target === undefined || (Number.isInteger(sw) && enabledButtonTargets(catalog, wiring).includes(target));
+  constructor(initial) {
+    this.value = structuredClone(initial);
   }
-  constructor(value) {
-    this.value = structuredClone(value);
+  matches(wiring) {
+    return sameWiring(this.value, wiring);
   }
   get sensorConnected() {
     return wiringParts.sensor.connected(this.value);
@@ -196,48 +95,112 @@ export class WiringDraft {
   at(gpio) {
     return onPin(this.value, gpio);
   }
+
+  static restorable(wiring, catalog) {
+    try {
+      wiringFields(wiring, catalog);
+    } catch {
+      return false;
+    }
+    const { sensor, strip, button, encoder } = wiring;
+    if (!validSensorAddress(sensor.address) || !catalog.loggingBuses.some((bus) => bus.id === sensor.bus)) return false;
+    if (!validStripColor(strip.color) || (!strip.enabled && !pixelsValid(strip, catalog))) return false;
+    if (button && !catalog.buttonTargets.includes(button.target)) return false;
+    if (
+      encoder.target !== undefined &&
+      (!Number.isInteger(encoder.sw) || !enabledButtonTargets(catalog, wiring).includes(encoder.target))
+    )
+      return false;
+    return (
+      Object.keys(catalog.defaults).every((key) => typeof wiring[key].enabled === "boolean") &&
+      terminals.every((terminal) => terminal.restorable(wiring, catalog))
+    );
+  }
+  problem(board) {
+    const wiring = this.value;
+    const { sensor, strip, button, encoder } = wiring;
+    const missing = board.missingFeature(wiring);
+    if (missing) return missing + ".";
+    if (!validSensorAddress(sensor.address)) return "Choose a valid MCP9808 address.";
+    if (!validStripColor(strip.color)) return "Choose a valid RGB color.";
+    const pins = board.pins(sensor);
+    if (button) {
+      if (!board.validButtonTarget(wiring, button.target)) return "Choose an enabled button target.";
+      if (!pins.available(button.gpio)) return "Connect the button to an available GPIO.";
+    }
+    if (strip.enabled) {
+      if (!pins.available(strip.data)) return "Connect DIN to an available GPIO.";
+      if (!pixelsValid(strip, board.catalog))
+        return `Enter between 1 and ${board.catalog.strip.maxPixels} strip pixels.`;
+    }
+    for (const [part, message] of incomplete) if (part.active(wiring) && !part.connected(wiring)) return message;
+    if (encoder.enabled && encoder.target && !board.validButtonTarget(wiring, encoder.target))
+      return "Choose an enabled output for SW.";
+    if (sensor.enabled && !sensorPinsMatch(sensor)) return unavailable.get(wiringParts.sensor);
+    for (const [part, message] of unavailable)
+      if (part.pins(wiring).some((pin) => !pins.available(pin))) return message;
+    if (!WiringDraft.restorable(wiring, board.catalog)) return "Invalid wiring settings.";
+    const conflict = pins.conflict(wiring);
+    return conflict ? conflict + "." : "";
+  }
+
+  preview(board) {
+    const wiring = this.value;
+    const ready = structuredClone(board.catalog.defaults);
+    for (const group of wiringGroups) {
+      const part = wiringParts[group];
+      if (!part.connected(wiring)) continue;
+      if (part === wiringParts.sensor && !sensorPinsMatch(wiring.sensor)) continue;
+      if (part === wiringParts.strip && !pixelsValid(wiring.strip, board.catalog)) continue;
+      ready[group] = { ...wiring[group] };
+    }
+    const valid = (target) => board.validButtonTarget(ready, target);
+    if (ready.encoder.target && !valid(ready.encoder.target)) delete ready.encoder.target;
+    const targetReady = !!wiring.button && valid(wiring.button.target);
+    if (!targetReady) delete ready.button;
+    return { ready, targetReady };
+  }
   add(group, board) {
     const part = wiringParts[group];
-    if (!board.supports(part) || part.active(this.value)) return;
-    addPart(this.value, group, board);
+    const wiring = this.value;
+    if (!board.supports(part) || part.active(wiring)) return;
+    if (part === wiringParts.button) {
+      const preferred = board.catalog.button.target;
+      const targets = board.buttonTargets(wiring);
+      wiring.button = { gpio: null, target: targets.includes(preferred) ? preferred : (targets[0] ?? preferred) };
+    } else {
+      wiring[group].enabled = true;
+      part.signals.forEach((signal) => terminalFor(signal).disconnect(wiring));
+    }
   }
   remove(group, baseline) {
-    if (Object.hasOwn(baseline, group) && wiringParts[group] !== wiringParts.button)
-      this.value[group] = { ...baseline[group], enabled: false };
-    else delete this.value[group];
-    if (wiringParts[group] === wiringParts.encoder) terminalFor(Signal.Sw).disconnect(this.value);
-    if (this.value.encoder.target === group) delete this.value.encoder.target;
+    const wiring = this.value;
+    const part = wiringParts[group];
+    if (part === wiringParts.button || !Object.hasOwn(baseline, group)) delete wiring[group];
+    else wiring[group] = { ...baseline[group], enabled: false };
+    if (part === wiringParts.encoder) terminalFor(Signal.Sw).disconnect(wiring);
+    if (wiring.encoder.target === group) delete wiring.encoder.target;
   }
   retarget(board, target) {
-    const { button } = this.value;
-    if (!button || !board.validButtonTarget(this.value, target)) return false;
-    button.target = target;
+    if (!this.value.button || !board.validButtonTarget(this.value, target)) return false;
+    this.value.button.target = target;
     return true;
   }
   setSwitchTarget(board, target) {
     const { encoder } = this.value;
-    if (!encoder.enabled || !Number.isInteger(encoder.sw)) return false;
-    if (!target) delete encoder.target;
-    else if (board.validButtonTarget(this.value, target)) encoder.target = target;
-    else return false;
+    if (!encoder.enabled || !Number.isInteger(encoder.sw) || (target && !board.validButtonTarget(this.value, target)))
+      return false;
+    if (target) encoder.target = target;
+    else delete encoder.target;
     return true;
   }
-  setAddress(address) {
-    if (validSensorAddress(address)) this.value.sensor.address = address;
+  setAddress(value) {
+    if (validSensorAddress(value)) this.value.sensor.address = value;
   }
-  setPixels(pixels) {
-    this.value.strip.pixels = pixels;
+  setColor(value) {
+    if (validStripColor(value)) this.value.strip.color = value;
   }
-  setColor(color) {
-    if (validStripColor(color)) this.value.strip.color = color;
-  }
-  matches(value) {
-    return sameWiring(this.value, value);
-  }
-  problem(board) {
-    return draftProblem(this.value, board);
-  }
-  preview(board) {
-    return previewWiring(this.value, board);
+  setPixels(value) {
+    this.value.strip.pixels = value;
   }
 }

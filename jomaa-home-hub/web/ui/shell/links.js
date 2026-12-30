@@ -1,45 +1,37 @@
-export function linkedPaths(anchors, here) {
-  const paths = new Set();
-  for (const anchor of anchors) {
-    if (anchor.origin !== location.origin) continue;
-    const path = anchor.pathname.replace(/(.)\/$/, "$1");
-    if (path !== here) paths.add(path);
-  }
-  return paths;
+export const pagePath = (link) => link.pathname.replace(/(.)\/$/, "$1");
+export function linkedPath(anchor) {
+  if (anchor?.origin !== location.origin) return;
+  const path = pagePath(anchor);
+  if (path !== pagePath(location)) return path;
 }
 
 export function prefetchQueue(linked, loaded, pages) {
-  const queue = [];
+  const queue = new Set();
   for (const { path, assets } of pages) {
     if (!linked.has(path)) continue;
-    for (const url of [path, ...assets]) {
-      if (loaded.has(url)) continue;
-      loaded.add(url);
-      queue.push(url);
-    }
+    for (const url of [path, ...assets]) if (!loaded.has(url)) queue.add(url);
   }
-  return queue;
+  return [...queue];
 }
 
 async function requestFile(url) {
   const link = document.createElement("link");
   if (!link.relList.supports("prefetch")) {
-    try {
-      await (await fetch(url, { credentials: "same-origin", priority: "low" })).arrayBuffer();
-    } catch {}
-    return;
+    const response = await fetch(url, { credentials: "same-origin", priority: "low" });
+    return response.arrayBuffer();
   }
-  await new Promise((resolve) => {
+  return new Promise((resolve) => {
+    link.onload = link.onerror = resolve;
     link.rel = "prefetch";
     link.href = url;
-    link.onload = link.onerror = resolve;
     document.head.append(link);
   });
 }
+
 export async function warm(queue, concurrency) {
-  const tasks = queue.values();
-  async function consume() {
-    for (const url of tasks) await requestFile(url);
+  const urls = queue.values();
+  async function worker() {
+    for (const url of urls) await requestFile(url).catch(() => {});
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, consume));
+  await Promise.all(queue.slice(0, concurrency).map(worker));
 }

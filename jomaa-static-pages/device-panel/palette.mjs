@@ -17,38 +17,48 @@ export const PALETTE = Object.freeze(
     ["#80e3d1", "#99d6f2", "#80bcff", "#aaa9eb", "#d7a8ee", "#ff96c8"],
   ].flat(),
 );
-function mix(start, end, fraction) {
-  return start.map((value, i) =>
-    Math.round(value + (end[i] - value) * fraction),
+
+function blend(from, to, amount) {
+  return from.map((value, index) =>
+    Math.round(value + (to[index] - value) * amount),
   );
 }
-const cssColor = (channels) => "rgb(" + channels.join(" ") + ")";
-export const temperatureGradient =
-  "linear-gradient(to right, " +
-  stops
-    .map(({ level, channels }) => cssColor(channels) + " " + level + "%")
-    .join(", ") +
-  ")";
+function rgb(channels) {
+  return `rgb(${channels.join(" ")})`;
+}
+function gradient(...points) {
+  return "linear-gradient(to right, " + points.join(", ") + ")";
+}
+export const temperatureGradient = gradient(
+  ...stops.map((point) => rgb(point.channels) + " " + point.level + "%"),
+);
 
 export function temperatureWord(percent) {
-  return percent > 65 ? "Cool" : percent < 35 ? "Warm" : "Neutral";
-}
-export function whitePoint(percent) {
-  const end = stops.findIndex(({ level }) => percent < level);
-  if (end <= 0) return stops[end === 0 ? 0 : stops.length - 1].channels;
-  const lo = stops[end - 1],
-    hi = stops[end];
-  return mix(
-    lo.channels,
-    hi.channels,
-    (percent - lo.level) / (hi.level - lo.level),
-  );
+  if (percent < 35) return "Warm";
+  return percent > 65 ? "Cool" : "Neutral";
 }
 
-function linear(component) {
-  const ratio = component / 255;
-  if (ratio <= 0.03928) return ratio / 12.92;
-  return Math.pow((ratio + 0.055) / 1.055, 2.4);
+export function whitePoint(percent) {
+  let left = stops[0];
+  if (percent <= left.level) return left.channels;
+  for (const right of stops.slice(1)) {
+    if (percent <= right.level) {
+      const ratio = (percent - left.level) / (right.level - left.level);
+      return blend(left.channels, right.channels, ratio);
+    }
+    left = right;
+  }
+  return left.channels;
+}
+
+function luminance([red, green, blue]) {
+  function linear(channel) {
+    const scaled = channel / 255;
+    return scaled <= 0.03928
+      ? scaled / 12.92
+      : ((scaled + 0.055) / 1.055) ** 2.4;
+  }
+  return linear(red) * 0.2126 + linear(green) * 0.7152 + linear(blue) * 0.0722;
 }
 
 export function colors(hex, percent) {
@@ -56,40 +66,47 @@ export function colors(hex, percent) {
     ? hex
         .slice(1)
         .match(/../g)
-        .map((digits) => Number.parseInt(digits, 16))
+        .map((pair) => parseInt(pair, 16))
     : whitePoint(percent);
-  const [r, g, b] = channels.map(linear);
-  const contrast = r * 0.2126 + g * 0.7152 + b * 0.0722;
-  const dim = cssColor(mix(channels, [0, 0, 0], 0.75));
-  const bright = cssColor(mix(channels, [255, 255, 255], 0.75));
-  const glow = cssColor(channels);
+  const glow = rgb(channels);
+  const tint = (base) => rgb(blend(channels, [base, base, base], 0.75));
   return {
     glow,
-    ink: contrast > 0.18 ? "#1d1405" : "#fff",
-    gradient: `linear-gradient(to right, ${dim}, ${glow} 55%, ${bright})`,
+    ink: luminance(channels) > 0.18 ? "#1d1405" : "#fff",
+    gradient: gradient(tint(0), glow + " 55%", tint(255)),
   };
 }
 
 export class CustomSwatches {
-  #colors = { ...custom };
+  #colors = new Map();
   constructor() {
+    let stored;
     try {
-      const values = JSON.parse(localStorage.getItem(slots));
-      for (const key of Object.keys(custom)) {
-        const value = values?.[key];
-        if (typeof value === "string" && /^#[\da-f]{6}$/i.test(value))
-          this.#colors[key] = value;
-      }
+      stored = JSON.parse(localStorage.getItem(slots));
     } catch {}
+    for (const button of document.querySelectorAll(".swatch[data-custom]")) {
+      const key = button.dataset.custom;
+      if (!Object.hasOwn(custom, key)) throw new Error("Unknown custom color");
+      const value = stored?.[key];
+      this.#colors.set(
+        button,
+        typeof value === "string" && /^#[\da-f]{6}$/i.test(value)
+          ? value
+          : custom[key],
+      );
+    }
   }
   color(button) {
-    const { color, custom } = button.dataset;
-    return color ?? this.#colors[custom];
+    return this.#colors.get(button) ?? button.dataset.color;
   }
   set(button, color, announce) {
-    this.#colors[button.dataset.custom] = color;
+    if (!this.#colors.has(button) || !PALETTE.includes(color)) return;
+    this.#colors.set(button, color);
+    const saved = Object.fromEntries(
+      Array.from(this.#colors, ([item, value]) => [item.dataset.custom, value]),
+    );
     try {
-      localStorage.setItem(slots, JSON.stringify(this.#colors));
+      localStorage.setItem(slots, JSON.stringify(saved));
     } catch {
       announce("This browser couldn't save the custom color.");
     }

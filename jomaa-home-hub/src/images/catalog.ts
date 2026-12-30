@@ -8,31 +8,27 @@ function malformed(): never {
 
 /** File-backed board metadata and the USB process report the same feature graph. */
 export function imageCatalog(input: Fields) {
-  const catalog = new Map<string, Feature>();
-  const references = new Set<string>();
-  for (const row of input.list("features")) {
+  const ids = new Set<string>();
+  const dependencies = (names: readonly unknown[]) =>
+    names.map((name) => (typeof name === "string" ? name : malformed()));
+  const features = input.list("features").map((row): Feature => {
     const entry = new Fields(row, "image feature");
     const id = entry.string("id");
-    if (!id || catalog.has(id)) malformed();
-    const dependencies = (names: readonly unknown[]) =>
-      names.map((name) => {
-        if (typeof name !== "string") return malformed();
-        references.add(name);
-        return name;
-      });
-    const feature: Feature = {
+    if (!id || ids.has(id)) malformed();
+    ids.add(id);
+    return {
       id,
       label: entry.string("label") ?? id,
       description: entry.string("description") ?? "",
       default: entry.bool("default") ?? false,
       requires: dependencies(entry.list("requires")),
+      ...(entry.has("requiresAny") ? { requiresAny: dependencies(entry.list("requiresAny")) } : {}),
     };
-    if (entry.has("requiresAny")) feature.requiresAny = dependencies(entry.list("requiresAny"));
-    catalog.set(id, feature);
-  }
-  if (!catalog.size) malformed();
-  for (const name of references) if (!catalog.has(name)) malformed();
+  });
+  if (!features.length) malformed();
+  for (const { requires, requiresAny = [] } of features)
+    if ([...requires, ...requiresAny].some((id) => !ids.has(id))) malformed();
   const transport = input.string("defaultWifiTransport");
   if (!isWifiTransport(transport)) throw new PicoError(503, "Invalid radio default");
-  return { features: [...catalog.values()], defaultWifiTransport: transport };
+  return { features, defaultWifiTransport: transport };
 }

@@ -6,43 +6,40 @@ const arrows = new Map([
 ]);
 export const arrowStep = (key) => arrows.get(key);
 
-/** A connector owns a gesture only after the pointer has left it or moved on a draggable part. */
 export function bindPointerDrag(surface, gestures, options) {
-  const locate = (event) => gestures.connector(document.elementFromPoint(event.clientX, event.clientY));
-  const listen = (name, callback) => surface.addEventListener(name, callback, options);
-  let pressed;
-  function reset() {
-    const prior = pressed;
-    pressed = null;
-    return prior;
+  let press;
+  const on = (type, handler) => surface.addEventListener(type, handler, options);
+  const locate = ({ clientX, clientY }) => gestures.connector(document.elementFromPoint(clientX, clientY));
+  function end(event) {
+    if (!press || (event && event.pointerId !== press.event.pointerId)) return;
+    const { dragging } = press;
+    press = undefined;
+    return dragging;
   }
-  function cancel() {
-    if (reset()?.captured) gestures.cancel();
+  function cancel(event) {
+    if (end(event)) gestures.cancel();
   }
-  function move(event) {
-    const entry = pressed;
-    if (entry?.pointer !== event.pointerId) return;
-    if (!entry.captured) {
-      if (!gestures.moveInside && entry.start === locate(event)) return;
-      surface.setPointerCapture(entry.pointer);
-      entry.captured = true;
-      gestures.begin(entry.start, entry.event);
+  on("pointerdown", (event) => {
+    if (press || !event.isPrimary || event.button !== 0) return;
+    const start = gestures.connector(event.target);
+    if (start && gestures.canStart(start)) press = { start, event };
+  });
+  on("pointermove", (event) => {
+    if (press?.event.pointerId !== event.pointerId) return;
+    if (!press.dragging) {
+      const { start } = press;
+      if (!gestures.moveInside && locate(event) === start) return;
+      if (!surface.contains(start) || !gestures.canStart(start)) return cancel(event);
+      surface.setPointerCapture(event.pointerId);
+      press.dragging = true;
+      gestures.begin(start, press.event);
     }
     gestures.move(event);
-  }
-  listen("pointerdown", (event) => {
-    if (event.button !== 0 || !event.isPrimary || pressed) return;
-    const start = gestures.connector(event.target);
-    if (!start || !gestures.canStart(start)) return;
-    pressed = { pointer: event.pointerId, event, start, captured: false };
   });
-  listen("pointermove", move);
-  listen("pointerup", (event) => {
-    if (event.pointerId === pressed?.pointer && reset().captured) gestures.finish(locate(event), event);
+  on("pointerup", (event) => {
+    if (end(event)) gestures.finish(locate(event), event);
   });
-  for (const end of ["pointercancel", "lostpointercapture"])
-    listen(end, (event) => {
-      if (event.pointerId === pressed?.pointer) cancel();
-    });
-  options?.signal?.addEventListener("abort", cancel, { once: true });
+  on("pointercancel", cancel);
+  on("lostpointercapture", cancel);
+  options?.signal?.addEventListener("abort", () => cancel(), { once: true });
 }

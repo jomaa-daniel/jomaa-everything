@@ -12,183 +12,162 @@ const descriptions = {
   [ImageStatus.Failed]: { status: "Failed", summary: "Imaging failed", style: "pico-error" },
 };
 
-function historyRow(run, label) {
-  const row = element("tr");
-  const { status, style } = descriptions[run.status];
-  const code = element("code", run.id.split("-", 1)[0]);
-  code.title = run.id;
-  const created = new Date(run.createdAt);
-  const time = element("time", timestamp.format(created));
-  time.dateTime = created.toISOString();
-  for (const cell of [code, time, run.features.map(label).join(", ")]) row.insertCell().append(cell);
-  row.append(element("td", status, style));
-  return row;
+const radios = new Map([
+  [Radio.Esp8285, "External ESP8285"],
+  [Radio.Native, "Native Pico W"],
+]);
+
+function showStatus(panel) {
+  const { message, phase, pollError } = panel;
+  if (pollError) return pollError + ". Retrying status…";
+  if (phase === Panel.loading) return "Reading installed settings…";
+  if (phase !== Panel.ready || message) return message;
+  const feature = missingFeatureChoice(panel);
+  return feature ? `Select an output for ${feature.label}.` : "";
 }
 
-function showHistory(entries, label) {
-  $("pico-history-empty").hidden = !!entries.length;
-  $("pico-history-table").hidden = !entries.length;
-  $("pico-history-rows").replaceChildren(...entries.map((entry) => historyRow(entry, label)));
+function history(panel) {
+  const rows = panel?.target.history ?? [];
+  const run = panel?.run;
+  const name = (id) => panel.features.find((item) => item.id === id)?.label ?? id;
+  $("pico-history-table").hidden = rows.length === 0;
+  $("pico-history-empty").hidden = rows.length > 0;
+  const entries = rows.map((entry) => {
+    const { id, status, features, createdAt } = entry;
+    const date = new Date(createdAt);
+    const code = Object.assign(element("code", id.split("-")[0]), { title: id });
+    const time = Object.assign(element("time", timestamp.format(date)), { dateTime: date.toISOString() });
+    const row = element("tr");
+    row.insertCell().append(code);
+    row.insertCell().append(time);
+    row.insertCell().textContent = features.map(name).join(", ");
+    const display = descriptions[status];
+    row.append(element("td", display.status, display.style));
+    return row;
+  });
+  $("pico-history-rows").replaceChildren(...entries);
+  $("pico-results").hidden = !run;
+  const description = run && descriptions[run.status];
+  Object.assign($("pico-run-status"), {
+    className: description?.style ?? "",
+    textContent: run ? `${description.summary} · ${run.message}` : "",
+  });
+  const checks = (run?.checks ?? []).map(({ feature, status, message }) => {
+    const item = element("li", undefined, "pico-check " + status);
+    const result = status === ImageStatus.Passed ? "installed" : status;
+    item.append(element("strong", `${name(feature)} · ${result}`));
+    if (status === ImageStatus.Failed && message !== run.message) item.append(element("span", message));
+    return item;
+  });
+  $("pico-checks").replaceChildren(...checks);
 }
 
-function showRun(run, label) {
-  const results = $("pico-results");
-  results.hidden = !run;
-  const message = $("pico-run-status");
-  const checks = $("pico-checks");
-  if (!run) {
-    checks.replaceChildren();
-    message.textContent = "";
-    return;
-  }
-  const { style, summary } = descriptions[run.status];
-  message.className = style ?? "";
-  message.textContent = summary + " · " + run.message;
-  const items = [];
-  for (const check of run.checks) {
-    const row = element("li", undefined, "pico-check " + check.status);
-    const outcome = check.status === ImageStatus.Passed ? "installed" : check.status;
-    row.append(element("strong", label(check.feature) + " · " + outcome));
-    if (check.status === ImageStatus.Failed && check.message !== run.message)
-      row.append(element("span", check.message));
-    items.push(row);
-  }
-  checks.replaceChildren(...items);
-}
-
-function inventoryMessage({ loading, inventoryError, targets }) {
-  if (loading) return "Checking USB connections…";
-  if (inventoryError) return inventoryError + ". Use Refresh USB to retry.";
-  if (targets.length) return targets.length + " connected";
-  return "No USB Picos connected. Connect a Pico to the hub server and refresh.";
-}
-
-function panelMessage(panel) {
-  if (panel.pollError) return panel.pollError + ". Retrying status…";
-  if (panel.phase === Panel.loading) return "Reading installed settings…";
-  if (panel.message || panel.phase !== Panel.ready) return panel.message;
-  const missing = missingFeatureChoice(panel);
-  return missing ? "Select an output for " + missing.label + "." : "";
-}
-
-function boardButton({ name, mode, id }, open) {
-  const text = mode === BootMode.runtime ? "USB · MicroPython" : "USB · BOOTSEL";
-  const button = element("button", undefined, "pico-target");
-  button.type = "button";
-  button.dataset.targetId = id;
-  button.append(element("strong", name), element("span", text, "muted"));
-  button.onclick = () => open(id);
-  return button;
-}
-
-function featureOption({ id, label, description }, controller) {
-  const input = Object.assign(element("input"), { value: id, type: "checkbox" });
-  input.onchange = () => controller.select(id, input.checked);
-  const row = element("label", undefined, "pico-feature");
-  const text = element("span");
-  const name = element("strong", label);
-  const note = element("span", description, "muted");
-  name.id = "pico-feature-name-" + id;
-  note.id = "pico-feature-description-" + id;
-  input.setAttribute("aria-labelledby", name.id);
-  input.setAttribute("aria-describedby", note.id);
-  text.append(name, note);
-  row.append(input, text);
-  return row;
-}
-function renderWifi(panel) {
-  const saved = panel.savedWifi;
+function wifi(panel) {
+  const { savedWifi: saved, reuseWifi, ssid, transport } = panel;
   const required = usesWifi(panel);
-  const reuse = saved && panel.reuseWifi;
-  const choice = $("pico-radio");
-  const ssid = $("pico-ssid");
-  $("pico-wifi").hidden = !required;
-  $("pico-use-saved").checked = panel.reuseWifi;
-  if (panel.ssid !== ssid.value) ssid.value = panel.ssid;
-  choice.value = panel.transport;
+  const reuse = !!saved && reuseWifi;
   $("pico-saved-wifi").hidden = !saved;
-  const transport = saved && Array.from(choice.options).find((option) => option.value === saved.transport);
-  $("pico-saved-summary").textContent = saved ? saved.ssid + " · " + transport?.textContent : "";
-  $("pico-wifi-fields").hidden = $("pico-wifi-fields").disabled = !!reuse;
-  ssid.required = required && !reuse;
+  $("pico-saved-summary").textContent = saved ? `${saved.ssid} · ${radios.get(saved.transport)}` : "";
+  $("pico-wifi").hidden = !required;
+  $("pico-radio").value = transport;
+  $("pico-use-saved").checked = reuse;
+  Object.assign($("pico-wifi-fields"), { hidden: reuse, disabled: reuse });
+  const input = $("pico-ssid");
+  input.required = required && !reuse;
+  if (input.value !== ssid) input.value = ssid;
 }
-function showIdentity(target) {
-  const { uniqueId, name } = target;
-  const identity = $("pico-identity");
-  identity.hidden = !uniqueId || name.includes(uniqueId);
-  identity.textContent = uniqueId ?? "";
-  $("pico-panel-title").textContent = "Image " + name;
-  $("pico-description").textContent = target.description;
+
+function featureOption(controller, { id, label, description }) {
+  const title = Object.assign(element("strong", label), { id: "pico-feature-name-" + id });
+  const detail = Object.assign(element("span", description, "muted"), { id: "pico-feature-description-" + id });
+  const copy = element("span");
+  copy.append(title, detail);
+  const field = Object.assign(element("input"), { type: "checkbox", value: id });
+  field.setAttribute("aria-labelledby", title.id);
+  field.setAttribute("aria-describedby", detail.id);
+  field.onchange = () => controller.select(id, field.checked);
+  const control = element("label", undefined, "pico-feature");
+  control.append(field, copy);
+  return control;
 }
 
 export class ImagingView {
-  #buttons = new Map();
-  #controller;
-  #open;
-  #labels = new Map();
   constructor(controller, open) {
-    this.#controller = controller;
-    this.#open = open;
-    $("pico-radio").replaceChildren(
-      new Option("External ESP8285", Radio.Esp8285),
-      new Option("Native Pico W", Radio.Native),
-    );
+    this.controller = controller;
+    this.open = open;
+    $("pico-radio").replaceChildren(...Array.from(radios, ([value, name]) => new Option(name, value)));
   }
   focus({ id }) {
-    this.#buttons.get(id)?.focus();
+    $("pico-targets")
+      .querySelector('[data-target-id="' + CSS.escape(id) + '"]')
+      ?.focus();
   }
-  #inventory(state, prior) {
-    const { targets, loading, panel } = state;
+  #inventory({ targets, signedIn, loading, inventoryError, panel }, previous) {
+    $("usb-picos").hidden = !signedIn;
     $("pico-refresh").disabled = loading;
-    $("usb-picos").hidden = !state.signedIn;
-    $("pico-inventory-status").textContent = inventoryMessage(state);
     $("pico-inventory-loading").hidden = !loading || !!targets.length;
-    const changed =
-      targets.length !== prior.length ||
-      targets.some(({ name, mode, id }, index) => {
-        const old = prior[index];
-        return name !== old.name || mode !== old.mode || id !== old.id;
-      });
-    if (changed) {
-      this.#buttons = new Map(targets.map((target) => [target.id, boardButton(target, this.#open)]));
-      $("pico-targets").replaceChildren(...this.#buttons.values());
-    }
-    for (const [id, button] of this.#buttons) button.setAttribute("aria-pressed", String(id === panel?.target.id));
+    let summary = targets.length
+      ? targets.length + " connected"
+      : "No USB Picos connected. Connect a Pico to the hub server and refresh.";
+    if (loading) summary = "Checking USB connections…";
+    else if (inventoryError) summary = inventoryError + ". Use Refresh USB to retry.";
+    $("pico-inventory-status").textContent = summary;
+    const list = $("pico-targets");
+    while (list.childElementCount > targets.length) list.lastChild.remove();
+    targets.forEach(({ id, mode, name }, index) => {
+      const prior = previous[index];
+      let button = list.children[index];
+      if (prior?.id !== id) {
+        const node = Object.assign(element("button", undefined, "pico-target"), {
+          type: "button",
+          onclick: () => this.open(id),
+        });
+        node.dataset.targetId = id;
+        node.append(element("strong"), element("span", undefined, "muted"));
+        if (button) button.replaceWith(node);
+        else list.append(node);
+        button = node;
+      }
+      button.firstElementChild.textContent = name;
+      button.lastElementChild.textContent = mode === BootMode.runtime ? "USB · MicroPython" : "USB · BOOTSEL";
+      button.ariaPressed = String(panel?.target.id === id);
+    });
   }
   render(state, previous) {
     this.#inventory(state, previous.targets);
-    const { panel } = state,
-      old = previous.panel;
-    $("pico-panel").hidden = !panel;
+    const { panel } = state;
+    const before = previous.panel;
     const loading = panel?.phase === Panel.loading;
-    $("pico-history").hidden = loading;
+    $("pico-panel").hidden = !panel;
     $("pico-panel-loading").hidden = !loading;
-    const label = (id) => this.#labels.get(id) || id;
+    $("pico-history").hidden = loading;
     if (!panel) {
-      if (old) {
-        $("pico-ssid").value = $("pico-password").value = "";
+      if (before) {
+        for (const input of [$("pico-ssid"), $("pico-password")]) input.value = "";
         $("pico-saved-summary").textContent = "";
-        showRun(null, label);
-        showHistory([], label);
+        history(null);
       }
       return;
     }
-    showIdentity(panel.target);
-    $("pico-panel-status").textContent = panelMessage(panel);
-    $("pico-retry").hidden = panel.phase !== Panel.error;
-    if (!old) $("pico-panel-title").focus();
-    const changed = panel.features !== old?.features;
-    if (changed) {
-      this.#labels = new Map(panel.features.map((feature) => [feature.id, feature.label]));
-      $("pico-features").replaceChildren(...panel.features.map((feature) => featureOption(feature, this.#controller)));
-    }
-    if (changed || old?.run !== panel.run) showRun(panel.run, label);
-    if (changed || old?.target.history !== panel.target.history) showHistory(panel.target.history, label);
-    const editable = canEdit(state) && !!panel.features.length;
-    $("pico-form").hidden = !panel.features.length || panel.phase !== Panel.ready;
-    $("pico-wifi").disabled = $("pico-options").disabled = !editable;
-    for (const field of $("pico-features").querySelectorAll("input")) field.checked = panel.selected.has(field.value);
-    renderWifi(panel);
+    const { target, features, phase, selected } = panel;
+    const { name, uniqueId } = target;
+    $("pico-panel-title").textContent = "Image " + name;
+    $("pico-description").textContent = target.description;
+    Object.assign($("pico-identity"), { textContent: uniqueId ?? "", hidden: !uniqueId || name.includes(uniqueId) });
+    $("pico-retry").hidden = phase !== Panel.error;
+    $("pico-panel-status").textContent = showStatus(panel);
+    if (!before) $("pico-panel-title").focus();
+    const options = $("pico-features");
+    if (before?.features !== features)
+      options.replaceChildren(...features.map((item) => featureOption(this.controller, item)));
+    if (before?.features !== features || before?.run !== panel.run || before?.target.history !== target.history)
+      history(panel);
+    $("pico-form").hidden = phase !== Panel.ready || !features.length;
+    $("pico-options").disabled = $("pico-wifi").disabled = !features.length || !canEdit(state);
+    features.forEach(({ id }, index) => {
+      options.children[index].querySelector("input").checked = selected.has(id);
+    });
+    wifi(panel);
     $("pico-flash").disabled = !canFlash(state);
   }
 }

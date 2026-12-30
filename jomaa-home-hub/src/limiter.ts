@@ -1,66 +1,48 @@
 import { runtime } from "./runtime-settings.js";
 export * from "./http/proxy.js";
 
-class FailureWindow {
-  readonly #entries = new Set<{ expires: number }>();
-  add(expires: number) {
-    const ticket = { expires };
-    this.#entries.add(ticket);
-    return () => this.#entries.delete(ticket);
+type Admission = { ok: true; finish: (success: boolean) => void } | { ok: false; waitMs: number };
+type Attempt = { expires: number };
+type Attempts = Set<Attempt>;
+
+/** Tickets expire in insertion order. A completed attempt can remove only its own ticket. */
+function oldest(attempts: Attempts, now: number) {
+  for (const ticket of attempts) {
+    if (ticket.expires > now) return ticket.expires - now;
+    attempts.delete(ticket);
   }
-  trim(now: number) {
-    for (const item of this.#entries) {
-      if (item.expires > now) break;
-      this.#entries.delete(item);
-    }
-    return this.#entries.size;
-  }
-  delay(now: number, limit: number) {
-    if (this.trim(now) < limit) return 0;
-    const first = this.#entries.values().next();
-    return first.done ? 0 : first.value.expires - now;
-  }
+  return 0;
 }
 
-type Admission = { ok: true; finish: (success: boolean) => void } | { ok: false; waitMs: number };
 export class LoginLimiter {
   readonly perClient = runtime.loginFailures;
   readonly global = runtime.globalFailures;
   readonly windowMs = runtime.loginWindowMs;
   now: () => number = Date.now;
-  readonly #clients = new Map<string, FailureWindow>();
-  readonly #total = new FailureWindow();
+  readonly #clients = new Map<string, Attempts>();
+  readonly #total: Attempts = new Set();
 
-  #delay(client: string, time: number) {
-    const history = this.#clients.get(client);
-    if (!history) return 0;
-    if (!history.trim(time)) {
+  #delay(client: string, now: number) {
+    const attempts = this.#clients.get(client);
+    if (!attempts) return 0;
+    const wait = oldest(attempts, now);
+    if (!wait) {
       this.succeed(client);
       return 0;
     }
-    return history.delay(time, this.perClient) || this.#total.delay(time, this.global);
+    if (attempts.size >= this.perClient) return wait;
+    const globalWait = oldest(this.#total, now);
+    return this.#total.size >= this.global ? globalWait : 0;
   }
-
   allow(client: string) {
     const waitMs = this.#delay(client, this.now());
     return { ok: waitMs === 0, waitMs };
   }
-
-  /** Reserve a slot until this particular password check has settled. */
   begin(client: string): Admission {
-    const time = this.now();
-    const waitMs = this.#delay(client, time);
+    const now = this.now();
+    const waitMs = this.#delay(client, now);
     if (waitMs) return { ok: false, waitMs };
-    const release = this.#reserve(client, time);
-    let pending = true;
-    return {
-      ok: true,
-      finish: (success) => {
-        if (!pending) return;
-        pending = false;
-        if (success) release();
-      },
-    };
+    return { ok: true, finish: this.#reserve(client, now) };
   }
   fail(client: string) {
     this.#reserve(client, this.now());
@@ -68,19 +50,22 @@ export class LoginLimiter {
   succeed(client: string) {
     this.#clients.delete(client);
   }
-  #reserve(client: string, time: number) {
-    const expires = time + this.windowMs;
+  #reserve(client: string, now: number) {
     if (this.#clients.size >= runtime.limiterClients) {
-      for (const [id, bucket] of this.#clients) if (!bucket.trim(time)) this.succeed(id);
+      for (const [id, history] of this.#clients) if (!oldest(history, now)) this.succeed(id);
     }
-    const history = this.#clients.get(client) ?? new FailureWindow();
-    history.trim(time);
-    history.add(expires);
-    this.#clients.set(client, history);
-    this.#total.trim(time);
-    const remove = this.#total.add(expires);
-    return () => {
-      remove();
+    const previous = this.#clients.get(client);
+    const history = previous && oldest(previous, now) ? previous : new Set<Attempt>();
+    oldest(this.#total, now);
+    const ticket = { expires: now + this.windowMs };
+    this.#clients.set(client, history.add(ticket));
+    this.#total.add(ticket);
+    let pending = true;
+    return (success: boolean) => {
+      if (!pending) return;
+      pending = false;
+      if (!success) return;
+      this.#total.delete(ticket);
       if (this.#clients.get(client) === history) this.succeed(client);
     };
   }

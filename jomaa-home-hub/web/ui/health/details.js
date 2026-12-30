@@ -3,35 +3,45 @@ import { presentMatter, presentReporter, presentGovee } from "./facts.js";
 
 export function bindDetails({ gateway, scope, refresh, fail }) {
   const edit = scope.operation();
-  const submit = $("edit-form").querySelector("button");
-  const choice = $("matter-group");
-  const interval = $("device-interval");
-  let device, groups, dirty, saving;
-  const presenters = {
-    reporter: () => presentReporter(device, dirty),
-    govee: presentGovee,
-    matter: () => presentMatter(device, groups, dirty, saving),
-  };
-  function reset() {
-    edit.cancel();
-    saving = dirty = submit.disabled = false;
-    device = undefined;
-  }
+  const form = $("edit-form"),
+    submit = form.querySelector("button"),
+    choice = $("matter-group"),
+    interval = $("device-interval");
+  let device,
+    groups,
+    dirty = false,
+    saving = false;
   function render() {
-    $("detail").hidden = $("matter-detail").hidden = $("govee-detail").hidden = true;
+    for (const panel of [$("detail"), $("matter-detail"), $("govee-detail")]) panel.hidden = true;
     submit.disabled = saving;
-    device?.profile.inspect(presenters, device);
+    device?.profile.inspect(
+      {
+        govee: presentGovee,
+        matter: (item) => presentMatter(item, groups, dirty, saving),
+        reporter: (item) => presentReporter(item, dirty),
+      },
+      device,
+    );
   }
-  function write(save, message) {
+  function show(selected, available) {
+    if (selected?.key !== device?.key) {
+      edit.cancel();
+      dirty = saving = false;
+    }
+    device = selected;
+    groups = available;
+    render();
+  }
+  function save(send, message) {
     if (saving || !device) return;
     saving = true;
     render();
-    return edit.run(
-      save,
-      async (_, operation) => {
+    void edit.run(
+      send,
+      async (_, request) => {
         dirty = false;
         await refresh();
-        if (operation.isCurrent()) notify(message, true);
+        if (request.isCurrent()) notify(message, true);
       },
       fail,
       () => {
@@ -40,28 +50,19 @@ export function bindDetails({ gateway, scope, refresh, fail }) {
       },
     );
   }
-  choice.onchange = interval.oninput = () => {
-    dirty = true;
-  };
+  choice.onchange = interval.oninput = () => (dirty = true);
   $("matter-group-form").onsubmit = (event) => {
     event.preventDefault();
-    if (!choice.selectedOptions.length || choice.selectedOptions[0].disabled || !device?.lightEndpoints?.length) return;
-    const group = groups.find((group) => group.id === choice.value);
-    if (choice.value && !group) return;
-    void write((signal) => gateway.setGroup(device, group?.id ?? null, signal), "Matter device group saved.");
+    const [option] = choice.selectedOptions;
+    if (!option || option.disabled || !device?.lightEndpoints?.length) return;
+    const group = groups.find((item) => item.id === option.value);
+    if (option.value && !group) return;
+    save((signal) => gateway.setGroup(device, group?.id ?? null, signal), "Matter device group saved.");
   };
-  $("edit-form").onsubmit = (event) => {
+  form.onsubmit = (event) => {
     event.preventDefault();
     if (device?.reporterId)
-      void write((signal) => gateway.setInterval(device.id, Number(interval.value), signal), "Device saved.");
+      save((signal) => gateway.setInterval(device.id, Number(interval.value), signal), "Device saved.");
   };
-  return {
-    reset,
-    show(selected, available) {
-      if (selected?.key !== device?.key) reset();
-      device = selected;
-      groups = available;
-      render();
-    },
-  };
+  return { show, reset: () => show(undefined, []) };
 }

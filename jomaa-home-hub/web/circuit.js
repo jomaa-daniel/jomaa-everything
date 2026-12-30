@@ -1,24 +1,9 @@
 import { Signal } from "../dist/pico-pins.js";
-import { element, ground, sensorSupply } from "./ui/board/dom.js";
+import { element, ground, sensorSupply, vsys } from "./ui/board/dom.js";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
-const button = (title) => Object.assign(element("button", title), { type: "button" });
-const accessible = (node, label) => node.setAttribute("aria-label", label);
-const sprite = (id, bounds, layers = [], style = "", size = spriteSize) => ({
-  icon(compact) {
-    const svg = document.createElementNS(svgNamespace, "svg");
-    svg.setAttribute("class", ["part-icon", style].filter(Boolean).join(" "));
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("viewBox", compact && bounds ? bounds : size);
-    for (const [name, css] of [["part-" + id], ...layers]) {
-      const glyph = document.createElementNS(svgNamespace, "use");
-      glyph.setAttribute("href", "#" + name);
-      if (css) glyph.classList.add(css);
-      svg.append(glyph);
-    }
-    return svg;
-  },
-});
+const button = (text, css) => Object.assign(element("button", text, css), { type: "button" });
+const sprite = (id, bounds, layers = [], style = "", size = spriteSize) => ({ id, bounds, layers, style, size });
 const spriteSize = "0 0 144 80";
 const artwork = {
   sensor: sprite("sensor", "22 3 100 74"),
@@ -37,7 +22,21 @@ const artwork = {
 };
 
 export function partIcon(kind, compact = false) {
-  return (Object.hasOwn(artwork, kind) ? artwork[kind] : sprite(kind)).icon(compact);
+  const { id, bounds, layers, style, size } = Object.hasOwn(artwork, kind) ? artwork[kind] : sprite(kind);
+  const svg = document.createElementNS(svgNamespace, "svg");
+  svg.classList.add("part-icon");
+  if (style) svg.classList.add(style);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", compact && bounds ? bounds : size);
+  function add(symbol, css) {
+    const node = document.createElementNS(svgNamespace, "use");
+    node.setAttribute("href", "#" + symbol);
+    if (css) node.classList.add(css);
+    svg.append(node);
+  }
+  add("part-" + id);
+  for (const layer of layers) add(...layer);
+  return svg;
 }
 
 export const rail = Object.freeze({
@@ -58,145 +57,47 @@ const supplyNames = new Map([
   [sensorSupply, "3V3"],
 ]);
 
-function decimalSetting(key, unit, title) {
-  const field = Object.assign(element("input"), {
-    type: "number",
-    min: "0",
-    step: "any",
-    placeholder: unit,
-    inputMode: "decimal",
-  });
-  return setting(key, title, field);
+const fields = new WeakMap();
+const settings = {
+  volts: { name: "volts", shared: true },
+  amps: { name: "amps" },
+  position: { name: "position" },
+  address: { name: "address" },
+  resistance: { name: "resistance" },
+  closed: { name: "closed", shared: true },
+};
+
+function register(field, setting) {
+  fields.set(field, setting);
+  field.dataset.setting = setting.name;
 }
-function setting(key, title, field) {
-  field.dataset.setting = key;
+
+export function editableSetting(field, shared) {
+  const setting = fields.get(field);
+  return !!setting && (!shared || !!setting.shared);
+}
+
+function labelled(title, field, setting) {
+  register(field, setting);
   const label = element("label", title);
   label.append(field);
   return label;
 }
-export function ratings(part, voltage, current) {
-  const box = element("div");
-  box.classList.add("ratings");
-  box.append(decimalSetting("volts", "V", voltage + " (V)"), decimalSetting("amps", "A", current + " (A)"));
-  part.insertBefore(box, part.querySelector(".terminal"));
-}
 
-class ComponentView {
-  constructor(part, name) {
-    this.part = part;
-    this.name = name;
-    this.heading = element("h3", name);
-    this.body = element("div");
-    this.body.className = "component";
-    this.grip = button("");
-    this.grip.className = "grip";
-    this.grip.dataset.ownArrows = "";
-    accessible(this.grip, name);
-    this.grip.append(partIcon(part.dataset.kind, true));
-    this.body.append(this.grip);
-    part.prepend(this.heading, this.body);
-  }
-  terminal(label) {
-    const node = button(label);
-    node.classList.add("terminal");
-    this.part.append(node);
-    return node;
-  }
-  port(label, pad, kind) {
-    const node = this.terminal(label);
-    node.dataset.kind = kind;
-    accessible(node, this.part.getAttribute("aria-label") + " " + label);
-    return { node, address: this.part.id + "-" + pad };
-  }
-  input(...args) {
-    const { node, address } = this.port(...args);
-    node.dataset.port = address;
-  }
-  output(...args) {
-    const { node, address } = this.port(...args);
-    node.dataset.source = address;
-  }
-  dcOutput() {
-    this.output("OUT +", "out", rail.external);
-    this.output("OUT −", "return", rail.negative);
-  }
-  supply() {
-    this.dcOutput();
-    this.input("GND", "common-ground", ground);
-    ratings(this.part, "Output", "Max");
-  }
-  splice(item) {
-    const conductor = item.rail;
-    this.part.dataset.rail = conductor;
-    this.heading.append(element("small", supplyNames.get(conductor) ?? conductor.toUpperCase()));
-    if (!item.signal) {
-      this.input("In", "input", conductor);
-      this.output("Through", "out", conductor);
-      return;
-    }
-    this.part.dataset.trunk = item.signal;
-    for (const title of ["Pico", "Device"]) this.terminal(title).dataset.through = item.signal;
-  }
-  adjustable() {
-    const toggle = this.grip;
-    toggle.classList.add("toggle");
-    toggle.dataset.setting = "closed";
-    toggle.ariaPressed = "false";
-    toggle.onclick = () => {
-      toggle.ariaPressed = String(toggle.ariaPressed !== "true");
-      toggle.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    this.input("IN +", "input", rail.external);
-    this.output("OUT +", "out", rail.external);
-  }
-  display({ addresses, width, height, model }) {
-    const select = element("select");
-    select.append(...addresses.map((value) => element("option", value)));
-    this.part.append(setting("address", "Address", select));
-    this.heading.title = model;
-    this.grip.append(Object.assign(element("canvas"), { className: "oled-pixels", hidden: true, width, height }));
-    this.input("VCC", "vcc", sensorSupply);
-    this.input("GND", "ground", ground);
-    this.input("SDA", "sda", rail.sda);
-    this.input("SCL", "scl", rail.scl);
-  }
-  wiper() {
-    const slider = Object.assign(element("input"), { type: "range" });
-    slider.dataset.setting = "position";
-    accessible(slider, "Wiper position");
-    this.part.append(decimalSetting("resistance", "kΩ", "Resistance (kΩ)"), slider);
-    this.input("3V3", "high", sensorSupply);
-    this.input("Wiper", "wiper", rail.analog);
-    this.input("GND", "ground", ground);
-  }
-  fan() {
-    this.input("1 GND", "fan-ground", rail.negative);
-    this.input("2 +V", "input", rail.external);
-    this.input("3 Tach", "tach", rail.tach);
-    this.input("4 PWM", "pwm", rail.pwm);
-    ratings(this.part, "Rated", "Draw");
-  }
-  converter() {
-    this.input("IN +", "input", rail.external);
-    this.input("IN −", "input-ground", rail.negative);
-    this.dcOutput();
-    ratings(this.part, "Output", "Max out");
-  }
-  finish() {
-    this.body.append(...this.part.querySelectorAll(".terminal"));
-    const controls = [...this.part.children].filter((node) =>
-      node.matches(".ratings,label,input,#sensor-settings,#sensor-instructions"),
-    );
-    if (!controls.length) return;
-    const editor = Object.assign(element("div"), { className: "part-settings", popover: "auto" });
-    const done = button("Done");
-    editor.append(element("strong", this.name), ...controls, done);
-    this.part.append(editor);
-    done.popoverTargetElement = editor;
-    done.popoverTargetAction = "hide";
-    this.grip.popoverTargetElement = editor;
-    accessible(this.grip, this.name + " settings");
-  }
+function decimal(title, unit, setting) {
+  const field = Object.assign(element("input"), {
+    type: "number",
+    min: 0,
+    step: "any",
+    placeholder: unit,
+    inputMode: "decimal",
+  });
+  return labelled(`${title} (${unit})`, field, setting);
+}
+export function ratings(part, voltage, current) {
+  const group = element("div", undefined, "ratings");
+  group.append(decimal(voltage, "V", settings.volts), decimal(current, "A", settings.amps));
+  part.insertBefore(group, part.querySelector(".terminal"));
 }
 
 export const picoParts = {
@@ -207,130 +108,231 @@ export const picoParts = {
   button: { name: "Momentary button" },
 };
 
-const splice = (name, branched) => ({
-  insertion: {
-    label: branched ? "Parallel branch" : name,
-    accepts: (conductor) => !branched || ![Signal.Tach, rail.analog].includes(conductor),
-  },
+const input = (label, pad, kind) => ({ label, pad, kind });
+const output = (label, pad, kind) => ({ label, pad, kind, source: true });
+const positive = input("IN +", "input", rail.external);
+const supply = output("OUT +", "out", rail.external);
+const back = output("OUT −", "return", rail.negative);
+const common = input("GND", "ground", ground);
+const powerInsertion = (label) => ({ label, accepts: (kind) => kind === rail.external });
+const powered = (name, title) => ({
   name,
-  inline: true,
-  build(view, item) {
-    view.splice(item);
-    if (branched) view.output("Branch", "branch", item.rail);
-  },
+  title,
+  terminals: [supply, back, input("GND", "common-ground", ground)],
+  setup: ({ part }) => ratings(part, "Output", "Max"),
+  measure: (reading) => reading.supply(),
 });
-const powerInsertion = (label) => ({ label, accepts: (conductor) => conductor === rail.external });
 const converter = (name, label, accepts, warning) => ({
-  insertion: powerInsertion(label),
-  oppositeTerminals: true,
   name,
-  build: (view) => view.converter(),
+  oppositeTerminals: true,
+  insertion: powerInsertion(label),
+  terminals: [positive, input("IN −", "input-ground", rail.negative), supply, back],
+  setup: ({ part }) => ratings(part, "Output", "Max out"),
   measure: (reading) => reading.conversion(accepts, warning),
 });
+function splice(name, branch) {
+  return {
+    name,
+    inline: true,
+    insertion: {
+      label: branch ? "Parallel branch" : name,
+      accepts: (kind) => !branch || (kind !== Signal.Tach && kind !== rail.analog),
+    },
+    setup({ part, heading }, { rail, signal }) {
+      part.dataset.rail = rail;
+      heading.append(element("small", supplyNames.get(rail) ?? rail.toUpperCase()));
+      if (signal) {
+        part.dataset.trunk = signal;
+        for (const label of ["Pico", "Device"]) {
+          const contact = button(label, "terminal");
+          contact.dataset.through = signal;
+          part.append(contact);
+        }
+      } else {
+        addTerminal(part, input("In", "input", rail));
+        addTerminal(part, output("Through", "out", rail));
+      }
+      if (branch) addTerminal(part, output("Branch", "branch", rail));
+    },
+  };
+}
 
 export const components = {
   series: splice("Series splice", false),
   parallel: splice("Parallel splice", true),
-  supply: { name: "Power supply", build: (view) => view.supply(), measure: (reading) => reading.supply() },
-  pd: {
-    name: "USB-C PD",
-    build(view) {
-      view.heading.title = "Negotiated output";
-      view.supply();
-    },
-    measure: (reading) => reading.supply(),
-  },
-  buck: converter("Buck converter", "Insert buck", (source, output) => source > output, "Buck output must be lower."),
+  supply: powered("Power supply"),
+  pd: powered("USB-C PD", "Negotiated output"),
+  buck: converter("Buck converter", "Insert buck", (source, result) => source > result, "Buck output must be lower."),
   boost: converter(
     "Boost converter",
     "Insert boost",
-    (source, output) => source < output,
+    (source, result) => source < result,
     "Boost output must be higher.",
   ),
   switch: {
+    name: "Slide switch",
     insertion: powerInsertion("Insert switch"),
     oppositeTerminals: true,
-    name: "Slide switch",
-    build: (view) => view.adjustable(),
+    terminals: [positive, supply],
+    setup({ grip }) {
+      register(grip, settings.closed);
+      grip.classList.add("toggle");
+      grip.ariaPressed = "false";
+      grip.onclick = () => {
+        grip.ariaPressed = String(grip.ariaPressed !== "true");
+        grip.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+    },
     measure: (reading) => reading.switch(),
   },
   oled: {
     name: "I²C OLED",
-    build: (view, item, model) => view.display(model),
+    terminals: [
+      input("VCC", "vcc", sensorSupply),
+      common,
+      input("SDA", Signal.Sda, rail.sda),
+      input("SCL", Signal.Scl, rail.scl),
+    ],
+    setup({ heading, grip, part }, item, { addresses, width, height, model }) {
+      heading.title = model;
+      const select = element("select");
+      for (const address of addresses) select.add(new Option(address, address));
+      part.append(labelled("Address", select, settings.address));
+      grip.append(Object.assign(element("canvas", undefined, "oled-pixels"), { hidden: true, width, height }));
+    },
     measure: (reading) => reading.display(),
     sample: (monitor, part) => monitor.display(part),
   },
   pot: {
     name: "Potentiometer",
-    build: (view) => view.wiper(),
+    terminals: [input("3V3", "high", sensorSupply), input("Wiper", "wiper", rail.analog), common],
+    setup({ part }) {
+      const slider = Object.assign(element("input"), { type: "range", ariaLabel: "Wiper position" });
+      register(slider, settings.position);
+      part.append(decimal("Resistance", "kΩ", settings.resistance), slider);
+    },
     measure: (reading) => reading.wiper(),
     sample: (monitor, part) => monitor.wiper(part),
   },
-  fan: { name: picoParts.fan.name, build: (view) => view.fan(), measure: (reading) => reading.fan() },
+  fan: {
+    name: picoParts.fan.name,
+    paletteName: "Extra fan",
+    terminals: [
+      input("1 GND", "fan-ground", rail.negative),
+      input("2 +V", "input", rail.external),
+      input("3 Tach", Signal.Tach, rail.tach),
+      input("4 PWM", Signal.Pwm, rail.pwm),
+    ],
+    setup: ({ part }) => ratings(part, "Rated", "Draw"),
+    measure: (reading) => reading.fan(),
+  },
 };
 
+const conductors = new Set(Object.values(rail));
+const signals = new Set(Object.values(Signal));
 export function validPart(item) {
-  if (
-    typeof item?.id !== "string" ||
-    !/^part-[0-9a-f-]+$/.test(item.id) ||
-    typeof item.kind !== "string" ||
-    !Object.hasOwn(components, item.kind)
-  )
-    return false;
-  const spec = components[item.kind];
-  if (item.rail === undefined) return !spec.inline && item.signal === undefined;
-  if (item.signal === undefined) {
-    if (!Object.values(rail).includes(item.rail)) return false;
-  } else if (item.signal !== item.rail || !Object.values(Signal).includes(item.signal)) return false;
-  return !!spec.insertion?.accepts(item.rail);
+  if (typeof item?.id !== "string" || !/^part-[0-9a-f-]+$/.test(item.id)) return false;
+  const { kind, rail, signal } = item;
+  if (typeof kind !== "string" || !Object.hasOwn(components, kind)) return false;
+  const spec = components[kind];
+  if (rail === undefined) return signal === undefined && !spec.inline;
+  const known = signal === undefined ? conductors.has(rail) : signal === rail && signals.has(signal);
+  return known && !!spec.insertion?.accepts(rail);
 }
 
-export function componentFor(part) {
-  const key = part?.dataset.kind;
-  if (Object.hasOwn(components, key)) return components[key];
-  if (Object.hasOwn(picoParts, key)) return picoParts[key];
+const parts = new WeakMap();
+export const componentFor = (part) => parts.get(part);
+
+function addTerminal(part, { label, pad, kind, source }) {
+  const contact = button(label, "terminal");
+  const address = part.id + "-" + pad;
+  contact.ariaLabel = part.ariaLabel + " " + label;
+  contact.dataset.kind = kind;
+  if (source) contact.dataset.source = address;
+  else contact.dataset.port = address;
+  part.append(contact);
 }
 
 export function addPartButton(kind, label, add) {
-  const control = button(label);
-  control.prepend(partIcon(kind));
-  control.onclick = add;
-  return control;
+  const node = button(label);
+  node.prepend(partIcon(kind));
+  node.onclick = add;
+  return node;
 }
+
 export function buildBody(part, name, item, model) {
-  const view = new ComponentView(part, name);
-  if (item) componentFor(part).build(view, item, model);
-  view.finish();
+  const kind = part.dataset.kind;
+  const spec = Object.hasOwn(components, kind) ? components[kind] : picoParts[kind];
+  parts.set(part, spec);
+  const heading = element("h3", name);
+  const grip = button("", "grip");
+  grip.dataset.ownArrows = "";
+  grip.ariaLabel = name;
+  grip.append(partIcon(kind, true));
+  const body = element("div", undefined, "component");
+  part.prepend(heading, body);
+  if (item) {
+    if (spec.title) heading.title = spec.title;
+    for (const terminal of spec.terminals ?? []) addTerminal(part, terminal);
+    spec.setup({ part, heading, grip }, item, model);
+  }
+  body.append(grip, ...part.querySelectorAll(".terminal"));
+  const controls = [...part.children].filter((child) =>
+    child.matches(".ratings,label,input,#sensor-settings,#sensor-instructions"),
+  );
+  if (!controls.length) return;
+  const panel = element("div", undefined, "part-settings");
+  panel.popover = "auto";
+  const done = button("Done");
+  done.popoverTargetAction = "hide";
+  grip.popoverTargetElement = done.popoverTargetElement = panel;
+  grip.ariaLabel = name + " settings";
+  panel.append(element("strong", name), ...controls, done);
+  part.append(panel);
 }
+
 export function makePart(item, remove, model) {
-  const spec = components[item.kind];
-  const root = Object.assign(element("section"), { id: item.id, className: "part extra" });
-  root.dataset.kind = item.kind;
-  accessible(root, spec.name);
-  buildBody(root, spec.name, item, model);
-  const erase = button("×");
-  accessible(erase, "Remove " + spec.name);
-  erase.className = "erase";
-  erase.onclick = () => remove(root);
-  root.append(Object.assign(element("p"), { className: "reading" }), erase);
-  return root;
+  const { name } = components[item.kind];
+  const part = Object.assign(element("section", undefined, "part extra"), { id: item.id, ariaLabel: name });
+  part.dataset.kind = item.kind;
+  buildBody(part, name, item, model);
+  const erase = button("×", "erase");
+  erase.ariaLabel = "Remove " + name;
+  erase.onclick = () => remove(part);
+  part.append(element("p", undefined, "reading"), erase);
+  return part;
 }
-function eachSetting(part, visit) {
-  for (const field of part.querySelectorAll("[data-setting]")) visit(field, field.dataset.setting);
+function* controls(part) {
+  for (const field of part.querySelectorAll("[data-setting]")) {
+    const setting = fields.get(field);
+    if (setting) yield [setting, field];
+  }
 }
 export function readSettings(part) {
-  const state = {};
-  eachSetting(part, (field, key) => {
-    state[key] = field.matches(".toggle") ? field.ariaPressed === "true" : field.value;
-  });
-  return state;
+  const values = {};
+  for (const [setting, field] of controls(part))
+    values[setting.name] = setting === settings.closed ? field.ariaPressed === "true" : field.value;
+  return values;
 }
 export function writeSettings(part, values) {
-  eachSetting(part, (field, key) => {
-    const stored = values?.[key];
-    if (field.matches(".toggle")) field.ariaPressed = String(stored === true);
-    else if (typeof stored === "string") field.value = stored;
-    else if (field instanceof HTMLSelectElement) field.selectedIndex = 0;
-    else field.value = "";
-  });
+  for (const [setting, field] of controls(part)) {
+    const stored = values?.[setting.name];
+    if (setting === settings.closed) field.ariaPressed = String(stored === true);
+    else if (typeof stored !== "string" && field instanceof HTMLSelectElement) field.selectedIndex = 0;
+    else field.value = typeof stored === "string" ? stored : "";
+  }
+}
+
+const builtIn = new Map([
+  ["fan-power", rail.external],
+  [vsys, rail.external],
+  ["fan-ground", rail.negative],
+  ["vdd", sensorSupply],
+]);
+export function powerType({ dataset }) {
+  if (dataset.source) return rail.negative;
+  return dataset.kind ?? builtIn.get(dataset.port) ?? ground;
+}
+export function inputFor(part, kind) {
+  return [...part.querySelectorAll("[data-port]")].find((port) => powerType(port) === kind);
 }

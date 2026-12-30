@@ -11,7 +11,7 @@ import { settings } from "../settings.js";
 import { wiringCatalog } from "../pico-wiring.js";
 import { requestBody } from "../../request-body.js";
 import { simulate } from "./pico-simulator.js";
-import { heartbeatRoute, reportRoutes, ReportReceiver } from "../../health/http.js";
+import { heartbeatRoute, reportRoutes, ReportReceiver } from "../../http/reports.js";
 import { decodeParam } from "../../http/router.js";
 import { Connectivity } from "./connectivity.js";
 

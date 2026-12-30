@@ -1,50 +1,41 @@
 import type { IncomingMessage } from "node:http";
-import { isIPv4, isIP } from "node:net";
+import { isIP, isIPv4 } from "node:net";
 import { TLSSocket } from "node:tls";
 import { isObject, parseJson } from "../json.js";
-
-export function fromLocalProxy({ socket }: IncomingMessage) {
-  const peer = socket.remoteAddress;
-  if (!peer) return false;
-  if (peer === "::1") return true;
-  const address = peer.replace(/^::ffff:/, "");
-  return address.startsWith("127.") && isIPv4(address);
-}
-
-/** Only a connection from the local proxy can supply visitor metadata. */
-function forwarded(request: IncomingMessage, header: "cf-connecting-ip" | "cf-visitor") {
-  if (!fromLocalProxy(request)) return;
-  const value = request.headers[header];
-  return typeof value === "string" ? value : undefined;
-}
-
-export function clientIP(request: IncomingMessage) {
-  const visitor = forwarded(request, "cf-connecting-ip");
-  return visitor && isIP(visitor) ? visitor : (request.socket.remoteAddress ?? "");
-}
-
-export function throughTunnel(request: IncomingMessage) {
-  return forwarded(request, "cf-connecting-ip") !== undefined;
-}
 
 export enum VisitorScheme {
   Plain = "http",
   Secure = "https",
 }
-export function visitorScheme(request: IncomingMessage): VisitorScheme | null {
-  const raw = forwarded(request, "cf-visitor");
-  if (!raw) return null;
-  try {
-    const metadata = parseJson(raw);
-    if (isObject(metadata)) {
-      const scheme = metadata["scheme"];
-      if (scheme === VisitorScheme.Plain || scheme === VisitorScheme.Secure) return scheme;
+export function fromLocalProxy(request: IncomingMessage) {
+  const address = request.socket.remoteAddress ?? "";
+  const v4 = address.replace(/^::ffff:/, "");
+  return address === "::1" || (isIPv4(v4) && v4.startsWith("127."));
+}
+function visitor(req: IncomingMessage) {
+  if (!fromLocalProxy(req)) return;
+  const address = req.headers["cf-connecting-ip"];
+  return typeof address === "string" ? address : undefined;
+}
+export function throughTunnel(req: IncomingMessage) {
+  return visitor(req) !== undefined;
+}
+export function clientIP(req: IncomingMessage) {
+  const address = visitor(req);
+  return address && isIP(address) ? address : (req.socket.remoteAddress ?? "");
+}
+export function visitorScheme(req: IncomingMessage) {
+  const metadata = req.headers["cf-visitor"];
+  if (typeof metadata === "string" && fromLocalProxy(req)) {
+    try {
+      const fields = parseJson(metadata);
+      if (isObject(fields)) return Object.values(VisitorScheme).find((s) => s === fields["scheme"]) ?? null;
+    } catch {
+      return null;
     }
-  } catch {
-    return null;
   }
   return null;
 }
 export function isHTTPS(req: IncomingMessage) {
-  return req.socket instanceof TLSSocket || visitorScheme(req) === VisitorScheme.Secure;
+  return visitorScheme(req) === VisitorScheme.Secure || req.socket instanceof TLSSocket;
 }

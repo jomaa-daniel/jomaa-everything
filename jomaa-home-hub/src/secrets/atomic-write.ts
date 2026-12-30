@@ -9,7 +9,6 @@ export async function replaceFile(target: string, text: string, check: () => voi
   const suffix = randomBytes(12).toString("hex");
   const path = join(dirname(target), `.${basename(target)}.${suffix}.tmp`);
   const draft = await open(path, "wx", 0o600);
-  let committed = false;
   try {
     try {
       check();
@@ -21,8 +20,8 @@ export async function replaceFile(target: string, text: string, check: () => voi
     }
     check();
     await rename(path, target);
-    committed = true;
-  } finally {
-    if (!committed) await rm(path, { force: true });
+  } catch (error) {
+    await rm(path, { force: true });
+    throw error;
   }
 }

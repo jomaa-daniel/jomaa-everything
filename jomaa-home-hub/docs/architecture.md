@@ -27,7 +27,21 @@ at home, because Matter only works on the local network.
   doesn't add it to a room.
 - **Login.** The hub exchanges valid credentials for a session token. The
   browser stores the session token in a cookie.
-- **Updates.** Clients poll state; the hub doesn't push.
+- **Updates.** Clients poll device state. Live I²C captures use server-sent events.
 - **Govee.** The hub uses Govee's cloud API.
 
 See [Web UI architecture](web-architecture.md) for the browser controllers, gateways, and request lifetimes.
+
+## Shared edits when both sites run
+
+The preview and production APIs register their own routes. Both read the same
+device catalog, decode requests in `http/layout.ts`, and send typed edits to
+`LayoutChanges`. Only startup attaches the two views. Neither application
+imports the other application's routes.
+
+The layout owner serializes changes to device types, assignments, rooms and
+Matter membership. It checks the caller again at the head of the queue and
+resolves the current inventory before writing. It prepares every attached view
+before publishing any of them. An unsuccessful edit leaves the queue available
+for the next request. Both sites also use one health store and the same
+credential checks in `http/reports.ts`.

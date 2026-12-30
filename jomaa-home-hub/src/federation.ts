@@ -1,73 +1,78 @@
-import { eventStream } from "./http/message.js";
-import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Homes, NodeError } from "./access/homes.js";
+import { once } from "node:events";
 import { DelegatedRequests } from "./access/delegation.js";
+import { Homes, NodeError } from "./access/homes.js";
 import type { Scope } from "./accounts.js";
 import { catalog, NodeMode, type NodeCatalog, type NodeConfig } from "./nodes.js";
+import { eventStream, withTimeout } from "./http/message.js";
 import { BodyLimitError } from "./request-body.js";
 export { delegationHeader } from "./access/delegation.js";
 export { NodeError };
-export const nodeQuery = "node";
 
-export function requestedNode(url: URL) {
-  const choices = url.searchParams.getAll(nodeQuery);
-  if (choices.length > 1) throw new NodeError(400, "Select one node");
-  return choices[0] ?? null;
+export const nodeQuery = "node";
+export function requestedNode({ searchParams }: URL) {
+  const [node, extra] = searchParams.getAll(nodeQuery);
+  if (extra !== undefined) throw new NodeError(400, "Select one node");
+  return node ?? null;
 }
 
-function setResponse(res: ServerResponse, response: Response, node: NodeConfig) {
-  res.statusCode = response.status;
-  const headers = response.headers;
-  for (const name of ["content-type", "retry-after", "content-range", "accept-ranges"]) {
+function destination(local: NodeConfig, remote: NodeConfig, req: IncomingMessage) {
+  if (local.mode !== NodeMode.Gateway || remote.mode !== NodeMode.Node || !remote.hostname)
+    throw new NodeError(403, "This node cannot forward requests");
+  const url = new URL(req.url ?? "/", "http://hub");
+  url.searchParams.delete(nodeQuery);
+  const path = url.pathname + url.search;
+  return { path, href: "https://" + remote.hostname + path };
+}
+
+function forwardHeaders(res: ServerResponse, node: NodeConfig, { status, headers }: Response) {
+  const allowed = ["content-type", "retry-after", "content-range", "accept-ranges"];
+  if (!headers.has("content-encoding")) allowed.push("content-length");
+  res.statusCode = status;
+  for (const name of allowed) {
     const value = headers.get(name);
     if (value !== null) res.setHeader(name, value);
   }
-  const length = headers.get("content-length");
-  if (length !== null && !headers.has("content-encoding")) res.setHeader("content-length", length);
-  res.setHeader("Cache-Control", "no-store");
-  res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Jomaa-Node", node.id);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
 }
 
 async function relay(
   response: Response,
   res: ServerResponse,
   node: NodeConfig,
-  remaining: number,
-  deadline: AbortSignal,
+  limit: number,
+  signal: AbortSignal,
   canContinue: () => boolean,
 ) {
-  if (response.status >= 300 && response.status < 400) {
-    await response.body?.cancel();
+  const { status, body } = response;
+  if (status >= 300 && status < 400) {
+    await body?.cancel();
     throw new NodeError(502, "Node returned a redirect");
   }
-  setResponse(res, response, node);
-  if (response.body) {
-    const events = response.headers.get("content-type")?.split(";")[0] === eventStream.contentType;
-    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
-    try {
-      for (;;) {
-        const packet = await reader.read();
-        if (packet.done) break;
-        if (events && !canContinue()) {
-          res.end(eventStream.denied);
-          return;
-        }
-        remaining -= packet.value.byteLength;
-        if (remaining < 0) throw new NodeError(502, "Node response too large");
-        if (!res.write(packet.value)) await once(res, "drain", { signal: deadline });
+  forwardHeaders(res, node, response);
+  const type = response.headers.get("content-type")?.split(";", 1)[0];
+  const events = type === eventStream.contentType;
+  let size = 0;
+  if (body) {
+    const packets: AsyncIterable<Uint8Array> = body;
+    for await (const packet of packets) {
+      if (events && !canContinue()) {
+        res.end(eventStream.denied);
+        return;
       }
-    } finally {
-      await reader.cancel().catch(() => undefined);
+      size += packet.byteLength;
+      if (size > limit) throw new NodeError(502, "Node response too large");
+      if (!res.write(packet)) await once(res, "drain", { signal });
     }
   }
   res.end();
 }
 
 export class Federation extends Homes {
+  readonly #delegations: DelegatedRequests;
   now: () => number = Date.now;
-  readonly #requests: DelegatedRequests;
   constructor(
     config: NodeCatalog = catalog,
     node = config.defaultNode,
@@ -75,11 +80,11 @@ export class Federation extends Homes {
     private readonly transport: typeof fetch = fetch,
   ) {
     super(config, node);
-    this.#requests = new DelegatedRequests(config, keys, () => this.now());
-    if (this.local.enabled && this.local.mode === NodeMode.Node) this.#requests.checkProvisioned(this.local);
+    this.#delegations = new DelegatedRequests(config, keys, () => this.now());
+    if (this.local.mode === NodeMode.Node && this.local.enabled) this.#delegations.checkProvisioned(this.local);
   }
   authenticate(req: IncomingMessage, scope: Scope) {
-    return this.#requests.verify(req, this.local, scope);
+    return this.#delegations.verify(req, this.local, scope);
   }
   async forward(
     req: IncomingMessage,
@@ -90,27 +95,20 @@ export class Federation extends Homes {
     canContinue: () => boolean,
     responseLimit = this.config.transport.maxResponseBytes,
   ) {
-    if (this.local.mode !== NodeMode.Gateway || node.mode !== NodeMode.Node || !node.hostname)
-      throw new NodeError(403, "This node cannot forward requests");
-    const url = new URL(req.url ?? "/", "http://hub");
-    url.searchParams.delete(nodeQuery);
-    const path = url.pathname + url.search;
-    const init = await this.#requests.outgoing(req, node, scope, path);
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.transport.requestTimeoutSeconds * 1000)]);
+    const { path, href } = destination(this.local, node, req);
+    const request = await this.#delegations.outgoing(req, node, scope, path);
+    const deadline = withTimeout(signal, this.config.transport.requestTimeoutSeconds * 1000);
     try {
-      const response = await this.transport("https://" + node.hostname + path, {
-        ...init,
-        redirect: "manual",
-        signal: deadline,
-      });
-      await relay(response, res, node, responseLimit, deadline, canContinue);
-    } catch (error) {
+      const remote = await this.transport(href, { ...request, redirect: "manual", signal: deadline });
+      await relay(remote, res, node, responseLimit, deadline, canContinue);
+    } catch (reason) {
       if (res.headersSent) {
         res.destroy();
         return;
       }
-      if (error instanceof NodeError || error instanceof BodyLimitError) throw error;
-      throw new NodeError(deadline.aborted ? 504 : 502, "Node request failed");
+      if (reason instanceof NodeError || reason instanceof BodyLimitError) throw reason;
+      const status = deadline.aborted ? 504 : 502;
+      throw new NodeError(status, "Node request failed");
     }
   }
 }

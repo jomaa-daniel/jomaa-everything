@@ -12,13 +12,13 @@ import { Sessions } from "./access/sessions.js";
 import { Dispatch } from "./access/policy.js";
 import { Router } from "./http/router.js";
 import { listener } from "./http/listener.js";
-import { DeviceCatalog } from "./layout/catalog.js";
+
 import { LayoutChanges } from "./layout/changes.js";
 import { AccountRoutes } from "./features/accounts.js";
 import { CameraRoutes } from "./features/cameras.js";
 import { ImageRoutes } from "./features/images.js";
 import { LightRoutes } from "./features/lights.js";
-import { Management } from "./features/management.js";
+import { managementRoutes } from "./features/management.js";
 import { MatterRoutes } from "./features/matter.js";
 import { PageRoutes } from "./features/pages.js";
 import { SecretsRoutes, type SecretsAdmin } from "./features/secrets.js";
@@ -39,7 +39,7 @@ export interface ApiServices {
 
 /** One dependency graph and one route table per listener. */
 export class Api {
-  readonly management: Management;
+  readonly management: LayoutChanges;
   readonly handle: ReturnType<typeof listener>;
   constructor(
     hub: Hub,
@@ -51,24 +51,22 @@ export class Api {
     services: ApiServices,
     federation = new Federation(),
   ) {
-    const { health, organization, cameras, secrets, picos, layoutPath } = services;
-    const catalog = new DeviceCatalog(hub, matter, health, organization);
-    const layout = new LayoutChanges(hub, matter, catalog, organization, layoutPath, log);
+    const { health, cameras, secrets, picos, organization, layoutPath } = services;
+    const management = (this.management = new LayoutChanges(hub, matter, health, organization, layoutPath, log));
     const sessions = new Sessions(accounts, log, federation, password);
     const router = new Router();
-    this.management = new Management(catalog, layout, log);
+    managementRoutes(router, management, log);
     const features = [
       sessions,
       new PageRoutes(matter, clicks),
       new AccountRoutes(accounts, federation, log),
       new SecretsRoutes(sessions, secrets, log),
       new CameraRoutes(cameras ?? null, federation),
-      this.management,
       new LightRoutes(hub, log),
-      new MatterRoutes(matter, hub, this.management),
+      new MatterRoutes(matter, hub, management),
       new ImageRoutes(picos, health),
       new BoardShares(accounts, federation),
-      new HealthHttp(health, catalog, log.with({ component: "device-health" })),
+      new HealthHttp(health, management.catalog, log.with({ component: "device-health" })),
     ];
     for (const feature of features) feature.register(router);
 

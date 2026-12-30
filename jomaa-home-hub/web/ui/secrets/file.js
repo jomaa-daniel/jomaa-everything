@@ -1,52 +1,59 @@
-/** One editor per allowlisted file. Reveals belong to the current listing only. */
 export class SecretFile {
-  #changes = new Map();
-  #reveals = new Map();
-  #summary;
-  #editing;
-  constructor(summary) {
-    this.#summary = summary;
-  }
+  #name;
+  #exists;
+  #saved;
   get name() {
-    return this.#summary.file;
+    return this.#name;
   }
   get exists() {
-    return this.#summary.exists;
+    return this.#exists;
+  }
+  #drafts = new Map();
+  #revealed = new Map();
+  #editing;
+  constructor(summary) {
+    this.#name = summary.file;
+    this.refresh(summary);
+  }
+  refresh({ exists, keys }) {
+    this.#exists = exists;
+    this.#saved = new Map(keys.map((entry) => [entry.key, entry]));
+    this.#revealed.clear();
+    this.cancel();
   }
   get count() {
-    return this.#changes.size;
+    return this.#drafts.size;
   }
   get entries() {
-    const saved = new Map(this.#summary.keys.map((item) => [item.key, item]));
-    const keys = new Set([...saved.keys(), ...this.#changes.keys()]);
-    return [...keys].map((key) => ({
+    const names = new Set([...this.#saved.keys(), ...this.#drafts.keys()]);
+    return Array.from(names, (key) => ({
       key,
-      summary: saved.get(key),
-      change: this.#changes.get(key),
-      editing: key === this.#editing,
-      shown: this.#reveals.get(key),
+      summary: this.#saved.get(key),
+      change: this.#drafts.get(key),
+      editing: this.#editing === key,
+      shown: this.#revealed.get(key),
     }));
   }
   get changes() {
-    return [...this.#changes.values()];
+    return Array.from(this.#drafts.values());
   }
-  matches(changes) {
-    return changes.length === this.count && changes.every((change) => this.#changes.get(change.key) === change);
+  matches(sent) {
+    return sent.length === this.count && sent.every((change) => this.#drafts.get(change.key) === change);
   }
-  acknowledge(changes) {
-    for (const change of changes) {
-      if (this.#changes.get(change.key) === change) this.#changes.delete(change.key);
+  acknowledge(sent) {
+    for (const change of sent) {
+      if (this.#drafts.get(change.key) === change) this.#drafts.delete(change.key);
       this.hide(change.key);
     }
   }
   canReveal(key) {
-    return this.exists && !this.#changes.has(key) && this.#summary.keys.some((entry) => entry.key === key);
+    return this.exists && this.#saved.has(key) && !this.#drafts.has(key);
   }
   show(key, value) {
-    this.#reveals.set(key, value);
+    if (this.canReveal(key)) this.#revealed.set(key, value);
   }
   hide(key) {
-    this.#reveals.delete(key);
+    this.#revealed.delete(key);
   }
   edit(key) {
     this.#editing = key;
@@ -54,34 +61,31 @@ export class SecretFile {
   cancel() {
     this.#editing = undefined;
   }
-  keep(key, value) {
-    this.#changes.set(key, Object.freeze({ key, value }));
+  #stage(change) {
+    this.#drafts.set(change.key, Object.freeze(change));
     this.cancel();
+  }
+  keep(key, value) {
+    this.#stage({ key, value });
   }
   remove(key) {
-    this.#changes.set(key, Object.freeze({ key, delete: true }));
-    this.cancel();
+    this.#stage({ key, delete: true });
   }
   undo(key) {
-    this.#changes.delete(key);
+    this.#drafts.delete(key);
     this.cancel();
   }
   discard() {
-    this.#changes.clear();
-    this.cancel();
-  }
-  refresh(summary) {
-    this.#summary = summary;
-    this.#reveals.clear();
+    this.#drafts.clear();
     this.cancel();
   }
   add(key, value) {
-    if (this.#summary.keys.some((entry) => entry.key === key) || this.#changes.has(key)) return false;
+    if (this.#saved.has(key) || this.#drafts.has(key)) return false;
     this.keep(key, value);
     return true;
   }
   close() {
     this.discard();
-    this.#reveals.clear();
+    this.#revealed.clear();
   }
 }

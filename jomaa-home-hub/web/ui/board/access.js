@@ -1,67 +1,58 @@
+import { bindLogin, mountPage } from "../dom.js";
 import { $, notice, denied } from "./dom.js";
 import { permissions } from "../access.js";
 import { RequestScope } from "/home/request-scope.js";
 
 export function bindAccess(client, page, link) {
-  const locationUrl = new URL(location.href);
-  const node = locationUrl.searchParams.get("node");
-  const requested = locationUrl.searchParams.get("board");
+  const params = new URLSearchParams(location.search);
+  const node = params.get("node"),
+    requested = params.get("board");
   if (node !== null) {
-    const url = new URL(link.href);
-    url.searchParams.set("node", node);
-    link.href = url;
+    const destination = new URL(link.href);
+    destination.searchParams.set("node", node);
+    link.href = destination.href;
   }
-  const authentication = new RequestScope().operation();
-  function clear() {
-    authentication.cancel();
+  const auth = new RequestScope().operation();
+  const login = $("login-section"),
+    logout = $("logout");
+  function close() {
+    auth.cancel();
     page.close();
-    link.hidden = true;
-    $("login-section").hidden = false;
-    $("logout").hidden = true;
+    login.hidden = false;
+    logout.hidden = link.hidden = true;
   }
-  function failed(error, close = false) {
-    if (close || denied(error)) clear();
+  function fail(error, fatal = false) {
+    if (fatal || denied(error)) close();
     notice(error.message, true);
   }
-  function start(credentials) {
-    return authentication.run(
+  function open(credentials) {
+    return auth.run(
       async (signal) => {
-        if (credentials) {
-          await client.login(credentials, signal);
-          if (signal.aborted) return;
-          $("password").value = "";
-        }
-        return client.session(signal);
+        if (credentials) await client.login(credentials, signal);
+        if (!signal.aborted) return client.session(signal);
       },
-      ({ owner, scopes, username }, request) => {
-        $("login-section").hidden = true;
-        $("logout").hidden = false;
-        const { health: edit, shared } = permissions({ owner, scopes });
-        return page.open({ owner, username, node, requested, edit, shared }, failed, request);
+      (session, request) => {
+        const { username, owner } = session;
+        const { health: edit, shared } = permissions(session);
+        login.hidden = true;
+        logout.hidden = false;
+        return page.open({ username, owner, edit, shared, node, requested }, fail, request);
       },
-      (error) => failed(error, true),
+      (error) => fail(error, true),
     );
   }
-  $("login-form").onsubmit = (event) => {
-    event.preventDefault();
-    const username = $("username").value.trim();
-    void start({ ...(username && { username }), password: $("password").value });
+  logout.onclick = () => {
+    if (!page.canLeave("Discard unsaved connection changes and sign out?")) return;
+    return auth.run(
+      (signal) => client.logout(signal),
+      () => {
+        page.forget();
+        close();
+        notice("Signed out.");
+      },
+      fail,
+    );
   };
-  $("logout").onclick = () => {
-    if (page.canLeave())
-      void authentication.run(
-        (signal) => client.logout(signal),
-        () => {
-          page.forget();
-          clear();
-          notice("Signed out.");
-        },
-        failed,
-      );
-  };
-  window.addEventListener("pagehide", clear);
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) void start();
-  });
-  void start();
+  bindLogin(open);
+  mountPage(() => open(), close);
 }

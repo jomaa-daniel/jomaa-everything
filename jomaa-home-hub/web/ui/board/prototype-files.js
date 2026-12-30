@@ -1,85 +1,86 @@
 import { $, element, say } from "./prototype-dom.js";
+
 function download(filename, type, data) {
-  const link = Object.assign(element("a"), {
-    download: filename,
-    href: URL.createObjectURL(new Blob([data], { type })),
-  });
+  const anchor = element("a");
+  anchor.download = filename;
+  const url = URL.createObjectURL(new Blob([data], { type }));
   try {
-    link.click();
+    anchor.href = url;
+    anchor.click();
   } finally {
-    URL.revokeObjectURL(link.href);
+    URL.revokeObjectURL(url);
   }
 }
 
-function lengths(model, geometry) {
-  const rows = [["Signal", "From", "To", "Route (mm)", "Cut (mm)", "Basis", "Label", "Color", "Voltage (V)"]];
-  const {
-    grid: { pitchMillimeters },
-    wireLengths: { allowanceMillimeters },
-  } = model.config;
-  for (const [index, wire] of model.drawing.wires.entries()) {
-    const label = wire.label ?? "";
-    const measured = geometry.measurements(wire, index);
-    rows.push([
-      model.nets[wire.signal].label,
-      geometry.name(wire.from),
-      geometry.name(wire.to),
-      measured?.route.toFixed(1) ?? "",
-      measured?.cut ?? "",
-      measured
-        ? `Estimated at ${pitchMillimeters} mm pitch · ${allowanceMillimeters} mm added per wire`
-        : "Measure installed off-board lead",
-      /^[\s]*[=+@-]/.test(label) ? "'" + label : label,
-      geometry.colorFor(wire),
-      wire.voltage ?? "",
-    ]);
-  }
-  const quote = (value) => '"' + String(value).replaceAll('"', '""') + '"';
-  return rows.map((row) => row.map(quote).join(",")).join("\r\n");
+function csv(values) {
+  return values.map((value) => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
 }
+function lengths(model, geometry) {
+  const { grid, wireLengths } = model.config;
+  const basis = `Estimated at ${grid.pitchMillimeters} mm pitch · ${wireLengths.allowanceMillimeters} mm added per wire`;
+  const headings = ["Signal", "From", "To", "Route (mm)", "Cut (mm)", "Basis", "Label", "Color", "Voltage (V)"];
+  const records = model.drawing.wires.map((wire, index) => {
+    const { signal, from, to, label = "", voltage } = wire;
+    const measured = geometry.measurements(wire, index);
+    const text = /^\s*[=+@-]/.test(label) ? "'" + label : label;
+    return csv([
+      model.nets[signal].label,
+      geometry.name(from),
+      geometry.name(to),
+      measured?.route.toFixed(1),
+      measured?.cut,
+      measured ? basis : "Measure installed off-board lead",
+      text,
+      geometry.colorFor(wire),
+      voltage,
+    ]);
+  });
+  return [csv(headings), ...records].join("\r\n");
+}
+
 export function prototypeFiles(storage, model, geometry) {
-  return {
-    load() {
+  function bind(on, signal, replace) {
+    const input = $("file");
+    let pending;
+    on($("import"), "click", () => input.click());
+    on(input, "change", async () => {
+      const [file] = input.files;
+      input.value = "";
+      if (!file) return;
+      const { drawing } = model;
+      const read = file.text();
+      pending = read;
+      const active = () => !signal.aborted && pending === read && model.drawing === drawing;
       try {
-        const saved = localStorage.getItem(storage);
-        if (saved !== null) model.replace(JSON.parse(saved));
-      } catch {
-        say("The saved layout could not be opened. The starter board is displayed.", true);
+        const text = await read;
+        if (active()) replace(() => model.replace(JSON.parse(text)), "Layout imported.");
+      } catch (error) {
+        if (active()) say(error.message, true);
+      } finally {
+        if (pending === read) pending = undefined;
       }
-    },
-    save() {
-      try {
-        localStorage.setItem(storage, JSON.stringify(model.drawing));
-      } catch {
-        say("Browser storage is unavailable. Export this layout to keep it.", true);
-      }
-    },
-    bind(on, signal, replace) {
-      let pending;
-      on($("import"), "click", () => $("file").click());
-      on($("file"), "change", async () => {
-        const file = $("file").files[0];
-        $("file").value = "";
-        if (!file) return;
-        pending = file;
-        const before = model.drawing;
-        const current = () => !signal.aborted && pending === file && before === model.drawing;
-        try {
-          const next = JSON.parse(await file.text());
-          if (!current()) return;
-          replace(() => model.replace(next), "Layout imported.");
-        } catch (error) {
-          if (current()) say(error.message, true);
-        } finally {
-          if (pending === file) pending = undefined;
-        }
-      });
-      on($("export"), "click", () =>
-        download("prototype-board.json", "application/json", JSON.stringify(model.drawing, null, 2)),
-      );
-      on($("wire-lengths"), "click", () =>
-        download("prototype-wire-lengths.csv", "text/csv;charset=utf-8", lengths(model, geometry)),
-      );
-    },
-  };
+    });
+    on($("export"), "click", () =>
+      download("prototype-board.json", "application/json", JSON.stringify(model.drawing, null, 2)),
+    );
+    on($("wire-lengths"), "click", () =>
+      download("prototype-wire-lengths.csv", "text/csv;charset=utf-8", lengths(model, geometry)),
+    );
+  }
+  function load() {
+    try {
+      const json = localStorage.getItem(storage);
+      if (json !== null) model.replace(JSON.parse(json));
+    } catch {
+      say("The saved layout could not be opened. The starter board is displayed.", true);
+    }
+  }
+  function save() {
+    try {
+      localStorage.setItem(storage, JSON.stringify(model.drawing));
+    } catch {
+      say("Browser storage is unavailable. Export this layout to keep it.", true);
+    }
+  }
+  return { load, save, bind };
 }

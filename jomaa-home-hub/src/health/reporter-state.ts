@@ -6,11 +6,14 @@ export enum ReporterState {
   Revoked = "revoked",
 }
 
-export function reporterState(value: unknown) {
-  const state = Object.values(ReporterState).find((item) => item === value);
-  if (!state) throw new Error("Invalid reporter status");
-  return state;
+function decode<T extends string>(states: readonly T[], message: string) {
+  return (value: unknown) => {
+    const known = states.find((state) => state === value);
+    if (known === undefined) throw new Error(message);
+    return known;
+  };
 }
+export const reporterState = decode(Object.values(ReporterState), "Invalid reporter status");
 
 type Reporter = { status: `${ReporterState}` };
 export function online(device: Reporter) {
@@ -27,8 +30,4 @@ export enum CloudConnection {
   Unknown = "unknown",
 }
 
-export function cloudConnection(value: unknown) {
-  const state = Object.values(CloudConnection).find((item) => item === value);
-  if (!state) throw new Error("Invalid cloud connection");
-  return state;
-}
+export const cloudConnection = decode(Object.values(CloudConnection), "Invalid cloud connection");

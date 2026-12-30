@@ -5,7 +5,7 @@ import { Group } from "../group.js";
 import { GoveeLight, type GoveeClient } from "../govee.js";
 import { MatterLight } from "../matter/light.js";
 import type { MatterNodes } from "../matter/nodes.js";
-import type { DeviceTarget, RoomTarget, Target } from "../hub.js";
+import type { RoomTarget, Target } from "../hub.js";
 
 export class NotFoundError extends Error {
   constructor() {
@@ -24,87 +24,93 @@ function roomTarget(room: Group): RoomTarget {
   return { ...description(room), kind: roomKind, members: room.members.map((member) => member.id) };
 }
 
-/** Registration indexes each role while the concrete driver is known. Reads use the device's current state. */
-export class TargetGraph {
-  readonly #items = new Map<string, { device: Device; describe: () => Target }>();
-  readonly #rooms = new Map<string, Group>();
-  readonly #matter = new Map<string, number>();
-  readonly #cloud = new Map<GoveeLight, () => DeviceTarget>();
+type Entry = DeviceBinding | [typeof roomKind, Group];
 
+function describe([kind, device]: Entry): Target {
+  return kind === roomKind ? roomTarget(device) : { ...description(device), kind };
+}
+
+/** Each registered target retains its driver and position in the layout. */
+export class TargetGraph {
+  #items = new Map<string, Entry>();
   static build(config: Config, govee: GoveeClient, matter: MatterNodes) {
     const graph = new TargetGraph();
     for (const endpoint of config.devices) {
       if (endpoint.driver === Driver.Govee) graph.register(endpoint.driver, new GoveeLight(govee, endpoint));
       else graph.register(endpoint.driver, new MatterLight(matter, endpoint));
     }
-    for (const { id, name, members } of config.rooms)
-      graph.addRoom(
-        new Group(
-          id,
-          name,
-          members.map((key) => graph.require(key)),
-        ),
-      );
+    for (const { id, name, members } of config.rooms) {
+      const devices = members.map((key) => graph.require(key));
+      graph.addRoom(new Group(id, name, devices));
+    }
     return graph;
   }
-  #insert(device: Device, describe: () => Target) {
-    if (this.#items.has(device.id)) throw new Error(`duplicate id ${JSON.stringify(device.id)}`);
-    this.#items.set(device.id, { device, describe });
+  #insert(entry: Entry) {
+    const { id } = entry[1];
+    if (this.#items.has(id)) throw new Error(`duplicate id ${JSON.stringify(id)}`);
+    this.#items.set(id, entry);
   }
-  register(...[kind, device]: DeviceBinding) {
-    const describe = () => ({ ...description(device), kind });
-    this.#insert(device, describe);
-    if (kind === Driver.Govee) this.#cloud.set(device, describe);
-    if (kind === Driver.Matter) this.#matter.set(device.id, device.nodeId);
+  register(...entry: DeviceBinding) {
+    this.#insert(entry);
   }
-  addRoom(group: Group) {
-    this.#insert(group, () => roomTarget(group));
-    this.#rooms.set(group.id, group);
+  addRoom(room: Group) {
+    this.#insert([roomKind, room]);
   }
   get(id: string) {
-    return this.#items.get(id)?.device ?? null;
+    return this.#items.get(id)?.[1] ?? null;
   }
   require(id: string) {
-    const device = this.get(id);
-    if (!device) throw new NotFoundError();
-    return device;
+    const target = this.get(id);
+    if (!target) throw new NotFoundError();
+    return target;
   }
   list() {
-    return Array.from(this.#items.values(), (item) => item.describe());
+    return Array.from(this.#items.values(), describe);
+  }
+  #groups() {
+    const rooms: Group[] = [];
+    for (const [kind, device] of this.#items.values()) if (kind === roomKind) rooms.push(device);
+    return rooms;
   }
   rooms() {
-    return Array.from(this.#rooms.values(), roomTarget);
+    return this.#groups().map(roomTarget);
   }
   cloudLights() {
-    return Array.from(this.#cloud, ([device, describe]) => ({ device, target: describe() }));
+    return Array.from(this.#items.values()).flatMap(([kind, device]) =>
+      kind === Driver.Govee ? [{ device, target: { ...description(device), kind } }] : [],
+    );
   }
-  #direct(matches: (id: string) => boolean) {
-    return Array.from(this.#rooms.values())
-      .filter((room) => room.members.some((member) => matches(member.id)))
+  #onNode(nodeId: number) {
+    return ({ id }: Device) => {
+      const entry = this.#items.get(id);
+      return entry?.[0] === Driver.Matter && entry[1].nodeId === nodeId;
+    };
+  }
+  #direct(matches: (device: Device) => boolean) {
+    return this.#groups()
+      .filter((room) => room.members.some(matches))
       .map((room) => room.id);
   }
   directGroupsForMatter(nodeId: number) {
-    return this.#direct((id) => this.#matter.get(id) === nodeId);
+    return this.#direct(this.#onNode(nodeId));
   }
   directGroupsForTarget(id: string) {
-    return this.#direct((key) => key === id);
+    return this.#direct((device) => device.id === id);
   }
   groupsForMatter(nodeId: number) {
-    return this.#names((room) => room.leaves().some((light) => this.#matter.get(light.id) === nodeId));
-  }
-  #names(includes: (group: Group) => boolean) {
-    return Array.from(this.#rooms.values())
-      .filter(includes)
+    const matches = this.#onNode(nodeId);
+    return this.#groups()
+      .filter((room) => room.leaves().some(matches))
       .map((room) => room.name);
   }
   groupNames(ids: readonly string[]) {
-    const chosen = new Set(ids);
-    const includes = (room: Group): boolean =>
-      chosen.has(room.id) ||
-      room.members.some(({ id }) => {
-        const group = this.#rooms.get(id);
-        return group !== undefined && includes(group);
-      });
-    return this.#names(includes);
+    const selected = new Set(ids);
+    const included = ({ id }: Device): boolean => {
+      const entry = this.#items.get(id);
+      return entry?.[0] === roomKind && (selected.has(id) || entry[1].members.some(included));
+    };
+    return this.#groups()
+      .filter(included)
+      .map((room) => room.name);
   }
 }

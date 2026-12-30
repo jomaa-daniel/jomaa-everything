@@ -1,64 +1,68 @@
-/** All work started by an owner page belongs to its current session. */
 export class OwnerSession {
+  #active;
+  #auth;
   #scope;
   #client;
   #view;
-  #page;
-  #access;
   constructor(client, scope, view) {
-    this.#scope = scope;
     this.#client = client;
+    this.#scope = scope;
+    this.#auth = scope.operation();
     this.#view = view;
-    this.#access = scope.operation();
   }
   close() {
+    const active = this.#active;
+    this.#active = undefined;
     this.#scope.reset();
-    this.#page?.close();
-    this.#page = undefined;
+    active?.close();
     this.#view.signedOut();
   }
   open(page, login) {
     this.close();
-    this.#view.loading();
-    return this.#access.run(
-      async (signal, request) => {
-        if (login) await this.#client.login(login, signal);
-        if (request.isCurrent()) return this.#client.session(signal);
+    const { session, login: authenticate } = this.#client;
+    const view = this.#view;
+    view.loading();
+    return this.#auth.run(
+      async (signal) => {
+        if (login) await authenticate(login, signal);
+        signal.throwIfAborted();
+        return session(signal);
       },
-      async (session, request) => {
-        if (session.owner !== true) return this.#view.restricted();
-        this.#page = page;
+      async ({ owner }, request) => {
+        if (owner !== true) return view.restricted();
+        this.#active = page;
         await page.load();
-        if (request.isCurrent()) this.#view.ready();
+        if (request.isCurrent()) view.ready();
       },
       (error) => {
         this.close();
-        if (login || error.status !== 401) this.#view.error(error);
+        if (login || error.status !== 401) view.error(error);
       },
     );
   }
+  #reject(error, report = this.#view.error) {
+    return error.status === 401 ? this.close() : report(error);
+  }
   signOut() {
-    return this.#access.run(
+    return this.#auth.run(
       this.#client.logout,
       () => this.close(),
       (error) => this.#reject(error),
     );
   }
-  #reject(error, reject = this.#view.error) {
-    if (error.status === 401) this.close();
-    else return reject(error);
-  }
   operation() {
-    const { run, cancel } = this.#scope.operation();
+    const operation = this.#scope.operation();
+    const request = (signal) => (path, options) => this.#client.request(path, { ...options, signal });
     return {
-      cancel,
-      run: (request, accept, reject) =>
-        this.#page &&
-        run(
-          (signal) => request((path, options) => this.#client.request(path, { ...options, signal })),
+      cancel: operation.cancel,
+      run: (send, accept, fail) => {
+        if (!this.#active) return;
+        return operation.run(
+          (signal) => send(request(signal)),
           accept,
-          (error) => this.#reject(error, reject),
-        ),
+          (error) => this.#reject(error, fail),
+        );
+      },
     };
   }
 }

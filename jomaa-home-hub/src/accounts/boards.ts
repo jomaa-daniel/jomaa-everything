@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { AccountError, ScopeId } from "./access.js";
+import { Grants } from "./grants.js";
 import type { Invitations } from "./invitations.js";
 
 /** Board snapshots are immutable and ownership transfers only during signup. */
@@ -12,9 +13,7 @@ export class BoardShares {
   ) {}
   create(node: string, username: string | null, snapshot: string) {
     const invitation = username === null ? this.invites.issue([{ node, scopes: [ScopeId.Pico] }]) : null;
-    if (username !== null) {
-      this.db.prepare("INSERT OR IGNORE INTO account_grants VALUES (?,?,?)").run(username, node, ScopeId.Pico);
-    }
+    if (username !== null) Grants.shareBoard(this.db, username, node);
     const id = randomBytes(16).toString("hex");
     this.db
       .prepare("INSERT INTO pico_boards VALUES (?,?,?,?,?)")
@@ -44,6 +43,6 @@ export class BoardShares {
     const row = this.db.prepare("SELECT invite_id,username FROM pico_boards WHERE id=?").get(id);
     if (!row) throw new AccountError(404, "Board not found");
     if (row["username"] === null) this.invites.revokeInvite(String(row["invite_id"]));
-    this.db.prepare("DELETE FROM pico_boards WHERE id=?").run(id);
+    else this.db.prepare("DELETE FROM pico_boards WHERE id=?").run(id);
   }
 }

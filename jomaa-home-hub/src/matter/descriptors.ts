@@ -30,53 +30,52 @@ const sensorClusters = new Map<number, string>([
 ]);
 
 /** A node can advertise capabilities through its descriptors or through individual endpoint reports. */
-class NodeCapabilities {
-  readonly #clusters = new Set<number>();
-  readonly #attributes = new Map<number, Set<number>>();
-  readonly types = new Set<number>();
-  readonly lights: number[] = [];
-  constructor(node: MatterNode) {
-    for (const [path, value] of Object.entries(node.attributes)) {
-      const match = /^(0|[1-9]\d*)\/(\d+)\/(\d+)$/.exec(path);
-      if (!match) continue;
-      const endpoint = Number(match[1]),
-        cluster = Number(match[2]),
-        attribute = Number(match[3]);
-      this.#clusters.add(cluster);
-      if (cluster === 29 && Array.isArray(value)) this.descriptor(attribute, value);
-      if (!endpoint) continue;
-      const present = this.#attributes.get(cluster) ?? new Set<number>();
-      present.add(attribute);
-      this.#attributes.set(cluster, present);
-      if (cluster === Cluster.Power && attribute === 0 && typeof value === "boolean") this.lights.push(endpoint);
+function capabilities(attributes: MatterNode["attributes"]) {
+  const clusters = new Set<number>();
+  const types = new Set<number>();
+  const lights: number[] = [];
+  let power = false,
+    level = false;
+  const colors = new Set<number>();
+  for (const [path, value] of Object.entries(attributes)) {
+    const match = /^(0|[1-9]\d*)\/(\d+)\/(\d+)$/.exec(path);
+    if (!match) continue;
+    const endpoint = Number(match[1]),
+      cluster = Number(match[2]),
+      attribute = Number(match[3]);
+    clusters.add(cluster);
+    if (cluster === 29 && Array.isArray(value)) {
+      const entries: readonly unknown[] = value;
+      for (const entry of entries) {
+        if (attribute === 1 && typeof entry === "number") clusters.add(entry);
+        if (attribute === 0 && isObject(entry)) {
+          const id = entry["0"];
+          if (typeof id === "number" && Number.isInteger(id) && id >= 0) types.add(id);
+        }
+      }
     }
-    this.lights.sort((a, b) => a - b);
-  }
-  private descriptor(attribute: number, entries: readonly unknown[]) {
-    for (const entry of entries) {
-      if (attribute === 1 && typeof entry === "number") this.#clusters.add(entry);
-      if (attribute !== 0 || !isObject(entry)) continue;
-      const id = entry["0"];
-      if (typeof id === "number" && Number.isInteger(id) && id >= 0) this.types.add(id);
+    if (!endpoint) continue;
+    if (cluster === Cluster.Power && attribute === 0) {
+      power = true;
+      if (typeof value === "boolean") lights.push(endpoint);
     }
+    if (cluster === Cluster.Level && attribute === 0) level = true;
+    if (cluster === Cluster.Color) colors.add(attribute);
   }
-  labels() {
-    const labels: string[] = [];
-    if (this.#attributes.get(Cluster.Power)?.has(0)) labels.push("Power");
-    if (this.#attributes.get(Cluster.Level)?.has(0)) labels.push("Brightness");
-    const color = this.#attributes.get(Cluster.Color);
-    if (color?.has(ColorAttribute.Hue) || color?.has(ColorAttribute.CurrentX)) labels.push("Color");
-    if (color?.has(ColorAttribute.Temperature)) labels.push("White temperature");
-    for (const [cluster, label] of sensorClusters) if (this.#clusters.has(cluster)) labels.push(label);
-    return labels;
-  }
+  const labels: string[] = [];
+  if (power) labels.push("Power");
+  if (level) labels.push("Brightness");
+  if (colors.has(ColorAttribute.Hue) || colors.has(ColorAttribute.CurrentX)) labels.push("Color");
+  if (colors.has(ColorAttribute.Temperature)) labels.push("White temperature");
+  for (const [cluster, label] of sensorClusters) if (clusters.has(cluster)) labels.push(label);
+  return { lights: lights.sort((a, b) => a - b), types, labels };
 }
 export function summarize(
   node: MatterNode,
   typeName: (id: number) => string | null = (id) => `Device type 0x${id.toString(16)}`,
 ): NodeSummary {
   const { nodeId, available, isBridge, displayName, attributes, lastSeen, uptimeSeconds, uptimeObservedAt } = node;
-  const details = new NodeCapabilities(node);
+  const details = capabilities(attributes);
   const text = (raw: unknown) => (typeof raw === "string" && raw ? raw : null);
   const names = Array.from(details.types, typeName).filter((name) => name !== null);
   return {
@@ -91,6 +90,6 @@ export function summarize(
     product: text(attributes[productAttribute]),
     type: isBridge ? "Bridge" : names.join(", ") || "Unknown",
     lightEndpoints: details.lights,
-    capabilities: details.labels(),
+    capabilities: details.labels,
   };
 }

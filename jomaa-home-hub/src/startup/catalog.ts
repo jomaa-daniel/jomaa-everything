@@ -27,107 +27,117 @@ export interface NodeCatalog {
   nodes: NodeConfig[];
 }
 
-const nodeKeys = [
-  "id",
-  "name",
-  "enabled",
-  "mode",
-  "hostname",
-  "tunnelName",
-  "secretEnv",
-  "deploySecret",
-  "scopes",
-  "publicRoutes",
-  "modules",
-  "moduleOverrides",
-];
 const nodeID = /^[a-z0-9][a-z0-9-]*$/;
 const envName = /^[A-Z][A-Z0-9_]*$/;
 const hostname = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
 
-function names(input: unknown, section: string) {
-  const values = new Set<string>();
-  const problem = () => new Error(section + " must be unique nonempty strings");
-  if (!Array.isArray(input)) throw problem();
-  for (const item of input) {
-    if (typeof item !== "string" || !item.length || values.has(item)) throw problem();
-    values.add(item);
+function names(raw: unknown, label: string) {
+  const invalid = () => new Error(label + " must be unique nonempty strings");
+  if (!Array.isArray(raw)) throw invalid();
+  const seen = new Set<string>();
+  for (const value of raw) {
+    if (typeof value !== "string" || !value || seen.has(value)) throw invalid();
+    seen.add(value);
   }
-  return [...values];
+  return [...seen];
 }
 
-function publicRoute(pair: unknown): [string, string] {
-  if (Array.isArray(pair) && pair.length === 2) {
-    const verb: unknown = pair[0],
+function routes(raw: unknown): [string, string][] {
+  if (!Array.isArray(raw)) throw new Error("publicRoutes must be a list");
+  return raw.map((pair: unknown) => {
+    const invalid = () => new Error("publicRoutes must be exact method/path pairs");
+    if (!Array.isArray(pair) || pair.length !== 2) throw invalid();
+    const method: unknown = pair[0],
       path: unknown = pair[1];
-    if (typeof verb === "string" && /^[A-Z]+$/.test(verb) && typeof path === "string" && /^\/[^?#]*$/.test(path))
-      return [verb, path];
-  }
-  throw new Error("publicRoutes must be exact method/path pairs");
+    if (typeof method !== "string" || !/^[A-Z]+$/.test(method) || typeof path !== "string" || !/^\/[^?#]*$/.test(path))
+      throw invalid();
+    return [method, path];
+  });
 }
-function modulesFor(config: Fields, required: boolean) {
-  const raw = config.value("modules");
+
+function readModules(fields: Fields, required: boolean) {
+  const raw = fields.value("modules");
   const modules = raw === null ? null : names(raw, "node modules");
   if (required && !modules) throw new Error("nodes require an explicit module allowlist");
-  const moduleOverrides = config.value("moduleOverrides");
+  const moduleOverrides = fields.value("moduleOverrides");
   if (!isObject(moduleOverrides) || !Object.values(moduleOverrides).every(isObject))
     throw new Error("moduleOverrides must map module names to declaration fields");
-  if (modules)
-    for (const key of Object.keys(moduleOverrides)) {
-      if (!modules.includes(key)) throw new Error("moduleOverrides may only name selected modules");
-    }
+  if (modules && Object.keys(moduleOverrides).some((key) => !modules.includes(key)))
+    throw new Error("moduleOverrides may only name selected modules");
   return { modules, moduleOverrides };
 }
+
 function nodeConfig(raw: unknown): NodeConfig {
-  const fields = new Fields(raw, "node").exact(...nodeKeys);
-  const mode = fields.string("mode"),
-    enabled = fields.bool("enabled"),
-    id = fields.string("id") ?? "",
-    name = fields.string("name") ?? "";
-  if (!nodeID.test(id) || !name.trim() || enabled === null || (mode !== NodeMode.Gateway && mode !== NodeMode.Node))
+  const node = new Fields(raw, "node").exact(
+    "id",
+    "name",
+    "enabled",
+    "mode",
+    "hostname",
+    "tunnelName",
+    "secretEnv",
+    "deploySecret",
+    "scopes",
+    "publicRoutes",
+    "modules",
+    "moduleOverrides",
+  );
+  const mode = node.string("mode"),
+    enabled = node.bool("enabled"),
+    id = node.string("id"),
+    name = node.string("name");
+  if (
+    !id ||
+    !nodeID.test(id) ||
+    !name?.trim() ||
+    enabled === null ||
+    (mode !== NodeMode.Node && mode !== NodeMode.Gateway)
+  )
     throw new Error("invalid node identity, name, enabled or mode");
+  const remote = mode === NodeMode.Node;
   function connection(value: string | null, pattern: RegExp) {
-    if (value === null ? mode === NodeMode.Node : !pattern.test(value))
-      throw new Error("invalid node hostname, tunnelName, secretEnv or deploySecret");
+    if (value === null && !remote) return null;
+    if (!value || !pattern.test(value)) throw new Error("invalid node hostname, tunnelName, secretEnv or deploySecret");
     return value;
   }
-  const deploySecret = fields.string("deploySecret") ?? "";
+  const deploySecret = node.string("deploySecret") ?? "";
   connection(deploySecret, envName);
-  const granted: Scope[] = [];
-  for (const capability of names(fields.value("scopes"), "node scopes")) {
-    if (!isScope(capability)) throw new Error("unknown node scope " + capability);
-    granted.push(capability);
-  }
-  const routes = fields.value("publicRoutes");
-  if (!Array.isArray(routes)) throw new Error("publicRoutes must be a list");
+  const granted = names(node.value("scopes"), "node scopes").map((value) => {
+    if (!isScope(value)) throw new Error("unknown node scope " + value);
+    return value;
+  });
+  const publicRoutes = routes(node.value("publicRoutes"));
   return {
     id,
     name,
     mode,
     enabled,
     deploySecret,
-    hostname: connection(fields.string("hostname"), hostname),
-    tunnelName: connection(fields.string("tunnelName"), /^[A-Za-z0-9][A-Za-z0-9_-]*$/),
-    secretEnv: connection(fields.string("secretEnv"), envName),
+    hostname: connection(node.string("hostname"), hostname),
+    tunnelName: connection(node.string("tunnelName"), /^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+    secretEnv: connection(node.string("secretEnv"), envName),
     scopes: granted,
-    publicRoutes: routes.map(publicRoute),
-    ...modulesFor(fields, mode === NodeMode.Node),
+    publicRoutes,
+    ...readModules(node, remote),
   };
 }
 
-function verifyHomes(nodes: NodeConfig[], defaultNode: string) {
-  for (const column of ["id", "hostname", "tunnelName", "secretEnv", "deploySecret"] as const) {
-    const used = new Set<string>();
-    for (const node of nodes) {
-      const value = node[column];
-      if (value === null) continue;
-      if (used.has(value)) throw new Error("node " + column + " must be unique");
-      used.add(value);
-    }
+function homes(raw: unknown, defaultNode: string) {
+  if (!Array.isArray(raw) || !raw.length) throw new Error("nodes must be a nonempty list");
+  const nodes = raw.map(nodeConfig);
+  function unique(label: string, read: (node: NodeConfig) => string | null) {
+    const values = nodes.map(read).filter((value) => value !== null);
+    if (values.length !== new Set(values).size) throw new Error("node " + label + " must be unique");
   }
-  const [gateway, ...rest] = nodes.filter((item) => item.mode === NodeMode.Gateway);
-  if (!gateway?.enabled || gateway.id !== defaultNode || rest.length)
+  unique("id", (node) => node.id);
+  unique("hostname", (node) => node.hostname);
+  unique("tunnelName", (node) => node.tunnelName);
+  unique("secretEnv", (node) => node.secretEnv);
+  unique("deploySecret", (node) => node.deploySecret);
+  const gateways = nodes.filter((node) => node.mode === NodeMode.Gateway);
+  if (gateways.length !== 1 || !gateways[0]?.enabled || gateways[0].id !== defaultNode)
     throw new Error("defaultNode must name the single enabled gateway");
+  return nodes;
 }
 
 function parseRouting(raw: unknown): NodeCatalog["routing"] {
@@ -143,11 +153,7 @@ const readTransport = section({
   secretMinLength: positive,
   replayLimit: positive,
 });
-function transportSettings(raw: unknown) {
-  const limits = readTransport(raw, "transport");
-  if (limits.secretMinLength < 32) throw new Error("transport.secretMinLength must be at least 32");
-  return limits;
-}
+
 export function parseCatalog(text: string): NodeCatalog {
   const root = new Fields(parseJson(text), "node catalog").exact(
     "defaultNode",
@@ -158,15 +164,9 @@ export function parseCatalog(text: string): NodeCatalog {
   );
   const defaultNode = root.string("defaultNode") ?? "";
   const identityFile = fileName(root.value("identityFile"), "identityFile");
-  const entries = root.value("nodes");
-  if (!Array.isArray(entries) || !entries.length) throw new Error("nodes must be a nonempty list");
-  const nodes = entries.map(nodeConfig);
-  verifyHomes(nodes, defaultNode);
-  return {
-    defaultNode,
-    identityFile,
-    nodes,
-    routing: parseRouting(root.value("routing")),
-    transport: transportSettings(root.value("transport")),
-  };
+  const nodes = homes(root.value("nodes"), defaultNode);
+  const routing = parseRouting(root.value("routing"));
+  const transport = readTransport(root.value("transport"), "transport");
+  if (transport.secretMinLength < 32) throw new Error("transport.secretMinLength must be at least 32");
+  return { defaultNode, identityFile, nodes, routing, transport };
 }

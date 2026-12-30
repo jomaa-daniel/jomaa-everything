@@ -1,4 +1,5 @@
-import type { Management } from "../features/management.js";
+import type { LayoutRequests } from "../http/layout.js";
+import type { LayoutChanges } from "../layout/changes.js";
 import { Api } from "./api.js";
 import { Cameras } from "./cameras.js";
 import { Federation } from "./federation.js";
@@ -30,7 +31,7 @@ export function production(
   goveeKey: string,
   besideHealth: (name: string) => string,
   health: HealthStore,
-  management: Management,
+  management: LayoutRequests & Pick<LayoutChanges, "attach">,
   organization: Organization,
   files: SecretsAdmin["files"],
 ) {

@@ -1,34 +1,39 @@
 export const $ = (id) => document.getElementById(id);
 
 export function element(tag, text, className) {
-  const properties = {};
-  if (text !== undefined) properties.textContent = text;
-  if (className) properties.className = className;
-  return Object.assign(document.createElement(tag), properties);
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
 }
 
-export function notify(text, success = false) {
-  const notice = $("notice");
-  notice.className = text ? (success ? "success" : "error") : "";
-  notice.textContent = text;
+export function notify(textContent, success = false) {
+  const className = success ? "success" : "error";
+  Object.assign($("notice"), { textContent, className: textContent ? className : "" });
 }
 const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 export const when = (timestamp) => localTime.format(new Date(timestamp));
+
 export function action(text, label, className, run) {
-  const button = element("button", text, className);
-  button.type = "button";
-  button.setAttribute("aria-label", label);
+  const button = labeled("button", label, { type: "button" });
+  if (text !== undefined) button.textContent = text;
+  if (className) button.className = className;
   button.addEventListener("click", run);
   return button;
 }
+
 export function bindLogin(signIn) {
-  $("login-form").onsubmit = async (event) => {
+  const form = $("login-form"),
+    password = $("password"),
+    username = $("username");
+  form.onsubmit = async (event) => {
     event.preventDefault();
-    const button = event.submitter;
-    const username = $("username")?.value.trim();
-    const credentials = { password: $("password").value };
-    if (username) credentials.username = username;
-    $("password").value = "";
+    const button = event.submitter ?? form.querySelector("button");
+    if (button.disabled) return;
+    const name = username?.value.trim();
+    const credentials = { password: password.value };
+    if (name) credentials.username = name;
+    password.value = "";
     button.disabled = true;
     try {
       await signIn(credentials);
@@ -39,16 +44,29 @@ export function bindLogin(signIn) {
 }
 
 export function mountPage(start, stop) {
-  window.addEventListener("pagehide", stop);
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) void start();
+  function activate() {
+    window.addEventListener("pagehide", stop, { once: true });
+    void start();
+  }
+  window.addEventListener("pageshow", ({ persisted }) => {
+    if (persisted) activate();
   });
-  void start();
+  activate();
+}
+export function restoreFocus(id) {
+  const control = id && $(id);
+  if (control && !control.closest("[inert],[hidden]") && !control.matches(":disabled"))
+    control.focus({ preventScroll: true });
 }
 
-export function restoreFocus(id) {
-  if (!id) return;
-  const target = $(id);
-  if (!target || target.matches(":disabled") || target.closest("[inert],[hidden]")) return;
-  target.focus({ preventScroll: true });
+export function group(tag, className, ...children) {
+  const node = element(tag, undefined, className);
+  node.append(...children);
+  return node;
+}
+
+export function labeled(tag, label, properties = {}) {
+  const node = Object.assign(element(tag), properties);
+  node.setAttribute("aria-label", label);
+  return node;
 }

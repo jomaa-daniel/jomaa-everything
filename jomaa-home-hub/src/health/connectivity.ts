@@ -19,17 +19,19 @@ export class Connectivity {
   ) {}
 
   async govee(): Promise<Array<DeviceTarget & ConnectionStatus>> {
-    const signal = AbortSignal.timeout(settings.health.goveeStatusTimeoutSeconds * 1000);
-    const bindings = this.hub.cloudLights();
-    const work = bindings.entries();
+    const { goveeStatusConcurrency, goveeStatusTimeoutSeconds } = settings.health;
+    const signal = AbortSignal.timeout(goveeStatusTimeoutSeconds * 1000);
+    const lights = this.hub.cloudLights();
+    const queue = lights.entries();
     const results: Array<DeviceTarget & ConnectionStatus> = [];
-    const consume = async () => {
-      for (const [index, { device, target }] of work) {
-        results[index] = { ...target, ...(await this.check(device, signal)) };
-      }
-    };
+    const workers = Math.min(goveeStatusConcurrency, lights.length);
     await Promise.all(
-      Array.from({ length: Math.min(bindings.length, settings.health.goveeStatusConcurrency) }, consume),
+      Array.from({ length: workers }, async () => {
+        for (const [index, binding] of queue) {
+          const status = await this.check(binding.device, signal);
+          results[index] = { ...binding.target, ...status };
+        }
+      }),
     );
     return results;
   }
@@ -37,26 +39,23 @@ export class Connectivity {
   private check(device: GoveeLight, signal: AbortSignal) {
     const previous = this.#cache.get(device);
     if (previous && this.now() < previous.expiresAt) return previous.result;
-    const result = this.read(device, signal);
-    this.#cache.set(device, { result, expiresAt: Infinity });
-    void result.then(({ checkedAt }) => {
-      this.#cache.set(device, { result, expiresAt: checkedAt + 1000 * settings.health.goveeStatusCacheSeconds });
+    const entry = { expiresAt: Infinity, result: this.read(device, signal) };
+    this.#cache.set(device, entry);
+    void entry.result.then(({ checkedAt }) => {
+      entry.expiresAt = checkedAt + settings.health.goveeStatusCacheSeconds * 1000;
     });
-    return result;
+    return entry.result;
   }
   private async read(device: GoveeLight, signal: AbortSignal): Promise<ConnectionStatus> {
-    const observed = (status: ConnectionStatus["status"], reason: string | null): ConnectionStatus => ({
-      status,
-      reason,
-      checkedAt: this.now(),
-      statusSource: "Govee cloud",
-    });
+    let status = CloudConnection.Unknown;
+    let reason: string | null = null;
     try {
-      const state = await device.connection(signal);
-      if (state === null) return observed(CloudConnection.Unknown, "Govee did not return connection status.");
-      return observed(state ? CloudConnection.Online : CloudConnection.Offline, null);
+      const online = await device.connection(signal);
+      if (online === null) reason = "Govee did not return connection status.";
+      else status = online ? CloudConnection.Online : CloudConnection.Offline;
     } catch {
-      return observed(CloudConnection.Unknown, "The Govee status check failed.");
+      reason = "The Govee status check failed.";
     }
+    return { status, reason, checkedAt: this.now(), statusSource: "Govee cloud" };
   }
 }

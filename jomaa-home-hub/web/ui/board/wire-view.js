@@ -2,21 +2,22 @@ import { $, ground } from "./dom.js";
 import { wireGrid } from "./wire-grid.js";
 import { terminalFor } from "/debug/wiring-draft.js";
 import { components, componentFor, rail } from "/manage/circuit.js";
-const left = "left",
-  right = "right";
+const left = { attribute: "left" },
+  right = { attribute: "right" };
 
 function positionBank(side, buttons) {
   const middle = (buttons.length - 1) / 2;
-  for (const [index, pin] of buttons.entries()) {
+  buttons.forEach((pin, index) => {
     const row = String(index - middle);
     if (pin.style.getPropertyValue("--row") !== row) pin.style.setProperty("--row", row);
-    if (pin.dataset.side !== side) pin.dataset.side = side;
-  }
+    if (pin.dataset.side !== side.attribute) pin.dataset.side = side.attribute;
+  });
 }
+
 function faceConnections(scene, links) {
   const center = (node) => {
-    const rect = node.getBoundingClientRect();
-    return (rect.right + rect.left) / 2;
+    const { left, right } = node.getBoundingClientRect();
+    return (left + right) / 2;
   };
   const board = $("pico-board");
   const middle = center(board);
@@ -29,111 +30,99 @@ function faceConnections(scene, links) {
     if (part.hidden || part === board) continue;
     const component = componentFor(part);
     const x = center(part);
-    const toward = (position) => (position > x ? right : left);
-    const side = toward(middle);
-    if (part.dataset.side !== side) part.dataset.side = side;
-    const banks = new Map([
-      [left, []],
-      [right, []],
-    ]);
-    for (const pin of part.querySelectorAll(".terminal")) {
-      const neighbor = peers.get(pin)?.closest(".part");
-      const destination = neighbor ? center(neighbor) : middle;
-      let facing = Math.abs(x - destination) < 1 ? side : toward(destination);
+    const facing = (position) => (position > x ? right : left);
+    const side = facing(middle);
+    if (part.dataset.side !== side.attribute) part.dataset.side = side.attribute;
+    const banks = Map.groupBy(part.querySelectorAll(".terminal"), (pin) => {
       if (!peers.has(pin) && (component?.inline || component?.oppositeTerminals)) {
-        const trunk = pin.hasAttribute("data-through") && !pin.previousElementSibling?.hasAttribute("data-through");
-        facing = pin.dataset.port || trunk ? left : right;
+        const first = pin.hasAttribute("data-through") && !pin.previousElementSibling?.hasAttribute("data-through");
+        return pin.dataset.port || first ? left : right;
       }
-      banks.get(facing).push(pin);
-    }
-    for (const [side, bank] of banks) {
+      const other = peers.get(pin)?.closest(".part");
+      if (!other) return side;
+      const destination = center(other);
+      return Math.abs(x - destination) < 1 ? side : facing(destination);
+    });
+    for (const [direction, bank] of banks) {
       if (scene.diagram.grid && component === components.fan) {
         const lead = (type) => bank.findIndex((pin) => (pin.dataset.kind ?? scene.power.powerType(pin)) === type);
         const pos = lead(rail.external),
           neg = lead(rail.negative);
         if (neg !== -1 && neg < pos) [bank[neg], bank[pos]] = [bank[pos], bank[neg]];
       }
-      positionBank(side, bank);
+      positionBank(direction, bank);
     }
   }
 }
 
-function endpoint(button, { left: x0, top: y0 }) {
-  const left = !!button.closest('#left-pins, .terminal[data-side="left"]');
-  const rect = button.getBoundingClientRect();
-  const x = (left ? rect.left : rect.right) - x0;
-  const y = (rect.bottom + rect.top) / 2 - y0;
-  return { x, y, left };
-}
-
-function pathFor(svg, shape, css) {
-  const path = document.createElementNS(svg.namespaceURI, "path");
-  path.setAttribute("d", shape);
-  path.setAttribute("class", css);
-  return path;
-}
-
-function spliceTarget(scene, svg, shape, start, signal, path) {
-  const hit = pathFor(svg, shape, "hit");
-  hit.setAttribute("tabindex", "0");
+function allowSplice(hit, menu, contact, signal) {
+  hit.tabIndex = 0;
   hit.setAttribute("role", "button");
-  hit.setAttribute("aria-label", "Splice " + start.getAttribute("aria-label"));
+  hit.setAttribute("aria-label", "Splice " + contact.ariaLabel);
   hit.dataset.splice = signal;
-  hit.onclick = ({ clientX: x, clientY: y }) => scene.menu.open(start, { x, y });
+  hit.onclick = (event) => menu.open(contact, { x: event.clientX, y: event.clientY });
   hit.onkeydown = (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
+    if (!["Enter", " "].includes(event.key)) return;
     event.preventDefault();
-    const middle = path.getPointAtLength(path.getTotalLength() / 2);
-    scene.menu.open(start, middle.matrixTransform(path.getScreenCTM()));
+    const middle = hit.getPointAtLength(hit.getTotalLength() / 2);
+    menu.open(contact, middle.matrixTransform(hit.getScreenCTM()));
   };
-  return hit;
+}
+
+function drawing(svg, scene) {
+  const { origin, step, obstacles } = scene.viewport.sizeDrawing(svg);
+  const route = wireGrid(origin, step, obstacles, !!scene.diagram.grid);
+  svg.setAttribute("viewBox", `0 0 ${origin.width} ${origin.height}`);
+  function endpoint(button) {
+    const frame = button.getBoundingClientRect();
+    const left = !!button.closest('#left-pins,.terminal[data-side="left"]');
+    return { left, x: (left ? frame.left : frame.right) - origin.left, y: frame.top + frame.height / 2 - origin.top };
+  }
+  const layer = document.createDocumentFragment();
+  function path(shape, style) {
+    const line = document.createElementNS(svg.namespaceURI, "path");
+    line.setAttribute("d", shape);
+    line.setAttribute("class", style);
+    layer.append(line);
+    return line;
+  }
+  return { path, endpoint, route, layer };
 }
 
 export function wireView(scene, activity) {
-  const { canvas, power, viewport } = scene;
   const svg = $("wire-traces");
   return () => {
     svg.replaceChildren();
-    if (!canvas.offsetWidth || !scene.selection || !scene.diagram) return;
-    const { wiring, editable } = scene.selection;
+    const { selection, diagram, power, drag } = scene;
+    if (!selection || !diagram || !scene.canvas.offsetWidth) return;
     const links = scene.links();
     faceConnections(scene, links);
-    viewport.sizeDrawing(svg);
-    const origin = svg.getBoundingClientRect();
-    svg.setAttribute("viewBox", [0, 0, origin.width, origin.height].join(" "));
-    const scale = origin.width / parseFloat(getComputedStyle(svg).width);
-    const step = scale * parseFloat(getComputedStyle(canvas).getPropertyValue("--pitch"));
-    const obstacles = [...scene.parts, canvas.querySelector(".usb-port")].flatMap((part) =>
-      part.offsetWidth ? [part.getBoundingClientRect()] : [],
-    );
-    const route = wireGrid(origin, step, obstacles, !!scene.diagram.grid);
-    const drawing = (pin, to) => route(endpoint(pin, origin), to);
-    const flowing = power.powerFlow();
-    const nodes = [];
-    for (const [start, end, signal, spliceable = true] of links) {
-      const shape = drawing(start, endpoint(end, origin));
+    const { route, endpoint, path, layer } = drawing(svg, scene);
+    const live = power.powerFlow();
+    for (const [a, b, signal, splice = true] of links) {
+      const shape = route(endpoint(a), endpoint(b));
+      if (splice && selection.editable && !scene.choice) allowSplice(path(shape, "hit"), scene.menu, a, signal);
       const terminal = terminalFor(signal);
-      const path = pathFor(svg, shape, (terminal?.group ?? "power") + "-wire");
-      path.dataset.wire = signal;
-      const source = terminal ?? terminalFor(start.dataset.kind);
-      if (source) activity.bind(path, source.signal, terminal ? terminal.assigned(wiring) : power.gpioFor(start));
-      const kind = power.powerType(start);
-      if (start.dataset.port && kind === rail.negative) path.dataset.return = "";
-      if (spliceable && !scene.choice && editable) nodes.push(spliceTarget(scene, svg, shape, start, signal, path));
-      nodes.push(path);
-      if (!flowing.has(start)) continue;
-      const pulse = pathFor(svg, shape, "flow");
-      pulse.setAttribute("aria-hidden", "true");
-      pulse.dataset.direction = kind === ground || kind === rail.negative ? "return" : "supply";
-      nodes.push(pulse);
+      const wire = path(shape, (terminal?.group ?? "power") + "-wire");
+      wire.dataset.wire = signal;
+      const kind = power.powerType(a);
+      if (a.dataset.port && kind === rail.negative) wire.dataset.return = "";
+      const source = terminal ?? terminalFor(a.dataset.kind);
+      if (source) {
+        const gpio = terminal ? terminal.assigned(selection.wiring) : power.gpioFor(a);
+        activity.bind(wire, source.signal, gpio);
+      }
+      if (live.has(a)) {
+        const flow = path(shape, "flow");
+        flow.setAttribute("aria-hidden", "true");
+        flow.dataset.direction = [ground, rail.negative].includes(kind) ? "return" : "supply";
+      }
     }
-    if (scene.drag?.point) {
-      const preview = pathFor(svg, drawing(scene.drag.start, scene.drag.point), "preview");
-      preview.dataset.wire = "";
-      nodes.push(preview);
-    }
-    svg.append(...nodes);
+    if (drag?.point) path(route(endpoint(drag.start), drag.point), "preview").dataset.wire = "";
+    svg.append(layer);
     activity.paint();
-    for (const animation of svg.getAnimations({ subtree: true })) animation.startTime = 0;
+    svg.getAnimations({ subtree: true }).forEach((animation) => {
+      animation.startTime = 0;
+    });
   };
 }

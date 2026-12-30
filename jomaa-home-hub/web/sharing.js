@@ -37,147 +37,139 @@ export async function sharedLinks(client, active, signal) {
   return items[0]?.id;
 }
 
-class SharingDialog {
-  #recipients = new WeakMap();
-  requests = new RequestScope();
-  refresh = this.requests.operation();
-  copyLink = this.requests.operation();
-  modal = $("board-sharing");
-  account = $("board-recipient");
-  create = $("create-board-link");
-  link = $("board-url");
-  result = $("board-link");
-  access = $("board-access");
-  constructor(client, snapshot) {
-    this.client = client;
-    this.snapshot = snapshot;
-  }
-  message(text) {
+export function setupSharing(client, snapshot) {
+  const modal = $("board-sharing"),
+    account = $("board-recipient"),
+    create = $("create-board-link");
+  const link = $("board-url"),
+    result = $("board-link"),
+    access = $("board-access");
+  const requests = new RequestScope(),
+    update = requests.operation(),
+    copy = requests.operation();
+  const recipients = new WeakMap();
+  const removing = new Map();
+  const revoked = new Set();
+  const selected = () => recipients.get(account.selectedOptions[0]);
+  let latest;
+  function message(text) {
     $("share-status").textContent = text;
   }
-  describe() {
-    const existing = "Grants Shared Pico boards to this account. Its existing permissions stay the same.";
-    const signup =
-      "One person can use this invite to create an account. Manage expiration and permissions in Accounts.";
-    $("share-help").textContent = this.account.value ? existing : signup;
+  function clear() {
+    requests.reset();
+    removing.clear();
+    revoked.clear();
+    latest = undefined;
+    account.replaceChildren();
+    access.replaceChildren();
+    result.hidden = create.disabled = true;
+    link.value = "";
+    message("");
   }
-  clear() {
-    this.requests.reset();
-    this.latest = null;
-    this.#recipients = new WeakMap();
-    this.account.replaceChildren();
-    this.create.disabled = true;
-    this.access.replaceChildren();
-    this.link.value = "";
-    this.result.hidden = true;
-    this.message("");
+  function describe() {
+    $("share-help").textContent = selected()
+      ? "Grants Shared Pico boards to this account. Its existing permissions stay the same."
+      : "One person can use this invite to create an account. Manage expiration and permissions in Accounts.";
   }
-  update(action) {
-    this.create.disabled = true;
-    return this.refresh.run(
-      action,
-      async (display, { signal }) => {
-        if (!this.modal.open) return;
-        display();
-        const copies = await list(this.client, signal);
-        if (!signal.aborted && this.modal.open) this.access.replaceChildren(...copies.map((entry) => this.row(entry)));
+  function row(entry) {
+    const node = element("div");
+    const remove = element("button", "Revoke");
+    remove.onclick = () => {
+      if (!confirm("Stop sharing this copy?")) return;
+      removing.set(entry.id, node);
+      remove.disabled = true;
+      void requests.operation().run(
+        (signal) => client.request(path(entry.id), { signal, method: "DELETE" }),
+        () => {
+          revoked.add(entry.id);
+          node.remove();
+          if (latest === entry.id) result.hidden = true;
+          message("Sharing revoked.");
+        },
+        (error) => {
+          remove.disabled = false;
+          message(error.message);
+        },
+        () => removing.delete(entry.id),
+      );
+    };
+    node.append(element("span", [entry.username ?? "Pending invite", timestamp(entry)].join(" · ")), remove);
+    return node;
+  }
+  function refresh(send, display) {
+    create.disabled = true;
+    return update.run(
+      send,
+      async (response, request) => {
+        if (!modal.open) return;
+        display(response);
+        const boards = await list(client, request.signal);
+        if (!request.isCurrent() || !modal.open) return;
+        // A list can arrive on either side of a concurrent revocation.
+        const visible = boards.filter((board) => !revoked.has(board.id));
+        access.replaceChildren(...visible.map((board) => removing.get(board.id) ?? row(board)));
       },
-      (error) => this.message(error.message),
+      (error) => message(error.message),
       () => {
-        this.create.disabled = !this.#recipients.has(this.account.selectedOptions[0]);
+        create.disabled = selected() === undefined;
       },
     );
   }
-  open() {
-    this.clear();
-    this.modal.showModal();
-    return this.update(async (signal) => {
-      const { accounts } = await this.client.request("/api/accounts", { signal });
-      return () => {
-        const recipients = accounts.map((account) => {
-          const option = new Option(account.username, account.username);
-          this.#recipients.set(option, account);
-          return option;
-        });
-        const invitation = new Option("Invite a new account", "");
-        this.#recipients.set(invitation, null);
-        this.account.replaceChildren(invitation, ...recipients);
-        this.describe();
-      };
-    });
-  }
-  share() {
-    const recipient = this.#recipients.get(this.account.selectedOptions[0]);
-    if (this.create.disabled || recipient === undefined) return;
-    this.result.hidden = true;
-    this.message("Creating copy…");
-    return this.update(async (signal) => {
-      const body = { username: recipient?.username ?? null, ...this.snapshot() };
-      const { id, token } = await this.client.request(resource, {
-        method: "POST",
-        body,
-        signal,
-        ifMatch: recipient ? accountTag(recipient) : undefined,
-      });
-      return () => {
-        this.latest = id;
-        this.link.value = token ? new URL("/join#" + token, location.origin).href : boardUrl(id);
-        this.result.hidden = false;
-        this.message(
+  $("share-board").onclick = () => {
+    clear();
+    modal.showModal();
+    void refresh(
+      (signal) => client.get("/api/accounts", signal),
+      ({ accounts }) => {
+        account.replaceChildren(
+          ...[null, ...accounts].map((recipient) => {
+            const option = new Option(recipient?.username ?? "Invite a new account", recipient?.username ?? "");
+            recipients.set(option, recipient);
+            return option;
+          }),
+        );
+        describe();
+      },
+    );
+  };
+  $("create-share").onsubmit = (event) => {
+    event.preventDefault();
+    const recipient = selected();
+    if (create.disabled || recipient === undefined) return;
+    copy.cancel();
+    result.hidden = true;
+    message("Creating copy…");
+    void refresh(
+      (signal) =>
+        client.request(resource, {
+          method: "POST",
+          signal,
+          body: { username: recipient?.username ?? null, ...snapshot() },
+          ifMatch: recipient ? accountTag(recipient) : undefined,
+        }),
+      ({ id, token }) => {
+        latest = id;
+        link.value = token ? new URL("/join#" + token, location.origin).href : boardUrl(id);
+        result.hidden = false;
+        message(
           token
             ? "Copy this one-time invitation before closing."
             : "Only the selected account and the owner can open this copy.",
         );
-      };
-    });
-  }
-  row(entry) {
-    const container = element("div");
-    const title = [entry.username ?? "Pending invite", timestamp(entry)].join(" · ");
-    const remove = element("button", "Revoke");
-    remove.onclick = () => this.revoke(entry, container, remove);
-    container.append(element("span", title), remove);
-    return container;
-  }
-  async revoke(entry, row, button) {
-    if (!confirm("Stop sharing this copy?")) return;
-    button.disabled = true;
-    return this.requests.operation().run(
-      (signal) => this.client.request(path(entry.id), { signal, method: "DELETE" }),
-      () => {
-        row.remove();
-        if (this.latest === entry.id) this.result.hidden = true;
-        this.message("Sharing revoked.");
-      },
-      (error) => {
-        button.disabled = false;
-        this.message(error.message);
       },
     );
-  }
-  copy() {
-    return this.copyLink.run(
-      () => navigator.clipboard.writeText(this.link.value),
-      () => this.message("Link copied."),
-      () => {
-        this.link.select();
-        this.message("Select and copy the link.");
-      },
-    );
-  }
-}
-
-export function setupSharing(client, snapshot) {
-  const dialog = new SharingDialog(client, snapshot);
-  const clear = () => dialog.clear();
-  dialog.modal.onclose = clear;
-  dialog.account.onchange = () => dialog.describe();
-  $("share-board").onclick = () => dialog.open();
-  $("close-sharing").onclick = () => dialog.modal.close();
-  $("copy-board").onclick = () => dialog.copy();
-  $("create-share").onsubmit = (event) => {
-    event.preventDefault();
-    return dialog.share();
   };
+  $("copy-board").onclick = () =>
+    copy.run(
+      () => navigator.clipboard.writeText(link.value),
+      () => message("Link copied."),
+      () => {
+        link.select();
+        message("Select and copy the link.");
+      },
+    );
+  modal.onclose = clear;
+  account.onchange = describe;
+  $("close-sharing").onclick = () => modal.close();
   return clear;
 }

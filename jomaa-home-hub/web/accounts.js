@@ -5,30 +5,26 @@ import { $, notify, bindLogin, mountPage } from "./ui/dom.js";
 export { $, element, notify, when } from "./ui/dom.js";
 
 export function mountOwnerPage(Controller, View) {
+  const loading = $("page-loading"),
+    login = $("login-section"),
+    restricted = $("not-owner"),
+    content = $("content");
+  function show(active) {
+    for (const section of [loading, login, restricted, content]) section.hidden = section !== active;
+    $("logout").hidden = active !== restricted && active !== content;
+  }
   const session = new OwnerSession(createJsonClient(), new RequestScope(), {
-    loading: () => display({ loading: true }),
-    signedOut: () => display({ signedOut: true }),
-    restricted: () => display({ restricted: true }),
-    ready: () => display({ ready: true }),
+    loading: () => show(loading),
+    signedOut: () => show(login),
+    restricted: () => show(restricted),
+    ready: () => show(content),
     error: (reason) => notify(reason.message),
   });
-  function display({ loading, signedOut, restricted, ready }) {
-    $("page-loading").hidden = !loading;
-    $("login-section").hidden = !signedOut;
-    $("not-owner").hidden = !restricted;
-    $("content").hidden = !ready;
-    $("logout").hidden = !restricted && !ready;
-  }
   const view = new View();
   const page = new Controller(session, view);
   view.bind(page);
-  bindLogin((credentials) => {
-    notify("");
-    return session.open(page, credentials);
-  });
+  const open = (credentials) => session.open(page, credentials);
+  bindLogin(open);
   $("logout").onclick = () => session.signOut();
-  mountPage(
-    () => session.open(page),
-    () => session.close(),
-  );
+  mountPage(open, () => session.close());
 }

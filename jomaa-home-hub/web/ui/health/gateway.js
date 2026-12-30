@@ -1,23 +1,25 @@
-const devices = "/api/devices";
-const matter = "/api/matter";
-const reporter = (id) => devices + "/" + encodeURIComponent(id);
+const devices = "/api/devices",
+  matter = "/api/matter";
+export const reporterPath = (id) => devices + "/" + encodeURIComponent(id);
+export const matterPath = (id) => matter + "/nodes/" + encodeURIComponent(id);
+const captures = (id) => reporterPath(id) + "/i2c";
 export function healthGateway({ get, post, patch, session }, route) {
   return {
     inventory: (signal) => get(devices, signal),
     session,
     scan: (signal) => get(matter + "/discover", signal),
-    pair: (device, code, signal) => post(matter + "/register", { code, instanceName: device.instanceName }, signal),
-    setGroup: (node, groupId, signal) => patch(matter + "/nodes/" + node.nodeId + "/group", { groupId }, signal),
+    pair: ({ instanceName }, code, signal) => post(matter + "/register", { code, instanceName }, signal),
+    setGroup: ({ nodeId }, groupId, signal) => patch(matterPath(nodeId) + "/group", { groupId }, signal),
     enroll: (details, signal) => post(devices + "/enroll", details, signal),
-    revoke: (id) => post(reporter(id) + "/revoke", {}),
-    rotate: (id) => post(reporter(id) + "/credential", {}),
-    setInterval: (id, intervalSeconds, signal) => patch(reporter(id), { intervalSeconds }, signal),
+    revoke: (id) => post(reporterPath(id) + "/revoke", {}),
+    rotate: (id) => post(reporterPath(id) + "/credential", {}),
+    setInterval: (id, intervalSeconds, signal) => patch(reporterPath(id), { intervalSeconds }, signal),
     history: (id, limit, cursor, signal) => {
       const query = new URLSearchParams({ limit });
       if (cursor !== null) query.set("before", cursor);
-      return get(reporter(id) + "/logs?" + query, signal);
+      return get(reporterPath(id) + "/logs?" + query, signal);
     },
-    earlier: (id, cursor, signal) => get(reporter(id) + "/i2c?before=" + encodeURIComponent(cursor), signal),
-    listen: (id) => new EventSource(route(reporter(id) + "/i2c/events")),
+    earlier: (id, cursor, signal) => get(captures(id) + "?before=" + encodeURIComponent(cursor), signal),
+    listen: (id) => new EventSource(route(captures(id) + "/events")),
   };
 }

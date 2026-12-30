@@ -10,12 +10,7 @@ export interface State {
 }
 
 /** A partial update. null fields are left alone. */
-export interface Command {
-  on: boolean | null;
-  brightness: number | null;
-  colorTemperaturePct: number | null;
-  color: RGB | null;
-}
+export type Command = { [K in keyof State]: State[K] | null } & { color: RGB | null };
 
 /** A command that changes nothing; spread it and set the fields to change. */
 export const noChange: Command = Object.freeze({ on: null, brightness: null, colorTemperaturePct: null, color: null });
@@ -54,34 +49,34 @@ export class InvalidCommandError extends Error {
 
 /** Rejects empty commands and out-of-range values. */
 export function validate(command: Command): void {
-  const { on, brightness, colorTemperaturePct, color } = command;
-  if ([on, brightness, colorTemperaturePct, color].every((value) => value === null))
+  if (
+    command.on === null &&
+    command.brightness === null &&
+    command.colorTemperaturePct === null &&
+    command.color === null
+  )
     throw new InvalidCommandError("no fields set");
   validateLevels(command);
 }
-
-export function validateLevels({
-  brightness,
-  colorTemperaturePct,
-}: Pick<Command, "brightness" | "colorTemperaturePct">) {
-  function check(field: string, value: number | null, minimum: number) {
-    if (value !== null && !(value >= minimum && value <= 100))
-      throw new InvalidCommandError(`${field} must be ${minimum}-100`);
+type Levels = Pick<Command, "brightness" | "colorTemperaturePct">;
+export function validateLevels(levels: Levels) {
+  function check(key: keyof Levels, minimum: number) {
+    const value = levels[key];
+    if (value === null || (value >= minimum && value <= 100)) return;
+    throw new InvalidCommandError(key + " must be " + String(minimum) + "-100");
   }
-  check("brightness", brightness, 1);
-  check("colorTemperaturePct", colorTemperaturePct, 0);
+  check("brightness", 1);
+  check("colorTemperaturePct", 0);
 }
 
 /** Power-off takes precedence. Only send fields implemented by this device. */
 export function applicable(command: Command, capabilities: Features): Command {
-  const { on, brightness, colorTemperaturePct, color } = command;
-  if (on === false) return { ...noChange, on };
-  return {
-    on,
-    brightness: capabilities.brightness ? brightness : null,
-    colorTemperaturePct: capabilities.colorTemperature ? colorTemperaturePct : null,
-    color: capabilities.color ? color : null,
-  };
+  if (command.on === false) return { ...noChange, on: false };
+  const allowed = { ...noChange, on: command.on };
+  if (capabilities.brightness) allowed.brightness = command.brightness;
+  if (capabilities.colorTemperature) allowed.colorTemperaturePct = command.colorTemperaturePct;
+  if (capabilities.color) allowed.color = command.color;
+  return allowed;
 }
 
 /** All drivers send power before level and color, stopping at the first rejected operation. */
@@ -96,15 +91,15 @@ export async function applyLight(
     color(value: RGB): Promise<void>;
   },
 ) {
-  const change = applicable(command, features);
+  const request = applicable(command, features);
   signal.throwIfAborted();
-  if (change.on !== null) await output.power(change.on);
+  if (request.on !== null) await output.power(request.on);
   signal.throwIfAborted();
-  if (change.brightness !== null) await output.level(change.brightness);
+  if (request.brightness !== null) await output.level(request.brightness);
   signal.throwIfAborted();
-  if (change.colorTemperaturePct !== null) await output.white(change.colorTemperaturePct);
+  if (request.colorTemperaturePct !== null) await output.white(request.colorTemperaturePct);
   signal.throwIfAborted();
-  if (change.color !== null) await output.color(change.color);
+  if (request.color !== null) await output.color(request.color);
 }
 
 /** A color, written in JSON as "#rrggbb". */
@@ -117,10 +112,9 @@ export class RGB {
 
   /** Parses "#rrggbb". */
   static parse(s: string): RGB {
-    const channels = /^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})$/i.exec(s);
-    if (!channels) throw new InvalidCommandError("color must look like #rrggbb");
-    const read = (index: number) => Number.parseInt(channels[index] ?? "", 16);
-    return new RGB(read(1), read(2), read(3));
+    if (!/^#[a-f0-9]{6}$/i.test(s)) throw new InvalidCommandError("color must look like #rrggbb");
+    const channels = Buffer.from(s.slice(1), "hex");
+    return new RGB(channels.readUInt8(0), channels.readUInt8(1), channels.readUInt8(2));
   }
   /** The color packed as 0xRRGGBB, the form Govee expects. */
   toInt(): number {
@@ -128,7 +122,8 @@ export class RGB {
   }
 
   toString(): string {
-    return "#" + Buffer.from([this.r, this.g, this.b]).toString("hex");
+    const channels = Buffer.from([this.r, this.g, this.b]);
+    return `#${channels.toString("hex")}`;
   }
 
   toJSON(): string {

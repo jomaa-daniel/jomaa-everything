@@ -1,24 +1,22 @@
 import { createJsonClient } from "./json-client.js";
-import { $, element, mountPage } from "./ui/dom.js";
+import { $, element, group, mountPage } from "./ui/dom.js";
 import { RequestScope } from "./request-scope.js";
 
-const host = new RequestScope().operation();
+const read = new RequestScope().operation();
 const client = createJsonClient();
-function showHost() {
-  return host.run(
-    (signal) => client.request("/api/host", { signal }),
-    ({ hostname, addresses }) => {
-      $("host-name").textContent = hostname;
-      $("host-addresses").replaceChildren(
-        ...addresses.map(({ address, interface: name }) => {
-          const row = element("li");
-          row.append(element("code", address), " " + name);
-          return row;
-        }),
-      );
-      $("host").hidden = false;
-    },
-    () => ($("host").hidden = true),
-  );
+const host = $("host");
+function show({ hostname, addresses }) {
+  const rows = addresses.map(({ address, interface: name }) => group("li", "", element("code", address), " " + name));
+  $("host-name").textContent = hostname;
+  $("host-addresses").replaceChildren(...rows);
+  host.hidden = false;
 }
-mountPage(showHost, host.cancel);
+mountPage(
+  () =>
+    read.run(
+      (signal) => client.get("/api/host", signal),
+      show,
+      () => (host.hidden = true),
+    ),
+  read.cancel,
+);

@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { Fields, parseJson } from "../json.js";
@@ -17,37 +18,33 @@ import {
 
 const stopped = "Imaging stopped or exceeded its deadline; check the feature results";
 type Emit = (event: unknown) => void;
-type Job = { args: string[]; seconds: number; input?: FlashRequest | PicoWiring; emit?: Emit; failure?: string };
-
-/** UTF-8 glyphs and event boundaries can span reads. Enforce the byte budget before decoding. */
-class ImagerOutput {
-  readonly #utf8 = new StringDecoder("utf8");
-  #pending = "";
-  constructor(
-    private remaining: number,
-    private readonly emit?: Emit,
-  ) {}
-  accept(bytes: Buffer) {
-    this.remaining -= bytes.byteLength;
-    if (this.remaining < 0) throw new Error("Image output is too large");
-    this.#pending += this.#utf8.write(bytes);
-    if (!this.emit) return;
-    const lines = this.#pending.split("\n");
-    this.#pending = lines.pop() ?? "";
-    for (const line of lines) this.emit(parseJson(line));
-  }
-  finish() {
-    const tail = this.#pending + this.#utf8.end();
-    if (this.emit) {
-      if (tail.trim()) throw new PicoError(503, stopped);
-      return;
-    }
-    try {
-      return parseJson(tail);
-    } catch {
-      throw new PicoError(503, "Invalid response from the image component");
-    }
-  }
+/** Count bytes before decoding UTF-8 and parse only complete event lines. */
+function outputReader(remaining: number, emit?: Emit) {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  return {
+    accept(chunk: Buffer) {
+      remaining -= chunk.byteLength;
+      if (remaining < 0) throw new Error("Image output is too large");
+      pending += decoder.write(chunk);
+      if (!emit) return;
+      const records = pending.split("\n");
+      pending = records.pop() ?? "";
+      for (const record of records) emit(parseJson(record));
+    },
+    finish() {
+      const text = pending + decoder.end();
+      if (emit) {
+        if (text.trim()) throw new PicoError(503, stopped);
+        return;
+      }
+      try {
+        return parseJson(text);
+      } catch {
+        throw new PicoError(503, "Invalid response from the image component");
+      }
+    },
+  };
 }
 
 enum UsbMode {
@@ -56,10 +53,10 @@ enum UsbMode {
 }
 function target(row: unknown): PicoTarget {
   const device = new Fields(row, "USB target");
-  const mode = device.string("mode");
-  if (mode !== UsbMode.Runtime && mode !== UsbMode.Bootsel) throw new PicoError(503, "Invalid USB inventory");
-  const id = device.string("id") ?? "";
-  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new PicoError(503, "Invalid USB inventory");
+  const raw = device.string("mode");
+  const mode = Object.values(UsbMode).find((candidate) => candidate === raw);
+  const id = device.string("id");
+  if (mode === undefined || !id || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new PicoError(503, "Invalid USB inventory");
   return {
     id,
     mode,
@@ -73,103 +70,95 @@ function target(row: unknown): PicoTarget {
 function savedRadio(value: unknown) {
   if (value === null) return null;
   const network = new Fields(value, "saved Wi-Fi").exact("ssid", "transport");
-  const { ssid, transport } = wifiSettings({
-    ssid: network.value("ssid"),
-    transport: network.value("transport"),
-    password: null,
-  });
-  return { ssid, transport };
+  const wifi = wifiSettings({ ssid: network.value("ssid"), transport: network.value("transport"), password: null });
+  return { ssid: wifi.ssid, transport: wifi.transport };
 }
 function state(value: unknown): PicoState {
   const fields = new Fields(value, "Pico state").required("features", "wifi").only("features", "wifi", "wiring");
   const values = fields.list("features");
   if (!validFeatures(values, wiringCatalog().features)) throw new PicoError(503, "Invalid installed image features");
-  const features = Array.from(values);
   const wifi = savedRadio(fields.value("wifi"));
-  const result: PicoState = { features, wifi };
-  if (fields.has("wiring")) result.wiring = picoDeviceWiring(fields.value("wiring"), wifi?.transport ?? null, features);
-  return result;
+  const features = [...values];
+  if (!fields.has("wiring")) return { features, wifi };
+  const wiring = picoDeviceWiring(fields.value("wiring"), wifi?.transport ?? null, features);
+  return { features, wifi, wiring };
 }
+enum Action {
+  Discover = "discover",
+  Catalog = "catalog",
+  State = "state",
+  Configure = "configure",
+  Flash = "flash",
+}
+type Request =
+  | [Action.Discover | Action.Catalog]
+  | [Action.State, string]
+  | [Action.Configure, string, PicoWiring]
+  | [Action.Flash, string, FlashRequest, Emit];
 
-/** All operations own their process until the final output arrives or the process group stops. */
+/** A child keeps its USB slot until all output arrives or its entire process group stops. */
 export class ImageCommand implements PicoImager {
   constructor(private readonly settings: ImageSettings) {}
-  async #execute(job: Job): Promise<unknown> {
-    const [program, ...prefix] = this.settings.command;
+  async #execute(...[operation, id, input, emit]: Request) {
+    const { command, maxOutputBytes, commandTimeoutSeconds, flashTimeoutSeconds, inspectionTimeoutSeconds } =
+      this.settings;
+    const [program, ...args] = command;
     if (!program) throw new PicoError(503, "Image command is unavailable");
+    args.push(operation);
+    if (id !== undefined) args.push("--target", id);
+    const seconds = emit ? flashTimeoutSeconds : id === undefined ? commandTimeoutSeconds : inspectionTimeoutSeconds;
     const detached = process.platform !== "win32";
-    const child = spawn(program, prefix.concat(job.args), {
-      cwd: releaseRoot,
-      detached,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const output = new ImagerOutput(this.settings.maxOutputBytes, job.emit);
-    let aborted = false;
-    const interrupted = () => aborted;
-    const stop = () => {
-      if (aborted) return;
-      aborted = true;
+    const child = spawn(program, args, { cwd: releaseRoot, detached, stdio: ["pipe", "pipe", "ignore"] });
+    const output = outputReader(maxOutputBytes, emit);
+    let failed = false;
+    const stoppedEarly = () => failed;
+    function cancel() {
+      if (stoppedEarly()) return;
+      failed = true;
       try {
         if (detached && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch {
-        /* The process can exit while its final output drains. */
+        /* The child may have exited after its last write. */
       }
-    };
-    const timer = setTimeout(stop, 1000 * job.seconds);
-    const closed = new Promise<number | null>((resolve, reject) => {
-      child.once("error", () => {
-        reject(new PicoError(503, "The image command could not start"));
-      });
-      child.once("close", resolve);
-    });
+    }
+    const deadline = setTimeout(cancel, seconds * 1000);
     try {
-      child.stdout.on("data", (bytes: Buffer) => {
-        if (aborted) return;
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (stoppedEarly()) return;
         try {
-          output.accept(bytes);
+          output.accept(chunk);
         } catch {
-          stop();
+          cancel();
         }
       });
-      child.stdin.on("error", () => {}).end(JSON.stringify(job.input));
-      const exit = await closed;
-      if (interrupted() || exit !== 0) throw new PicoError(503, job.failure ?? stopped);
+      child.stdin.on("error", () => {}).end(JSON.stringify(input));
+      const outcome: readonly unknown[] = await once(child, "close").catch(() => {
+        throw new PicoError(503, "The image command could not start");
+      });
+      if (stoppedEarly() || outcome[0] !== 0) {
+        const problem =
+          operation === Action.Configure ? "Pico wiring was not confirmed; check USB access and refresh" : stopped;
+        throw new PicoError(503, problem);
+      }
       return output.finish();
     } finally {
-      clearTimeout(timer);
+      clearTimeout(deadline);
     }
   }
   async discover() {
-    const response = await this.#execute({ args: ["discover"], seconds: this.settings.commandTimeoutSeconds });
-    return new Fields(response, "USB inventory").list("targets").map(target);
+    return new Fields(await this.#execute(Action.Discover), "USB inventory").list("targets").map(target);
   }
   async catalog() {
-    const response = await this.#execute({ args: ["catalog"], seconds: this.settings.commandTimeoutSeconds });
-    return imageCatalog(new Fields(response, "image catalog"));
+    return imageCatalog(new Fields(await this.#execute(Action.Catalog), "image catalog"));
   }
-  async flash(targetId: string, input: FlashRequest, emit: Emit) {
-    await this.#execute({
-      args: ["flash", "--target", targetId],
-      seconds: this.settings.flashTimeoutSeconds,
-      input,
-      emit,
-    });
+  async flash(id: string, request: FlashRequest, emit: Emit) {
+    await this.#execute(Action.Flash, id, request, emit);
   }
-  async #inspect(args: string[], input?: PicoWiring) {
-    const seconds = this.settings.inspectionTimeoutSeconds;
-    return state(
-      await this.#execute({
-        args,
-        seconds,
-        ...(input ? { input, failure: "Pico wiring was not confirmed; check USB access and refresh" } : {}),
-      }),
-    );
+  async state(id: string) {
+    return state(await this.#execute(Action.State, id));
   }
-  state(targetId: string) {
-    return this.#inspect(["state", "--target", targetId]);
-  }
-  configure(targetId: string, input: PicoWiring) {
-    return this.#inspect(["configure", "--target", targetId], input);
+  async configure(id: string, wiring: PicoWiring) {
+    return state(await this.#execute(Action.Configure, id, wiring));
   }
 }

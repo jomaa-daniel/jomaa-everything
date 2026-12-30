@@ -31,14 +31,23 @@ function deviceTypeName(id: number): string | null {
 export class Matter implements MatterNodes, MatterAdmin {
   readonly #stopping = new AbortController();
   readonly #fabric: Fabric;
-  readonly #pairing: Pairing;
+  readonly discover;
+  readonly register;
+  readonly commission;
+  readonly setWiFiCredentials;
+  readonly setThreadDataset;
   #running: Running | null = null;
   #opening: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
 
   constructor(private readonly opts: MatterOptions) {
     this.#fabric = new Fabric(opts);
-    this.#pairing = new Pairing(() => this.#require(), opts.log);
+    const pairing = new Pairing(() => this.#require(), opts.log);
+    this.discover = pairing.discover.bind(pairing);
+    this.commission = pairing.commission.bind(pairing);
+    this.register = pairing.register.bind(pairing);
+    this.setWiFiCredentials = pairing.setWiFiCredentials.bind(pairing);
+    this.setThreadDataset = pairing.setThreadDataset.bind(pairing);
   }
   get ready() {
     return this.#running !== null;
@@ -48,44 +57,32 @@ export class Matter implements MatterNodes, MatterAdmin {
   }
   async #open() {
     const { signal } = this.#stopping;
-    const { log } = this.opts;
-    let delay = domain.matter.initialRetryMs;
-    const stopping = () => signal.aborted;
-    while (!stopping()) {
+    const { initialRetryMs, maxRetryMs } = domain.matter;
+    const stopped = () => signal.aborted;
+    for (let delay = initialRetryMs; !stopped(); delay = Math.min(delay * 2, maxRetryMs)) {
       try {
-        const running = await this.#fabric.start();
-        if (stopping()) return;
-        this.#fabric.monitor(running);
-        this.#running = running;
-        log.info("matter controller started", {
-          storage: this.opts.storagePath,
-          nodes: running.handler.getNodeIds().length,
-        });
+        const session = await this.#fabric.start();
+        if (stopped()) return;
+        this.#fabric.monitor(session);
+        this.#running = session;
+        const nodes = session.handler.getNodeIds().length;
+        this.opts.log.info("matter controller started", { storage: this.opts.storagePath, nodes });
         return;
       } catch (err) {
-        if (stopping()) return;
+        if (stopped()) return;
         this.#running = null;
-        log.error("matter controller failed to start", { err, retry_in: `${delay / 1000}s` });
+        this.opts.log.error("matter controller failed to start", { err, retry_in: String(delay / 1000) + "s" });
         await this.#fabric.teardown();
-        if (stopping()) return;
-        await pause(delay, undefined, { signal }).catch((reason: unknown) => {
-          if (!signal.aborted) throw reason;
+        await pause(delay, undefined, { signal }).catch((error: unknown) => {
+          if (!stopped()) throw error;
         });
-        delay = Math.min(delay * 2, domain.matter.maxRetryMs);
       }
     }
   }
   stop() {
     this.#stopping.abort();
     this.#running = null;
-    return (this.#closing ??= this.#close());
-  }
-  async #close() {
-    try {
-      await this.#opening;
-    } finally {
-      await this.#fabric.close();
-    }
+    return (this.#closing ??= Promise.resolve(this.#opening).finally(() => this.#fabric.close()));
   }
   /** The running controller's parts; throws until it has started. */
   #require(): Running {
@@ -94,22 +91,24 @@ export class Matter implements MatterNodes, MatterAdmin {
   }
 
   node(nodeId: number): MatterNode | null {
-    const handler = this.#running?.handler;
-    if (!handler) return null;
+    const session = this.#running;
+    if (!session) return null;
     const key = NodeId(BigInt(nodeId));
-    if (!handler.hasNode(key)) return null;
-    const { available, is_bridge: isBridge, attributes } = handler.getNodeDetails(key);
-    return { ...this.#fabric.inventory.get(nodeId), nodeId, available, isBridge, attributes };
+    return session.handler.hasNode(key) ? this.#details(session, key) : null;
+  }
+  #details({ handler }: Running, key: NodeId) {
+    const nodeId = Number(key);
+    const { available, attributes, is_bridge } = handler.getNodeDetails(key);
+    return { ...this.#fabric.inventory.get(nodeId), nodeId, available, attributes, isBridge: is_bridge };
   }
   nodes(): NodeSummary[] {
-    const nodes: NodeSummary[] = [];
-    for (const id of this.#require().handler.getNodeIds()) {
-      const item = this.node(Number(id));
-      if (item) nodes.push(summarize(item, deviceTypeName));
+    const session = this.#require();
+    const summaries: NodeSummary[] = [];
+    for (const id of session.handler.getNodeIds()) {
+      if (session.handler.hasNode(id)) summaries.push(summarize(this.#details(session, id), deviceTypeName));
     }
-    return nodes.sort((first, second) => first.nodeId - second.nodeId);
+    return summaries.sort((left, right) => left.nodeId - right.nodeId);
   }
-
   rename(nodeId: number, name: string) {
     return Promise.resolve().then(() => {
       this.#require();
@@ -120,40 +119,24 @@ export class Matter implements MatterNodes, MatterAdmin {
     });
   }
 
-  /** Invokes a cluster command on one endpoint of a node. */
-  async invoke(nodeId: number, endpoint: number, ...[cluster, command, payload, signal]: Invocation): Promise<void> {
+  #send(id: number, signal: AbortSignal, send: (handler: Running["handler"], key: NodeId) => Promise<unknown>) {
     signal.throwIfAborted();
-    const { handler } = this.#require();
-    const request = {
-      nodeId: NodeId(BigInt(nodeId)),
-      endpointId: EndpointNumber(endpoint),
-      clusterId: ClusterId(cluster),
-      commandName: command,
-      data: payload,
-    };
-    await call(abortable(handler.handleInvoke(request), signal));
-    this.#fabric.recordContact(nodeId);
+    const pending = send(this.#require().handler, NodeId(BigInt(id)));
+    return call(abortable(pending, signal));
   }
-
-  discover(signal: AbortSignal) {
-    return this.#pairing.discover(signal);
+  async invoke(id: number, endpoint: number, ...[cluster, commandName, data, signal]: Invocation) {
+    await this.#send(id, signal, (handler, nodeId) =>
+      handler.handleInvoke({
+        nodeId,
+        endpointId: EndpointNumber(endpoint),
+        clusterId: ClusterId(cluster),
+        commandName,
+        data,
+      }),
+    );
+    this.#fabric.recordContact(id);
   }
-  register(code: string, instanceName: string, signal: AbortSignal) {
-    return this.#pairing.register(code, instanceName, signal);
-  }
-  commission(code: string, networkOnly: boolean, signal: AbortSignal) {
-    return this.#pairing.commission(code, networkOnly, signal);
-  }
-  setWiFiCredentials(ssid: string, password: string) {
-    return this.#pairing.setWiFiCredentials(ssid, password);
-  }
-  setThreadDataset(dataset: string) {
-    return this.#pairing.setThreadDataset(dataset);
-  }
-  /** Unpairs a node from the hub's Matter fabric. */
-  async removeNode(nodeId: number, signal: AbortSignal): Promise<void> {
-    signal.throwIfAborted();
-    const removal = this.#require().handler.removeNode(NodeId(BigInt(nodeId)));
-    await call(abortable(removal, signal));
+  async removeNode(id: number, signal: AbortSignal) {
+    await this.#send(id, signal, (handler, key) => handler.removeNode(key));
   }
 }

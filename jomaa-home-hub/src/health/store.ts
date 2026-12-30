@@ -14,6 +14,12 @@ export class HealthStore {
   readonly #db: DatabaseSync;
   readonly #credentials: Credentials;
   readonly #history: ReporterHistory;
+  readonly enroll;
+  readonly update;
+  readonly get;
+  readonly authenticate;
+  readonly record;
+  readonly logs;
   readonly debug = new PicoDebug(this);
   readonly i2c: I2CStore;
   readonly fan: FanStore;
@@ -29,45 +35,35 @@ export class HealthStore {
     const now = () => this.now();
     this.#db = openHealth(path);
     try {
-      this.#credentials = new Credentials(this.#db, now);
-      const device = (id: string) => this.#credentials.get(id);
-      this.#history = new ReporterHistory(this.#db, this.#credentials, now);
-      this.i2c = new I2CStore(this.#db, device, now);
-      this.fan = new FanStore(this.#db, device, now);
-      this.configurations = new PicoConfigurations(this.#db, device, this.debug);
+      const credentials = new Credentials(this.#db, now);
+      this.#credentials = credentials;
+      this.enroll = credentials.enroll.bind(credentials);
+      this.update = credentials.update.bind(credentials);
+      this.get = credentials.get.bind(credentials);
+      this.authenticate = credentials.authenticate.bind(credentials);
+      const history = new ReporterHistory(this.#db, credentials, now);
+      this.#history = history;
+      this.record = history.record.bind(history);
+      this.logs = history.logs.bind(history);
+      this.i2c = new I2CStore(this.#db, this.get, now);
+      this.fan = new FanStore(this.#db, this.get, now);
+      this.configurations = new PicoConfigurations(this.#db, this.get, this.debug);
       this.prune();
     } catch (error) {
       this.#db.close();
       throw error;
     }
   }
-  enroll(body: Record<string, unknown>) {
-    return this.#credentials.enroll(body);
-  }
-  update(id: string, body: Record<string, unknown>) {
-    return this.#credentials.update(id, body);
-  }
-  get(id: string) {
-    return this.#credentials.get(id);
-  }
-  authenticate(id: string, token: string) {
-    this.#credentials.authenticate(id, token);
+  #changeCredential<T>(id: string, apply: (credentials: Credentials) => T) {
+    const result = apply(this.#credentials);
+    this.debug.retire(id);
+    return result;
   }
   revoke(id: string) {
-    const device = this.#credentials.revoke(id);
-    this.debug.retire(id);
-    return device;
+    return this.#changeCredential(id, (owner) => owner.revoke(id));
   }
   rotate(id: string) {
-    const issued = this.#credentials.rotate(id);
-    this.debug.retire(id);
-    return issued;
-  }
-  record(id: string, body: Record<string, unknown>) {
-    return this.#history.record(id, body);
-  }
-  logs(id: string, limit?: number, before?: number) {
-    return this.#history.logs(id, limit, before);
+    return this.#changeCredential(id, (owner) => owner.rotate(id));
   }
   list() {
     return this.#credentials.list().map((device) => {
@@ -76,32 +72,28 @@ export class HealthStore {
       return { ...device, fan, capabilities };
     });
   }
-  #board(device: ManagedDevice) {
-    const { id, name, status, latest } = device;
-    const { configuration, uniqueId: reportedId } = this.configurations.inventory(id);
-    const uniqueId = reportedId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
-    return {
-      id,
-      name,
-      status,
-      uniqueId,
-      ip: latest?.ip ?? null,
-      configuration,
-      fanInverted: this.fan.forDevice(device)?.report.inverted ?? null,
-    };
-  }
   picos() {
-    const candidates = this.#credentials
-      .list()
-      .filter((d) => d.latest?.firmware.startsWith("jomaa-pico-health/"))
-      .map((device) => this.#board(device));
-    type Board = (typeof candidates)[number];
-    const boards = new Map<string | Board, Board>();
-    for (const board of candidates) {
-      const key = board.uniqueId ?? board;
-      const previous = boards.get(key);
-      if (previous && online(previous) && (!online(board) || previous.configuration)) continue;
-      boards.set(key, board);
+    const describe = (device: ManagedDevice) => {
+      const { id, name, status, latest } = device;
+      const { configuration, uniqueId: reportedId } = this.configurations.inventory(id);
+      const uniqueId = reportedId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
+      return {
+        id,
+        name,
+        status,
+        uniqueId,
+        ip: latest?.ip ?? null,
+        configuration,
+        fanInverted: this.fan.forDevice(device)?.report.inverted ?? null,
+      };
+    };
+    const boards = new Map<string | ManagedDevice, ReturnType<typeof describe>>();
+    for (const device of this.#credentials.list()) {
+      if (!device.latest?.firmware.startsWith("jomaa-pico-health/")) continue;
+      const board = describe(device);
+      const key = board.uniqueId ?? device;
+      const old = boards.get(key);
+      if (!old || !online(old) || (online(board) && !old.configuration)) boards.set(key, board);
     }
     return [...boards.values()];
   }

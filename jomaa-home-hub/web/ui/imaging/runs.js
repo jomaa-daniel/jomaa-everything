@@ -1,69 +1,49 @@
 import { terminal } from "../../../dist/images/types.js";
 import { FeaturePlan } from "../../../dist/images/feature-plan.js";
 import { Panel } from "./selection.js";
-export function active(run) {
-  return !!run && !terminal(run.status);
-}
 
-export function belongsTo(run, target) {
-  return run.targetId === target.id || run.runtimeTargetId === target.id;
-}
+export const active = (run) => !!run && !terminal(run.status);
+const matches = (target, run) => target.id === run.targetId || target.id === run.runtimeTargetId;
 
-export function withRun(target, run) {
-  if (!belongsTo(run, target)) return target;
-  const history = target.history.slice();
-  const slot = history.findIndex((entry) => entry.id === run.id);
-  const entry = { id: run.id, features: run.features, status: run.status, createdAt: run.createdAt };
-  if (slot < 0) history.unshift(entry);
-  else history[slot] = entry;
+function record(target, run) {
+  if (!matches(target, run)) return target;
+  const { id, features, status, createdAt } = run;
+  const summary = { id, features, status, createdAt };
+  const index = target.history.findIndex((item) => item.id === id);
+  const history = index < 0 ? [summary, ...target.history] : target.history.with(index, summary);
   return { ...target, history };
 }
 
+// The open panel can outlive its USB identity when a BOOTSEL board reboots.
+function inventory({ panel }, boards, run) {
+  const targets = run ? boards.map((board) => record(board, run)) : boards;
+  if (!panel) return { targets };
+  const current = targets.find((board) => board.id === panel.target.id);
+  const target = current ?? (run ? record(panel.target, run) : panel.target);
+  return { targets, panel: { ...panel, target } };
+}
+
 export function updateInventory(state, snapshot, observed) {
-  const targets = observed ? snapshot.targets.map((board) => withRun(board, observed)) : snapshot.targets;
-  const listed = snapshot.activeRunId === observed?.id ? null : snapshot.activeRunId;
-  const activeRunId = state.activeRunId ?? listed;
-  const selected = targets.find((board) => board.id === state.panel?.target.id);
-  const panel = selected ? { ...state.panel, target: selected } : state.panel;
-  return { targets, activeRunId, pollMilliseconds: snapshot.pollMilliseconds, loading: false, panel };
+  const advertised = snapshot.activeRunId === observed?.id ? null : snapshot.activeRunId;
+  return {
+    ...inventory(state, snapshot.targets, observed),
+    activeRunId: state.activeRunId ?? advertised,
+    pollMilliseconds: snapshot.pollMilliseconds,
+    loading: false,
+  };
 }
 
 export function reportRun(state, run) {
-  const targets = state.targets.map((board) => withRun(board, run));
-  const activeRunId = active(run) ? run.id : null;
-  const panel = state.panel;
-  if (!panel || !belongsTo(run, panel.target)) return { targets, activeRunId };
-  const target = withRun(panel.target, run);
-  const options =
-    active(run) && panel.phase === Panel.ready
-      ? { selected: FeaturePlan.restore(panel.features, run.features), transport: run.wifiTransport ?? panel.transport }
-      : {};
-  return { targets, activeRunId, panel: { ...panel, ...options, target, run, pollError: null } };
-}
-
-/** One host-wide status read survives changes to the inspected board. */
-export function monitorRuns({ schedule, requests, read, delay, receive, fail }) {
-  let current = null;
-  let cancel;
-  const operation = requests.operation();
-  function queue(id) {
-    cancel = schedule(() => {
-      if (id !== current) return;
-      cancel = undefined;
-      void operation.run(
-        (signal) => read(id, signal),
-        receive,
-        (error) => fail(id, error),
-        () => queue(id),
-      );
-    }, delay());
+  const change = inventory(state, state.targets, run);
+  change.activeRunId = active(run) ? run.id : null;
+  const panel = change.panel;
+  if (panel && matches(panel.target, run)) {
+    panel.run = run;
+    panel.pollError = null;
+    if (active(run) && panel.phase === Panel.ready) {
+      panel.selected = FeaturePlan.restore(panel.features, run.features);
+      panel.transport = run.wifiTransport ?? panel.transport;
+    }
   }
-  return (id) => {
-    if (id === current) return;
-    current = id;
-    cancel?.();
-    cancel = undefined;
-    operation.cancel();
-    if (id !== null) queue(id);
-  };
+  return change;
 }

@@ -23,8 +23,9 @@ const readLimits = section({
 });
 
 export function readRuntime(value: unknown) {
-  const result = readLimits(value, "runtime");
-  if (result.headersTimeoutMs > result.requestTimeoutMs) throw new Error("Headers exceed request timeout");
-  return Object.freeze(result);
+  const limits = Object.freeze(readLimits(value, "runtime"));
+  if (limits.headersTimeoutMs > limits.requestTimeoutMs) throw new Error("Headers exceed request timeout");
+  return limits;
 }
-export const runtime = readRuntime(parseJson(readFileSync(new URL("../config/runtime.json", import.meta.url), "utf8")));
+const source = readFileSync(new URL("../config/runtime.json", import.meta.url), "utf8");
+export const runtime = readRuntime(parseJson(source));

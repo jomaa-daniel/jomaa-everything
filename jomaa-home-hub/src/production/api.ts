@@ -16,10 +16,12 @@ import { JsonShapeError as SharedJsonShapeError } from "../json.js";
 import { MatterError, MatterNotReadyError, type MatterAdmin } from "./matter/nodes.js";
 import { pages, serveWeb } from "./web.js";
 import type { Clicks } from "./clicks.js";
-import type { LayoutRequests } from "../features/management.js";
+
+import { updateLayout, type LayoutRequests } from "../http/layout.js";
+import { Rejection } from "../rejection.js";
 import { HttpError as SharedHttpError } from "../http/message.js";
 import type { Organization } from "../organization.js";
-import { DeviceIdentity } from "../layout/identity.js";
+
 import type { EnvChange } from "../envfile.js";
 import { SecretsError, type EnvFiles } from "../secrets.js";
 import type { DeployWorkflow, GitHubCli } from "./redeploy.js";
@@ -148,7 +150,7 @@ export class Api {
   readonly #healthHttp: HealthHttp | null;
   private readonly health: HealthStore | null;
   private readonly management: LayoutRequests;
-  private readonly organization: Pick<Organization, "types" | "groups" | "assignedType">;
+
   private readonly secrets: SecretsAdmin | null;
   private readonly picos: PicoRuns | null;
   private readonly cameras: Cameras | null;
@@ -169,7 +171,7 @@ export class Api {
   ) {
     this.health = services.health;
     this.management = services.management;
-    this.organization = services.organization;
+
     this.secrets = services.secrets;
     this.picos = services.picos;
     this.cameras = services.cameras ?? null;
@@ -287,7 +289,7 @@ export class Api {
     });
     this.#dispatch(req, res, gone.signal).catch((err: unknown) => {
       if (
-        err instanceof SharedHttpError ||
+        err instanceof Rejection ||
         err instanceof CameraError ||
         err instanceof NodeError ||
         err instanceof HttpError ||
@@ -945,61 +947,13 @@ export class Api {
     return Promise.resolve();
   }
 
-  #managementDevices() {
-    const organization = this.organization;
-    const targets = this.hub.list();
-    const lights = targets
-      .filter((target) => target.kind === "govee")
-      .map((target) => ({
-        key: DeviceIdentity.light(target.id),
-        name: target.name,
-        source: "govee",
-        reportedType: "Light",
-        capabilities: [
-          "Power",
-          ...(target.features.brightness ? ["Brightness"] : []),
-          ...(target.features.color ? ["Color"] : []),
-          ...(target.features.colorTemperature ? ["White temperature"] : []),
-        ],
-        typeId: organization.assignedType(DeviceIdentity.light(target.id))?.id ?? null,
-        groupIds: this.hub.directGroupsForTarget(target.id),
-      }));
-    const nodes = (this.matter.ready ? this.matter.nodes() : []).map((node) => ({
-      key: DeviceIdentity.matter(node.nodeId),
-      name: node.label || node.product || `Matter device ${node.nodeId}`,
-      source: "matter",
-      reportedType: node.type,
-      capabilities: node.capabilities,
-      typeId: organization.assignedType(DeviceIdentity.matter(node.nodeId))?.id ?? null,
-      groupIds: node.lightEndpoints.length
-        ? this.hub.directGroupsForMatter(node.nodeId)
-        : organization.groups(DeviceIdentity.matter(node.nodeId)),
-    }));
-    const reporters = (this.health?.list() ?? []).map((device) => ({
-      key: DeviceIdentity.reporter(device.id),
-      name: device.name,
-      source: "health",
-      reportedType: "Health reporter",
-      capabilities: device.capabilities,
-      typeId: organization.assignedType(DeviceIdentity.reporter(device.id))?.id ?? null,
-      groupIds: organization.groups(DeviceIdentity.reporter(device.id)),
-    }));
-    return [...lights, ...nodes, ...reporters];
-  }
-
-  async #manageRead({ res }: RequestContext): Promise<void> {
-    writeJSON(res, 200, {
-      types: this.organization.types(),
-      matterConnected: this.matter.ready,
-      groups: this.hub.list().filter((target) => target.kind === "room"),
-      devices: this.#managementDevices(),
-    });
+  #manageRead({ res }: RequestContext) {
+    writeJSON(res, 200, this.management.catalog.management());
     return Promise.resolve();
   }
-
   async #manageWrite({ req, res }: RequestContext): Promise<void> {
     requireSameOrigin(req);
-    writeJSON(res, 200, await this.management.update(req));
+    writeJSON(res, 200, await updateLayout(req, this.management, this.log));
   }
 
   async #targetState({ res, params, signal }: RequestContext): Promise<void> {
@@ -1104,7 +1058,13 @@ export class Api {
     const nodeId = Number(raw);
     if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(nodeId)) throw new HttpError(400, "invalid Matter node ID");
     const groupId = (await readBody(req)).only("groupId").required("groupId").string("groupId");
-    await this.management.assignNode(req, nodeId, groupId);
+    await this.management.assignNode(
+      () => {
+        checkRequest(req);
+      },
+      nodeId,
+      groupId,
+    );
     writeJSON(res, 200, {
       node: { nodeId, groups: this.hub.groupsForMatter(nodeId), groupIds: this.hub.directGroupsForMatter(nodeId) },
     });
@@ -1116,7 +1076,15 @@ export class Api {
     if (!/^\d+$/.test(raw) || !Number.isSafeInteger(id)) {
       throw new HttpError(400, "nodeId must be a number");
     }
-    await this.#matterCall(() => this.management.removeNode(req, id, withTimeout(signal, commandTimeoutMs)));
+    await this.#matterCall(() =>
+      this.management.removeNode(
+        () => {
+          checkRequest(req);
+        },
+        id,
+        withTimeout(signal, commandTimeoutMs),
+      ),
+    );
     writeJSON(res, 200, { ok: true });
   }
 

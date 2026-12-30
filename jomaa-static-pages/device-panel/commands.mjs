@@ -1,116 +1,119 @@
 import { featuresOf, selectedDevices } from "./selection.mjs";
+import { reportedFailure, requestFailure, isAuthError } from "./feedback.mjs";
 
-/** A light accepts only the controls it supports. A skipped command leaves its last observation alone. */
-class DeviceChange {
-  constructor(id, state) {
-    this.id = id;
-    this.current = state.confirmed?.[id];
-    this.controls = featuresOf(state.targets, id);
-  }
-  command(changes) {
-    const { on, color, brightness, colorTemperaturePct } = changes;
-    const capabilities = this.controls;
-    const off = { on: false };
-    if (on === false) return off;
-    if (color !== undefined && !capabilities.color) return off;
-    if (colorTemperaturePct !== undefined && !capabilities.colorTemperature)
-      return off;
-    if (brightness === undefined) return changes;
-    const tint = color !== undefined || colorTemperaturePct !== undefined;
-    if (capabilities.brightness) {
-      // Dimming a colored room must not wake a white lamp switched off by a color choice.
-      return tint || capabilities.color || this.current?.on ? changes : null;
-    }
-    if (brightness < 50) return off;
-    if (!tint) return null;
-    const { brightness: unused, ...supported } = changes;
-    return supported;
-  }
-  project(command) {
-    if (!this.current) return;
-    const next = { ...this.current };
-    if (command.on !== undefined) next.on = command.on;
-    if (command.brightness !== undefined) next.brightness = command.brightness;
-    if (command.colorTemperaturePct !== undefined)
-      next.colorTemperaturePct = command.colorTemperaturePct;
-    return next;
-  }
+function supported(changes, features, current) {
+  const { on, color, brightness, colorTemperaturePct } = changes;
+  const tint = color !== undefined;
+  const white = colorTemperaturePct !== undefined;
+  if (
+    on === false ||
+    (tint && !features.color) ||
+    (white && !features.colorTemperature)
+  )
+    return { on: false };
+  if (brightness === undefined) return changes;
+  if (features.brightness)
+    return tint || white || features.color || current?.on ? changes : null;
+  if (brightness < 50) return { on: false };
+  if (!tint && !white) return null;
+  const { brightness: unused, ...rest } = changes;
+  return rest;
+}
+
+function project(current, { on, brightness, colorTemperaturePct }) {
+  if (!current) return;
+  return {
+    ...current,
+    on: on ?? current.on,
+    brightness: brightness ?? current.brightness,
+    colorTemperaturePct: colorTemperaturePct ?? current.colorTemperaturePct,
+  };
 }
 
 export class CommandBatch {
-  #completion = Promise.withResolvers();
-  #commands = [];
+  #pending = new Map();
   #failed = 0;
   constructor(state, intent) {
     this.intent = intent;
-    const pending = new Map();
-    const failed = { ...state.failed };
     for (const id of selectedDevices(state)) {
-      const device = new DeviceChange(id, state);
-      const command = device.command(intent.changes);
-      if (!command) continue;
-      this.#commands.push({ id, command });
-      pending.set(id, device.project(command));
-      delete failed[id];
+      const current = state.confirmed?.[id];
+      const command = supported(
+        intent.changes,
+        featuresOf(state.targets, id),
+        current,
+      );
+      if (command)
+        this.#pending.set(id, {
+          command,
+          projection: project(current, command),
+        });
     }
-    this.start = { pending, failed, announcement: "Applying…" };
   }
-  get done() {
-    return this.#completion.promise;
+  preview(devices) {
+    for (const [id, { projection }] of this.#pending)
+      if (projection) devices[id] = projection;
+    return new Set(this.#pending.keys());
   }
-  run(send, complete) {
-    const { resolve, reject } = this.#completion;
-    Promise.all(this.#commands.map(({ id, command }) => send(id, command)))
-      .finally(complete)
-      .then(resolve, reject);
-    return this.done;
+  start(failed) {
+    const remaining = { ...failed };
+    for (const id of this.#pending.keys()) delete remaining[id];
+    return { failed: remaining, announcement: "Applying…" };
   }
-  settle(state, id, error) {
-    const pending = new Map(state.pending);
-    const projection = pending.get(id);
-    pending.delete(id);
-    if (error !== null) {
-      this.#failed++;
-      return { pending, failed: { ...state.failed, [id]: error } };
-    }
-    if (!projection) return { pending };
-    return { pending, confirmed: { ...state.confirmed, [id]: projection } };
+  run(gateway, apply, deny) {
+    return Promise.all(
+      Array.from(this.#pending, async ([id, { command, projection }]) => {
+        let issue;
+        try {
+          const failures = await gateway.command(id, command);
+          const detail = Object.hasOwn(failures, id)
+            ? failures[id]
+            : Object.values(failures)[0];
+          if (detail !== undefined) issue = reportedFailure(detail);
+        } catch (error) {
+          if (isAuthError(error)) return deny(error);
+          issue = requestFailure(error);
+        }
+        this.#pending.delete(id);
+        if (issue) this.#failed++;
+        apply(id, projection, issue);
+      }),
+    );
   }
   result() {
     if (this.#failed)
-      return { announcement: "Done. " + this.#failed + " not answering." };
+      return { announcement: `Done. ${this.#failed} not answering.` };
     const { changes, swatch } = this.intent;
     const patch = { announcement: "Done." };
     if (changes.colorTemperaturePct !== undefined)
       return { ...patch, color: null, swatch: null };
-    if (changes.color === undefined) return patch;
-    return { ...patch, color: changes.color, swatch };
+    if (changes.color !== undefined)
+      return { ...patch, color: changes.color, swatch };
+    return patch;
   }
 }
 
 export class QueuedCommand {
-  #pending;
+  #next;
   put(intent) {
-    if (!this.#pending) this.#pending = { ...Promise.withResolvers(), intent };
-    else this.#pending.intent = this.#combine(intent);
-    return this.#pending.promise;
-  }
-  #combine(latest) {
-    const { changes, swatch } = this.#pending.intent;
-    if (latest.changes.on === false) return latest;
-    const carried = { ...changes };
-    if (latest.changes.color !== undefined) delete carried.colorTemperaturePct;
-    if (latest.changes.colorTemperaturePct !== undefined) delete carried.color;
-    return {
-      ...latest,
-      changes: { ...carried, ...latest.changes },
-      swatch: latest.changes.color === undefined ? swatch : latest.swatch,
-    };
+    if (!this.#next) this.#next = { ...Promise.withResolvers(), intent };
+    else if (intent.changes.on === false) this.#next.intent = intent;
+    else {
+      const current = this.#next.intent;
+      const { changes } = intent;
+      if (changes.colorTemperaturePct !== undefined)
+        delete current.changes.color;
+      if (changes.color !== undefined) {
+        delete current.changes.colorTemperaturePct;
+        current.swatch = intent.swatch;
+      }
+      Object.assign(current.changes, changes);
+    }
+    return this.#next.promise;
   }
   take() {
-    const next = this.#pending;
-    this.#pending = undefined;
-    return next;
+    const pending = this.#next;
+    this.#next = undefined;
+    return pending;
   }
   clear() {
     this.take()?.resolve();

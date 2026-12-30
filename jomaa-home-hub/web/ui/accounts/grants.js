@@ -1,76 +1,58 @@
-import { element, notify } from "../dom.js";
+import { element, group, labeled, notify } from "../dom.js";
 
 function homePicker({ scope, homes }, grants, identity) {
-  const select = element("select");
-  select.dataset.scope = scope.id;
-  select.setAttribute("aria-label", `${identity} ${scope.name} home`);
-  const options = new Map([
-    [new Option("No access", ""), null],
-    ...homes.map((home) => [new Option(home.name, home.id), home]),
-  ]);
-  select.append(...options.keys());
-  const assigned = grants.filter((grant) => grant.scopes.includes(scope.id));
-  if (assigned.length === 1) select.value = assigned[0].node;
-  if (assigned.length > 1) {
-    const choose = new Option("Choose one home", "", true, true);
-    choose.disabled = true;
-    select.prepend(choose);
-  }
-  const label = element("label");
-  label.append(element("span", scope.name + " home"), select);
+  const control = labeled("select", identity + " " + scope.name + " home");
+  control.dataset.scope = scope.id;
+  const choices = new Map([[new Option("No access", ""), null]]);
+  for (const home of homes) choices.set(new Option(home.name, home.id), home);
+  control.append(...choices.keys());
+  const granted = grants.filter((grant) => grant.scopes.includes(scope.id));
+  if (granted.length === 1) control.value = granted[0].node;
+  if (granted.length > 1)
+    control.prepend(Object.assign(new Option("Choose one home", "", true, true), { disabled: true }));
+  let saved = control.selectedIndex;
   return {
-    label,
-    control: select,
-    choice: () => ({ scope, home: options.get(select.selectedOptions[0]) }),
-    save: () => {
-      const saved = select.selectedIndex;
-      return () => (select.selectedIndex = saved);
+    control,
+    label: group("label", "", element("span", scope.name + " home"), control),
+    read: () => ({ scope, home: choices.get(control.selectedOptions[0]) }),
+    settle(ok) {
+      if (ok) saved = control.selectedIndex;
+      else control.selectedIndex = saved;
     },
   };
 }
-
 function permission(scope, home, grants, prefix) {
-  const box = element("input");
-  box.type = "checkbox";
-  box.dataset.node = home.id;
-  box.dataset.scope = scope.id;
-  box.checked = grants.some((grant) => grant.node === home.id && grant.scopes.includes(scope.id));
-  box.setAttribute("aria-label", `${prefix} ${scope.name} at ${home.name}`);
-  const label = element("label");
-  label.append(box, element("span", `${scope.name} · ${home.name}`));
+  let saved = grants.some((grant) => grant.node === home.id && grant.scopes.includes(scope.id));
+  const control = labeled("input", `${prefix} ${scope.name} at ${home.name}`, { type: "checkbox", checked: saved });
+  Object.assign(control.dataset, { node: home.id, scope: scope.id });
   return {
-    label,
-    control: box,
-    choice: () => ({ scope, home: box.checked ? home : null }),
-    save: () => {
-      const saved = box.checked;
-      return () => (box.checked = saved);
+    control,
+    label: group("label", "", control, element("span", scope.name + " · " + home.name)),
+    read: () => ({ scope, home: control.checked ? home : null }),
+    settle(ok) {
+      if (ok) saved = control.checked;
+      else control.checked = saved;
     },
   };
 }
-
 export function bindGrants(container, directory, grants, identity, prefix, commit) {
   const choices = directory.options.flatMap((option) =>
     option.single
-      ? [homePicker(option, grants, identity)]
+      ? homePicker(option, grants, identity)
       : option.homes.map((home) => permission(option.scope, home, grants, prefix)),
   );
-  const lock = (value) => {
-    for (const item of choices) item.control.disabled = value;
-  };
   container.replaceChildren(...choices.map((item) => item.label));
-  for (const item of choices) {
-    let restore = item.save();
-    item.control.onchange = async () => {
-      lock(true);
+  for (const choice of choices) {
+    choice.control.onchange = async () => {
+      for (const item of choices) item.control.disabled = true;
+      let accepted = false;
       try {
-        if (await commit(directory.grantsFor(choices.map((item) => item.choice())))) restore = item.save();
-        else restore();
+        accepted = await commit(directory.grantsFor(choices.map((item) => item.read())));
       } catch (error) {
-        restore();
         notify(error.message);
       } finally {
-        lock(false);
+        choice.settle(accepted);
+        for (const item of choices) item.control.disabled = false;
       }
     };
   }

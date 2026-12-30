@@ -16,48 +16,47 @@ export function openCapture(store: I2CStore, id: string, context: RequestContext
   const initial = store.logs(id, liveRows);
   const backlog: string[] = [];
   let closed = false;
-  let paused = false;
+
   function close() {
     if (closed) return;
     closed = true;
     clearInterval(timer);
+    res.off("drain", drain);
+    res.off("error", close);
+    res.off("close", close);
+    signal.removeEventListener("abort", close);
     unsubscribe();
     backlog.length = 0;
     if (!res.writableEnded && !res.destroyed) res.end();
   }
-  function permitted() {
-    if (closed) return false;
-    if (canContinue()) return true;
-    res.write(eventStream.denied);
-    close();
-    return false;
-  }
   function drain() {
-    paused = false;
-    while (backlog.length && permitted()) {
-      const frame = backlog.shift();
-      if (frame && !res.write(frame)) {
-        paused = true;
+    while (backlog.length && !closed) {
+      if (!canContinue()) {
+        res.write(eventStream.denied);
+        close();
         return;
       }
+      if (backlog.length > liveRows) {
+        close();
+        return;
+      }
+      if (res.writableNeedDrain) return;
+      const frame = backlog.shift();
+      if (frame && !res.write(frame)) return;
     }
   }
   function publish(event: Event, data: unknown) {
-    if (!permitted()) return;
-    if (backlog.length >= liveRows) {
-      close();
-      return;
-    }
+    if (closed) return;
     backlog.push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    if (!paused) drain();
+    drain();
   }
   const unsubscribe = store.subscribe(id, (item) => {
     publish(Event.Capture, item);
   });
-  const timer = setInterval(() => {
+  const keepalive = () => {
     publish(Event.Keepalive, {});
-  }, keepaliveSeconds * 1000);
-  timer.unref();
+  };
+  const timer = setInterval(keepalive, keepaliveSeconds * 1000).unref();
   res.once("close", close);
   res.once("error", close);
   res.on("drain", drain);
@@ -68,6 +67,6 @@ export function openCapture(store: I2CStore, id: string, context: RequestContext
     "X-Accel-Buffering": "no",
   });
   res.flushHeaders();
-  paused = !res.write(`retry: ${reconnectMilliseconds}\n\n`);
+  res.write(`retry: ${reconnectMilliseconds}\n\n`);
   publish(Event.Snapshot, initial);
 }

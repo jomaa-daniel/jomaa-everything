@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { isObject, parseJson } from "../json.js";
 import { catalog } from "../nodes.js";
 import { CameraError, type MonitoringConfig } from "./config.js";
+import { withTimeout } from "../http/message.js";
 import { transfer } from "../bounded-response.js";
 import { deliver } from "./transfer.js";
 
@@ -11,6 +12,7 @@ const motionPath = "/api/review/activity/motion";
 export const clip = { file: "clip.mp4", contentType: "video/mp4" } as const;
 export const snapshot = { file: "snapshot.jpg", contentType: "image/jpeg" } as const;
 type Media = typeof clip | typeof snapshot;
+const isRows = (value: unknown): value is unknown[] => Array.isArray(value);
 
 export function eventMedia(file: string) {
   const media = [clip, snapshot].find((item) => item.file === file);
@@ -23,35 +25,42 @@ export class RecordingService {
     private readonly config: MonitoringConfig,
     private readonly transport: typeof fetch,
   ) {}
-  #url(path: string, params: Record<string, string> = {}) {
-    const url = new URL(path, this.config.origin);
-    url.search = new URLSearchParams(params).toString();
-    return url;
-  }
-
   async activity(id: string, start: number, end: number, signal: AbortSignal) {
     const params = { cameras: id, after: String(start), before: String(end) };
     const { limit, motionBucketSeconds } = this.config.history;
+    const read = async (path: string, extra: Record<string, string>): Promise<unknown[]> => {
+      const query = new URLSearchParams({ ...params, ...extra });
+      const rows = await this.#json(path + "?" + query.toString(), signal);
+      if (!isRows(rows)) throw new CameraError(503, "Invalid camera history response");
+      return rows;
+    };
     const [events, motion] = await Promise.all([
-      this.#json(eventPath, { ...params, limit: String(limit) }, signal),
-      this.#json(motionPath, { ...params, scale: String(motionBucketSeconds) }, signal),
+      read(eventPath, { limit: String(limit) }),
+      read(motionPath, { scale: String(motionBucketSeconds) }),
     ]);
-    if (!Array.isArray(events) || !Array.isArray(motion)) throw new CameraError(503, "Invalid camera history response");
     return { events, motion };
   }
+  async event(id: string, event: string, signal: AbortSignal) {
+    if (!eventID.test(event)) throw new CameraError(400, "Invalid activity id");
+    const record = await this.#json(eventPath + "/" + encodeURIComponent(event), signal);
+    if (!isObject(record) || record["id"] !== event || record["camera"] !== id)
+      throw new CameraError(404, "Activity not found");
+    return record;
+  }
 
-  async #json(path: string, params: Record<string, string>, signal: AbortSignal): Promise<unknown> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.history.requestTimeoutSeconds * 1000)]);
+  async #json(path: string, signal: AbortSignal) {
+    const deadline = withTimeout(signal, this.config.history.requestTimeoutSeconds * 1000);
+    const unavailable = "Camera history is unavailable";
     try {
-      const response = await this.transport(this.#url(path, params), { redirect: "manual", signal: deadline });
+      const response = await this.transport(new URL(path, this.config.origin), {
+        redirect: "manual",
+        signal: deadline,
+      });
       if (!response.ok) {
         await response.body?.cancel();
-        throw new CameraError(
-          response.status === 404 ? 404 : 503,
-          response.status === 404 ? "Activity not found" : "Camera history is unavailable",
-        );
+        if (response.status === 404) throw new CameraError(404, "Activity not found");
+        throw new CameraError(503, unavailable);
       }
-
       const chunks: Uint8Array[] = [];
       await transfer(
         response,
@@ -64,17 +73,8 @@ export class RecordingService {
       return parseJson(Buffer.concat(chunks).toString("utf8"));
     } catch (error) {
       if (error instanceof CameraError) throw error;
-      throw new CameraError(deadline.aborted ? 504 : 503, "Camera history is unavailable");
+      throw new CameraError(deadline.aborted ? 504 : 503, unavailable);
     }
-  }
-
-  async event(id: string, event: string, signal: AbortSignal): Promise<Record<string, unknown>> {
-    if (!eventID.test(event)) throw new CameraError(400, "Invalid activity id");
-    const value = await this.#json(`${eventPath}/${encodeURIComponent(event)}`, {}, signal);
-
-    if (!isObject(value) || value["camera"] !== id || value["id"] !== event)
-      throw new CameraError(404, "Activity not found");
-    return value;
   }
   eventSnapshot(req: IncomingMessage, res: ServerResponse, event: string, signal: AbortSignal) {
     return this.#send(req, res, `${eventPath}/${encodeURIComponent(event)}`, snapshot, signal);
@@ -85,10 +85,10 @@ export class RecordingService {
   snapshot(req: IncomingMessage, res: ServerResponse, id: string, time: number, signal: AbortSignal) {
     return this.#send(req, res, `/api/${encodeURIComponent(id)}/recordings/${time}`, snapshot, signal);
   }
-  async #send(req: IncomingMessage, res: ServerResponse, path: string, media: Media, signal: AbortSignal) {
-    await deliver(
+  #send(req: IncomingMessage, res: ServerResponse, path: string, media: Media, signal: AbortSignal) {
+    return deliver(
       this.transport,
-      this.#url(path + "/" + media.file),
+      new URL(path + "/" + media.file, this.config.origin),
       {
         limit: this.config.history.maxMediaBytes,
         timeoutSeconds: this.config.history.requestTimeoutSeconds,

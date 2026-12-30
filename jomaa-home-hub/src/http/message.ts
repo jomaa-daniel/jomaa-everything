@@ -1,58 +1,46 @@
-import { Rejection } from "../rejection.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Fields, isObject, JsonShapeError, parseJson } from "../json.js";
+import { Fields, parseJson, isObject, JsonShapeError } from "../json.js";
 import { requestBody } from "../request-body.js";
+import { Rejection } from "../rejection.js";
 import { runtime } from "../runtime-settings.js";
-
-export const eventStream = {
-  contentType: "text/event-stream",
-  denied: "event: denied\ndata: {}\n\n",
-} as const;
-
+export const eventStream = { contentType: "text/event-stream", denied: "event: denied\ndata: {}\n\n" } as const;
 export class HttpError extends Rejection {}
+
 export function writeJSON(res: ServerResponse, status: number, value: unknown) {
-  if (res.headersSent || res.destroyed) return;
-  res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
+  if (res.destroyed || res.headersSent) return;
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.end(JSON.stringify(value) + "\n");
 }
+async function decode(req: IncomingMessage, max: number) {
+  const input = await requestBody(req, max);
+  return parseJson(input.toString("utf8"));
+}
 export async function readBody(req: IncomingMessage) {
-  return new Fields(parseJson((await requestBody(req, runtime.bodyBytes)).toString("utf8")), "body");
+  return new Fields(await decode(req, runtime.bodyBytes), "body");
 }
-export async function jsonBody(req: IncomingMessage, limit: number) {
-  if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json")
-    throw new HttpError(415, "use application/json");
-  const content = await requestBody(req, limit);
-  return parseJson(content.toString("utf8"));
+export function jsonBody(req: IncomingMessage, limit: number) {
+  const mime = req.headers["content-type"]?.split(";", 1)[0]?.trim();
+  if (mime !== "application/json") throw new HttpError(415, "use application/json");
+  return decode(req, limit);
 }
-export async function reportBody(req: IncomingMessage, limit = runtime.reportBytes) {
-  let value: unknown;
+export async function reportBody(req: IncomingMessage, max = runtime.reportBytes) {
   try {
-    value = await jsonBody(req, limit);
+    const payload = await jsonBody(req, max);
+    if (isObject(payload)) return payload;
+    throw new HttpError(400, "body must be a JSON object");
   } catch (error) {
     if (error instanceof JsonShapeError) throw new HttpError(400, "invalid JSON");
     throw error;
   }
-  if (!isObject(value)) throw new HttpError(400, "body must be a JSON object");
-  return value;
 }
-export function withTimeout(signal: AbortSignal, ms: number) {
-  return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+export const withTimeout = (signal: AbortSignal, ms: number) => AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+export function requireSameOrigin({ headers }: IncomingMessage) {
+  const origin = headers.origin;
+  const permitted = origin === undefined || (URL.canParse(origin) && new URL(origin).host === headers.host);
+  if (!permitted || headers["sec-fetch-site"] === "cross-site") throw new HttpError(403, "cross-site request refused");
 }
-export function requireSameOrigin(req: IncomingMessage) {
-  const origin = req.headers.origin;
-  const denied = () => new HttpError(403, "cross-site request refused");
-  if (req.headers["sec-fetch-site"] === "cross-site") throw denied();
-  if (origin === undefined) return;
-  let host: string;
-  try {
-    host = new URL(origin).host;
-  } catch {
-    throw denied();
-  }
-  if (host !== req.headers.host) throw denied();
-}
-
-/** Check availability only for local requests. The gateway can forward without a local service. */
 export function requireService<T>(service: T | null | undefined, message: string) {
   if (service == null) throw new HttpError(503, message);
   return service;

@@ -1,142 +1,151 @@
 import type { Config } from "../config.js";
-import { DeviceIdentity } from "./identity.js";
+import type { HealthStore } from "../health/store.js";
+import type { Hub } from "../hub.js";
 import type { Log } from "../log.js";
-import type { MatterAdmin } from "../matter/nodes.js";
-import { MatterNotReadyError } from "../matter/nodes.js";
-import type { Organization } from "../organization.js";
-import { editLayout, assignMatterGroup, MembershipEdit } from "../group-assignment.js";
-import type { DeviceCatalog } from "./catalog.js";
-import { HttpError } from "../http/message.js";
-
-import { RoomEdit, DeviceEdit } from "./protocol.js";
+import { MatterNotReadyError, type MatterAdmin } from "../matter/nodes.js";
+import { OrganizationError, type Organization } from "../organization.js";
+import { Rejection } from "../rejection.js";
+import { editLayout, MembershipEdit, type Update } from "../group-assignment.js";
+import { DeviceCatalog, nodeLayout } from "./catalog.js";
+import { DeviceIdentity } from "./identity.js";
+import { DeviceEdit, RoomEdit } from "./protocol.js";
 
 export interface LayoutView {
   prepareLayout(config: Config): () => void;
 }
+type Guard = () => void;
 
-function displayName(value: string) {
-  const name = value.trim();
-  if (!name || name.length > 80) throw new HttpError(400, "Name must contain 1 to 80 characters");
+function label(raw: string) {
+  const name = raw.trim();
+  if (!name || name.length > 80) throw new Rejection(400, "Name must contain 1 to 80 characters");
   return name;
 }
 
-/** Prepare every view of the persisted layout before switching any target. */
+/** The two sites share this queue. Each operation begins with fresh permissions and inventory. */
 export class LayoutChanges {
+  readonly catalog: DeviceCatalog;
   readonly #views = new Set<LayoutView>();
+  #previous = Promise.resolve();
+
   constructor(
-    hub: LayoutView,
-    private readonly matter: Pick<MatterAdmin, "nodes" | "ready" | "removeNode">,
-    private readonly catalog: Pick<DeviceCatalog, "rooms" | "find" | "lightId">,
-    private readonly organization: Organization | null,
+    hub: Hub,
+    private readonly matter: MatterAdmin,
+    health: HealthStore | null,
+    private readonly org: Organization | null,
     private readonly path: string | null,
     private readonly log: Log,
   ) {
+    this.catalog = new DeviceCatalog(hub, matter, health, org);
     this.attach(hub);
   }
-
   attach(view: LayoutView) {
     this.#views.add(view);
   }
 
-  async removeNode(id: number, signal: AbortSignal) {
-    signal.throwIfAborted();
-    await this.matter.removeNode(id, signal);
-    this.organization?.removeDevice(DeviceIdentity.matter(id));
+  #schedule(check: Guard, run: () => void | Promise<void>) {
+    const task = this.#previous
+      .then(() => {
+        check();
+        return run();
+      })
+      .catch((error: unknown) => {
+        if (error instanceof OrganizationError) throw new Rejection(400, error.message);
+        throw error;
+      });
+    this.#previous = task.catch(() => {});
+    return task;
   }
-
-  async #manage(change: (org: Organization) => void | Promise<void>) {
-    if (!this.organization || !this.path) throw new HttpError(503, "Management is unavailable");
-    await change(this.organization);
+  #organization() {
+    if (!this.org || !this.path) throw new Rejection(503, "Management is unavailable");
+    return this.org;
   }
-  #path() {
-    if (!this.path) throw new HttpError(503, "group editing is unavailable");
-    return this.path;
-  }
-  #checkGroups(ids: string[]) {
-    const known = new Set(this.catalog.rooms().map((group) => group.id));
-    if (ids.some((id) => !known.has(id))) throw new HttpError(400, "Group not found");
-  }
-  async #publish(update: ReturnType<typeof editLayout>) {
+  async #save(edit: Update) {
+    if (!this.path) throw new Rejection(503, "group editing is unavailable");
     try {
-      const config = await update;
-      const commits = Array.from(this.#views, (view) => view.prepareLayout(config));
-      for (const commit of commits) commit();
+      const layout = await editLayout(this.path, edit);
+      const ready = Array.from(this.#views, (view) => view.prepareLayout(layout));
+      ready.forEach((publish) => {
+        publish();
+      });
     } catch (error) {
       this.log.warn("layout update failed", { error });
-      throw new HttpError(409, "Group changes could not be saved. Refresh and try again.");
+      throw new Rejection(409, "Group changes could not be saved. Refresh and try again.");
     }
   }
-  createType(name: string) {
-    return this.#manage((org) => {
-      org.createType(name);
+  createType(check: Guard, name: string) {
+    return this.#schedule(check, () => {
+      this.#organization().createType(name);
     });
   }
-  renameType(id: string, name: string) {
-    return this.#manage((org) => {
-      org.renameType(id, name);
+  renameType(check: Guard, id: string, name: string) {
+    return this.#schedule(check, () => {
+      this.#organization().renameType(id, name);
     });
   }
-  deleteType(id: string) {
-    return this.#manage((org) => {
-      org.deleteType(id);
+  deleteType(check: Guard, id: string) {
+    return this.#schedule(check, () => {
+      this.#organization().deleteType(id);
     });
   }
-  createRoom(name: string) {
-    return this.#manage(() =>
-      this.#publish(editLayout(this.#path(), { action: RoomEdit.Create, name: displayName(name) })),
-    );
+  createRoom(check: Guard, name: string) {
+    return this.#schedule(check, () => {
+      this.#organization();
+      return this.#save({ action: RoomEdit.Create, name: label(name) });
+    });
   }
-  renameRoom(id: string, name: string) {
-    return this.#manage(() =>
-      this.#publish(editLayout(this.#path(), { action: RoomEdit.Rename, id, name: displayName(name) })),
-    );
+  renameRoom(check: Guard, id: string, name: string) {
+    return this.#schedule(check, () => {
+      this.#organization();
+      return this.#save({ action: RoomEdit.Rename, id, name: label(name) });
+    });
   }
-  deleteRoom(id: string) {
-    return this.#manage(async (org) => {
-      await this.#publish(editLayout(this.#path(), { action: RoomEdit.Delete, id }));
+  deleteRoom(check: Guard, id: string) {
+    return this.#schedule(check, async () => {
+      const org = this.#organization();
+      await this.#save({ action: RoomEdit.Delete, id });
       org.removeGroup(id);
     });
   }
-  renameLight(key: DeviceIdentity, name: string) {
-    return this.#manage(() => {
-      const id = this.catalog.lightId(key);
-      if (!id) throw new HttpError(400, "Govee device not found");
-      return this.#publish(editLayout(this.#path(), { action: DeviceEdit.Rename, id, name: displayName(name) }));
+  renameLight(check: Guard, device: DeviceIdentity, name: string) {
+    return this.#schedule(check, () => {
+      this.#organization();
+      const { lightId } = this.catalog.current(device);
+      if (!lightId) throw new Rejection(400, "Govee device not found");
+      return this.#save({ action: DeviceEdit.Rename, id: lightId, name: label(name) });
     });
   }
-
-  assign(key: DeviceIdentity, groups: string[] | undefined, typeId: string | null | undefined) {
-    return this.#manage(async (org) => {
-      const device = this.catalog.find(key);
-      if (!device) throw new HttpError(400, "Device not found");
-      if (groups === undefined && typeId === undefined) throw new HttpError(400, "No assignment changes supplied");
-      if (typeId !== undefined && typeId !== null && !org.types().some((t) => t.id === typeId))
-        throw new HttpError(400, "Type not found");
+  assign(check: Guard, device: DeviceIdentity, groups: string[] | undefined, type: string | null | undefined) {
+    return this.#schedule(check, async () => {
+      const org = this.#organization();
+      const { key, name, layout } = this.catalog.current(device);
+      if (groups === undefined && type === undefined) throw new Rejection(400, "No assignment changes supplied");
+      if (type != null) org.requireType(type);
       if (groups) {
-        this.#checkGroups(groups);
-        if (device.layout)
-          await this.#publish(
-            editLayout(this.#path(), {
-              action: MembershipEdit.Assign,
-              ...device.layout,
-              name: device.name,
-              groupIds: groups,
-            }),
-          );
-        else org.assignGroups(device.key, groups);
+        this.catalog.requireRooms(groups);
+        if (layout) await this.#save({ action: MembershipEdit.Assign, ...layout, name, groupIds: groups });
+        else org.assignGroups(key, groups);
       }
-      if (typeId !== undefined) org.assign(device.key, typeId);
+      if (type !== undefined) org.assign(key, type);
     });
   }
-  async assignNode(nodeId: number, groupId: string | null) {
-    const path = this.#path();
-    if (groupId !== null && !this.catalog.rooms().some((room) => room.id === groupId))
-      throw new HttpError(400, "selected group does not exist");
-    if (!this.matter.ready) throw new HttpError(503, new MatterNotReadyError().message);
-    const node = this.matter.nodes().find((n) => n.nodeId === nodeId);
-    if (!node) throw new HttpError(404, "Matter node not found");
-    if (groupId !== null && !node.lightEndpoints.length)
-      throw new HttpError(400, "this device has no light or plug endpoints");
-    await this.#publish(assignMatterGroup(path, node, groupId));
+  assignNode(check: Guard, id: number, group: string | null) {
+    return this.#schedule(check, async () => {
+      if (!this.path) throw new Rejection(503, "group editing is unavailable");
+      const groupIds = group === null ? [] : [group];
+      this.catalog.requireRooms(groupIds, "selected group does not exist");
+      if (!this.matter.ready) throw new Rejection(503, new MatterNotReadyError().message);
+      const node = this.matter.nodes().find((item) => item.nodeId === id);
+      if (!node) throw new Rejection(404, "Matter node not found");
+      if (groupIds.length && !node.lightEndpoints.length)
+        throw new Rejection(400, "this device has no light or plug endpoints");
+      await this.#save({ action: MembershipEdit.Assign, ...nodeLayout(node), groupIds });
+    });
+  }
+  removeNode(check: Guard, id: number, signal: AbortSignal) {
+    return this.#schedule(check, async () => {
+      signal.throwIfAborted();
+      await this.matter.removeNode(id, signal);
+      this.org?.removeDevice(DeviceIdentity.matter(id));
+    });
   }
 }

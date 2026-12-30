@@ -1,109 +1,96 @@
-import { isScope, refusal, type Scope } from "../accounts.js";
-import { delegationHeader, requestedNode, NodeError, type Federation } from "../federation.js";
-import { guardRequest } from "../request-body.js";
-import { throughTunnel } from "../limiter.js";
-import { serveWeb } from "../web.js";
-import { HttpError, requireSameOrigin } from "../http/message.js";
-import { Capability, decodeParam, Entry, type Router } from "../http/router.js";
-import { NodeMode } from "../nodes.js";
-import type { Principal } from "./principal.js";
-import type { Sessions } from "./sessions.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isScope, refusal } from "../accounts.js";
+import { delegationHeader, requestedNode, NodeError, type Federation } from "../federation.js";
+import { HttpError, requireSameOrigin } from "../http/message.js";
+import { Capability, Entry, decodeParam, type Requirement, type Router } from "../http/router.js";
+import { throughTunnel } from "../limiter.js";
+import { NodeMode } from "../nodes.js";
+import { guardRequest } from "../request-body.js";
+import { serveWeb } from "../web.js";
+import type { Sessions } from "./sessions.js";
+import type { Principal } from "./principal.js";
 
-function authorize(principal: Principal | null, requirement: Scope | Entry.Owner) {
+const secrets = /^\/api\/secrets(?:\/|$)/;
+const devices = /^\/api\/devices(?:\/|$)/;
+
+function permit(principal: Principal | null, rule: Requirement) {
   if (!principal?.session) throw new HttpError(401, "sign in first");
-  if (requirement === Entry.Owner) {
-    if (!principal.session.owner) throw new HttpError(403, "Only the hub owner can manage accounts and invites");
-  } else if (!principal.permits(requirement)) throw new HttpError(403, refusal(requirement));
+  if (rule === Entry.Owner && !principal.session.owner)
+    throw new HttpError(403, "Only the hub owner can manage accounts and invites");
+  if (isScope(rule) && !principal.permits(rule)) throw new HttpError(403, refusal(rule));
   return principal.session;
 }
-
-const secretsPrefix = "/api/secrets";
-const devicesPrefix = "/api/devices";
-const within = (path: string, prefix: string) => path === prefix || path.startsWith(prefix + "/");
 
 export class Dispatch {
   constructor(
     private readonly routes: Router,
-    private readonly sessions: Sessions,
+    private readonly sessions: Pick<Sessions, "principal">,
     private readonly federation: Federation,
   ) {}
-
+  async #delegated(req: IncomingMessage, url: URL, rule: Requirement | undefined) {
+    if (this.federation.publicRequest(req.method ?? "", url.pathname)) {
+      if (rule === Entry.Reporter || rule === Entry.Public) return null;
+      throw new HttpError(404, "not found");
+    }
+    if (!isScope(rule)) throw new NodeError(403, "This node accepts delegated capabilities only");
+    return this.federation.authenticate(req, rule);
+  }
   async handle(req: IncomingMessage, res: ServerResponse, signal: AbortSignal) {
     const url = new URL(req.url ?? "/", "http://hub");
-    const path = url.pathname;
-    const local = this.federation.local;
-    const method = req.method ?? "";
+    const path = url.pathname,
+      method = req.method ?? "";
+    const { local } = this.federation;
     if (!local.enabled) throw new NodeError(403, "This node is disabled");
-    if (within(path, secretsPrefix) && throughTunnel(req))
+    if (secrets.test(path) && throughTunnel(req))
       throw new HttpError(403, "Secrets are available only from the home network or the tailnet");
-    const match = this.routes.match(method, path);
-    const operation = match.operation;
-    const requires = operation?.requires ?? (within(path, devicesPrefix) ? Capability.Devices : undefined);
-    let principal: Principal | null = null;
+    const { operation, known, params } = this.routes.match(method, path);
+    const rule = operation?.requires ?? (devices.test(path) ? Capability.Devices : undefined);
+    const writing = method !== "GET" && method !== "HEAD" && rule !== Entry.Reporter;
+    let principal: Principal | null;
     let canContinue = () => false;
-    const mutation = method !== "GET" && method !== "HEAD";
     if (local.mode === NodeMode.Node) {
-      if (this.federation.publicRequest(method, path)) {
-        if (requires !== Entry.Public && requires !== Entry.Reporter) throw new HttpError(404, "not found");
-      } else {
-        if (!isScope(requires)) throw new NodeError(403, "This node accepts delegated capabilities only");
-        const delegation = await this.federation.authenticate(req, requires);
-        principal = delegation;
-        canContinue = () => delegation.permits(requires);
-        if (mutation) requireSameOrigin(req);
-      }
+      const delegation = await this.#delegated(req, url, rule);
+      principal = delegation;
+      if (delegation && isScope(rule)) canContinue = () => delegation.permits(rule);
     } else {
       if (req.headers[delegationHeader] !== undefined)
         throw new NodeError(403, "The gateway does not accept delegated requests");
       if (!operation && serveWeb(req, res)) return;
-      if (requires !== Entry.Reporter) principal = this.sessions.principal(req);
-      if (isScope(requires)) {
-        const { grants } = authorize(principal, requires);
-        const target = this.federation.target(grants, requires, requestedNode(url));
+      principal = rule === Entry.Reporter ? null : this.sessions.principal(req);
+      if (isScope(rule)) {
+        const { grants } = permit(principal, rule);
+        const target = this.federation.target(grants, rule, requestedNode(url));
         canContinue = () => {
           const current = this.sessions.principal(req);
-          return !!current && this.federation.permits(current.session.grants, requires, target);
+          return !!current && this.federation.permits(current.session.grants, rule, target);
         };
-        if (mutation) {
+        if (writing) {
           requireSameOrigin(req);
           guardRequest(req, () => {
             signal.throwIfAborted();
             if (!canContinue()) throw new HttpError(403, "Access changed. Refresh and try again.");
           });
         }
-        if (target.id !== local.id) {
-          await this.federation.forward(req, res, target, requires, signal, canContinue, operation?.responseLimit);
-          return;
-        }
+        if (target.id !== local.id)
+          return this.federation.forward(req, res, target, rule, signal, canContinue, operation?.responseLimit);
       }
     }
     if (!operation) {
-      if (!path.startsWith("/api/")) throw new HttpError(404, "not found");
-      if (!principal) throw new HttpError(401, "sign in first");
-      if (match.known) throw new HttpError(405, "method not allowed");
+      if (path.startsWith("/api/") && !principal) throw new HttpError(401, "sign in first");
+      if (known && path.startsWith("/api/")) throw new HttpError(405, "method not allowed");
       throw new HttpError(404, "not found");
     }
-    if (requires === Entry.Session && !principal) throw new HttpError(401, "sign in first");
-    if (requires === Entry.Owner) {
-      authorize(principal, Entry.Owner);
-      if (mutation)
+    if (rule === Entry.Owner || rule === Entry.Session) {
+      permit(principal, rule);
+      if (writing)
         guardRequest(req, () => {
           signal.throwIfAborted();
-          authorize(this.sessions.principal(req), Entry.Owner);
+          permit(this.sessions.principal(req), rule);
         });
     }
-    if (mutation && !isScope(requires) && requires !== Entry.Reporter) requireSameOrigin(req);
-    if (within(path, devicesPrefix)) res.setHeader("Cache-Control", "no-store");
+    if (writing && (local.mode === NodeMode.Node || !isScope(rule))) requireSameOrigin(req);
+    if (devices.test(path)) res.setHeader("Cache-Control", "no-store");
     signal.throwIfAborted();
-    await operation.invoke({
-      req,
-      res,
-      signal,
-      url,
-      principal,
-      params: match.params.map(decodeParam),
-      canContinue,
-    });
+    return operation.invoke({ req, res, url, principal, signal, canContinue, params: params.map(decodeParam) });
   }
 }

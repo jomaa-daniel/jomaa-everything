@@ -1,5 +1,4 @@
-import { accountCreatedAt } from "./accounts/creation.js";
-import type { DatabaseSync } from "node:sqlite";
+import { accountCreatedAt, selectedAccount } from "./accounts/creation.js";
 import { openStore, transaction } from "./database.js";
 import { AccountError, type Account, type Grant } from "./accounts/access.js";
 import { BoardShares } from "./accounts/boards.js";
@@ -10,57 +9,123 @@ import { Sessions } from "./accounts/sessions.js";
 import { accountSchema } from "./accounts/schema.js";
 export * from "./accounts/access.js";
 
-/** Each write completes under one database transaction, including invitation redemption. */
+const normalized = (username: string) => username.trim().toLowerCase();
+
 export class Accounts {
-  readonly #db: DatabaseSync;
-  readonly #grants: Grants;
-  readonly #sessions: Sessions;
-  readonly #invites: Invitations;
-  readonly #boards: BoardShares;
   now: () => number = Date.now;
+  readonly #db;
+  readonly #grants;
+  readonly #links;
+  readonly #boards;
+  readonly #sessions;
+  readonly #find;
 
   constructor(path: string) {
-    const time = () => this.now();
-    this.#db = openStore(path, accountSchema);
-    this.#grants = Grants.forAccounts(this.#db);
-    this.#sessions = new Sessions(this.#db, time);
-    this.#invites = new Invitations(this.#db, time);
-    this.#boards = new BoardShares(this.#db, this.#invites, time);
+    const db = openStore(path, accountSchema);
+    const clock = () => this.now();
+    this.#db = db;
+    this.#links = new Invitations(db, clock);
+    this.#boards = new BoardShares(db, this.#links, clock);
+    this.#grants = Grants.forAccounts(db);
+    this.#sessions = new Sessions(db, clock);
+    this.#find = db.prepare("SELECT created_at FROM accounts WHERE username=?");
   }
-  createInvite(grants: Grant[] = []) {
-    return transaction(this.#db, () => this.#invites.issue(grants));
+  close() {
+    this.#db.close();
   }
+
+  #member(username: string, createdAt: number): Account {
+    return { username, createdAt, grants: this.#grants.read(username) };
+  }
+  account(username: string): Account | null {
+    const row = this.#find.get(username);
+    return row ? this.#member(username, Number(row["created_at"])) : null;
+  }
+  accounts(): Account[] {
+    const list = this.#db.prepare("SELECT username,created_at FROM accounts ORDER BY username");
+    return list.all().map(({ username, created_at }) => this.#member(String(username), Number(created_at)));
+  }
+
+  #selected<T>(username: string, createdAt: number | undefined, apply: (current: Account) => T): T {
+    return transaction(this.#db, () => {
+      const current = this.account(normalized(username));
+      return apply(selectedAccount(current, createdAt, AccountError));
+    });
+  }
+  setGrants(username: string, granted: Grant[], createdAt?: number): Account {
+    return this.#selected(username, createdAt, (member) => {
+      this.#grants.replace(member.username, granted);
+      return this.#member(member.username, member.createdAt);
+    });
+  }
+  deleteAccount(username: string, createdAt?: number) {
+    this.#selected(username, createdAt, (member) => {
+      this.#db.prepare("DELETE FROM accounts WHERE username=?").run(member.username);
+    });
+  }
+  async verify(username: string, password: string): Promise<Account | null> {
+    const name = normalized(username);
+    const passwordRow = this.#db.prepare("SELECT password_hash FROM accounts WHERE username=?").get(name);
+    const stored = passwordRow?.["password_hash"];
+    const valid = await passwordMatches(password, typeof stored === "string" ? stored : absentHash);
+    if (!valid || typeof stored !== "string") return null;
+    const verified = this.#db.prepare("SELECT created_at FROM accounts WHERE username=? AND password_hash=?");
+    const current = verified.get(name, stored);
+    return current ? this.#member(name, Number(current["created_at"])) : null;
+  }
+  async join(token: string, username: string, password: string): Promise<Account> {
+    this.#links.checkInvite(token);
+    const name = validUsername(username);
+    validPassword(password);
+    const hash = await hashPassword(password);
+    return transaction(this.#db, () => {
+      // The link may have been edited, revoked or claimed while hashing.
+      const link = this.#links.checkInvite(token);
+      const createdAt = accountCreatedAt(this.#db, name, this.now());
+      const insert = this.#db.prepare(
+        "INSERT INTO accounts(username,password_hash,created_at) VALUES(?,?,?) ON CONFLICT(username) DO NOTHING",
+      );
+      if (!insert.run(name, hash, createdAt).changes) throw new AccountError(409, "That username is taken");
+      this.#grants.replace(name, link.grants);
+      this.#links.claim(link.id, name, createdAt);
+      this.#boards.claim(link.id, name);
+      return { username: name, createdAt, grants: link.grants };
+    });
+  }
+
   invites() {
-    return this.#invites.invites();
+    return this.#links.invites();
   }
   invite(id: string) {
-    return this.#invites.invite(id);
+    return this.#links.invite(id);
   }
   inviteActivity(id: string) {
-    return this.#invites.inviteActivity(id);
+    return this.#links.inviteActivity(id);
+  }
+  checkInvite(token: string) {
+    return this.#links.checkInvite(token);
+  }
+  openInvite(token: string) {
+    return this.#links.openInvite(token);
+  }
+  createInvite(grants: Grant[] = []) {
+    return transaction(this.#db, () => this.#links.issue(grants));
   }
   setInviteExpiration(id: string, expiresAt: number) {
-    return transaction(this.#db, () => this.#invites.setInviteExpiration(id, expiresAt));
+    return transaction(this.#db, () => this.#links.setInviteExpiration(id, expiresAt));
   }
   setInviteGrants(id: string, grants: Grant[]) {
-    return transaction(this.#db, () => this.#invites.setInviteGrants(id, grants));
+    return transaction(this.#db, () => this.#links.setInviteGrants(id, grants));
   }
   revokeInvite(id: string) {
     transaction(this.#db, () => {
-      this.#invites.revokeInvite(id);
+      this.#links.revokeInvite(id);
     });
   }
-  openInvite(token: string) {
-    return this.#invites.openInvite(token);
-  }
-  checkInvite(token: string) {
-    return this.#invites.checkInvite(token);
-  }
+
   shareBoard(node: string, username: string | null, snapshot: string, createdAt?: number) {
-    return transaction(this.#db, () => {
-      if (username !== null) username = this.#selected(username, createdAt).username;
-      return this.#boards.create(node, username, snapshot);
-    });
+    if (username === null) return transaction(this.#db, () => this.#boards.create(node, null, snapshot));
+    return this.#selected(username, createdAt, (recipient) => this.#boards.create(node, recipient.username, snapshot));
   }
   boards(username: string | null) {
     return this.#boards.boards(username);
@@ -74,70 +139,12 @@ export class Accounts {
     });
   }
 
-  async join(token: string, username: string, password: string): Promise<Account> {
-    this.checkInvite(token);
-    const name = validUsername(username);
-    validPassword(password);
-    const hash = await hashPassword(password);
-    return transaction(this.#db, () => {
-      const invite = this.checkInvite(token);
-      if (this.account(name)) throw new AccountError(409, "That username is taken");
-      const createdAt = accountCreatedAt(this.#db, name, this.now());
-      this.#db.prepare("INSERT INTO accounts VALUES (?,?,?)").run(name, hash, createdAt);
-      this.#grants.replace(name, invite.grants);
-      this.#invites.claim(invite.id, name, createdAt);
-      this.#boards.claim(invite.id, name);
-      return { username: name, grants: invite.grants, createdAt };
-    });
-  }
-  async verify(username: string, password: string): Promise<Account | null> {
-    const name = username.trim().toLowerCase();
-    const stored = () =>
-      this.#db.prepare("SELECT password_hash FROM accounts WHERE username=?").get(name)?.["password_hash"];
-    const hash = stored();
-    const valid = await passwordMatches(password, typeof hash === "string" ? hash : absentHash);
-    return valid && typeof hash === "string" && hash === stored() ? this.account(name) : null;
-  }
-  account(username: string): Account | null {
-    const row = this.#db.prepare("SELECT created_at FROM accounts WHERE username=?").get(username);
-    return row ? { username, grants: this.#grants.read(username), createdAt: Number(row["created_at"]) } : null;
-  }
-  accounts(): Account[] {
-    return this.#db
-      .prepare("SELECT username,created_at FROM accounts ORDER BY username")
-      .all()
-      .map((row) => {
-        const username = String(row["username"]);
-        return { username, createdAt: Number(row["created_at"]), grants: this.#grants.read(username) };
-      });
-  }
-  #selected(username: string, createdAt: number | undefined) {
-    const account = this.account(username.trim().toLowerCase());
-    if (createdAt !== undefined && account?.createdAt !== createdAt)
-      throw new AccountError(412, "Account changed. Refresh before editing.");
-    if (!account) throw new AccountError(404, "Account not found");
-    return account;
-  }
-  setGrants(username: string, granted: Grant[], createdAt?: number): Account {
-    return transaction(this.#db, () => {
-      const account = this.#selected(username, createdAt);
-      const name = account.username;
-      this.#grants.replace(name, granted);
-      return { ...account, grants: this.#grants.read(name) };
-    });
-  }
-  deleteAccount(username: string, createdAt?: number) {
-    transaction(this.#db, () => {
-      const account = this.#selected(username, createdAt);
-      this.#db.prepare("DELETE FROM accounts WHERE username=?").run(account.username);
-    });
-  }
   createSession(username: string) {
     return this.#sessions.issue(username);
   }
   session(token: string): Account | null {
-    const name = this.#sessions.resolve(token);
-    return name !== null ? this.account(name) : null;
+    const member = this.#sessions.resolve(token);
+    return member === null ? null : this.account(member);
   }
   createOwnerSession(passwordTag: string) {
     return this.#sessions.issueOwner(passwordTag);
@@ -150,8 +157,5 @@ export class Accounts {
   }
   prune() {
     this.#sessions.prune();
-  }
-  close() {
-    this.#db.close();
   }
 }

@@ -39,27 +39,29 @@ type Control = Target & {
 };
 
 async function payloadOf(path: Endpoint, response: Response) {
-  const bytes: Uint8Array[] = [];
+  const chunks: Uint8Array[] = [];
   await transfer(
     response,
     domain.govee.maxBytes,
     () => new Error("Govee response too large"),
     (chunk) => {
-      bytes.push(chunk);
+      chunks.push(chunk);
     },
   );
-  const body = Buffer.concat(bytes).toString("utf8");
-  const prefix = `govee ${path}: `;
-  if (response.status !== 200) throw new Error(prefix + `HTTP ${response.status}: ${body.trim()}`);
+  const content = Buffer.concat(chunks).toString("utf8");
+  const prefix = "govee " + path + ": ";
+  if (response.status !== 200) throw new Error(prefix + "HTTP " + String(response.status) + ": " + content.trim());
   try {
-    const envelope = new Fields(parseJson(body), "response");
-    const status = envelope.number("code");
-    if (status === null || status === 200 || status === 0) return envelope.value("payload");
-    const details = envelope.value("msg");
-    throw new Error(prefix + `code ${status}: ${typeof details === "string" ? details : ""}`);
-  } catch (cause) {
-    if (cause instanceof JsonShapeError) throw new Error(prefix + "bad response: " + cause.message, { cause });
-    throw cause;
+    const reply = new Fields(parseJson(content), "response");
+    const code = reply.number("code");
+    if (code !== null && code !== 200 && code !== 0) {
+      const reason = reply.value("msg");
+      throw new Error(prefix + "code " + String(code) + ": " + (typeof reason === "string" ? reason : ""));
+    }
+    return reply.value("payload");
+  } catch (error) {
+    if (!(error instanceof JsonShapeError)) throw error;
+    throw new Error(prefix + "bad response: " + error.message, { cause: error });
   }
 }
 
@@ -69,89 +71,86 @@ export class GoveeClient {
     readonly baseURL: string,
   ) {}
   async post(path: Endpoint, payload: Target | Control, signal: AbortSignal) {
-    const expires = AbortSignal.timeout(domain.govee.timeoutMs);
-    const body = JSON.stringify({ requestId: randomUUID(), payload });
-    const headers = { "Govee-API-Key": this.apiKey, "Content-Type": "application/json" };
-    const response = await fetch(this.baseURL + path, {
-      headers,
-      body,
+    const deadline = AbortSignal.timeout(domain.govee.timeoutMs);
+    const request = {
       method: "POST",
-      signal: AbortSignal.any([signal, expires]),
-    }).catch((cause: unknown) => {
-      throw new Error(`govee ${path}: ${errorMessage(cause)}`, { cause });
-    });
+      body: JSON.stringify({ requestId: randomUUID(), payload }),
+      headers: { "Govee-API-Key": this.apiKey, "Content-Type": "application/json" },
+      signal: AbortSignal.any([signal, deadline]),
+    };
+    let response: Response;
+    try {
+      response = await fetch(this.baseURL + path, request);
+    } catch (cause) {
+      throw new Error("govee " + path + ": " + errorMessage(cause), { cause });
+    }
     return payloadOf(path, response);
   }
 }
 
 /** The cloud can report cached power while the light itself is offline. */
-class Observation {
-  online: boolean | null = null;
-  readonly #values = new Map<Instance, number>();
-  constructor(payload: unknown) {
-    if (payload === null) return;
-    const capabilities = new Fields(payload, "payload").list("capabilities");
-    for (const item of capabilities) {
-      const field = new Fields(item, "capability");
-      const name = field.string("instance");
-      const state = field.value("state");
-      if (state === null) continue;
-      const value = new Fields(state, "state").value("value");
-      if (name === Instance.Online) {
-        if (value === 1 || value === true) this.online = true;
-        if (value === 0 || value === false) this.online = false;
-      } else if (typeof value === "number") {
-        const key = Object.values(Instance).find((id) => id === name);
-        if (key) this.#values.set(key, value);
-      }
-    }
+function observation(payload: unknown) {
+  const fields = payload === null ? [] : new Fields(payload, "payload").list("capabilities");
+  let online: boolean | null = null;
+  const readings = new Map<Instance, number>();
+  for (const field of fields) {
+    const item = new Fields(field, "capability");
+    const name = item.string("instance");
+    const state = item.value("state");
+    if (state === null) continue;
+    const value = new Fields(state, "state").value("value");
+    const instance = Object.values(Instance).find((key) => key === name);
+    if (instance === Instance.Online) {
+      if (typeof value === "boolean" || value === 0 || value === 1) online = Boolean(value);
+    } else if (instance && typeof value === "number") readings.set(instance, value);
   }
-  read(config: GoveeDeviceConfig): State {
-    if (this.online === false) throw new Error("Device is offline.");
-    const requireValue = (key: Instance) => {
-      const value = this.#values.get(key);
-      if (value === undefined) throw new Error(`govee state for ${config.id}: no ${key} value`);
-      return value;
-    };
-    const power = requireValue(Instance.Power);
-    const brightness = requireValue(Instance.Brightness);
-    if (power !== 0 && power !== 1) throw new Error("Invalid Govee power state");
-    if (brightness < 0 || brightness > 100) throw new Error("Invalid Govee brightness");
-    const kelvin = this.#values.get(Instance.White) ?? 0;
-    return {
-      on: power === 1,
-      brightness: Math.trunc(brightness),
-      colorTemperaturePct: kelvin > 0 ? pctFromKelvin(config.minKelvin, config.maxKelvin, Math.trunc(kelvin)) : 0,
-    };
-  }
+  return { online, readings };
 }
 
 export class GoveeLight implements Device {
-  readonly #target: Target;
   constructor(
     private readonly client: GoveeClient,
     private readonly config: GoveeDeviceConfig,
-  ) {
-    const { sku, device } = config;
-    this.#target = { sku, device };
-  }
+  ) {}
   get id() {
     return this.config.id;
   }
   get name() {
     return this.config.name;
   }
+  get #target(): Target {
+    const { device, sku } = this.config;
+    return { device, sku };
+  }
   features() {
     return allFeatures;
   }
   async #observe(signal: AbortSignal) {
-    return new Observation(await this.client.post(Endpoint.State, this.#target, signal));
+    const raw = await this.client.post(Endpoint.State, this.#target, signal);
+    return observation(raw);
   }
   async connection(signal: AbortSignal) {
     return (await this.#observe(signal)).online;
   }
-  async state(signal: AbortSignal) {
-    return (await this.#observe(signal)).read(this.config);
+  async state(signal: AbortSignal): Promise<State> {
+    const { online, readings } = await this.#observe(signal);
+    if (online === false) throw new Error("Device is offline.");
+    const required = (key: Instance) => {
+      const value = readings.get(key);
+      if (value === undefined) throw new Error(`govee state for ${this.id}: no ${key} value`);
+      return value;
+    };
+    const power = required(Instance.Power);
+    const brightness = required(Instance.Brightness);
+    if (power !== 0 && power !== 1) throw new Error("Invalid Govee power state");
+    if (brightness < 0 || brightness > 100) throw new Error("Invalid Govee brightness");
+    const kelvin = Math.trunc(readings.get(Instance.White) ?? 0);
+    const { minKelvin, maxKelvin } = this.config;
+    return {
+      on: Boolean(power),
+      brightness: Math.trunc(brightness),
+      colorTemperaturePct: kelvin > 0 ? pctFromKelvin(minKelvin, maxKelvin, kelvin) : 0,
+    };
   }
   apply(command: Command, signal: AbortSignal) {
     const send = async (instance: ControlInstance, value: number) => {

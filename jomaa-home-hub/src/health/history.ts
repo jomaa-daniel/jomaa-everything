@@ -31,40 +31,45 @@ export class ReporterHistory {
     private readonly credentials: Credentials,
     private readonly now: () => number,
   ) {}
+  #append(id: string, ping: ReturnType<typeof heartbeat>, now: number) {
+    const data = JSON.stringify(ping);
+    const db = this.db;
+    db.prepare(
+      `INSERT INTO devices(id,registered_at,last_seen,latest) VALUES(?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,latest=excluded.latest`,
+    ).run(id, now, now, data);
+    db.prepare("INSERT INTO health_logs(device_id,received_at,payload) VALUES(?,?,?)").run(id, now, data);
+    db.prepare(
+      `INSERT INTO boots(device_id,boot_id,sequence) VALUES(?,?,?)
+      ON CONFLICT(device_id,boot_id) DO UPDATE SET sequence=excluded.sequence`,
+    ).run(id, ping.bootId, ping.sequence);
+  }
   record(id: string, body: Record<string, unknown>) {
     const ping = heartbeat(body);
     return transaction(this.db, () => {
-      const device = requireReporter(this.credentials.get(id));
-      const boot = this.db.prepare("SELECT sequence FROM boots WHERE device_id=? AND boot_id=?").get(id, ping.bootId);
-      const nextIntervalSeconds = device.intervalSeconds;
-      if (typeof boot?.["sequence"] === "number" && ping.sequence <= boot["sequence"])
-        return { duplicate: true, registered: false, nextIntervalSeconds };
-      if (boot && device.latest?.bootId !== ping.bootId) throw new HealthError(409, "This boot has been replaced");
+      const {
+        latest,
+        registeredAt,
+        lastSeen,
+        intervalSeconds: nextIntervalSeconds,
+      } = requireReporter(this.credentials.get(id));
+      const { sequence, bootId } = ping;
+      const replay = this.db.prepare("SELECT sequence FROM boots WHERE device_id=? AND boot_id=?").get(id, bootId);
+      if (replay) {
+        if (sequence <= Number(replay["sequence"])) return { duplicate: true, registered: false, nextIntervalSeconds };
+        if (latest?.bootId !== bootId) throw new HealthError(409, "This boot has been replaced");
+      }
       const now = this.now();
-      if (device.lastSeen !== null && now - device.lastSeen < domain.health.reportMinimumMs)
+      if (lastSeen !== null && now - lastSeen < domain.health.reportMinimumMs)
         throw new HealthError(429, "health reports must be at least five seconds apart");
-      const payload = JSON.stringify(ping);
-      this.db
-        .prepare(
-          `INSERT INTO devices(id,registered_at,last_seen,latest) VALUES(?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen, latest=excluded.latest`,
-        )
-        .run(id, now, now, payload);
-      this.db.prepare("INSERT INTO health_logs(device_id,received_at,payload) VALUES(?,?,?)").run(id, now, payload);
-      this.db
-        .prepare(
-          `INSERT INTO boots(device_id,boot_id,sequence) VALUES(?,?,?)
-        ON CONFLICT(device_id,boot_id) DO UPDATE SET sequence=excluded.sequence`,
-        )
-        .run(id, ping.bootId, ping.sequence);
-
-      return { registered: device.registeredAt === null, duplicate: false, nextIntervalSeconds };
+      this.#append(id, ping, now);
+      return { registered: registeredAt === null, duplicate: false, nextIntervalSeconds };
     });
   }
   logs(id: string, limit = domain.health.logLimit, before?: number) {
     this.credentials.get(id);
-    integer(limit, "limit", 1, domain.health.logMax);
-    return logPage(this.db, HistoryTable.Health, id, limit, before, (row) => ({
+    const count = integer(limit, "limit", 1, domain.health.logMax);
+    return logPage(this.db, HistoryTable.Health, id, count, before, (row) => ({
       id: Number(row["id"]),
       receivedAt: Number(row["received_at"]),
       heartbeat: storedHeartbeat(String(row["payload"])),

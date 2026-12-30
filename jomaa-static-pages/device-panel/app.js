@@ -26,36 +26,39 @@ const { canRefreshQuietly } = lightsView(controller, {
     [Status.unknown, { className: "unknown", label: "unknown" }],
   ]),
 });
+
 function quietRefresh() {
   if (canRefreshQuietly()) void controller.refresh(true);
 }
-let interval;
 function start() {
-  interval = setInterval(quietRefresh, config.refreshSeconds * 1000);
+  const timer = setInterval(quietRefresh, config.refreshSeconds * 1000);
+  window.addEventListener("pagehide", () => clearInterval(timer), {
+    once: true,
+  });
 }
 document.addEventListener("visibilitychange", quietRefresh);
-window.addEventListener("pagehide", () => clearInterval(interval));
-window.addEventListener("pageshow", (event) => {
-  if (!event.persisted) return;
-  start();
-  quietRefresh();
+window.addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) {
+    start();
+    quietRefresh();
+  }
 });
 start();
 void controller.refresh();
 
 // Safari supplies haptic feedback for a switch toggle even without navigator.vibrate.
+const trigger = document.createElement("label");
+trigger.hidden = true;
+trigger.setAttribute("aria-hidden", "true");
+const control = Object.assign(document.createElement("input"), {
+  type: "checkbox",
+});
+control.toggleAttribute("switch", true);
+trigger.append(control);
 document.addEventListener("click", ({ target }) => {
-  if (!(target instanceof Element) || !target.closest("button:enabled")) return;
+  if (!target.closest?.("button:enabled")) return;
   navigator.vibrate?.(haptics.tapMilliseconds);
-  const trigger = document.createElement("label");
-  trigger.hidden = true;
-  trigger.setAttribute("aria-hidden", "true");
-  const control = Object.assign(document.createElement("input"), {
-    type: "checkbox",
-  });
-  control.toggleAttribute("switch", true);
-  trigger.appendChild(control);
-  document.head.appendChild(trigger);
+  document.head.append(trigger);
   try {
     trigger.click();
   } finally {
