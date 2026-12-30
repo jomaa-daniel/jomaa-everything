@@ -68,15 +68,8 @@ export class Hub {
     return hub;
   }
   reload(config: Config) {
-    const publish = this.prepareLayout(config);
-    publish();
-  }
-  prepareLayout(config: Config) {
-    const replacement = this.#factory(config);
-    return () => {
-      this.#graph = replacement;
-      this.#sync.retireLayout();
-    };
+    this.#graph = this.#factory(config);
+    this.#sync.retireLayout();
   }
   addDevice(...binding: DeviceBinding) {
     this.#graph.register(...binding);

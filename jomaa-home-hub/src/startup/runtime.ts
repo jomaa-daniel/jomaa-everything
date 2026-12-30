@@ -1,4 +1,3 @@
-import { splitHosts } from "./hosts.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Api } from "../api.js";
@@ -50,7 +49,6 @@ function storage(life: Lifetime, env: NodeJS.ProcessEnv) {
   const { HEALTH_DB_PATH: path = runtime.healthDatabase, HEALTH_RETENTION_DAYS: days } = env;
   const db = (filename: string) => (path === ":memory:" ? path : join(dirname(path), filename));
   return {
-    db,
     health: life.own(new HealthStore(path, days === undefined ? undefined : Number(days))),
     organization: life.own(new Organization(db(runtime.organizationDatabase))),
     accounts: life.own(new Accounts(db(settings.accounts.databaseFile))),
@@ -58,7 +56,7 @@ function storage(life: Lifetime, env: NodeJS.ProcessEnv) {
   };
 }
 
-/** One lifetime controls the listener, hardware and shared stores for both hostnames. */
+/** One lifetime controls the listener, hardware and stores. */
 export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log, stop: AbortSignal) {
   const { HUB_PASSWORD: password, GOVEE_API_KEY: key = "", GOVEE_BASE_URL: base } = env;
   const config = loadConfig(options.config);
@@ -70,11 +68,11 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
     const matter = await startMatter(options, log);
     life.defer(() => matter.stop());
     if (stop.aborted) return;
-    const { db, health, organization, accounts, clicks } = storage(life, env);
+    const { health, organization, accounts, clicks } = storage(life, env);
     const hub = Hub.build(config, new GoveeClient(key, base || defaultBaseURL), matter);
     const picos = usb(log),
       secrets = ownerTools();
-    const preview = new Api(
+    const api = new Api(
       hub,
       matter,
       password,
@@ -84,26 +82,7 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
       { health, organization, picos, secrets, layoutPath: options.config, cameras: Cameras.load() },
       new Federation(catalog, options.node, env),
     );
-    let handle = preview.handle;
-    if (options.splitHosts) {
-      const { production } = await import("../production/application.js");
-      const live = production(
-        options,
-        life,
-        matter,
-        picos,
-        log,
-        password,
-        key,
-        db,
-        health,
-        preview.management,
-        organization,
-        secrets.files,
-      );
-      handle = splitHosts(live.handle, handle);
-    }
-    await listen(config.listen, handle, env, life);
+    await listen(config.listen, api.handle, env, life);
     const retention = setInterval(() => {
       for (const store of [accounts, health]) {
         try {

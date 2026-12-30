@@ -2,15 +2,10 @@
 
 [Architecture tree](architecture-tree.svg) · [How the hub handles a request](architecture.svg)
 
-The deployed hub uses `--split-hosts`. Only the exact `previewHostname` in
-[deploy.json](deploy.json) selects the rewritten UI and API. It shares the public
-application paths and probes of the main site. All other hosts use the production
-UI and API. Responses identify the handler in `X-Hub-Version`. A preview login
-uses a separate browser cookie. **Both sites operate the same home.** Accounts,
-devices, stored data, the Matter controller and USB imaging queue are shared.
-Both APIs use one queue for changes to rooms, assignments and device types.
-The hub prepares both views of a saved layout before publishing either view.
-A layout change cancels pending light corrections for the replaced targets.
+The hub serves the same application on both hostnames declared in
+[deploy.json](deploy.json). Each hostname has its own sign-in cookie. The
+public site exposes only the declared paths. The hub owns one device catalog,
+one queue for layout edits and one Matter controller.
 
 One hub for every light in the house, Matter or Govee. Send a command to a room
 and it goes to every device in that room at once. A sync pass then checks each
@@ -311,7 +306,7 @@ The locally managed Cloudflare tunnel also routes hostname `jomaa.org`, paths `/
 points to the same tunnel as `hub.jomaa.org`. The apex `/` redirects to `/home`;
 the hub subdomain's `/` opens Devices.
 
-The preview Accounts page sends the selected account’s quoted creation time
+The Accounts page sends the selected account’s quoted creation time
 in `If-Match` when it changes grants or deletes the account. A stale tag
 returns HTTP 412. The page reloads the directory without replaying the edit.
 Requests without a tag address the current holder of the username.

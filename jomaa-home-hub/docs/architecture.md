@@ -32,16 +32,11 @@ at home, because Matter only works on the local network.
 
 See [Web UI architecture](web-architecture.md) for the browser controllers, gateways, and request lifetimes.
 
-## Shared edits when both sites run
+## Layout changes
 
-The preview and production APIs register their own routes. Both read the same
-device catalog, decode requests in `http/layout.ts`, and send typed edits to
-`LayoutChanges`. Only startup attaches the two views. Neither application
-imports the other application's routes.
-
-The layout owner serializes changes to device types, assignments, rooms and
-Matter membership. It checks the caller again at the head of the queue and
-resolves the current inventory before writing. It prepares every attached view
-before publishing any of them. An unsuccessful edit leaves the queue available
-for the next request. Both sites also use one health store and the same
-credential checks in `http/reports.ts`.
+Both hostnames reach the same API. It decodes management requests in
+`http/layout.ts` and sends typed edits to `LayoutChanges`. At the head of
+the queue, the hub checks permissions again and resolves current device
+identities. After saving the layout, it swaps in the new set of targets and
+retires pending corrections. Failed edits leave the queue available for the
+next request. Device reports use the credential checks in `http/reports.ts`.

@@ -14,8 +14,8 @@ import unittest
 HUB = Path(__file__).resolve().parents[1]
 
 
-class SplitHosts(unittest.TestCase):
-    def test_ui_and_api_follow_host(self):
+class HubHosts(unittest.TestCase):
+    def test_hosts_use_one_application(self):
         self.exercise_hosts(in_memory=False)
 
     def test_in_memory_hosts_share_health_state(self):
@@ -31,13 +31,13 @@ class SplitHosts(unittest.TestCase):
             password = secrets.token_hex(16)
             health = ":memory:" if in_memory else str(Path(folder) / "health.sqlite")
             env = dict(os.environ, HUB_PASSWORD=password, HEALTH_DB_PATH=health)
-            with subprocess.Popen(["node", "dist/main.js", "--split-hosts", "--no-matter", "--config", str(config)],
+            with subprocess.Popen(["node", "dist/main.js", "--no-matter", "--config", str(config)],
                                   cwd=HUB, env=env) as proc:
                 try:
                     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                     self.addCleanup(conn.close)
                     def call(host, path, body=None):
-                        headers = {"Host": host, "X-Forwarded-Host": "test.jomaa.org", "Content-Type": "application/json"}
+                        headers = {"Host": host, "X-Forwarded-Host": "unused.example.org", "Content-Type": "application/json"}
                         conn.request("GET" if body is None else "POST", path, body, headers)
                         res = conn.getresponse()
                         return res, res.read()
@@ -51,25 +51,23 @@ class SplitHosts(unittest.TestCase):
                             if time.monotonic() >= deadline or proc.poll() is not None:
                                 raise
                             time.sleep(0.05)
-                    assets = {}
-                    for host, version in [("jomaa.org", "production"), ("test.jomaa.org", "preview"),
-                                          ("TEST.JOMAA.ORG:443", "preview"), ("hub.jomaa.org", "production"),
-                                          ("test.jomaa.org.invalid", "production")]:
+                    assets = []
+                    cookies = {}
+                    for host, landing in [("jomaa.org", "/home"), ("hub.jomaa.org", "/manage")]:
                         res, data = call(host, "/manage/app.js")
                         self.assertEqual(res.status, 200)
-                        self.assertEqual(res.headers["X-Hub-Version"], version)
-                        self.assertEqual(assets.setdefault(version, data), data)
+                        self.assertTrue(data)
+                        assets.append(data)
                         res, _ = call(host, "/api/manage")
                         self.assertEqual(res.status, 401)
-                        self.assertEqual(res.headers["X-Hub-Version"], version)
-                    self.assertNotEqual(assets["production"], assets["preview"])
-                    cookies = {}
-                    for host in ("jomaa.org", "test.jomaa.org"):
-                        self.assertEqual(call(host, "/")[0].headers["Location"], "/home")
+                        self.assertEqual(call(host, "/")[0].headers["Location"], landing)
                         res, _ = call(host, "/api/login", json.dumps({"password": password}))
                         self.assertEqual(res.status, 200)
                         self.assertNotIn("domain=", res.headers["Set-Cookie"].lower())
                         cookies[host] = res.headers["Set-Cookie"].split(";")[0]
+
+                    self.assertEqual(*assets)
+                    self.assertNotEqual(*cookies.values())
 
                     def manage(host, change=None, expected=200, path="/api/manage"):
                         client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -107,7 +105,7 @@ class SplitHosts(unittest.TestCase):
                         manage(host, {"action": "device.assign", "key": "matter:unknown", "groupIds": []}, 400)
                         manage(host, {"action": "group.create", "name": " "}, 400)
                     self.assertEqual(json.loads(config.read_text()), saved)
-                    manage("test.jomaa.org", {"action": "group.delete", "id": saved["rooms"][0]["id"]})
+                    manage("hub.jomaa.org", {"action": "group.delete", "id": saved["rooms"][0]["id"]})
                     self.assertEqual(len(manage("jomaa.org")["groups"]), 1)
                 finally:
                     proc.terminate()
@@ -117,7 +115,7 @@ class SplitHosts(unittest.TestCase):
         path = "/api/devices/desk-pico"
         report = json.dumps({"bootId": "a" * 16, "sequence": 0, "firmware": "test/1",
                              "uptimeSeconds": 0, "freeHeapBytes": 10000, "status": "healthy"})
-        for host, other in [("jomaa.org", "test.jomaa.org"), ("test.jomaa.org", "jomaa.org")]:
+        for host, other in [("jomaa.org", "hub.jomaa.org"), ("hub.jomaa.org", "jomaa.org")]:
             with self.subTest(upload=host):
                 client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 try:
@@ -142,6 +140,6 @@ class SplitHosts(unittest.TestCase):
             client.request("POST", path + "/health", report, headers)
             reply = client.getresponse()
             self.assertEqual(reply.status, 201, reply.read())
-            self.assertEqual(len(manage("test.jomaa.org", path=path + "/logs")["logs"]), 1)
+            self.assertEqual(len(manage("hub.jomaa.org", path=path + "/logs")["logs"]), 1)
         finally:
             client.close()

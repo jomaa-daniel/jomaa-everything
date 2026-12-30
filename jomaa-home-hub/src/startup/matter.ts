@@ -34,9 +34,8 @@ export async function startMatter(options: CliOptions, log: Log): Promise<Matter
     log: log.with({ component: "matter" }),
   };
   // Importing the controller initializes matter.js.
-  const service = options.splitHosts
-    ? new (await import("../production/matter/controller.js")).Matter(settings)
-    : new (await import("../matter/controller.js")).Matter(settings);
+  const { Matter } = await import("../matter/controller.js");
+  const service = new Matter(settings);
   void service.run();
   return service;
 }

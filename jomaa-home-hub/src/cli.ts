@@ -8,7 +8,6 @@ const usage = `Usage: node dist/main.js [options]
   --config PATH             device and room layout
   --matter-storage DIR      Matter fabric and pairing data
   --bluetooth-adapter ID    HCI id of the adapter for Bluetooth pairing (default: off)
-  --split-hosts             serve the preview only on its configured hostname
   --no-matter               run without the Matter controller (Govee-only homes, tests)`;
 
 export interface CliOptions {
@@ -18,7 +17,6 @@ export interface CliOptions {
   /** HCI id of the Bluetooth adapter; null leaves Bluetooth off. */
   bluetoothAdapter: number | null;
   matter: boolean;
-  splitHosts: boolean;
 }
 
 const options = {
@@ -26,7 +24,6 @@ const options = {
   config: { type: "string" },
   "matter-storage": { type: "string" },
   "bluetooth-adapter": { type: "string" },
-  "split-hosts": { type: "boolean" },
   "no-matter": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -49,7 +46,6 @@ export function parseCli(argv: string[]): CliOptions | null {
     config: values.config ?? runtime.layout,
     matterStorage: values["matter-storage"] ?? runtime.fabric,
     bluetoothAdapter: adapter(values["bluetooth-adapter"]),
-    splitHosts: values["split-hosts"] ?? false,
     matter: !values["no-matter"],
   };
 }

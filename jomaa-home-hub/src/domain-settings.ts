@@ -64,8 +64,7 @@ export function parseDomain(source: string) {
 function readDeployment(source: string) {
   const deployment = new Fields(parseJson(source), "deployment");
   const origin = deployment.string("origin");
-  const preview = text(deployment.value("previewHostname"), "previewHostname");
-  const hosts = new Set([preview]);
+  const hosts = new Set<string>();
   for (const raw of deployment.list("routes")) {
     const route = new Fields(raw, "route");
     const name = route.string("hostname");
@@ -78,11 +77,10 @@ function readDeployment(source: string) {
   }
   const { port } = new URL(origin ?? "");
   if (!port) throw new Error("Missing deployment port");
-  return { hosts, preview, listen: ":" + port };
+  return { hosts, listen: ":" + port };
 }
 
-const { hosts, preview, listen } = readDeployment(readFileSync(deployFile, "utf8"));
-export const previewHostname = preview;
+const { hosts, listen } = readDeployment(readFileSync(deployFile, "utf8"));
 export const domain = { ...parseDomain(readFileSync(domainFile, "utf8")), listen };
 export function landingPage(host: string | undefined) {
   const name = host?.split(":", 1)[0]?.toLowerCase();

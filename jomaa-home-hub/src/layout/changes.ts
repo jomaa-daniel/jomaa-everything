@@ -10,9 +10,6 @@ import { DeviceCatalog } from "./catalog.js";
 import { DeviceIdentity } from "./identity.js";
 import { DeviceEdit, RoomEdit } from "./protocol.js";
 
-export interface LayoutView {
-  prepareLayout(config: Config): () => void;
-}
 type Guard = () => void;
 
 function label(raw: string) {
@@ -21,14 +18,13 @@ function label(raw: string) {
   return name;
 }
 
-/** The two sites share this queue. Each operation begins with fresh permissions and inventory. */
+/** Each queued operation begins with fresh permissions and inventory. */
 export class LayoutChanges {
   readonly catalog: DeviceCatalog;
-  readonly #views = new Set<LayoutView>();
   #previous = Promise.resolve();
 
   constructor(
-    hub: Hub,
+    private readonly hub: Hub,
     private readonly matter: MatterAdmin,
     health: HealthStore | null,
     private readonly org: Organization | null,
@@ -36,12 +32,7 @@ export class LayoutChanges {
     private readonly log: Log,
   ) {
     this.catalog = new DeviceCatalog(hub, matter, health, org);
-    this.attach(hub);
   }
-  attach(view: LayoutView) {
-    this.#views.add(view);
-  }
-
   #schedule(check: Guard, run: () => void | Promise<void>) {
     const task = this.#previous
       .then(() => {
@@ -65,11 +56,7 @@ export class LayoutChanges {
   async #publish(write: (path: string) => Promise<Config>) {
     if (!this.path) throw new Rejection(503, "group editing is unavailable");
     try {
-      const layout = await write(this.path);
-      const ready = Array.from(this.#views, (view) => view.prepareLayout(layout));
-      ready.forEach((publish) => {
-        publish();
-      });
+      this.hub.reload(await write(this.path));
     } catch (error) {
       this.log.warn("layout update failed", { error });
       throw new Rejection(409, "Group changes could not be saved. Refresh and try again.");

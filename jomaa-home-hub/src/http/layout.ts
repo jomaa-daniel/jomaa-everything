@@ -7,19 +7,10 @@ import type { LayoutChanges } from "../layout/changes.js";
 import { DeviceEdit, RoomEdit, TypeEdit } from "../layout/protocol.js";
 import { HttpError, readBody } from "./message.js";
 
-/** Both HTTP implementations decode the management wire format at the boundary. */
+/** Decode the management wire format at the HTTP boundary. */
 export type LayoutRequests = Pick<
   LayoutChanges,
-  | "createRoom"
-  | "renameRoom"
-  | "deleteRoom"
-  | "createType"
-  | "renameType"
-  | "deleteType"
-  | "assign"
-  | "renameLight"
-  | "assignNode"
-  | "removeNode"
+  "createRoom" | "renameRoom" | "deleteRoom" | "createType" | "renameType" | "deleteType" | "assign" | "renameLight"
 > & { readonly catalog: Pick<LayoutChanges["catalog"], "resolve" | "management"> };
 export async function updateLayout(req: IncomingMessage, layout: LayoutRequests, log: Pick<Log, "error">) {
   try {

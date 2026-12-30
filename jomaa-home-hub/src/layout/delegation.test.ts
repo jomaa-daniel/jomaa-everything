@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Federation } from "../production/federation.js";
-import { catalog, type NodeConfig } from "../production/nodes.js";
+import { Federation } from "../federation.js";
+import { catalog, type NodeConfig } from "../nodes.js";
 import { ScopeId } from "../access/protocol.js";
 import { readBody } from "../http/message.js";
 import { serve } from "../testing.js";
 
-test("production delegation and the shared management handler read the same request", async () => {
+test("delegation and the management handler read the same request", async () => {
   const remote: NodeConfig = {
     id: "remote",
     name: "Remote",
@@ -39,10 +39,12 @@ test("production delegation and the shared management handler read the same requ
   });
   const gateway = new Federation(config, catalog.defaultNode, env, (_url, init) => fetch(target + path, init));
   const origin = await serve((req, res) => {
-    void gateway.forward(req, res, remote, ScopeId.Manage, new AbortController().signal).catch(() => {
-      res.writeHead(502);
-      res.end();
-    });
+    void gateway
+      .forward(req, res, remote, ScopeId.Manage, new AbortController().signal, () => true)
+      .catch(() => {
+        res.writeHead(502);
+        res.end();
+      });
   });
   const response = await fetch(origin + path, {
     method: "POST",

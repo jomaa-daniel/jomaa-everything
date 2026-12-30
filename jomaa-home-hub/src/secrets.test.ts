@@ -474,8 +474,7 @@ test("an unrecognized or contradictory run cannot start a deployment", async () 
   assert.equal(env.fake.reruns, 0);
 });
 
-test("production and preview serialize edits to one environment file and report the same refusals", async (t) => {
-  const { production } = await import("./production/application.js");
+test("concurrent sessions serialize edits to one environment file and report the same refusals", async (t) => {
   const { Lifetime } = await import("./startup/lifetime.js");
   const { parseCli } = await import("./cli.js");
   const { startMatter } = await import("./startup/matter.js");
@@ -521,20 +520,6 @@ test("production and preview serialize edits to one environment file and report 
       },
     },
   );
-  const live = production(
-    options,
-    life,
-    matter,
-    null,
-    log,
-    ownerPassword,
-    "",
-    () => ":memory:",
-    health,
-    api.management,
-    org,
-    files,
-  );
   const connect = async (handle: typeof api.handle) => {
     const url = await serve(handle);
     const login = await fetch(url + "/api/login", {
@@ -562,20 +547,20 @@ test("production and preview serialize edits to one environment file and report 
       logout: () => fetch(url + "/api/logout", { method: "POST", headers }),
     };
   };
-  const preview = await connect(api.handle);
-  const original = await connect(live.handle);
-  for (const { save } of [preview, original]) {
+  const firstSession = await connect(api.handle);
+  const secondSession = await connect(api.handle);
+  for (const { save } of [firstSession, secondSession]) {
     const rejected = await save("BAD", "broken\nvalue");
     assert.equal(rejected.status, 400);
     assert.deepEqual(await rejected.json(), { error: "BAD: values may not contain line breaks" });
   }
-  const saved = await Promise.all([preview.save("FIRST", "one"), original.save("SECOND", "two")]);
+  const saved = await Promise.all([firstSession.save("FIRST", "one"), secondSession.save("SECOND", "two")]);
   for (const response of saved) assert.equal(response.status, 200, await response.text());
   const contents = readFileSync(join(checkout, "app/.env"), "utf8");
   assert.match(contents, /^FIRST=one$/m);
   assert.match(contents, /^SECOND=two$/m);
   const reveal = files.reveal.bind(files);
-  for (const host of [preview, original]) {
+  for (const host of [firstSession, secondSession]) {
     files.reveal = async (file, key) => {
       const value = await reveal(file, key);
       assert.equal((await host.logout()).status, 200);
@@ -615,31 +600,28 @@ test("a queued save and a prepared replacement both stop when the owner loses ac
   assert.equal(await files.reveal(target, "FOURTH"), "saved");
 });
 
-test("neither host reruns a workflow after access ends during token lookup or run discovery", async () => {
-  const { DeployWorkflow: ProductionWorkflow } = await import("./production/redeploy.js");
-  for (const Workflow of [DeployWorkflow, ProductionWorkflow]) {
-    const github = new FakeGitHub();
-    const workflow = new Workflow({
-      api: await serve(github.handle),
-      repo: deploySettings.repo,
-      workflow: deploySettings.workflow,
-      timeoutMs: 5000,
-    });
-    const denied = new SecretsError(403, "Expired");
-    await assert.rejects(
-      workflow.rerunLatest(deployToken, () => {
-        throw denied;
-      }),
-      denied,
-    );
-    assert.deepEqual(github.queries, []);
-    await assert.rejects(
-      workflow.rerunLatest(deployToken, () => {
-        if (github.queries.length) throw denied;
-      }),
-      denied,
-    );
-    assert.equal(github.queries.length, 1);
-    assert.equal(github.reruns, 0);
-  }
+test("the hub refuses to rerun a workflow after access ends during token lookup or run discovery", async () => {
+  const github = new FakeGitHub();
+  const workflow = new DeployWorkflow({
+    api: await serve(github.handle),
+    repo: deploySettings.repo,
+    workflow: deploySettings.workflow,
+    timeoutMs: 5000,
+  });
+  const denied = new SecretsError(403, "Expired");
+  await assert.rejects(
+    workflow.rerunLatest(deployToken, () => {
+      throw denied;
+    }),
+    denied,
+  );
+  assert.deepEqual(github.queries, []);
+  await assert.rejects(
+    workflow.rerunLatest(deployToken, () => {
+      if (github.queries.length) throw denied;
+    }),
+    denied,
+  );
+  assert.equal(github.queries.length, 1);
+  assert.equal(github.reruns, 0);
 });
