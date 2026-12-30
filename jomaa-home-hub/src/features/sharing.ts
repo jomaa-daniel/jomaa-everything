@@ -34,28 +34,28 @@ export class BoardShares {
       this.accounts.revokeBoard(id);
       return { ok: true };
     });
-    owner.post(
-      "",
-      async ({ req, res }) => {
-        const fields = (await readBody(req)).exact("username", "drawing", "simulation");
-        const username = fields.string("username");
-        const node = this.federation.local.id;
-        const simulation = fields.value("simulation");
-        const drawing = fields.value("drawing");
-        new Fields(drawing, "drawing")
-          .only("items", "settings", "positions", "power", "grid", "wiring", "zoom", "outputs", "controls")
-          .required("wiring", "items", "power", "settings");
-        this.federation.validateGrants([{ node, scopes: [Capability.Pico] }]);
-        const inputs = new Fields(simulation, "simulation");
-        const recipient =
-          username === null ? undefined : selectAccount(this.accounts, username, req.headers["if-match"]);
-        await simulate(simulation);
-        checkRequest(req);
-        const snapshot = JSON.stringify({ drawing, transport: inputs.string("transport") });
-        res.setHeader("Cache-Control", "no-store");
-        return this.accounts.shareBoard(node, username, snapshot, recipient);
-      },
-      201,
+    owner.post("", (context) => this.#publish(context), 201);
+  }
+  async #publish({ req, res }: RequestContext) {
+    const body = (await readBody(req)).exact("username", "drawing", "simulation");
+    const user = body.string("username");
+    const drawing = body.value("drawing");
+    const simulation = body.value("simulation");
+    new Fields(drawing, "drawing")
+      .only("items", "settings", "positions", "power", "grid", "wiring", "zoom", "outputs", "controls")
+      .required("wiring", "items", "power", "settings");
+    const home = this.federation.local.id;
+    this.federation.validateGrants([{ node: home, scopes: [Capability.Pico] }]);
+    const parameters = new Fields(simulation, "simulation");
+    const tag = user === null ? undefined : selectAccount(this.accounts, user, req.headers["if-match"]);
+    await simulate(simulation);
+    checkRequest(req);
+    res.setHeader("Cache-Control", "no-store");
+    return this.accounts.shareBoard(
+      home,
+      user,
+      JSON.stringify({ drawing, transport: parameters.string("transport") }),
+      tag,
     );
   }
 }

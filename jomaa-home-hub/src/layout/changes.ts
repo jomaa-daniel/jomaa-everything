@@ -5,8 +5,8 @@ import type { Log } from "../log.js";
 import { MatterNotReadyError, type MatterAdmin } from "../matter/nodes.js";
 import { OrganizationError, type Organization } from "../organization.js";
 import { Rejection } from "../rejection.js";
-import { editLayout, MembershipEdit, type Update } from "../group-assignment.js";
-import { DeviceCatalog, nodeLayout } from "./catalog.js";
+import { assignMatterGroup, editLayout, MembershipEdit, type Update } from "../group-assignment.js";
+import { DeviceCatalog } from "./catalog.js";
 import { DeviceIdentity } from "./identity.js";
 import { DeviceEdit, RoomEdit } from "./protocol.js";
 
@@ -59,10 +59,13 @@ export class LayoutChanges {
     if (!this.org || !this.path) throw new Rejection(503, "Management is unavailable");
     return this.org;
   }
-  async #save(edit: Update) {
+  #save(edit: Update) {
+    return this.#publish((path) => editLayout(path, edit));
+  }
+  async #publish(write: (path: string) => Promise<Config>) {
     if (!this.path) throw new Rejection(503, "group editing is unavailable");
     try {
-      const layout = await editLayout(this.path, edit);
+      const layout = await write(this.path);
       const ready = Array.from(this.#views, (view) => view.prepareLayout(layout));
       ready.forEach((publish) => {
         publish();
@@ -138,7 +141,7 @@ export class LayoutChanges {
       if (!node) throw new Rejection(404, "Matter node not found");
       if (groupIds.length && !node.lightEndpoints.length)
         throw new Rejection(400, "this device has no light or plug endpoints");
-      await this.#save({ action: MembershipEdit.Assign, ...nodeLayout(node), groupIds });
+      await this.#publish((path) => assignMatterGroup(path, node, group));
     });
   }
   removeNode(check: Guard, id: number, signal: AbortSignal) {

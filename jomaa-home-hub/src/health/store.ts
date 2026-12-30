@@ -75,17 +75,10 @@ export class HealthStore {
   picos() {
     const describe = (device: ManagedDevice) => {
       const { id, name, status, latest } = device;
-      const { configuration, uniqueId: reportedId } = this.configurations.inventory(id);
-      const uniqueId = reportedId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
-      return {
-        id,
-        name,
-        status,
-        uniqueId,
-        ip: latest?.ip ?? null,
-        configuration,
-        fanInverted: this.fan.forDevice(device)?.report.inverted ?? null,
-      };
+      const board = this.configurations.inventory(id);
+      const uniqueId = board.uniqueId ?? /^pico-([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
+      const fanInverted = this.fan.forDevice(device)?.report.inverted ?? null;
+      return { id, name, status, uniqueId, ip: latest?.ip ?? null, configuration: board.configuration, fanInverted };
     };
     const boards = new Map<string | ManagedDevice, ReturnType<typeof describe>>();
     for (const device of this.#credentials.list()) {

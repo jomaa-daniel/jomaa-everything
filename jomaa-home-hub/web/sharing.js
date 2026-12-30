@@ -25,15 +25,15 @@ export function simulateSharedDrawing(client, id, simulation, signal) {
 export async function sharedLinks(client, active, signal) {
   const items = await list(client, signal);
   if (signal.aborted) return;
-  const navigation = $("shared-drawings");
-  const anchors = items.map((entry) => {
-    const link = element("a", timestamp(entry));
-    link.href = boardUrl(entry.id);
-    if (entry.id === active) link.setAttribute("aria-current", "page");
-    return link;
-  });
-  navigation.replaceChildren("Shared boards", ...anchors);
-  navigation.hidden = !items.length;
+  const menu = $("shared-drawings");
+  menu.hidden = items.length === 0;
+  menu.replaceChildren("Shared boards");
+  for (const item of items) {
+    const link = element("a", timestamp(item));
+    link.href = boardUrl(item.id);
+    if (item.id === active) link.ariaCurrent = "page";
+    menu.append(link);
+  }
   return items[0]?.id;
 }
 

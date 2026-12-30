@@ -5,21 +5,12 @@ export async function transfer(
   onLimit: () => Error,
   accept: (chunk: Uint8Array) => Promise<void> | void,
 ) {
-  if (!response.body) return;
-  const reader = (response.body as ReadableStream<Uint8Array>).getReader();
-  let received = 0;
-  try {
-    for (;;) {
-      const result = await reader.read();
-      if (result.done) return;
-      received += result.value.byteLength;
-      if (received > maximum) throw onLimit();
-      await accept(result.value);
-    }
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    reader.releaseLock();
+  const stream = response.body;
+  if (!stream) return;
+  let remaining = maximum;
+  for await (const part of stream as ReadableStream<Uint8Array>) {
+    remaining -= part.byteLength;
+    if (remaining < 0) throw onLimit();
+    await accept(part);
   }
 }

@@ -185,48 +185,45 @@ export function fits(part, parts, { grid }, library) {
   )
     return false;
   const body = footprintBody(part, library, grid.pitchMillimeters);
-  return !parts.some((other) => {
-    if (other.id === part.id || !onBoard(other)) return false;
+  for (const other of parts) {
+    if (other.id === part.id || !onBoard(other)) continue;
     const box = footprintBody(other, library, grid.pitchMillimeters);
-    return (
-      box.x < body.x + body.width &&
-      body.x < box.x + box.width &&
-      box.y < body.y + body.height &&
-      body.y < box.y + box.height
-    );
-  });
+    const horizontal = box.x < body.x + body.width && body.x < box.x + box.width;
+    const vertical = box.y < body.y + body.height && body.y < box.y + box.height;
+    if (horizontal && vertical) return false;
+  }
+  return true;
 }
 
-function indexDrawing(drawing, config, library, nets) {
-  if (!Array.isArray(drawing?.parts) || !Array.isArray(drawing.wires))
-    throw new Error("Choose a prototype board file.");
+function unique(item, table) {
+  return typeof item?.id === "string" && item.id.length > 0 && !table.has(item.id);
+}
+
+function indexParts(items, config, library) {
   const { grid } = config;
   const parts = new Map(),
-    pads = [],
-    links = new Map();
+    pads = [];
   const address = ({ x, y }) => y * grid.columns + x;
   const at = (point) => pads[address(point)];
-  const unique = (item, table) => typeof item?.id === "string" && item.id.length > 0 && !table.has(item.id);
   const inGrid = ({ x, y }) => inside(x, grid.columns) && inside(y, grid.rows);
-  for (const part of drawing.parts) {
-    if (!unique(part, parts) || !known(part.type, library))
-      throw new Error("A part has an invalid footprint or position.");
-    if (onBoard(part)) {
-      const footprint = library[part.type];
-      if (!footprint.mountable || !inside(part.turns, 4) || !inGrid(part))
-        throw new Error("A part has an invalid footprint or position.");
-      if (!fits(part, [...parts.values()], config, library)) throw new Error(overlapMessage);
-      const { width, height } = footprintSize(part, library);
-      for (let y = 0; y < height; y++)
-        for (let x = 0; x < width; x++) pads[address(part) + y * grid.columns + x] ??= { part };
-      for (const terminal of footprint.pins) {
-        const index = address(terminalPosition(part, terminal, library));
-        if (!pads[index]?.terminal) pads[index] = { part, terminal };
-      }
+  const invalid = "A part has an invalid footprint or position.";
+  function mount(part) {
+    const spec = library[part.type];
+    if (!spec.mountable || !inside(part.turns, 4) || !inGrid(part)) throw new Error(invalid);
+    if (!fits(part, parts.values(), config, library)) throw new Error(overlapMessage);
+    const { width, height } = footprintSize(part, library);
+    const first = address(part);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pads[first + y * grid.columns + x] ??= { part };
+    for (const terminal of spec.pins) {
+      const index = address(terminalPosition(part, terminal, library));
+      if (!pads[index]?.terminal) pads[index] = { part, terminal };
     }
+  }
+  for (const part of items) {
+    if (!unique(part, parts) || !known(part.type, library)) throw new Error(invalid);
+    if (onBoard(part)) mount(part);
     parts.set(part.id, part);
   }
-
   function valid(point) {
     if (!point || typeof point !== "object" || Object.keys(point).length !== 2) return false;
     if (Object.hasOwn(point, "edge"))
@@ -238,36 +235,49 @@ function indexDrawing(drawing, config, library, nets) {
       );
     if (Object.hasOwn(point, "part")) {
       const owner = parts.get(point.part);
-      return owner && library[owner.type].pins.some((terminal) => terminal.id === point.terminal);
+      return owner && library[owner.type].pins.some((pin) => pin.id === point.terminal);
     }
     return inGrid(point) && !at(point)?.terminal;
   }
-  const wireIds = new Set();
-  for (const wire of drawing.wires) {
-    if (!unique(wire, wireIds) || !known(wire.signal, nets) || !valid(wire.from) || !valid(wire.to))
-      throw new Error("A jumper has an invalid pad or signal.");
-    const { id, signal, label, color, voltage } = wire;
+  return { parts, at, valid };
+}
+
+function validProperties({ label, color, voltage, signal }) {
+  if (label !== undefined && typeof label !== "string") return false;
+  if (color !== undefined && (typeof color !== "string" || !/^#[A-Fa-f0-9]{6}$/.test(color))) return false;
+  return voltage === undefined || (Number.isFinite(voltage) && hasWireVoltage(signal));
+}
+
+function indexWires(wires, nets, valid) {
+  const ids = new Set(),
+    links = new Map();
+  function connect(a, b, signal) {
+    const link = links.get(a) ?? { signal, peers: new Set() };
+    if (link.signal !== signal) throw new Error("Different signals share a solder pad.");
+    if (link.peers.has(b)) throw new Error("Those pads are already connected.");
+    link.peers.add(b);
+    links.set(a, link);
+  }
+  const invalid = "A jumper has an invalid pad or signal.";
+  for (const wire of wires) {
+    if (!unique(wire, ids) || !known(wire.signal, nets) || !valid(wire.from) || !valid(wire.to))
+      throw new Error(invalid);
     const from = pointKey(wire.from),
       to = pointKey(wire.to);
-    if (from === to) throw new Error("A jumper has an invalid pad or signal.");
-    if (
-      (label !== undefined && typeof label !== "string") ||
-      (color !== undefined && (typeof color !== "string" || !/^#[A-Fa-f0-9]{6}$/.test(color))) ||
-      (voltage !== undefined && !(Number.isFinite(voltage) && hasWireVoltage(signal)))
-    )
-      throw new Error("A jumper has invalid wire properties.");
-    wireIds.add(id);
-    for (const [a, b] of [
-      [from, to],
-      [to, from],
-    ]) {
-      const link = links.get(a) ?? { signal, peers: new Set() };
-      if (link.signal !== signal) throw new Error("Different signals share a solder pad.");
-      if (link.peers.has(b)) throw new Error("Those pads are already connected.");
-      link.peers.add(b);
-      links.set(a, link);
-    }
+    if (from === to) throw new Error(invalid);
+    if (!validProperties(wire)) throw new Error("A jumper has invalid wire properties.");
+    ids.add(wire.id);
+    connect(from, to, wire.signal);
+    connect(to, from, wire.signal);
   }
+  return links;
+}
+
+function indexDrawing(drawing, config, library, nets) {
+  if (!Array.isArray(drawing?.parts) || !Array.isArray(drawing.wires))
+    throw new Error("Choose a prototype board file.");
+  const { parts, at, valid } = indexParts(drawing.parts, config, library);
+  const links = indexWires(drawing.wires, nets, valid);
   return { drawing, parts, links, at };
 }
 

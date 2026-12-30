@@ -37,17 +37,12 @@ function collectFans(scene, board) {
 
 export function inputControls() {
   const mode = $("sim-mode").value;
-  const fan = readFanControls(mode, $("sim-polarity").value);
-  if (!fan) return null;
-  return {
-    automatic: fan.automatic,
-    drawing: {
-      temperature: $("sim-temp").value,
-      duty: $("sim-duty").value,
-      mode,
-      pwmInverted: fan.pwmInverted,
-    },
-  };
+  const choice = readFanControls(mode, $("sim-polarity").value);
+  if (!choice) return null;
+  const { automatic, pwmInverted } = choice;
+  const temperature = $("sim-temp").value;
+  const duty = $("sim-duty").value;
+  return { automatic, drawing: { temperature, duty, mode, pwmInverted } };
 }
 
 function stripWarning(wiring, ready, scene, board) {

@@ -6,16 +6,7 @@ import { HistoryTable, logPage } from "./history.js";
 import { capture, condense, expand, type CaptureLog, type Capture } from "./capture.js";
 export { condense, expand, type Capture, type CaptureLog } from "./capture.js";
 
-/** Raw captures use the health connection, with separate sequence tracking and live notifications. */
-export class I2CStore {
-  readonly #viewers = new Set<(id: string, entry: CaptureLog) => void>();
-
-  constructor(
-    private readonly db: DatabaseSync,
-    private readonly requireDevice: (id: string) => ManagedDevice,
-    private readonly now: () => number,
-  ) {
-    db.exec(`
+const schema = `
       CREATE TABLE IF NOT EXISTS i2c_boots (
         device_id TEXT NOT NULL REFERENCES credentials(id), boot_id TEXT NOT NULL,
         bus INTEGER NOT NULL, sequence INTEGER NOT NULL, end_us INTEGER NOT NULL,
@@ -30,7 +21,18 @@ export class I2CStore {
       );
       CREATE INDEX IF NOT EXISTS i2c_device ON i2c_logs(device_id,id DESC);
       CREATE INDEX IF NOT EXISTS i2c_received ON i2c_logs(received_at);
-    `);
+    `;
+
+/** Raw captures use the health connection, with separate sequence tracking and live notifications. */
+export class I2CStore {
+  readonly #viewers = new Set<(id: string, entry: CaptureLog) => void>();
+
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly requireDevice: (id: string) => ManagedDevice,
+    private readonly now: () => number,
+  ) {
+    db.exec(schema);
   }
 
   record(id: string, body: Record<string, unknown>): { duplicate: boolean; entry?: CaptureLog } {
@@ -122,19 +124,18 @@ export class I2CStore {
 }
 
 function toLog(row: Record<string, unknown>): CaptureLog {
-  const { id, received_at, boot_id, bus, first_sequence, sequence, start_us, end_us, captures, dropped } = row;
   const condensed = String(row["condensed"]);
   return {
-    id: Number(id),
-    receivedAt: Number(received_at),
-    bootId: String(boot_id),
-    bus: Number(bus),
-    firstSequence: Number(first_sequence),
-    sequence: Number(sequence),
-    startUs: Number(start_us),
-    endUs: Number(end_us),
-    captures: Number(captures),
-    dropped: Number(dropped),
+    id: Number(row["id"]),
+    receivedAt: Number(row["received_at"]),
+    bootId: String(row["boot_id"]),
+    bus: Number(row["bus"]),
+    firstSequence: Number(row["first_sequence"]),
+    sequence: Number(row["sequence"]),
+    startUs: Number(row["start_us"]),
+    endUs: Number(row["end_us"]),
+    captures: Number(row["captures"]),
+    dropped: Number(row["dropped"]),
     condensed,
     data: expand(condensed),
   };

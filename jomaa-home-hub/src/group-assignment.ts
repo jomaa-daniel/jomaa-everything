@@ -1,3 +1,4 @@
+import type { NodeSummary } from "./matter/nodes.js";
 import { domain } from "./domain-settings.js";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -22,18 +23,36 @@ export type Update =
       targetIds: string[];
     };
 
+export function nodeLayout(node: NodeSummary) {
+  return {
+    name: node.label || node.product || "Matter device " + String(node.nodeId),
+    nodeId: node.nodeId,
+    endpoints: node.lightEndpoints,
+    targetIds: [],
+  };
+}
+
+export function assignMatterGroup(path: string, node: NodeSummary, groupId: string | null) {
+  const groupIds = groupId === null ? [] : [groupId];
+  return editLayout(path, { ...nodeLayout(node), groupIds, action: MembershipEdit.Assign });
+}
+
 export async function editLayout(path: string, operation: Update): Promise<Config> {
-  const { executable, script, timeoutMs: timeout, maxBytes: maxBuffer } = domain.layout;
-  const base = new URL("../", import.meta.url);
-  const args = [fileURLToPath(new URL(script, base)), path, fileURLToPath(base)];
-  const payload = JSON.stringify(operation);
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const child = execFile(executable, args, { timeout, maxBuffer }, (error, output, failure) => {
-      if (error) reject(new Error(failure.trim() || "group assignment failed"));
-      else resolve(output);
-    });
-    child.stdin?.on("error", reject);
-    child.stdin?.end(payload);
+  const { executable, script, timeoutMs, maxBytes } = domain.layout;
+  const directory = new URL("../", import.meta.url);
+  const editor = fileURLToPath(new URL(script, directory));
+  const written = await new Promise<string>((resolve, reject) => {
+    const worker = execFile(
+      executable,
+      [editor, path, fileURLToPath(directory)],
+      { timeout: timeoutMs, maxBuffer: maxBytes },
+      (error, data, details) => {
+        if (!error) resolve(data);
+        else reject(new Error(details.trim() || "group assignment failed"));
+      },
+    );
+    worker.stdin?.once("error", reject);
+    worker.stdin?.end(JSON.stringify(operation));
   });
-  return parseConfig(stdout);
+  return parseConfig(written);
 }

@@ -152,16 +152,17 @@ export class GoveeLight implements Device {
       colorTemperaturePct: kelvin > 0 ? pctFromKelvin(minKelvin, maxKelvin, kelvin) : 0,
     };
   }
+  async #control(signal: AbortSignal, instance: ControlInstance, value: number) {
+    const capability: Control["capability"] = { type: kinds[instance], instance, value };
+    await this.client.post(Endpoint.Control, { ...this.#target, capability }, signal);
+  }
   apply(command: Command, signal: AbortSignal) {
-    const send = async (instance: ControlInstance, value: number) => {
-      const capability: Control["capability"] = { type: kinds[instance], instance, value };
-      await this.client.post(Endpoint.Control, { ...this.#target, capability }, signal);
-    };
+    const { minKelvin, maxKelvin } = this.config;
     return applyLight(command, this.features(), signal, {
-      power: (on) => send(Instance.Power, Number(on)),
-      level: (value) => send(Instance.Brightness, value),
-      white: (percent) => send(Instance.White, kelvinAtPct(this.config.minKelvin, this.config.maxKelvin, percent)),
-      color: (value) => send(Instance.Rgb, value.toInt()),
+      power: (on) => this.#control(signal, Instance.Power, Number(on)),
+      level: (brightness) => this.#control(signal, Instance.Brightness, brightness),
+      white: (percent) => this.#control(signal, Instance.White, kelvinAtPct(minKelvin, maxKelvin, percent)),
+      color: (rgb) => this.#control(signal, Instance.Rgb, rgb.toInt()),
     });
   }
 }

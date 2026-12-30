@@ -97,11 +97,11 @@ function envEdit(input: unknown, index: number): EnvChange {
   const at = `changes[${index}]`;
   const edit = new Fields(input, at).only("key", "delete", "value").required("key");
   const key = edit.string("key") ?? "";
-  if (!edit.has("delete")) {
-    const value = edit.required("value").string("value");
-    if (value !== null) return { key, value };
-    throw new HttpError(400, at + " value must be a string");
+  if (edit.has("delete")) {
+    if (!edit.has("value") && edit.bool("delete")) return { key, delete: true };
+    throw new HttpError(400, at + " must be {key, value} or {key, delete: true}");
   }
-  if (!edit.has("value") && edit.bool("delete") === true) return { key, delete: true };
-  throw new HttpError(400, at + " must be {key, value} or {key, delete: true}");
+  const value = edit.required("value").string("value");
+  if (value === null) throw new HttpError(400, at + " value must be a string");
+  return { key, value };
 }

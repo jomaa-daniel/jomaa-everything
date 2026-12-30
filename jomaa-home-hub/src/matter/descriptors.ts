@@ -29,46 +29,57 @@ const sensorClusters = new Map<number, string>([
   [1286, "Media playback"],
 ]);
 
-/** A node can advertise capabilities through its descriptors or through individual endpoint reports. */
+const Descriptor = { DeviceTypes: 0, Servers: 1 } as const;
+const descriptorCluster = 29;
+
+/** Descriptor lists can advertise sensors even when no measurements have arrived. */
+class Descriptors {
+  readonly types = new Set<number>();
+  readonly #clusters = new Set<number>();
+  add(cluster: number, attribute: number, value: unknown) {
+    this.#clusters.add(cluster);
+    if (cluster !== descriptorCluster || !Array.isArray(value)) return;
+    const entries: readonly unknown[] = value;
+    if (attribute === Descriptor.Servers) {
+      for (const id of entries) if (typeof id === "number") this.#clusters.add(id);
+    } else if (attribute === Descriptor.DeviceTypes) {
+      for (const entry of entries) {
+        const id = isObject(entry) ? entry["0"] : undefined;
+        if (typeof id === "number" && Number.isInteger(id) && id >= 0) this.types.add(id);
+      }
+    }
+  }
+  *sensors() {
+    for (const [cluster, label] of sensorClusters) if (this.#clusters.has(cluster)) yield label;
+  }
+}
+
+/** Endpoint zero describes the node and cannot be commanded as a light. */
 function capabilities(attributes: MatterNode["attributes"]) {
-  const clusters = new Set<number>();
-  const types = new Set<number>();
+  const descriptors = new Descriptors();
+  const controls = new Set<number>(),
+    colors = new Set<number>();
   const lights: number[] = [];
-  let power = false,
-    level = false;
-  const colors = new Set<number>();
   for (const [path, value] of Object.entries(attributes)) {
     const match = /^(0|[1-9]\d*)\/(\d+)\/(\d+)$/.exec(path);
     if (!match) continue;
     const endpoint = Number(match[1]),
       cluster = Number(match[2]),
       attribute = Number(match[3]);
-    clusters.add(cluster);
-    if (cluster === 29 && Array.isArray(value)) {
-      const entries: readonly unknown[] = value;
-      for (const entry of entries) {
-        if (attribute === 1 && typeof entry === "number") clusters.add(entry);
-        if (attribute === 0 && isObject(entry)) {
-          const id = entry["0"];
-          if (typeof id === "number" && Number.isInteger(id) && id >= 0) types.add(id);
-        }
-      }
-    }
+    descriptors.add(cluster, attribute, value);
     if (!endpoint) continue;
-    if (cluster === Cluster.Power && attribute === 0) {
-      power = true;
-      if (typeof value === "boolean") lights.push(endpoint);
-    }
-    if (cluster === Cluster.Level && attribute === 0) level = true;
     if (cluster === Cluster.Color) colors.add(attribute);
+    if (attribute !== 0) continue;
+    controls.add(cluster);
+    if (cluster === Cluster.Power && typeof value === "boolean") lights.push(endpoint);
   }
   const labels: string[] = [];
-  if (power) labels.push("Power");
-  if (level) labels.push("Brightness");
+  if (controls.has(Cluster.Power)) labels.push("Power");
+  if (controls.has(Cluster.Level)) labels.push("Brightness");
   if (colors.has(ColorAttribute.Hue) || colors.has(ColorAttribute.CurrentX)) labels.push("Color");
   if (colors.has(ColorAttribute.Temperature)) labels.push("White temperature");
-  for (const [cluster, label] of sensorClusters) if (clusters.has(cluster)) labels.push(label);
-  return { lights: lights.sort((a, b) => a - b), types, labels };
+  labels.push(...descriptors.sensors());
+  return { lights: lights.sort((a, b) => a - b), types: descriptors.types, labels };
 }
 export function summarize(
   node: MatterNode,

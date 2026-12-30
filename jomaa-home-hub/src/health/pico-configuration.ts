@@ -68,13 +68,7 @@ function requestWiring(value: unknown, saved: Configuration, tag?: string) {
   }
 }
 
-export class PicoConfigurations {
-  constructor(
-    private readonly db: DatabaseSync,
-    private readonly device: (id: string) => ManagedDevice,
-    private readonly debug: Pick<PicoDebug, "report">,
-  ) {
-    db.exec(`CREATE TABLE IF NOT EXISTS pico_configuration (
+const schema = `CREATE TABLE IF NOT EXISTS pico_configuration (
       device_id TEXT PRIMARY KEY REFERENCES credentials(id) ON DELETE CASCADE,
       value TEXT NOT NULL
     );
@@ -82,7 +76,15 @@ export class PicoConfigurations {
       device_id TEXT NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
       install_id TEXT NOT NULL,
       PRIMARY KEY(device_id, install_id)
-    )`);
+    )`;
+
+export class PicoConfigurations {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly device: (id: string) => ManagedDevice,
+    private readonly debug: Pick<PicoDebug, "report">,
+  ) {
+    db.exec(schema);
   }
   inventory(id: string) {
     const state = this.#stored(id);

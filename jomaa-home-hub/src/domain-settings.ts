@@ -46,19 +46,19 @@ const readDomain = section({
   }),
 });
 export function parseDomain(source: string) {
-  const { layout, ...config } = readDomain(parseJson(source), "domain");
-  const { matter, health } = config;
-  if (matter.minKelvin >= matter.maxKelvin || matter.initialRetryMs > matter.maxRetryMs)
-    throw new Error("Invalid Matter ranges");
-  if (
-    health.logLimit > health.logMax ||
-    health.intervalSeconds < 15 ||
-    health.intervalSeconds > 3600 ||
-    health.retentionDays > 3650
-  )
+  const { layout, matter, health, ...common } = readDomain(parseJson(source), "domain");
+  const thermal = matter.minKelvin < matter.maxKelvin;
+  const retry = matter.initialRetryMs <= matter.maxRetryMs;
+  if (!thermal || !retry) throw new Error("Invalid Matter ranges");
+  const validPeriod = health.intervalSeconds >= 15 && health.intervalSeconds <= 3600;
+  if (!validPeriod || health.retentionDays > 3650 || health.logLimit > health.logMax)
     throw new Error("Invalid reporter limits");
-  const { command, ...bounds } = layout;
-  return { ...config, layout: { ...command, ...bounds } };
+  return {
+    ...common,
+    health,
+    matter,
+    layout: { ...layout.command, maxBytes: layout.maxBytes, timeoutMs: layout.timeoutMs },
+  };
 }
 
 function readDeployment(source: string) {

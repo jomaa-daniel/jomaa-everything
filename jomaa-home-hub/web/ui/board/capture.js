@@ -5,20 +5,22 @@ import { RequestScope } from "/home/request-scope.js";
 
 export function liveCapture(session, observations) {
   const pending = new RequestScope().operation();
-  let owner;
-  let timer;
+  const toggle = $("debug-toggle");
+  let owner, timer;
+  function select(board) {
+    owner = board;
+    toggle.ariaPressed = String(!!board);
+    toggle.textContent = board ? "Stop debug" : "Start debug";
+    $("debug-view").hidden = !board;
+  }
   function stop() {
-    owner = undefined;
+    select(null);
     clearTimeout(timer);
     pending.cancel();
     observations.clearCapture();
-    $("debug-toggle").setAttribute("aria-pressed", "false");
-    setText("debug-toggle", "Start debug");
-    $("debug-view").hidden = true;
     $("debug-details").open = false;
-    for (const id of ["debug-rows", "fan-plot", "sensor-plot"]) $(id).replaceChildren();
-    $("sensor-stream").hidden = $("fan-stream").hidden = $("encoder-stream").hidden = $("fan-key").hidden = true;
-    setText("debug-stats", "");
+    for (const id of ["sensor-stream", "fan-stream", "encoder-stream", "fan-key"]) $(id).hidden = true;
+    for (const id of ["debug-rows", "fan-plot", "sensor-plot", "debug-stats"]) $(id).replaceChildren();
   }
 
   function read(board) {
@@ -49,14 +51,11 @@ export function liveCapture(session, observations) {
       }),
     );
   }
-  $("debug-toggle").onclick = () => {
+  toggle.onclick = () => {
     if (owner) return stop();
     if (!session.selection?.canCapture) return;
-    owner = session.selection;
-    $("debug-toggle").setAttribute("aria-pressed", "true");
-    setText("debug-toggle", "Stop debug");
+    select(session.selection);
     setText("debug-state", "Starting capture…");
-    $("debug-view").hidden = false;
     void read(owner);
   };
   return { stop };

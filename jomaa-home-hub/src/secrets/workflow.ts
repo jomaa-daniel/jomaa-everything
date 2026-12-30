@@ -26,23 +26,24 @@ type Progress =
 
 export type WorkflowRun = { id: number; attempt: number; url: string } & Progress;
 
+function progress(status: unknown, result: unknown): Progress {
+  const state = Object.values(RunState).find((choice) => choice === status);
+  if (state === RunState.Completed) {
+    const conclusion = Object.values(Conclusion).find((choice) => choice === result);
+    if (conclusion) return { status: state, conclusion };
+  } else if (state && result === null) return { status: state, conclusion: null };
+  throw new JsonShapeError("inconsistent workflow status and conclusion");
+}
 export function workflowRun(value: unknown): WorkflowRun {
-  const fields = new Fields(value, "workflow run");
-  const id = fields.int("id"),
-    attempt = fields.int("attempt"),
-    url = fields.string("url");
-  if (id === null || id < 1 || attempt === null || attempt < 1)
+  const input = new Fields(value, "workflow run");
+  const id = input.int("id"),
+    attempt = input.int("attempt");
+  if (!id || !attempt || id < 1 || attempt < 1)
     throw new JsonShapeError("workflow run must have a positive id and attempt");
+  const url = input.string("url");
   if (!url || !URL.canParse(url) || new URL(url).protocol !== "https:")
     throw new JsonShapeError("invalid workflow URL");
-  const state = fields.string("status"),
-    result = fields.string("conclusion");
-  const status = Object.values(RunState).find((s) => s === state);
-  if (status === RunState.Completed) {
-    const conclusion = Object.values(Conclusion).find((c) => c === result);
-    if (conclusion) return { id, url, attempt, status, conclusion };
-  } else if (status && result === null) return { id, url, attempt, status, conclusion: null };
-  throw new JsonShapeError("inconsistent workflow status and conclusion");
+  return { id, attempt, url, ...progress(input.string("status"), input.string("conclusion")) };
 }
 
 export function outcome(expected: WorkflowRun, actual: WorkflowRun) {

@@ -20,7 +20,7 @@ export function logPage<T extends { id: number }>(
 ) {
   const cursor = before === undefined ? Number.MAX_SAFE_INTEGER : integer(before, "before", 1);
   const query = db.prepare(`SELECT * FROM ${table} WHERE device_id=? AND id<? ORDER BY id DESC LIMIT ?`);
-  const logs = query.all(device, cursor, limit).map(decode);
+  const logs = Array.from(query.iterate(device, cursor, limit), decode);
   return { logs, nextCursor: logs[limit - 1]?.id ?? null };
 }
 

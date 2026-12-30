@@ -70,17 +70,39 @@ function onPin(wiring, gpio) {
   return Number.isInteger(gpio) ? terminals.find((item) => item.assigned(wiring) === gpio) : undefined;
 }
 
-const incomplete = new Map([
-  [wiringParts.sensor, "Connect both SDA and SCL to finish the temperature sensor."],
-  [wiringParts.fan, "Connect PWM to finish the fan. Tach is optional."],
-  [wiringParts.encoder, "Connect both CLK and DT to finish the rotary encoder."],
-]);
-const unavailable = new Map([
-  [wiringParts.sensor, "Choose SDA and SCL pins on the selected I²C bus."],
-  [wiringParts.fan, "Choose available PWM and tach pins."],
-  [wiringParts.encoder, "Choose available CLK and DT pins."],
-]);
+const connections = [
+  [
+    wiringParts.sensor,
+    "Connect both SDA and SCL to finish the temperature sensor.",
+    "Choose SDA and SCL pins on the selected I²C bus.",
+  ],
+  [wiringParts.fan, "Connect PWM to finish the fan. Tach is optional.", "Choose available PWM and tach pins."],
+  [wiringParts.encoder, "Connect both CLK and DT to finish the rotary encoder.", "Choose available CLK and DT pins."],
+];
 const pixelsValid = (strip, catalog) => validPixelCount(strip.pixels, catalog.strip.maxPixels);
+
+function controlProblem(wiring, board, pins) {
+  const { button, strip } = wiring;
+  if (button) {
+    if (!board.validButtonTarget(wiring, button.target)) return "Choose an enabled button target.";
+    if (!pins.available(button.gpio)) return "Connect the button to an available GPIO.";
+  }
+  if (!strip.enabled) return;
+  if (!pins.available(strip.data)) return "Connect DIN to an available GPIO.";
+  if (!pixelsValid(strip, board.catalog)) return `Enter between 1 and ${board.catalog.strip.maxPixels} strip pixels.`;
+}
+
+function connectionProblem(wiring, board, pins) {
+  const active = connections.filter(([part]) => part.active(wiring));
+  for (const [part, incomplete] of active) if (!part.connected(wiring)) return incomplete;
+  const { encoder, sensor } = wiring;
+  if (encoder.enabled && encoder.target && !board.validButtonTarget(wiring, encoder.target))
+    return "Choose an enabled output for SW.";
+  for (const [part, , invalid] of active) {
+    if (part === wiringParts.sensor && !sensorPinsMatch(sensor)) return invalid;
+    if (part.pins(wiring).some((pin) => !pins.available(pin))) return invalid;
+  }
+}
 
 export class WiringDraft {
   constructor(initial) {
@@ -118,27 +140,13 @@ export class WiringDraft {
   }
   problem(board) {
     const wiring = this.value;
-    const { sensor, strip, button, encoder } = wiring;
     const missing = board.missingFeature(wiring);
     if (missing) return missing + ".";
-    if (!validSensorAddress(sensor.address)) return "Choose a valid MCP9808 address.";
-    if (!validStripColor(strip.color)) return "Choose a valid RGB color.";
-    const pins = board.pins(sensor);
-    if (button) {
-      if (!board.validButtonTarget(wiring, button.target)) return "Choose an enabled button target.";
-      if (!pins.available(button.gpio)) return "Connect the button to an available GPIO.";
-    }
-    if (strip.enabled) {
-      if (!pins.available(strip.data)) return "Connect DIN to an available GPIO.";
-      if (!pixelsValid(strip, board.catalog))
-        return `Enter between 1 and ${board.catalog.strip.maxPixels} strip pixels.`;
-    }
-    for (const [part, message] of incomplete) if (part.active(wiring) && !part.connected(wiring)) return message;
-    if (encoder.enabled && encoder.target && !board.validButtonTarget(wiring, encoder.target))
-      return "Choose an enabled output for SW.";
-    if (sensor.enabled && !sensorPinsMatch(sensor)) return unavailable.get(wiringParts.sensor);
-    for (const [part, message] of unavailable)
-      if (part.pins(wiring).some((pin) => !pins.available(pin))) return message;
+    if (!validSensorAddress(wiring.sensor.address)) return "Choose a valid MCP9808 address.";
+    if (!validStripColor(wiring.strip.color)) return "Choose a valid RGB color.";
+    const pins = board.pins(wiring.sensor);
+    const problem = controlProblem(wiring, board, pins) ?? connectionProblem(wiring, board, pins);
+    if (problem) return problem;
     if (!WiringDraft.restorable(wiring, board.catalog)) return "Invalid wiring settings.";
     const conflict = pins.conflict(wiring);
     return conflict ? conflict + "." : "";

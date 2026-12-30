@@ -24,6 +24,7 @@ async function hub(root) {
     catalog: (await load("nodes.js")).catalog,
     Clicks: (await load("clicks.js")).Clicks,
     Organization: (await load("organization.js")).Organization,
+    DeviceIdentity: (await load("layout/identity.js")).DeviceIdentity,
     MatterInventory: (await load("matter/inventory.js")).MatterInventory,
     HealthStore: (await load("health/store.js")).HealthStore,
     HealthError: (await load("health/store.js")).HealthError,
@@ -181,16 +182,18 @@ async function inventory(t, first, second) {
   const organization = join(dir, "organization.sqlite");
   const type = await using(first.Organization, organization, (db) => {
     const type = db.createType("Light strips");
-    db.assign("matter:3", type.id);
-    db.assignGroups("health:pico", [room.id]);
+    db.assign(first.DeviceIdentity.matter(3), type.id);
+    db.assignGroups(first.DeviceIdentity.reporter("pico"), [room.id]);
     return type;
   });
   await using(second.Organization, organization, (db) => {
-    assert.deepEqual({ ...db.assignedType("matter:3") }, type);
-    assert.deepEqual(db.groups("health:pico"), [room.id]);
+    assert.deepEqual({ ...db.assignedType(second.DeviceIdentity.matter(3)) }, type);
+    assert.deepEqual(db.groups(second.DeviceIdentity.reporter("pico")), [room.id]);
     db.deleteType(type.id);
   });
-  await using(first.Organization, organization, (db) => assert.equal(db.assignedType("matter:3"), null));
+  await using(first.Organization, organization, (db) =>
+    assert.equal(db.assignedType(first.DeviceIdentity.matter(3)), null),
+  );
   const clicks = join(dir, "clicks.sqlite");
   await using(first.Clicks, clicks, (db) => db.record("/lights"));
   await using(second.Clicks, clicks, (db) => db.record("/lights"));

@@ -1,3 +1,4 @@
+import { nodeLayout } from "../group-assignment.js";
 import { Connectivity } from "../health/connectivity.js";
 import type { HealthStore } from "../health/store.js";
 import type { DeviceTarget, Hub } from "../hub.js";
@@ -7,14 +8,6 @@ import { Rejection } from "../rejection.js";
 import { settings } from "../settings.js";
 import { DeviceIdentity } from "./identity.js";
 
-export function nodeLayout(node: NodeSummary) {
-  return {
-    name: node.label || node.product || "Matter device " + String(node.nodeId),
-    nodeId: node.nodeId,
-    endpoints: node.lightEndpoints,
-    targetIds: [],
-  };
-}
 type Membership = { nodeId: number | null; endpoints: number[]; targetIds: string[] };
 
 export class DeviceCatalog {

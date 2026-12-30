@@ -10,21 +10,20 @@ export interface Observation {
   uptimeObservedAt: number | null;
 }
 
-export class MatterInventory {
-  readonly #db: DatabaseSync;
-  now: () => number = Date.now;
-  constructor(path: string) {
-    this.#db = openStore(
-      path,
-      `PRAGMA synchronous=NORMAL;
+const schema = `PRAGMA synchronous=NORMAL;
      CREATE TABLE IF NOT EXISTS matter_inventory (
       node_id INTEGER PRIMARY KEY,
       name TEXT,
       last_seen INTEGER,
       uptime_seconds INTEGER,
       uptime_observed_at INTEGER
-    )`,
-    );
+    )`;
+
+export class MatterInventory {
+  readonly #db: DatabaseSync;
+  now: () => number = Date.now;
+  constructor(path: string) {
+    this.#db = openStore(path, schema);
   }
   get(nodeId: number): Observation {
     const row = this.#db.prepare("SELECT * FROM matter_inventory WHERE node_id=?").get(nodeId);
