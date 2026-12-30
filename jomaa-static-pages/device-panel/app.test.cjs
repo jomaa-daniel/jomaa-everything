@@ -714,7 +714,7 @@ test("a different room's observation cannot change the selected room's power dec
   );
 });
 
-test("Lights accepts the target inventory from both hub implementations", async () => {
+test("Lights accepts the hub inventory for individual lights and rooms", async () => {
   const { parseTargets } = await import("./decoders.mjs");
   const { testKind, Driver } =
     await import("../../jomaa-home-hub/dist/lights/protocol.js");
@@ -724,20 +724,16 @@ test("Lights accepts the target inventory from both hub implementations", async 
       "utf8",
     ),
   );
-  for (const runtime of ["dist", "dist/production"]) {
-    const { Hub } = await import("../../jomaa-home-hub/" + runtime + "/hub.js");
-    const { GoveeLight } = await import(
-      "../../jomaa-home-hub/" + runtime + "/govee.js"
-    );
-    const { Group } = await import(
-      "../../jomaa-home-hub/" + runtime + "/group.js"
-    );
+  const { Hub } = await import("../../jomaa-home-hub/dist/hub.js");
+  const { GoveeLight } = await import("../../jomaa-home-hub/dist/govee.js");
+  const { Group } = await import("../../jomaa-home-hub/dist/group.js");
+  for (const kind of [testKind, Driver.Govee]) {
     const light = new GoveeLight(
       undefined,
       config.devices.find((device) => device.driver === Driver.Govee),
     );
     const hub = new Hub();
-    hub.addDevice(testKind, light);
+    hub.addDevice(kind, light);
     hub.addRoom(new Group("gallery", "Gallery", [light]));
     const targets = hub.list();
     const parsed = parseTargets({ targets });
