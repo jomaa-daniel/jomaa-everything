@@ -97,6 +97,70 @@
 #recording-video {
   margin-top: 12px;
 }
+#history-timeline {
+  margin-block: 16px;
+}
+.timeline-legend,
+.timeline-axis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.timeline-legend {
+  margin-block: 8px;
+}
+.timeline-legend span::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.75em;
+  block-size: 0.75em;
+  margin-inline-end: 0.4em;
+  background: var(--timeline-color);
+}
+#history-timeline [data-kind="motion"] {
+  --timeline-color: var(--success);
+}
+#history-timeline [data-kind="object"] {
+  --timeline-color: var(--accent);
+}
+.timeline-scroll {
+  overflow: auto;
+  max-block-size: 19rem;
+  border: 1px solid var(--border-quiet);
+  background: var(--surface);
+}
+.timeline-axis {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-track {
+  position: relative;
+  min-block-size: 48px;
+  border-block-start: 1px solid var(--border-quiet);
+}
+.timeline-track .timeline-marker {
+  position: absolute;
+  inset-block: 2px;
+  min-block-size: 44px;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 4px;
+  background: var(--timeline-color);
+  color: var(--on-accent);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-marker:focus-visible {
+  outline: 2px solid var(--surface);
+  outline-offset: -6px;
+}
 .activity-list {
   list-style: none;
   padding: 0;

@@ -5,8 +5,10 @@ monitoring platform. It detects motion and tracked objects, retains recordings,
 and saves snapshots. The Cameras page combines these features with MediaMTX live
 video and Video.js playback. Motion activity is independent of object labels.
 
-The monitoring service uses the official container pinned by digest. Its API is
-published only on loopback, with no public routes. The hub exposes read-only
+The monitoring service uses the official container pinned by digest. The
+Cameras activity timeline shows motion and detected objects at their local
+times. Selecting a marker with retained footage opens its recording. Frigate’s
+API is published only on loopback, with no public routes. The hub exposes read-only
 history, recording clips, and snapshots behind the Cameras capability. Every
 request uses the account's assigned camera node and current grant. The hub does
 not expose Frigate's configuration, administrative APIs, restreaming ports, or UI.
@@ -16,13 +18,11 @@ Accounts do not select a home on this page. Grant Cameras on the desired node in
 account management. A camera node's module allowlist must include hub, cameras,
 and frigate. A lights-only node continues to reject camera traffic.
 
-Before enabling configured cameras, install a compatible OCI runtime on the
-camera host and allow the deployment user to run it. The `container.command`
-setting selects Docker or Podman. Rootless Docker and Podman avoid granting the
-deployment user access to a root daemon. Host package installation and any
-accelerator permissions require the user's root setup; repository deployment
-does not install host packages. See the upstream
-[installation guide](https://docs.frigate.video/frigate/installation/).
+Install rootless Podman and its user namespace and networking helpers on the
+camera host. The deployment user needs subordinate UID and GID ranges. Verify
+that `podman info` works as that user before enabling camera sources. Host
+package installation and accelerator permissions require administrator access.
+See the [Podman installation guide](https://podman.io/docs/installation).
 
 Set the camera component's `sourceEnv` variables privately in Secrets and deploy
 through the normal signed workflow. Both services connect to the source; the

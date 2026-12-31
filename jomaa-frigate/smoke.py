@@ -25,13 +25,15 @@ def port():
 
 
 def main():
-    command = run.CONFIG["container"]["command"]
+    config = copy.deepcopy(run.CONFIG["container"])
+    if os.environ.get("CI"):
+        config["command"] = ["docker"]
+    command = config["command"]
     if not shutil.which(command[0]):
         if os.environ.get("CI"):
             raise RuntimeError("The Frigate integration check requires an OCI runtime")
         print("Frigate container check requires the configured OCI runtime; native unit checks remain available.")
         return
-    config = copy.deepcopy(run.CONFIG["container"])
     config["name"] = "frigate-fixture-" + uuid.uuid4().hex
     config["ports"]["api"]["origin"] = f"http://127.0.0.1:{port()}"
     container.prepare(config)

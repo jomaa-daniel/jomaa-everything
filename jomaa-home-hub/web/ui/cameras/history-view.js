@@ -1,5 +1,57 @@
 import { $, element, group, action } from "../dom.js";
 
+const trackUnits = 1000;
+const minimumMarkerUnits = 44;
+
+function drawTimeline(items, records, play) {
+  const section = $("history-timeline");
+  const chart = $("timeline-chart");
+  const focused = document.activeElement.dataset.timelineEvent;
+  section.hidden = !items.length;
+  chart.replaceChildren();
+  if (!items.length) return;
+
+  const endOf = ({ start, end }) => (Number.isFinite(end) ? Math.max(start, end) : start);
+  const start = Math.min(...records.map((item) => item.start));
+  const end = Math.max(...records.map(endOf));
+  chart.style.minInlineSize = `${trackUnits}px`;
+  const scale = (time) => ((time - start) / Math.max(1, end - start)) * trackUnits;
+  const tracks = [];
+  const axis = group(
+    "div",
+    "timeline-axis",
+    ...[start, (start + end) / 2, end].map((value) => {
+      const time = new Date(value * 1000);
+      return Object.assign(element("time", time.toLocaleString()), { dateTime: time.toISOString() });
+    }),
+  );
+  chart.append(axis);
+
+  const sorted = [...items].sort((first, second) => first.start - second.start);
+  for (const item of sorted) {
+    const left = Math.min(scale(item.start), trackUnits - minimumMarkerUnits);
+    const right = Math.max(scale(endOf(item)), left + minimumMarkerUnits);
+    let track = tracks.find((candidate) => candidate.right <= left);
+    if (!track) {
+      track = { node: element("div", undefined, "timeline-track"), right: 0 };
+      tracks.push(track);
+      chart.append(track.node);
+    }
+    track.right = right;
+    const timestamp = new Date(item.start * 1000).toLocaleString();
+    const label = item.label + " · " + timestamp;
+    const marker = action(item.label, item.clip ? "Play " + label : label, "timeline-marker", () => play(item));
+    marker.title = label;
+    marker.disabled = !item.clip;
+    marker.dataset.kind = item.kind;
+    marker.dataset.timelineEvent = item.id;
+    marker.style.insetInlineStart = `${(100 * left) / trackUnits}%`;
+    marker.style.inlineSize = `${(100 * (right - left)) / trackUnits}%`;
+    track.node.append(marker);
+    if (focused === item.id) marker.focus({ preventScroll: true });
+  }
+}
+
 function activityRow(item, play) {
   const { id, kind, label, start, end, clip, snapshot } = item;
   const timestamp = new Date(start * 1000);
@@ -87,6 +139,7 @@ export class HistoryView {
     $("activity-list").hidden = waiting;
     $("history-notice").textContent = notice(state);
     if (this.#result === result && this.#filter === kind) return;
+    drawTimeline(activity, result?.items ?? [], this.#play);
     drawList(activity, this.#play);
     this.#result = result;
     this.#filter = kind;

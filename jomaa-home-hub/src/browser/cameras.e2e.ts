@@ -325,7 +325,9 @@ test("live streams, activity filters and recorded video work with revocable came
   await page.locator("#history-kind").selectOption("object");
   assert.equal(await page.locator(".activity-item").count(), 1);
   assert.equal(await page.locator(".activity-item h3").textContent(), "person");
-  await page.locator(".activity-item button").click();
+  const activityTimeline = page.getByRole("region", { name: "Activity timeline" });
+  assert.equal(await activityTimeline.getByRole("button").count(), 1);
+  await activityTimeline.getByRole("button", { name: /^Play person/ }).click();
   await waitForVideo(page, "#history-player video", 1, false);
   const recording = page.locator("#history-player");
   const mediaState = () =>
@@ -361,6 +363,8 @@ test("live streams, activity filters and recorded video work with revocable came
   await page.locator("#close-recording").click();
   await page.locator("#history-kind").selectOption("motion");
   assert.equal(await page.locator(".activity-item h3").textContent(), "Motion");
+  await activityTimeline.getByRole("button", { name: /^Play Motion/ }).click();
+  assert.match((await page.locator("#recording-title").textContent()) ?? "", /^Motion/);
   await page.locator("#history-camera").selectOption("camera2");
   await page.locator("#history-notice", { hasText: "No recorded activity" }).waitFor();
   assert.equal(await page.locator(".activity-item").count(), 0);

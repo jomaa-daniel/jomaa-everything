@@ -68,6 +68,16 @@
             <p class="muted">Times use your device’s timezone. Only retained footage is available.</p>
           </details>
           <p id="history-notice" class="muted" role="status" aria-live="polite"></p>
+          <section id="history-timeline" aria-labelledby="timeline-heading" hidden>
+            <h3 id="timeline-heading">Activity timeline</h3>
+            <div class="timeline-legend">
+              <span data-kind="motion">Motion</span>
+              <span data-kind="object">Detected objects</span>
+            </div>
+            <div class="timeline-scroll">
+              <div id="timeline-chart" class="timeline-chart"></div>
+            </div>
+          </section>
           <div id="history-player" hidden>
             <div class="history-playback-heading">
               <h3 id="recording-title">Recording</h3>
