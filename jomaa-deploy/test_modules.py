@@ -219,6 +219,26 @@ class ServiceTest(ModuleTestCase):
         self.ctx.unhealthy = {"http://127.0.0.1:9001/healthz"}
         self.assertEqual(self.service.rollback(self.ctx, snapshot), "failed-unrestored")
 
+    def test_saved_service_with_component_settings_can_activate_and_roll_back(self):
+        old = self.root / "previous-service"
+        (old / "app").mkdir(parents=True)
+        switch_link(self.deploy_dir / "releases/old", old)
+        saved = {**APP, "previewHostname": "preview.example.org"}
+        self.service.record = {"name": "app", "kind": "Service", "directory": "app", "revision": "old",
+                               "fingerprint": "previous", "declaration": saved, "failed": True}
+        snapshot = self.service.snapshot(self.ctx)
+        self.service.activate(self.ctx, self.ctx.release)
+        self.assertTrue(self.service.verify(self.ctx))
+        self.assertEqual(self.service.rollback(self.ctx, snapshot), "failed")
+        self.assertEqual(self.ctx.pointer("app").resolve(), old.resolve())
+        self.assertEqual(self.service.previous().routes(), self.service.routes())
+        self.assertIn("previewHostname", saved)
+        with self.assertRaises(ValueError):
+            Service("app", saved)
+        with self.assertRaises(ValueError):
+            self.service.record["declaration"] = {**saved, "origin": "http://example.org:9001"}
+            self.service.previous()
+
     def test_rollback_of_a_new_service_stops_it(self):
         snapshot = self.service.snapshot(self.ctx)
         self.assertEqual(snapshot, {"pointer": None, "unit": None})
