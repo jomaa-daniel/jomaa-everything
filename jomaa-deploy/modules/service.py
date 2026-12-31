@@ -20,6 +20,14 @@ class Service(Buildable):
     phase = Phase.SERVICES
     keys = (*Module.keys, "unit", "origin", "command", "build", "health", "routes")
 
+    @classmethod
+    def from_record(cls, record: dict) -> Service:
+        """A saved component can extend Service. Restore only the fields this service type owns."""
+        declaration = record["declaration"]
+        if not isinstance(declaration, dict):
+            raise ValueError("invalid saved service declaration")
+        return cls(record["directory"], {k: v for k, v in declaration.items() if k in cls.keys})
+
     def validate(self) -> None:
         super().validate()
         d = self.declaration
