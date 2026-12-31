@@ -39,6 +39,7 @@
     "requestTimeoutSeconds": 120
   },
   "engine": {
+    "version": "0.18-0",
     "mqtt": {
       "enabled": false
     },

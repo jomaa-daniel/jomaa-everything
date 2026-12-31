@@ -36,6 +36,7 @@ come from the hub settings pointer; no camera source is repeated here.
 - `history.maxMediaBytes`: Maximum bytes in a clip or snapshot response, including remote node forwarding.
 - `history.requestTimeoutSeconds`: Private history and media request deadline in seconds.
 - `engine`: Native Frigate configuration, combined with generated cameras. Added native settings must be documented here.
+- `engine.version`: Native configuration format of the pinned Frigate image.
 - `engine.mqtt`: Native MQTT configuration; this integration uses the HTTP API.
 - `engine.mqtt.enabled`: Whether Frigate connects to MQTT.
 - `engine.auth`: Native Frigate authentication configuration; the integration API is private and hub requests require Cameras access.
