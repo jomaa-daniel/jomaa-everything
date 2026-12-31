@@ -1,3 +1,4 @@
+import { nodeName } from "./nodes.js";
 import { openStore } from "../database.js";
 import type { DatabaseSync } from "node:sqlite";
 export { MatterMonitor, uptimeAttribute, uptimeSeconds, type ObservationReader } from "./monitor.js";
@@ -9,21 +10,20 @@ export interface Observation {
   uptimeObservedAt: number | null;
 }
 
-export class MatterInventory {
-  readonly #db: DatabaseSync;
-  now: () => number = Date.now;
-  constructor(path: string) {
-    this.#db = openStore(
-      path,
-      `PRAGMA synchronous=NORMAL;
+const schema = `PRAGMA synchronous=NORMAL;
      CREATE TABLE IF NOT EXISTS matter_inventory (
       node_id INTEGER PRIMARY KEY,
       name TEXT,
       last_seen INTEGER,
       uptime_seconds INTEGER,
       uptime_observed_at INTEGER
-    )`,
-    );
+    )`;
+
+export class MatterInventory {
+  readonly #db: DatabaseSync;
+  now: () => number = Date.now;
+  constructor(path: string) {
+    this.#db = openStore(path, schema);
   }
   get(nodeId: number): Observation {
     const row = this.#db.prepare("SELECT * FROM matter_inventory WHERE node_id=?").get(nodeId);
@@ -37,8 +37,7 @@ export class MatterInventory {
     };
   }
   rename(nodeId: number, name: string) {
-    const label = name.trim();
-    if (!label || label.length > 80) throw new RangeError("name must contain 1 to 80 characters");
+    const label = nodeName(name);
     const update = this.#db.prepare(`INSERT INTO matter_inventory(node_id,name)
       VALUES (?,?) ON CONFLICT(node_id) DO UPDATE SET name=excluded.name`);
     update.run(nodeId, label);
@@ -46,24 +45,14 @@ export class MatterInventory {
 
   /** Contact without a diagnostic read preserves the last uptime sample. A null read clears it. */
   seen(nodeId: number, uptime?: number | null) {
-    const timestamp = this.now();
-    const updateSample = Number(uptime !== undefined);
-    this.#db
-      .prepare(
-        `INSERT INTO matter_inventory(node_id,last_seen,uptime_seconds,uptime_observed_at)
+    const now = this.now();
+    const measured = uptime !== undefined;
+    const save = this.#db.prepare(`INSERT INTO matter_inventory(node_id,last_seen,uptime_seconds,uptime_observed_at)
       VALUES(?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
         last_seen=excluded.last_seen,
         uptime_seconds=CASE WHEN ? THEN excluded.uptime_seconds ELSE uptime_seconds END,
-        uptime_observed_at=CASE WHEN ? THEN excluded.uptime_observed_at ELSE uptime_observed_at END`,
-      )
-      .run(
-        nodeId,
-        timestamp,
-        uptime ?? null,
-        typeof uptime === "number" ? timestamp : null,
-        updateSample,
-        updateSample,
-      );
+        uptime_observed_at=CASE WHEN ? THEN excluded.uptime_observed_at ELSE uptime_observed_at END`);
+    save.run(nodeId, now, uptime ?? null, uptime == null ? null : now, Number(measured), Number(measured));
   }
 
   remove(nodeId: number): void {

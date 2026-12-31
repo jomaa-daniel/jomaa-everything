@@ -1,34 +1,32 @@
-import { element } from "../dom.js";
+import { labeled } from "../dom.js";
 
-/** A video owns its player until removal. Only the latest play attempt may report a refusal. */
 export class Playback {
   #player;
   #attempt;
   constructor(createPlayer, container, label, options) {
-    const video = element("video", undefined, "video-js vjs-default-skin");
-    video.setAttribute("aria-label", label);
-    video.setAttribute("playsinline", "");
+    const video = labeled("video", label, { className: "video-js vjs-default-skin", playsInline: true });
     container.replaceChildren(video);
     this.#player = createPlayer(video, { controls: true, ...options });
   }
   on(event, notify) {
-    this.#player.on(event, () => {
-      if (this.#player) notify(this.#player);
+    const player = this.#player;
+    player.on(event, () => {
+      if (this.#player === player) notify(player);
     });
   }
   open(media, blocked) {
-    if (!this.#player) return;
-    this.#player.src(media);
-    if (!blocked) return;
-    const attempt = this.#player.play();
-    this.#attempt = attempt;
-    attempt?.catch(() => {
-      if (this.#player && this.#attempt === attempt && !this.#player.error()) blocked();
+    const player = this.#player;
+    if (!player) return;
+    player.src(media);
+    this.#attempt = blocked ? player.play() : undefined;
+    const playing = this.#attempt;
+    playing?.catch(() => {
+      if (playing === this.#attempt && !player.error()) blocked();
     });
   }
   dispose() {
     const player = this.#player;
-    this.#player = null;
+    this.#player = this.#attempt = undefined;
     player?.dispose();
   }
 }

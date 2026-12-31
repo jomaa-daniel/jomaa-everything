@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { buffer } from "node:stream/consumers";
 
 export class BodyLimitError extends Error {
   constructor() {
@@ -6,27 +7,38 @@ export class BodyLimitError extends Error {
   }
 }
 
-const reads = new WeakMap<IncomingMessage, Promise<Buffer>>();
-
-async function consume(request: IncomingMessage, max: number) {
-  let length = 0;
-  const chunks: Buffer[] = [];
-  for await (const data of request as AsyncIterable<Buffer>) {
-    length += data.length;
-    if (length > max) throw new BodyLimitError();
-    chunks.push(data);
+type State = { check?: () => void; bytes?: Promise<Buffer> };
+const pending = new WeakMap<IncomingMessage, State>();
+function state(req: IncomingMessage) {
+  let current = pending.get(req);
+  if (!current) {
+    current = {};
+    pending.set(req, current);
   }
-  return Buffer.concat(chunks, length);
+  return current;
 }
 
-/** Delegation and the endpoint share a read. Each enforces its own byte budget. */
-export async function requestBody(request: IncomingMessage, max: number) {
-  let pending = reads.get(request);
-  if (!pending) {
-    pending = consume(request, max);
-    reads.set(request, pending);
+export function guardRequest(req: IncomingMessage, check: () => void) {
+  state(req).check = check;
+}
+export function checkRequest(req: IncomingMessage) {
+  pending.get(req)?.check?.();
+}
+
+async function* chunks(req: IncomingMessage, remaining: number) {
+  for await (const block of req as AsyncIterable<Buffer>) {
+    remaining -= block.byteLength;
+    if (remaining < 0) throw new BodyLimitError();
+    yield block;
   }
-  const body = await pending;
-  if (body.length > max) throw new BodyLimitError();
-  return body;
+}
+
+/** Authorization and the route consume the same bytes and enforce independent limits. */
+export async function requestBody(req: IncomingMessage, limit: number) {
+  const request = state(req);
+  request.bytes ??= buffer(chunks(req, limit));
+  const bytes = await request.bytes;
+  if (bytes.byteLength > limit) throw new BodyLimitError();
+  request.check?.();
+  return bytes;
 }

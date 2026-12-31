@@ -1,37 +1,42 @@
 export class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, retryable) {
     const detail = typeof message === "string" && message ? message : undefined;
     super(detail ?? "Request failed");
     this.detail = detail;
     this.status = status;
+    this.retryable = retryable !== false && (status < 400 || status >= 500 || [408, 425, 429].includes(status));
   }
-}
-
-async function responseBody(response, method) {
-  if (response.ok) {
-    if (response.status === 204 || method === "HEAD") return;
-    return response.json();
-  }
-  const payload = await response.json().catch(() => undefined);
-  throw new HttpError(response.status, payload?.error);
 }
 
 export function createJsonClient({ fetch: send = globalThis.fetch, route = (path) => path } = {}) {
-  async function request(path, { method = "GET", body, signal } = {}) {
-    const options = { method, credentials: "same-origin", cache: "no-store", signal };
-    if (body !== undefined) {
-      options.headers = { "Content-Type": "application/json" };
-      options.body = JSON.stringify(body);
+  async function request(path, { method = "GET", body, signal, ifMatch } = {}) {
+    const headers = {};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (ifMatch !== undefined) headers["If-Match"] = ifMatch;
+    const response = await send(route(path), {
+      method,
+      signal,
+      headers,
+      body: JSON.stringify(body),
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => undefined);
+      throw new HttpError(response.status, detail?.error, detail?.retryable);
     }
-    return responseBody(await send(route(path), options), method);
+    if (response.status !== 204 && method !== "HEAD") return response.json();
   }
   const get = (path, signal) => request(path, { signal });
-  const post = (path, body, signal) => request(path, { method: "POST", body, signal });
+  function write(method) {
+    return (path, body, signal) => request(path, { method, body, signal });
+  }
+  const post = write("POST");
   return {
     request,
     get,
     post,
-    patch: (path, body, signal) => request(path, { method: "PATCH", body, signal }),
+    patch: write("PATCH"),
     session: (signal) => get("/api/session", signal),
     login: (body, signal) => post("/api/login", body, signal),
     logout: (signal) => post("/api/logout", {}, signal),

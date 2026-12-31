@@ -1,24 +1,14 @@
-import { errorMessage, type State, type Device } from "../device.js";
-import { leaves, roomState } from "../group.js";
+import { errorMessage, type Device } from "../device.js";
+import { leaves, readLights } from "../group.js";
 import type { StateResult } from "../hub.js";
 
-/** Every read is shared by the summary and any subsequent correction of this snapshot. */
+/** The report and any correction use the same device readings. */
 export async function observe(target: Device, signal: AbortSignal) {
-  const lights = [...new Set(leaves(target))];
-  const devices: Record<string, State> = {};
-  const failed: Record<string, string> = {};
-  const readings = await Promise.allSettled(lights.map(async (light) => light.state(signal)));
-  const observed = new Map<Device, State>();
-  for (const [index, light] of lights.entries()) {
-    const reading = readings[index];
-    if (!reading) continue;
-    if (reading.status === "rejected") failed[light.id] = errorMessage(reading.reason);
-    else {
-      observed.set(light, reading.value);
-      devices[light.id] = reading.value;
-    }
-  }
-  const state = roomState(lights, (id) => (Object.hasOwn(devices, id) ? devices[id] : undefined));
-  const report: StateResult = { state, devices, failed };
+  const { state, observed, failed, devices } = await readLights(leaves(target), signal);
+  const report: StateResult = {
+    state,
+    devices,
+    failed: Object.fromEntries(Array.from(failed, ([id, reason]) => [id, errorMessage(reason)])),
+  };
   return { report, observed };
 }

@@ -1,4 +1,3 @@
-import { splitHosts } from "./hosts.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Api } from "../api.js";
@@ -24,67 +23,55 @@ import { Lifetime } from "./lifetime.js";
 import { listen } from "./listen.js";
 import { startMatter } from "./matter.js";
 
-function imaging(log: Log) {
+function usb(log: Log) {
   try {
-    const options = imageSettings();
-    return new PicoRuns(new ImageCommand(options), options, fileURLToPath(new URL(options.runStateFile, releaseRoot)));
+    const config = imageSettings();
+    const history = fileURLToPath(new URL(config.runStateFile, releaseRoot));
+    return new PicoRuns(new ImageCommand(config), config, history);
   } catch {
     log.error("USB Pico imaging setup is unavailable", {});
     return null;
   }
 }
 
-function secrets() {
-  const timeoutMs = deploySettings.githubTimeoutSeconds * 1000;
+function ownerTools() {
+  const { envFiles, ghCommand } = settings.secrets;
+  const { githubApi: api, repo, workflow, githubTimeoutSeconds, hubPasswordMinLength } = deploySettings;
+  const timeoutMs = githubTimeoutSeconds * 1000;
   return {
-    files: new EnvFiles(fileURLToPath(releaseRoot), settings.secrets.envFiles, deploySettings.hubPasswordMinLength),
-    cli: new GitHubCli(settings.secrets.ghCommand, timeoutMs),
-    workflow: new DeployWorkflow({
-      api: deploySettings.githubApi,
-      repo: deploySettings.repo,
-      workflow: deploySettings.workflow,
-      timeoutMs,
-    }),
+    workflow: new DeployWorkflow({ api, repo, workflow, timeoutMs }),
+    cli: new GitHubCli(ghCommand, timeoutMs),
+    files: new EnvFiles(fileURLToPath(releaseRoot), envFiles, hubPasswordMinLength),
   };
 }
 
-function maintenance(log: Log, health: HealthStore, accounts: Accounts, life: Lifetime) {
-  const timer = setInterval(() => {
-    for (const store of [health, accounts]) {
-      try {
-        store.prune();
-      } catch (error) {
-        log.error("retention failed", { error });
-      }
-    }
-  }, runtime.pruneIntervalMs);
-  timer.unref();
-  life.defer(() => {
-    clearInterval(timer);
-  });
+function storage(life: Lifetime, env: NodeJS.ProcessEnv) {
+  const { HEALTH_DB_PATH: path = runtime.healthDatabase, HEALTH_RETENTION_DAYS: days } = env;
+  const db = (filename: string) => (path === ":memory:" ? path : join(dirname(path), filename));
+  return {
+    health: life.own(new HealthStore(path, days === undefined ? undefined : Number(days))),
+    organization: life.own(new Organization(db(runtime.organizationDatabase))),
+    accounts: life.own(new Accounts(db(settings.accounts.databaseFile))),
+    clicks: life.own(new Clicks(db(settings.prefetch.databaseFile))),
+  };
 }
 
+/** One lifetime controls the listener, hardware and stores. */
 export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log, stop: AbortSignal) {
-  const cfg = loadConfig(options.config);
-  const password = env["HUB_PASSWORD"];
+  const { HUB_PASSWORD: password, GOVEE_API_KEY: key = "", GOVEE_BASE_URL: base } = env;
+  const config = loadConfig(options.config);
   if (!password) throw new Error("HUB_PASSWORD is not set");
-  const key = env["GOVEE_API_KEY"] ?? "";
-  if (usesDriver(cfg, Driver.Govee) && !key) throw new Error("config has Govee devices but GOVEE_API_KEY is not set");
-  const healthPath = env["HEALTH_DB_PATH"] ?? runtime.healthDatabase;
-  const adjacent = (name: string) => (healthPath === ":memory:" ? healthPath : join(dirname(healthPath), name));
+  if (!key && usesDriver(config, Driver.Govee))
+    throw new Error("config has Govee devices but GOVEE_API_KEY is not set");
   const life = new Lifetime();
   try {
     const matter = await startMatter(options, log);
     life.defer(() => matter.stop());
     if (stop.aborted) return;
-    const govee = new GoveeClient(key, env["GOVEE_BASE_URL"] || defaultBaseURL);
-    const retention = env["HEALTH_RETENTION_DAYS"];
-    const health = life.own(new HealthStore(healthPath, retention === undefined ? undefined : Number(retention)));
-    const organization = life.own(new Organization(adjacent(runtime.organizationDatabase)));
-    const accounts = life.own(new Accounts(adjacent(settings.accounts.databaseFile)));
-    const clicks = life.own(new Clicks(adjacent(settings.prefetch.databaseFile)));
-    const hub = Hub.build(cfg, govee, matter);
-    const images = imaging(log);
+    const { health, organization, accounts, clicks } = storage(life, env);
+    const hub = Hub.build(config, new GoveeClient(key, base || defaultBaseURL), matter);
+    const picos = usb(log),
+      secrets = ownerTools();
     const api = new Api(
       hub,
       matter,
@@ -92,54 +79,36 @@ export async function run(options: CliOptions, env: NodeJS.ProcessEnv, log: Log,
       accounts,
       clicks,
       log,
-      {
-        cameras: Cameras.load(),
-        health,
-        organization,
-        layoutPath: options.config,
-        picos: images,
-        secrets: secrets(),
-      },
+      { health, organization, picos, secrets, layoutPath: options.config, cameras: Cameras.load() },
       new Federation(catalog, options.node, env),
     );
-    let handle = api.handle;
-    if (options.splitHosts) {
-      const { production } = await import("../production/application.js");
-      const live = production(
-        options,
-        life,
-        matter,
-        images,
-        log,
-        password,
-        key,
-        adjacent,
-        healthPath,
-        health.retentionDays,
-      );
-      live.hub.pair(hub);
-      hub.pair(live.hub);
-      handle = splitHosts(live.api.handle, api.handle);
-    }
-    await listen(cfg.listen, handle, env, life);
-    maintenance(log, health, accounts, life);
-    log.info("hub listening", { addr: cfg.listen, devices: cfg.devices.length, rooms: cfg.rooms.length });
-    await untilStopped(stop);
+    await listen(config.listen, api.handle, env, life);
+    const retention = setInterval(() => {
+      for (const store of [accounts, health]) {
+        try {
+          store.prune();
+        } catch (error) {
+          log.error("retention failed", { error });
+        }
+      }
+    }, runtime.pruneIntervalMs).unref();
+    life.defer(() => {
+      clearInterval(retention);
+    });
+    log.info("hub listening", { addr: config.listen, rooms: config.rooms.length, devices: config.devices.length });
+    await new Promise<void>((resolve) => {
+      if (stop.aborted) resolve();
+      else
+        stop.addEventListener(
+          "abort",
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+    });
     log.info("shutting down", {});
   } finally {
     await life.stop();
   }
-}
-
-function untilStopped(signal: AbortSignal) {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    signal.addEventListener(
-      "abort",
-      () => {
-        resolve();
-      },
-      { once: true },
-    );
-  });
 }

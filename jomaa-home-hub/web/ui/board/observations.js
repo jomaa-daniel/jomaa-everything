@@ -1,106 +1,88 @@
 import { Signal, wiringParts } from "/debug/pico-pins.js";
 import { Input, Output } from "/manage/wire-activity.js";
 
-class Signals {
-  lines = [];
-  input(signal, gpio) {
-    this.lines.push([signal, gpio, Input]);
+const pulsing = (value) => value > 0 && value < 100;
+const pwm = (gpio) => [Signal.Pwm, gpio, Output];
+const tach = (gpio) => [Signal.Tach, gpio, Input];
+const button = (gpio) => [Signal.Gpio, gpio, Input];
+const data = (gpio) => [Signal.Data, gpio, Output];
+const transfer = ({ sda, scl }) => [
+  [Signal.Sda, sda, Input],
+  [Signal.Sda, sda, Output],
+  [Signal.Scl, scl, Output],
+];
+
+function encoderChanges(pins, reading, rows) {
+  const changes = [];
+  for (const signal of [Signal.Clk, Signal.Dt, Signal.Sw]) {
+    if (!Number.isInteger(pins[signal])) continue;
+    const changed = ({ encoder }) =>
+      encoder && (encoder[signal] !== reading[signal] || (signal === Signal.Sw && encoder.clicks !== reading.clicks));
+    if (rows.some(changed)) changes.push([signal, pins[signal], Input]);
   }
-  output(signal, gpio) {
-    this.lines.push([signal, gpio, Output]);
-  }
-  transfer({ sda, scl }) {
-    this.input(Signal.Sda, sda);
-    this.output(Signal.Sda, sda);
-    this.output(Signal.Scl, scl);
-  }
-  fan({ signalPercent, pwm, tach }) {
-    if (pulsing(signalPercent)) this.output(Signal.Pwm, pwm);
-    if (tach?.pulses > 0) this.input(Signal.Tach, tach.gpio);
-  }
-  encoder(pins, latest, samples) {
-    for (const sample of samples) {
-      const levels = sample.encoder;
-      if (!levels) continue;
-      if (levels.clk !== latest.clk) this.input(Signal.Clk, pins.clk);
-      if (levels.dt !== latest.dt) this.input(Signal.Dt, pins.dt);
-      if (Number.isInteger(pins.sw) && (levels.sw !== latest.sw || levels.clicks !== latest.clicks))
-        this.input(Signal.Sw, pins.sw);
-    }
-  }
+  return changes;
 }
-const pulsing = (percent) => percent > 0 && percent < 100;
 
 export function wireObservations(selection, activity) {
-  let fanReport, capture;
-  function commit(signals, age = 0) {
-    const duration = selection().catalog.signalActivityMilliseconds - age;
-    activity.confirm(signals.lines, duration);
-  }
-  function observeFan({ report, available, ageMilliseconds }) {
+  let fan, latest;
+  const show = (lines, age = 0) => activity.confirm(lines, selection().catalog.signalActivityMilliseconds - age);
+  function fanReport({ available, report, ageMilliseconds }) {
     const board = selection();
-    if (!board || board.virtual || !available) return;
-    const before = fanReport?.bootId === report.bootId ? fanReport : null;
-    if (before && before.sequence >= report.sequence) return;
-    fanReport = report;
-    const lines = new Signals();
-    const changed = before && before.pausedByButton !== report.pausedByButton;
-    const button = board.applied?.button;
-    if (changed && button && wiringParts[button.target] === wiringParts.fan) lines.input(Signal.Gpio, button.gpio);
-    const applied = report.appliedRevision;
-    const revised = before && before.appliedRevision !== applied;
-    if (changed || (applied !== null && (pulsing(report.percentCurrent) || revised)))
-      lines.output(Signal.Pwm, report.gpio);
-    if (report.tach?.pulses > 0) lines.input(Signal.Tach, report.tach.gpio);
-    commit(lines, ageMilliseconds);
+    if (!available || !board || board.virtual) return;
+    const previous = fan?.bootId === report.bootId && fan;
+    if (previous && previous.sequence >= report.sequence) return;
+    fan = report;
+    const lines = [];
+    const switched = previous && previous.pausedByButton !== report.pausedByButton;
+    const changed = previous && previous.appliedRevision !== report.appliedRevision;
+    const control = board.applied?.button;
+    if (switched && control && wiringParts[control.target] === wiringParts.fan) lines.push(button(control.gpio));
+    if (switched || (report.appliedRevision !== null && (changed || pulsing(report.percentCurrent))))
+      lines.push(pwm(report.gpio));
+    if (report.tach?.pulses > 0) lines.push(tach(report.tach.gpio));
+    show(lines, ageMilliseconds);
   }
-  function observeCapture({ bootId, samples, ageMilliseconds, leaseMilliseconds }, { sensor, fan, encoder }) {
-    if (!samples.length || ageMilliseconds >= leaseMilliseconds) return;
+  function samples({ samples, bootId, ageMilliseconds, leaseMilliseconds }, wiring) {
     const current = samples.at(-1);
-    const prior = capture?.bootId === bootId ? capture.sample : null;
-    if (prior && current.sequence <= prior.sequence) return;
-    capture = { bootId, sample: current };
-    const added = prior ? samples.filter((row) => row.sequence > prior.sequence) : samples;
-    const transitions = prior ? [prior, ...added] : added;
-    const lines = new Signals();
-    if (sensor.enabled && added.some((row) => row.raw != null && row.error == null)) lines.transfer(sensor);
-    if (fan.enabled) {
-      if (current.hz > 0 && pulsing(current.percent)) lines.output(Signal.Pwm, fan.pwm);
-      if (current.edges != null && transitions.some((row) => row.edges != null && row.edges < current.edges))
-        lines.input(Signal.Tach, fan.tach);
-    }
-    if (encoder.enabled && current.encoder) lines.encoder(encoder, current.encoder, transitions);
-    commit(lines, ageMilliseconds);
+    if (!current || ageMilliseconds >= leaseMilliseconds) return;
+    const prior = latest?.bootId === bootId && latest.current;
+    if (prior && prior.sequence >= current.sequence) return;
+    latest = { bootId, current };
+    const fresh = prior ? samples.filter((row) => row.sequence > prior.sequence) : samples;
+    const window = prior ? [prior, ...fresh] : fresh;
+    const lines = [];
+    const { sensor, fan, encoder } = wiring;
+    if (sensor.enabled && fresh.some((row) => row.raw != null && row.error == null)) lines.push(...transfer(sensor));
+    if (fan.enabled && current.hz > 0 && pulsing(current.percent)) lines.push(pwm(fan.pwm));
+    if (fan.enabled && current.edges != null && window.some((row) => row.edges != null && row.edges < current.edges))
+      lines.push(tach(fan.tach));
+    if (encoder.enabled && current.encoder) lines.push(...encoderChanges(encoder, current.encoder, window));
+    show(lines, ageMilliseconds);
   }
-  function observeSimulation(body, result) {
-    const lines = new Signals();
-    const { sensor, encoder, button } = body.wiring;
-    if (body.sensorPowered && result.raw != null) lines.transfer(sensor);
-    for (const fan of result.fans) lines.fan(fan);
-    if (result.encoder && body.encoderSteps) {
-      lines.input(Signal.Clk, encoder.clk);
-      lines.input(Signal.Dt, encoder.dt);
+  function simulation({ wiring, sensorPowered, encoderSteps, buttonClicks }, result) {
+    const lines = sensorPowered && result.raw != null ? transfer(wiring.sensor) : [];
+    for (const motor of result.fans) {
+      if (pulsing(motor.signalPercent)) lines.push(pwm(motor.pwm));
+      if (motor.tach?.pulses > 0) lines.push(tach(motor.tach.gpio));
     }
-    if (result.encoder?.clicks) lines.input(Signal.Sw, encoder.sw);
-    if (body.buttonClicks) lines.input(Signal.Gpio, button.gpio);
-    if (result.strip) lines.output(Signal.Data, result.strip.gpio);
-    commit(lines);
+    if (result.encoder && encoderSteps)
+      for (const pin of [Signal.Clk, Signal.Dt]) lines.push([pin, wiring.encoder[pin], Input]);
+    if (result.encoder?.clicks) lines.push([Signal.Sw, wiring.encoder.sw, Input]);
+    if (buttonClicks) lines.push(button(wiring.button.gpio));
+    if (result.strip) lines.push(data(result.strip.gpio));
+    show(lines);
   }
   return {
-    fan: observeFan,
-    capture: observeCapture,
-    simulation: observeSimulation,
+    fan: fanReport,
+    capture: samples,
+    simulation,
+    strip: (strip) => show([data(strip.data)]),
     clearCapture() {
-      capture = undefined;
+      latest = undefined;
     },
     reset() {
-      fanReport = capture = undefined;
+      fan = latest = undefined;
       activity.clear();
-    },
-    strip(strip) {
-      const lines = new Signals();
-      lines.output(Signal.Data, strip.data);
-      commit(lines);
     },
   };
 }

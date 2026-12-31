@@ -22,73 +22,65 @@ export type EnvChange = { key: string; value: string } | { key: string; delete: 
 /** A change the rules refuse. Messages name keys, never values. */
 export class EnvError extends Error {}
 
-function lineFromText(row: string): EnvLine {
-  const separator = row.indexOf("=");
-  if (separator <= 0) return { text: row };
-  const key = row.slice(0, separator);
-  const value = row.slice(separator + 1);
-  return keyPattern.test(key) && !/[\r\n\u2028\u2029]/.test(value) ? { key, value } : { text: row };
-}
+/** The deployment reader uses Python's splitlines() to separate entries. */
+const lineBreaks = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029";
+const hasLineBreak = (value: string) => Array.from(lineBreaks).some((separator) => value.includes(separator));
+
 export function parseEnv(text: string): EnvFile {
-  const rows = text.split("\n");
   const trailingNewline = text.endsWith("\n");
-  if (trailingNewline || !text) rows.pop();
-  return { lines: rows.map(lineFromText), trailingNewline };
+  const rows = text ? text.split("\n") : [];
+  if (trailingNewline) rows.pop();
+  const lines = rows.map((text): EnvLine => {
+    const split = text.indexOf("=");
+    if (split < 1) return { text };
+    const key = text.slice(0, split),
+      value = text.slice(split + 1);
+    return keyPattern.test(key) && !hasLineBreak(value) ? { key, value } : { text };
+  });
+  return { lines, trailingNewline };
+}
+export function serializeEnv({ lines, trailingNewline }: EnvFile) {
+  const rows = lines.map((line) => ("key" in line ? `${line.key}=${line.value}` : line.text));
+  return rows.join("\n") + (trailingNewline && rows.length ? "\n" : "");
 }
 
-export function serializeEnv(file: EnvFile) {
-  const rows = file.lines.map((line) => ("text" in line ? line.text : line.key + "=" + line.value));
-  if (file.trailingNewline) rows.push("");
-  return rows.join("\n");
+/** Later assignments replace values without changing the first occurrence's position. */
+export function envValues(file: EnvFile) {
+  const values = new Map<string, string>();
+  for (const line of file.lines) if ("key" in line) values.set(line.key, line.value);
+  return values;
 }
-
-export function envKeys(file: EnvFile) {
-  const unique = new Set<string>();
-  for (const line of file.lines) if ("key" in line) unique.add(line.key);
-  return [...unique];
-}
-export function envValue({ lines }: EnvFile, key: string): string | null {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (line && "key" in line && line.key === key) return line.value;
-  }
-  return null;
-}
+export const envKeys = (file: EnvFile) => [...envValues(file).keys()];
+export const envValue = (file: EnvFile, key: string) => envValues(file).get(key) ?? null;
 
 export function effectiveValue(value: string): string {
   return value.trim().replace(/^['"]+|['"]+$/g, "");
 }
 
-/** Validate the whole batch before building a replacement. Duplicate entries retain their original positions. */
 export function applyEnvChanges(file: EnvFile, changes: readonly EnvChange[], minimum: number): EnvFile {
   if (!changes.length) throw new EnvError("no changes to save");
-  const keys = new Set(envKeys(file));
+  const current = envValues(file);
   const edits = new Map<string, EnvChange>();
+  const added: EnvLine[] = [];
   for (const change of changes) {
     const { key } = change;
     if (!keyPattern.test(key)) throw new EnvError("invalid key " + JSON.stringify(key));
     if (edits.has(key)) throw new EnvError(key + " is changed more than once");
-    if ("value" in change) {
-      if (/[\r\n]/.test(change.value)) throw new EnvError(key + ": values may not contain line breaks");
+    if ("delete" in change) {
+      if (key === hubPasswordKey) throw new EnvError(key + " can't be deleted");
+      if (!current.has(key)) throw new EnvError(key + " is not in the file");
+    } else {
+      if (hasLineBreak(change.value)) throw new EnvError(key + ": values may not contain line breaks");
       if (key === hubPasswordKey && effectiveValue(change.value).length < minimum)
         throw new EnvError(`${hubPasswordKey} must have at least ${minimum} characters`);
-    } else {
-      if (key === hubPasswordKey) throw new EnvError(key + " can't be deleted");
-      if (!keys.has(key)) throw new EnvError(key + " is not in the file");
+      if (!current.has(key)) added.push({ ...change });
     }
     edits.set(key, change);
   }
-  const lines: EnvLine[] = [];
-  for (const line of file.lines) {
-    const edit = "key" in line ? edits.get(line.key) : undefined;
-    if (!edit) lines.push(line);
-    else if ("value" in edit) lines.push({ ...edit });
-  }
-  let trailingNewline = file.trailingNewline;
-  for (const [key, edit] of edits) {
-    if (keys.has(key) || !("value" in edit)) continue;
-    lines.push({ ...edit });
-    trailingNewline = true;
-  }
-  return { lines, trailingNewline };
+  const lines = file.lines.flatMap((line): EnvLine[] => {
+    const edit = "key" in line && edits.get(line.key);
+    if (!edit) return [line];
+    return "delete" in edit ? [] : [{ ...edit }];
+  });
+  return { lines: lines.concat(added), trailingNewline: file.trailingNewline || added.length > 0 };
 }

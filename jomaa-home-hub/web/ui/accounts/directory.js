@@ -1,97 +1,104 @@
 import { sameAccount, canEditInvitation, InviteStatus } from "../../../dist/access/protocol.js";
 import { assignedByAccount, grantedScopes } from "../access.js";
 
-/** Invitation identity and account creation time survive list refreshes independently. */
-export class AccountDirectory {
-  constructor({ accounts, invites, scopes, nodes, routing }) {
-    this.nodes = nodes;
-    this.scopes = new Map(scopes.map((scope) => [scope.id, scope.name]));
-    const options = new Map();
-    for (const node of nodes) {
-      const grants = grantedScopes(node.scopes);
-      for (const scope of scopes) {
-        if (!grants.has(scope.id)) continue;
-        if (!options.has(scope)) options.set(scope, { scope, homes: [], single: assignedByAccount(routing, scope.id) });
-        options.get(scope).homes.push(node);
-      }
-    }
-    this.options = [...options.values()];
-    const unlinked = new Set(accounts);
-    this.entries = invites.map((invite) => {
-      const account = accounts.find((entry) => sameAccount(invite.account, entry));
-      if (account) unlinked.delete(account);
-      return new DirectoryEntry(invite, account);
-    });
-    for (const account of unlinked) this.entries.push(new DirectoryEntry(null, account));
-    this.entries.sort((a, b) => b.createdAt - a.createdAt || a.hash.localeCompare(b.hash));
-  }
-  find(hash) {
-    return this.entries.find((entry) => entry.hash === hash);
-  }
-}
-
-const lifecycle = new Map([
-  [InviteStatus.Pending, { label: () => "Unused" }],
-  [InviteStatus.Expired, { label: () => "Expired" }],
-  [InviteStatus.Revoked, { label: () => "Revoked" }],
-  [InviteStatus.Used, { label: (account) => (account ? "Account created" : "Account deleted") }],
+const labels = new Map([
+  [InviteStatus.Pending, () => "Unused"],
+  [InviteStatus.Expired, () => "Expired"],
+  [InviteStatus.Revoked, () => "Revoked"],
+  [InviteStatus.Used, (account) => (account ? "Account created" : "Account deleted")],
 ]);
 
 class DirectoryEntry {
-  #invite;
-  #state;
-  set invite(value) {
-    const state = value === null ? null : lifecycle.get(value?.status);
-    if (this.#invite && this.#invite.id !== value?.id) throw new Error("Invalid invitation identity");
-    if (this.#invite?.account && !sameAccount(this.#invite.account, value.account))
-      throw new Error("Invalid invitation account");
-    if (state === undefined) throw new Error("Invalid invitation state");
-    this.#invite = value;
-    this.#state = state;
-  }
-  get invite() {
-    return this.#invite;
-  }
+  #invitation;
   constructor(invite, account) {
     this.invite = invite;
     this.account = account;
-    const address = invite ? { invite: invite.id } : { account: account.username };
-    this.hash = new URLSearchParams(address).toString();
+    this.hash = new URLSearchParams(invite ? { invite: invite.id } : { account: account.username }).toString();
   }
-  get createdAt() {
-    return this.invite?.createdAt ?? this.account.createdAt;
+  get invite() {
+    return this.#invitation;
+  }
+  set invite(next) {
+    const previous = this.#invitation;
+    if (previous && previous.id !== next?.id) throw new Error("Invalid invitation identity");
+    if (previous?.account && !sameAccount(previous.account, next?.account))
+      throw new Error("Invalid invitation account");
+    if (next !== null && !labels.has(next?.status)) throw new Error("Invalid invitation state");
+    this.#invitation = next;
   }
   get status() {
-    return this.#state?.label(this.account) ?? "Active account";
+    return this.invite ? labels.get(this.invite.status)(this.account) : "Active account";
+  }
+  get createdAt() {
+    return (this.invite ?? this.account).createdAt;
   }
   get canChangeInvitation() {
     return canEditInvitation(this.invite?.status);
   }
-  updateAccount(account) {
-    if (!sameAccount(this.account, account)) throw new Error("Invalid account identity");
-    this.account = account;
+  applyDetails(details) {
+    if (details.account && !sameAccount(details.invite?.account, details.account))
+      throw new Error("Invalid invitation account");
+    this.invite = details.invite;
+    this.account = details.account;
+    this.activity = details.activity;
   }
-  applyDetails({ invite, account, activity }) {
-    if (account && !sameAccount(invite?.account, account)) throw new Error("Invalid invitation account");
-    this.invite = invite;
-    this.account = account;
-    this.activity = activity;
+  updateAccount(replacement) {
+    if (!sameAccount(this.account, replacement)) throw new Error("Invalid account identity");
+    this.account = replacement;
   }
 }
 
-export function readSelection(hash) {
-  const params = new URLSearchParams(hash.slice(1));
-  if (params.has("invite")) return new URLSearchParams({ invite: params.get("invite") }).toString();
-  if (params.has("account")) return new URLSearchParams({ account: params.get("account") }).toString();
-  return null;
+function rows(accounts, invites) {
+  const unlinked = new Set(accounts);
+  const entries = [];
+  for (const invitation of invites) {
+    const account = accounts.find((item) => sameAccount(item, invitation.account));
+    unlinked.delete(account);
+    entries.push(new DirectoryEntry(invitation, account));
+  }
+  for (const account of unlinked) entries.push(new DirectoryEntry(null, account));
+  return entries.sort((a, b) => b.createdAt - a.createdAt || a.hash.localeCompare(b.hash));
 }
 
-export function grantsFor(choices) {
-  const selected = new Map();
-  for (const { node, scope } of choices) {
-    if (!node) continue;
-    if (!selected.has(node)) selected.set(node, []);
-    selected.get(node).push(scope);
+export class AccountDirectory {
+  #offers = new Map();
+  constructor({ accounts, invites, scopes, nodes, routing }) {
+    this.nodes = nodes;
+    this.scopes = new Map(scopes.map(({ id, name }) => [id, name]));
+    for (const home of nodes) {
+      const allowed = grantedScopes(home.scopes);
+      for (const scope of scopes) {
+        if (!allowed.has(scope.id)) continue;
+        const option = this.#offers.get(scope) ?? { scope, homes: [], single: assignedByAccount(routing, scope.id) };
+        option.homes.push(home);
+        this.#offers.set(scope, option);
+      }
+    }
+    this.entries = rows(accounts, invites);
   }
-  return [...selected].map(([node, scopes]) => ({ node, scopes }));
+  get options() {
+    return Array.from(this.#offers.values());
+  }
+  fromLocation(hash) {
+    const params = new URLSearchParams(hash.slice(1));
+    if (params.has("invite")) return this.entries.find((entry) => entry.invite?.id === params.get("invite"));
+    if (params.has("account"))
+      return this.entries.find((entry) => !entry.invite && entry.account.username === params.get("account"));
+    return null;
+  }
+  grantsFor(choices) {
+    const homes = new Map(),
+      chosen = new Set();
+    for (const { scope, home } of choices) {
+      const offer = this.#offers.get(scope);
+      if (!offer) throw new Error("Invalid grant scope");
+      if (home === null) continue;
+      if (!offer.homes.includes(home) || chosen.has(offer)) throw new Error("Invalid grant home");
+      if (offer.single) chosen.add(offer);
+      const grants = homes.get(home) ?? new Set();
+      grants.add(scope.id);
+      homes.set(home, grants);
+    }
+    return Array.from(homes, ([home, grants]) => ({ node: home.id, scopes: [...grants] }));
+  }
 }

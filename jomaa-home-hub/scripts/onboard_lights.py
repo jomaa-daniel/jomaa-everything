@@ -21,7 +21,7 @@ from hub_client import CLIENT, DEPLOY, DOMAIN, HUB_DIR, Driver, Hub, HubError, h
 from light_layout import (
     MAX_INTEGER, VALID_ID, editing, locked_layout, register, save_layout, unique_id, validate_layout
 )
-from govee_discovery import govee_devices, govee_light
+from govee_discovery import govee_devices, govee_light, is_light
 
 
 class Restart(str, Enum):
@@ -154,14 +154,7 @@ def activate(root: Path, env: dict[str, str], mode: str, hub: Hub, device_id: st
     deadline = time.monotonic() + CLIENT["activationSeconds"]
     while True:
         try:
-            targets = light_api.targets(hub)
-            if not any(t["id"] == device_id and t["kind"] != "room" for t in targets):
-                raise HubError("light is missing from the running hub")
-            if room_id and not any(t["id"] == room_id and device_id in t.get("members", []) for t in targets):
-                raise HubError("room membership is missing from the running hub")
-            state = light_api.state(hub, device_id)
-            if state.get("failed"):
-                raise HubError(f"state could not be read: {state['failed']}")
+            light_api.verify_registration(hub, device_id, room_id)
             break
         except HubError as err:
             if time.monotonic() >= deadline:
@@ -177,15 +170,15 @@ def discover(args, env: dict[str, str], hub: Hub, layout: dict) -> None:
             return
         nodes = matter_inventory(args.hub_dir, hub)
         for node in nodes:
-            node["registered"] = [d["id"] for d in layout.get("devices", [])
-                                  if d["driver"] == Driver.MATTER.value and d["nodeId"] == node["nodeId"]]
+            node["registered"] = [d["id"] for d in Driver.MATTER.devices(layout)
+                                  if d["nodeId"] == node["nodeId"]]
         print(json.dumps({"nodes": nodes}, indent=2))
         return
     lights = []
     devices = govee_devices(env)
     remember_inventory(args.hub_dir, Driver.GOVEE, devices)
     for raw in devices:
-        if raw.get("type") != "devices.types.light":
+        if not is_light(raw):
             continue
         entry = {k: raw.get(k) for k in ("sku", "device", "deviceName")}
         try:
@@ -193,8 +186,8 @@ def discover(args, env: dict[str, str], hub: Hub, layout: dict) -> None:
             entry.update({"supported": True, "minKelvin": device["minKelvin"], "maxKelvin": device["maxKelvin"]})
         except HubError as err:
             entry.update({"supported": False, "reason": str(err)})
-        entry["registered"] = [d["id"] for d in layout.get("devices", [])
-                               if d["driver"] == Driver.GOVEE.value and d["device"].casefold() == str(raw.get("device", "")).casefold()]
+        entry["registered"] = [d["id"] for d in Driver.GOVEE.devices(layout)
+                               if Driver.GOVEE.address(d) == str(raw.get("device", "")).casefold()]
         lights.append(entry)
     print(json.dumps({"lights": lights}, indent=2))
 
@@ -208,7 +201,7 @@ def select_govee(root, args, layout, interactive, env):
             raise HubError("device not found in the Govee account; run discover govee")
     else:
         interactive = True
-        registered = {d["device"].casefold() for d in layout.get("devices", []) if d["driver"] == Driver.GOVEE.value}
+        registered = {Driver.GOVEE.address(d) for d in Driver.GOVEE.devices(layout)}
         available = []
         for raw in inventory:
             if str(raw.get("device", "")).casefold() in registered:
@@ -236,7 +229,7 @@ def select_matter(root, args, layout, interactive, hub):
     if not args.pair and not args.node_id:
         interactive = True
         nodes = matter_inventory(root, hub, args.dry_run)
-        registered = {(d["nodeId"], d.get("endpoint", DOMAIN["matter"]["endpoint"])) for d in layout.get("devices", []) if d["driver"] == Driver.MATTER.value}
+        registered = {Driver.MATTER.address(d) for d in Driver.MATTER.devices(layout)}
         available = []
         for node in nodes:
             if "lightEndpoints" not in node:
@@ -361,13 +354,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hub-dir", type=Path, default=HUB_DIR, help="hub installation with config.json, .env and dist/")
     parser.add_argument("--url", help="hub API URL (defaults to HUB_URL or the hub deployment origin)")
-    sub = parser.add_subparsers(dest="command")
+    parser.set_defaults(operation=None)
+    sub = parser.add_subparsers()
     discovery = sub.add_parser("discover", help="list account lights or paired Matter nodes")
+    discovery.set_defaults(operation=discover)
     discovery.add_argument("driver", type=Driver, choices=list(Driver), metavar="{govee,matter}")
     discovery.add_argument("--commissionable", action="store_true", help="scan the local network for Matter devices in pairing mode")
     for driver in Driver:
         command = sub.add_parser(driver.value, help=f"register a {driver.value} light")
-        command.set_defaults(driver=driver)
+        command.set_defaults(driver=driver, operation=onboard)
         command.add_argument("--id", help="target ID; generated from the selected light's name")
         command.add_argument("--name", help="display name; defaults to the discovered name")
         command.add_argument("--room", help="room ID to join")
@@ -392,9 +387,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "discover" and args.commissionable and args.driver is not Driver.MATTER:
+    if args.operation is discover and args.commissionable and args.driver is not Driver.MATTER:
         parser.error("--commissionable requires discover matter")
-    if args.command and args.command != "discover":
+    if args.operation is onboard:
         if (args.id and not VALID_ID.fullmatch(args.id)) or (args.room and not VALID_ID.fullmatch(args.room)):
             parser.error("IDs must be lowercase letters, digits and dashes")
         if args.name is not None and not args.name.strip():
@@ -414,10 +409,11 @@ def main(argv: list[str] | None = None) -> int:
     secrets = [env.get("HUB_PASSWORD", ""), env.get("GOVEE_API_KEY", "")]
     hub = hub_from_env(env, args.url)
     try:
-        if args.command is None:
-            driver = [Driver.GOVEE, Driver.MATTER][choose("Choose a light provider", ["Govee", "Matter"])]
+        if args.operation is None:
+            providers = [Driver.GOVEE, Driver.MATTER]
+            driver = providers[choose("Choose a light provider", [item.value.title() for item in providers])]
             args = parser.parse_args([*(argv if argv is not None else sys.argv[1:]), driver.value])
-        if args.command == "discover":
+        if args.operation is discover:
             layout = {}
             if not args.commissionable:
                 layout = json.loads((args.hub_dir / "config.json").read_text())

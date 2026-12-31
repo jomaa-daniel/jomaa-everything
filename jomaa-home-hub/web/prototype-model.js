@@ -1,19 +1,16 @@
-// The file format records pad coordinates, connector numbers or component terminals.
-export const top = "top";
-export const bottom = "bottom";
+import { ground, sensorSupply, vsysPin } from "./ui/board/dom.js";
+
+export const top = "top",
+  bottom = "bottom";
 export const hole = (x, y) => ({ x, y });
-export const contact = (edge, number) => ({ edge, number });
 export const pin = (part, terminal) => ({ part, terminal });
-export const onBoard = (part) => Object.hasOwn(part, "turns") || Object.hasOwn(part, "x") || Object.hasOwn(part, "y");
+export const contact = (edge, number) => ({ edge, number });
+export const onBoard = (part) => Object.hasOwn(part, "x") || Object.hasOwn(part, "y") || Object.hasOwn(part, "turns");
 
 export function pointKey(point) {
-  const { part, terminal, edge, number, x, y } = point;
-  const address = Object.hasOwn(point, "part")
-    ? { part, terminal }
-    : Object.hasOwn(point, "edge")
-      ? { edge, number }
-      : { x, y };
-  return JSON.stringify(address);
+  if (Object.hasOwn(point, "part")) return JSON.stringify(pin(point.part, point.terminal));
+  if (Object.hasOwn(point, "edge")) return JSON.stringify(contact(point.edge, point.number));
+  return JSON.stringify(hole(point.x, point.y));
 }
 
 const signal = (label, color, voltage = false) => ({ label, color, voltage });
@@ -35,400 +32,361 @@ const fixed = {
 export const net = Object.freeze(Object.fromEntries(Object.keys(fixed).map((key) => [key, key])));
 export const hasWireVoltage = (id) => Object.hasOwn(fixed, id) && fixed[id].voltage;
 
-class FanConnector {
-  constructor(index, gpio) {
-    this.gpio = gpio;
+// A fan uses four adjacent connector pads and one pull-up on its tach lead.
+function fans({ tachGpios }) {
+  const colors = ["#7ee5a9", "#c5e77a", "#51d5b9"];
+  return tachGpios.map((gpio, index) => {
     const number = index + 1;
-    this.tach = "tach" + number;
-    this.resistor = "pullUp" + number;
-    const color = ["#7ee5a9", "#c5e77a", "#51d5b9"][index];
-    this.reading = signal("Tach " + number, color);
-    const pad = (offset, label, signal) => ({
-      point: contact(bottom, 4 * index + offset),
-      label: "Fan " + number + " " + label,
-      signal,
-    });
-    this.ground = pad(1, "GND", net.ground);
-    this.power = pad(2, "+12 V", net.fanPower);
-    this.feedback = pad(3, "TACH", this.tach);
-    this.drive = pad(4, "PWM", net.pwm);
-  }
-  describe(labels) {
-    for (const { point, signal, label } of [this.ground, this.power, this.feedback, this.drive])
-      labels.set(pointKey(point), { label, signal });
-  }
-  attach(harness) {
-    const { fanSupply, fanGround, power, junction } = harness;
-    for (const [from, { point, signal }] of [
-      [fanGround, this.ground],
-      [fanSupply, this.power],
-      [junction, this.drive],
-    ])
-      harness.chain(signal, from, point);
-    harness.chain(this.tach, harness.headerPin(this.gpio), pin(this.resistor, "signal"), this.feedback.point);
-    harness.chain(net.sensorPower, power, pin(this.resistor, "power"));
-  }
+    const pad = (offset) => contact(bottom, index * 4 + offset);
+    return {
+      number,
+      gpio,
+      color: colors[index],
+      tach: "tach" + number,
+      common: pad(1),
+      power: pad(2),
+      feedback: pad(3),
+      drive: pad(4),
+    };
+  });
 }
-
-const connectors = (layout) => layout.tachGpios.map((gpio, i) => new FanConnector(i, gpio));
 export function signals({ starter }) {
-  const result = Object.fromEntries(Object.entries(fixed).map(([id, { label, color }]) => [id, { label, color }]));
-  for (const connector of connectors(starter)) result[connector.tach] = connector.reading;
-  return result;
+  const nets = {};
+  for (const [key, { label, color }] of Object.entries(fixed)) nets[key] = { label, color };
+  for (const fan of fans(starter)) nets[fan.tach] = signal("Tach " + fan.number, fan.color);
+  return nets;
 }
 export function contactLabels({ starter }) {
   const labels = new Map();
-  function supply([source, negative], signal, label, back) {
-    labels.set(pointKey(contact(top, source)), { signal, label });
-    labels.set(pointKey(contact(top, negative)), { signal: net.ground, label: back });
+  const label = (point, signal, label) => labels.set(pointKey(point), { signal, label });
+  const [power, negative] = starter.inputContacts;
+  const [fanSupply, fanGround] = starter.fanSupplyContacts;
+  label(contact(top, power), net.input, "VIN +");
+  label(contact(top, negative), net.ground, "VIN GND");
+  label(contact(top, fanSupply), net.fanPower, "FAN +12 V");
+  label(contact(top, fanGround), net.ground, "FAN GND");
+  for (const fan of fans(starter)) {
+    const name = "Fan " + fan.number + " ";
+    label(fan.common, net.ground, name + "GND");
+    label(fan.power, net.fanPower, name + "+12 V");
+    label(fan.feedback, fan.tach, name + "TACH");
+    label(fan.drive, net.pwm, name + "PWM");
   }
-  supply(starter.inputContacts, net.input, "VIN +", "VIN GND");
-  supply(starter.fanSupplyContacts, net.fanPower, "FAN +12 V", "FAN GND");
-  for (const fan of connectors(starter)) fan.describe(labels);
   return labels;
 }
 
-class StarterHarness {
-  wires = [];
-  chain(signal, first, ...path) {
-    let from = first;
-    for (const to of path) {
-      this.wires.push({ id: String(this.wires.length + 1), signal, from, to });
-      from = to;
-    }
+export function starterDrawing({ starter, footprints }, header) {
+  const parts = [],
+    wires = [];
+  const types = new Map(Object.entries(footprints).map(([key, spec]) => [spec, key]));
+  function mount(spec, [x, y, turns = 0], suffix = "") {
+    const type = types.get(spec);
+    const id = type + suffix;
+    parts.push({ type, id, x, y, turns });
+    return Object.fromEntries((spec.pins ?? []).map((pad) => [pad.id, pin(id, pad.id)]));
   }
-  headerPin(label) {
-    return pin("pico", this.header.indexOf(label) + 1);
+  mount(footprints.pico, starter.pico);
+  const buck = mount(footprints.buck, starter.buck);
+  const sensor = mount(footprints.sensor, starter.sensor);
+  const headerAt = (index) => pin(types.get(footprints.pico), index + 1);
+  const gpio = (value) => headerAt(header.indexOf(value));
+  const common = gpio(ground),
+    other = headerAt(header.lastIndexOf(ground)),
+    supply = gpio(sensorSupply);
+  const contacts = (numbers) => numbers.map((number) => contact(top, number));
+  const [input, negative] = contacts(starter.inputContacts);
+  const [fanSupply, fanGround] = contacts(starter.fanSupplyContacts);
+  const junction = hole(...starter.pwmJunction);
+  function chain(signal, ...pads) {
+    for (let i = 1; i < pads.length; i++)
+      wires.push({ id: String(wires.length + 1), signal, from: pads[i - 1], to: pads[i] });
   }
-  constructor(layout, header) {
-    this.header = header;
-    const upper = (n) => contact(top, n);
-    const [input, negative] = layout.inputContacts.map(upper);
-    [this.fanSupply, this.fanGround] = layout.fanSupplyContacts.map(upper);
-    this.junction = hole(...layout.pwmJunction);
-    this.power = this.headerPin("3V3");
-    const ground = this.headerPin("GND");
-    const common = pin("pico", header.lastIndexOf("GND") + 1);
-    const converter = (name) => pin("buck", name);
-    const sensor = (name) => pin("sensor", name);
-    this.chain(net.input, input, converter("input"));
-    this.chain(net.ground, negative, converter("inputGround"), converter("outputGround"), ground);
-    this.chain(net.five, converter("output"), this.headerPin("VSYS"));
-    this.chain(net.ground, ground, common, this.fanGround);
-    this.chain(net.ground, common, sensor("ground"));
-    this.chain(net.sensorPower, this.power, sensor("power"));
-    layout.sensorGpios.forEach((pinNumber, i) => {
-      const line = [net.sda, net.scl][i];
-      this.chain(line, this.headerPin(pinNumber), sensor(line));
-    });
-    this.chain(net.pwm, this.headerPin(layout.pwmGpio), this.junction);
+  chain(net.input, input, buck.input);
+  chain(net.ground, negative, buck.inputGround, buck.outputGround, common);
+  chain(net.five, buck.output, gpio(vsysPin));
+  chain(net.ground, common, other, fanGround);
+  chain(net.ground, other, sensor.ground);
+  chain(net.sensorPower, supply, sensor.power);
+  const [data, clock] = starter.sensorGpios;
+  chain(net.sda, gpio(data), sensor.sda);
+  chain(net.scl, gpio(clock), sensor.scl);
+  chain(net.pwm, gpio(starter.pwmGpio), junction);
+  for (const [i, fan] of fans(starter).entries()) {
+    const resistor = mount(footprints.pullUp, starter.pullUps[i], fan.number);
+    chain(net.ground, fanGround, fan.common);
+    chain(net.fanPower, fanSupply, fan.power);
+    chain(net.pwm, junction, fan.drive);
+    chain(fan.tach, gpio(fan.gpio), resistor.signal, fan.feedback);
+    chain(net.sensorPower, supply, resistor.power);
   }
-}
-
-export function starterDrawing({ starter }, header) {
-  const harness = new StarterHarness(starter, header);
-  const installed = (type, [x, y, turns = 0], id = type) => ({ id, type, x, y, turns });
-  const parts = ["pico", "buck", "sensor"].map((type) => installed(type, starter[type]));
-  for (const [i, fan] of connectors(starter).entries()) {
-    parts.push(installed("pullUp", starter.pullUps[i], fan.resistor));
-    fan.attach(harness);
-  }
-  return { parts, wires: harness.wires };
+  return { parts, wires };
 }
 
 export function footprints({ footprints, externalDevices }, header, catalog) {
   const library = {};
-  function include(source, mountable) {
-    for (const [type, spec] of Object.entries(source)) {
-      const label = spec.label ?? catalog[type].name;
-      library[type] = { ...spec, label, mountable, rotationStep: 1 };
+  for (const group of [footprints, externalDevices]) {
+    for (const [type, spec] of Object.entries(group)) {
+      const mountable = group === footprints;
+      library[type] = { ...spec, mountable, rotationStep: 1, label: spec.label ?? catalog[type].name };
     }
   }
-  include(footprints, true);
-  include(externalDevices, false);
-  const board = library.pico;
-  board.rotationStep = 2;
-  board.pins = header.map((gpio, i) => {
-    const left = i < board.height;
-    const position = hole(left ? 0 : board.width - 1, left ? i : header.length - 1 - i);
-    return { id: i + 1, label: Number.isInteger(gpio) ? "GP" + gpio : gpio, ...position };
+  const pico = library.pico;
+  pico.rotationStep = 2;
+  pico.pins = header.map((contact, i) => {
+    const left = i < pico.height;
+    return {
+      id: i + 1,
+      label: Number.isInteger(contact) ? "GP" + contact : contact,
+      x: left ? 0 : pico.width - 1,
+      y: left ? i : header.length - i - 1,
+    };
   });
   return library;
 }
 
-// The board origin is the centre of its first hole. Rotate all offsets around the footprint centre.
-function rotate(x, y, turns) {
-  for (let n = 0; n < turns; n++) [x, y] = [-y, x];
-  return { x, y };
+const dimensions = (width, height, turns) => (turns % 2 ? { width: height, height: width } : { width, height });
+export function footprintSize(part, library) {
+  const { width, height } = library[part.type];
+  return dimensions(width, height, part.turns);
 }
-function size(width, height, turns) {
-  return turns % 2 === 1 ? { width: height, height: width } : { width, height };
-}
-export function footprintSize({ type, turns }, library) {
-  const spec = library[type];
-  return size(spec.width, spec.height, turns);
-}
-function centre(part, library) {
-  const span = footprintSize(part, library);
-  return hole(part.x + (span.width - 1) / 2, part.y + (span.height - 1) / 2);
-}
-export function footprintBody(part, library, pitch) {
-  const { bodyMillimeters, bodyCenterOffsetMillimeters: [dx, dy] = [0, 0], width, height } = library[part.type];
-  const dims = bodyMillimeters
-    ? size(bodyMillimeters[0] / pitch, bodyMillimeters[1] / pitch, part.turns)
-    : size(width - 0.06, height - 0.06, part.turns);
-  const center = centre(part, library);
-  const offset = rotate(dx / pitch, dy / pitch, part.turns);
-  return { x: center.x - dims.width / 2 + offset.x, y: center.y - dims.height / 2 + offset.y, ...dims };
+
+// Offsets are measured in grid intervals from the footprint's centre.
+function project(part, library, dx, dy) {
+  const { width, height } = footprintSize(part, library);
+  for (let i = 0; i < part.turns; i++) [dx, dy] = [-dy, dx];
+  return hole(part.x + (width - 1) / 2 + dx, part.y + (height - 1) / 2 + dy);
 }
 export function terminalPosition(part, terminal, library) {
-  const shape = library[part.type];
-  const { x, y } = centre(part, library);
-  const offset = rotate(terminal.x - (shape.width - 1) / 2, terminal.y - (shape.height - 1) / 2, part.turns);
-  return hole(x + offset.x, y + offset.y);
+  const { width, height } = library[part.type];
+  return project(part, library, terminal.x - (width - 1) / 2, terminal.y - (height - 1) / 2);
+}
+export function footprintBody(part, library, pitch) {
+  const spec = library[part.type];
+  const [dx, dy] = spec.bodyCenterOffsetMillimeters ?? [0, 0];
+  const center = project(part, library, dx / pitch, dy / pitch);
+  const [w, h] = spec.bodyMillimeters?.map((length) => length / pitch) ?? [spec.width - 0.06, spec.height - 0.06];
+  const { width, height } = dimensions(w, h, part.turns);
+  return { x: center.x - width / 2, y: center.y - height / 2, width, height };
 }
 
-function inside(n, limit) {
-  return Number.isInteger(n) && n >= 0 && n < limit;
+function inside(value, count) {
+  return Number.isInteger(value) && value >= 0 && value < count;
 }
-function overlap(a, b) {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+function known(key, entries) {
+  return typeof key === "string" && Object.hasOwn(entries, key);
 }
-
-class Mounts {
-  bodies = new Map();
-  pads = new Map();
-  constructor(grid, library) {
-    this.grid = grid;
-    this.library = library;
-  }
-  body(part) {
-    return footprintBody(part, this.library, this.grid.pitchMillimeters);
-  }
-  fits(part) {
-    const { columns, rows } = this.grid;
-    const { width, height } = footprintSize(part, this.library);
-    if (
-      !this.library[part.type].mountable ||
-      part.x < 0 ||
-      part.y < 0 ||
-      part.x > columns - width ||
-      part.y > rows - height
-    )
-      return false;
-    const candidate = this.body(part);
-    for (const [id, bounds] of this.bodies) if (part.id !== id && overlap(candidate, bounds)) return false;
-    return true;
-  }
-  mount(part) {
-    this.bodies.set(part.id, this.body(part));
-    const { width, height } = footprintSize(part, this.library);
-    for (let y = part.y; y < part.y + height; y++)
-      for (let x = part.x; x < part.x + width; x++) {
-        const id = y * this.grid.columns + x;
-        if (!this.pads.has(id)) this.pads.set(id, { part });
-      }
-    for (const terminal of this.library[part.type].pins) {
-      const at = terminalPosition(part, terminal, this.library);
-      const index = at.y * this.grid.columns + at.x;
-      if (!this.pads.get(index)?.terminal) this.pads.set(index, { part, terminal });
-    }
-  }
-  at({ x, y }) {
-    return this.pads.get(y * this.grid.columns + x);
-  }
-}
+const overlapMessage = "Parts overlap or extend beyond the holes.";
 export function fits(part, parts, { grid }, library) {
-  const existing = new Mounts(grid, library);
-  for (const other of parts) if (onBoard(other)) existing.bodies.set(other.id, existing.body(other));
-  return existing.fits(part);
+  const { width, height } = footprintSize(part, library);
+  if (
+    !library[part.type].mountable ||
+    !inside(part.x, grid.columns - width + 1) ||
+    !inside(part.y, grid.rows - height + 1)
+  )
+    return false;
+  const body = footprintBody(part, library, grid.pitchMillimeters);
+  for (const other of parts) {
+    if (other.id === part.id || !onBoard(other)) continue;
+    const box = footprintBody(other, library, grid.pitchMillimeters);
+    const horizontal = box.x < body.x + body.width && body.x < box.x + box.width;
+    const vertical = box.y < body.y + body.height && body.y < box.y + box.height;
+    if (horizontal && vertical) return false;
+  }
+  return true;
 }
 
-function assertJumperProperties({ signal, label, color, voltage }) {
-  const invalidLabel = label !== undefined && typeof label !== "string";
-  const invalidColor = color !== undefined && !(typeof color === "string" && /^#[A-Fa-f0-9]{6}$/.test(color));
-  const invalidVoltage = voltage !== undefined && !(Number.isFinite(voltage) && hasWireVoltage(signal));
-  if (invalidLabel || invalidColor || invalidVoltage) throw new Error("A jumper has invalid wire properties.");
+function unique(item, table) {
+  return typeof item?.id === "string" && item.id.length > 0 && !table.has(item.id);
 }
 
-class DrawingIndex {
-  parts = new Map();
-  links = new Map();
-  #wires = new Set();
-  constructor(drawing, { grid }, library, nets) {
-    if (!Array.isArray(drawing?.parts) || !Array.isArray(drawing.wires))
-      throw new Error("Choose a prototype board file.");
-    this.drawing = drawing;
-    this.mounts = new Mounts(grid, library);
-    for (const part of drawing.parts) this.#register(part);
-    for (const part of this.parts.values()) {
-      if (!onBoard(part)) continue;
-      if (!this.mounts.fits(part)) throw new Error("Parts overlap or extend beyond the holes.");
-      this.mounts.mount(part);
+function indexParts(items, config, library) {
+  const { grid } = config;
+  const parts = new Map(),
+    pads = [];
+  const address = ({ x, y }) => y * grid.columns + x;
+  const at = (point) => pads[address(point)];
+  const inGrid = ({ x, y }) => inside(x, grid.columns) && inside(y, grid.rows);
+  const invalid = "A part has an invalid footprint or position.";
+  function mount(part) {
+    const spec = library[part.type];
+    if (!spec.mountable || !inside(part.turns, 4) || !inGrid(part)) throw new Error(invalid);
+    if (!fits(part, parts.values(), config, library)) throw new Error(overlapMessage);
+    const { width, height } = footprintSize(part, library);
+    const first = address(part);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pads[first + y * grid.columns + x] ??= { part };
+    for (const terminal of spec.pins) {
+      const index = address(terminalPosition(part, terminal, library));
+      if (!pads[index]?.terminal) pads[index] = { part, terminal };
     }
-    for (const wire of drawing.wires) this.#install(wire, nets);
   }
-  #register(part) {
-    const { grid, library } = this.mounts;
-    const spec = part && Object.hasOwn(library, part.type) && library[part.type];
-    const usable = spec && typeof part.id === "string" && !this.parts.has(part.id);
-    const positioned =
-      usable &&
-      (!onBoard(part) ||
-        (spec.mountable && inside(part.x, grid.columns) && inside(part.y, grid.rows) && inside(part.turns, 4)));
-    if (!positioned) throw new Error("A part has an invalid footprint or position.");
-    this.parts.set(part.id, part);
+  for (const part of items) {
+    if (!unique(part, parts) || !known(part.type, library)) throw new Error(invalid);
+    if (onBoard(part)) mount(part);
+    parts.set(part.id, part);
   }
-  #valid(point) {
-    if (!point || typeof point !== "object") return false;
-    const { library, grid } = this.mounts;
-    if (Object.hasOwn(point, "part")) {
-      const owner = this.parts.get(point.part);
-      return !!owner && library[owner.type].pins.some((pin) => pin.id === point.terminal);
-    }
+  function valid(point) {
+    if (!point || typeof point !== "object" || Object.keys(point).length !== 2) return false;
     if (Object.hasOwn(point, "edge"))
       return (
-        (point.edge === top || point.edge === bottom) &&
+        [top, bottom].includes(point.edge) &&
         Number.isInteger(point.number) &&
-        point.number > 0 &&
+        point.number >= 1 &&
         point.number <= grid.contactsPerEdge
       );
-    return inside(point.x, grid.columns) && inside(point.y, grid.rows) && !this.mounts.at(point)?.terminal;
+    if (Object.hasOwn(point, "part")) {
+      const owner = parts.get(point.part);
+      return owner && library[owner.type].pins.some((pin) => pin.id === point.terminal);
+    }
+    return inGrid(point) && !at(point)?.terminal;
   }
-  #link(a, b, signal) {
-    if (!this.links.has(a)) this.links.set(a, { signal, targets: new Set() });
-    const link = this.links.get(a);
-    if (link.signal !== signal) throw new Error("Different signals share a solder pad.");
-    link.targets.add(b);
-  }
-  #install(wire, nets) {
-    const valid =
-      typeof wire?.id === "string" &&
-      !this.#wires.has(wire.id) &&
-      Object.hasOwn(nets, wire.signal) &&
-      this.#valid(wire.from) &&
-      this.#valid(wire.to);
-    if (!valid || pointKey(wire.from) === pointKey(wire.to)) throw new Error("A jumper has an invalid pad or signal.");
-    assertJumperProperties(wire);
-    this.#wires.add(wire.id);
-    const source = pointKey(wire.from),
-      destination = pointKey(wire.to);
-    this.#link(source, destination, wire.signal);
-    this.#link(destination, source, wire.signal);
-  }
-}
-export function validateDrawing(drawing, config, library, nets) {
-  return new DrawingIndex(drawing, config, library, nets).drawing;
+  return { parts, at, valid };
 }
 
-/** Validates the complete board before publishing any edit. */
+function validProperties({ label, color, voltage, signal }) {
+  if (label !== undefined && typeof label !== "string") return false;
+  if (color !== undefined && (typeof color !== "string" || !/^#[A-Fa-f0-9]{6}$/.test(color))) return false;
+  return voltage === undefined || (Number.isFinite(voltage) && hasWireVoltage(signal));
+}
+
+function indexWires(wires, nets, valid) {
+  const ids = new Set(),
+    links = new Map();
+  function connect(a, b, signal) {
+    const link = links.get(a) ?? { signal, peers: new Set() };
+    if (link.signal !== signal) throw new Error("Different signals share a solder pad.");
+    if (link.peers.has(b)) throw new Error("Those pads are already connected.");
+    link.peers.add(b);
+    links.set(a, link);
+  }
+  const invalid = "A jumper has an invalid pad or signal.";
+  for (const wire of wires) {
+    if (!unique(wire, ids) || !known(wire.signal, nets) || !valid(wire.from) || !valid(wire.to))
+      throw new Error(invalid);
+    const from = pointKey(wire.from),
+      to = pointKey(wire.to);
+    if (from === to) throw new Error(invalid);
+    if (!validProperties(wire)) throw new Error("A jumper has invalid wire properties.");
+    ids.add(wire.id);
+    connect(from, to, wire.signal);
+    connect(to, from, wire.signal);
+  }
+  return links;
+}
+
+function indexDrawing(drawing, config, library, nets) {
+  if (!Array.isArray(drawing?.parts) || !Array.isArray(drawing.wires))
+    throw new Error("Choose a prototype board file.");
+  const { parts, at, valid } = indexParts(drawing.parts, config, library);
+  const links = indexWires(drawing.wires, nets, valid);
+  return { drawing, parts, links, at };
+}
+
+export function validateDrawing(drawing, config, library, nets) {
+  return indexDrawing(drawing, config, library, nets).drawing;
+}
+
 export class PrototypeBoard {
   #index;
   constructor(config, header, catalog) {
-    this.config = config;
-    this.header = header;
     this.library = footprints(config, header, catalog);
     this.nets = signals(config);
     this.labels = contactLabels(config);
+    this.config = config;
+    this.header = header;
     this.reset();
   }
-  get drawing() {
-    return this.#index.drawing;
-  }
-  get first() {
-    return this.#index.drawing.parts[0]?.id ?? null;
-  }
-  part(id) {
-    return this.#index.parts.get(id);
-  }
-  signalAt(point) {
-    return this.#index.links.get(pointKey(point))?.signal;
-  }
-  atHole(point) {
-    return this.#index.mounts.at(point);
-  }
   replace(drawing) {
-    this.#index = new DrawingIndex(drawing, this.config, this.library, this.nets);
-  }
-  clear() {
-    this.replace({ parts: [], wires: [] });
+    this.#index = indexDrawing(drawing, this.config, this.library, this.nets);
   }
   reset() {
     this.replace(starterDrawing(this.config, this.header));
   }
-  #replacePart(replacement) {
-    const { parts, wires } = this.#index.drawing;
-    this.replace({ parts: parts.map((item) => (item.id === replacement.id ? replacement : item)), wires });
+  clear() {
+    this.replace({ parts: [], wires: [] });
   }
-  remove(id) {
-    const { parts, wires } = this.#index.drawing;
-    this.replace({
-      parts: parts.filter((item) => item.id !== id),
-      wires: wires.filter(({ from, to }) => from.part !== id && to.part !== id),
-    });
+  get first() {
+    return this.drawing.parts[0]?.id ?? null;
+  }
+  get drawing() {
+    return this.#index.drawing;
+  }
+  atHole(point) {
+    return this.#index.at(point);
+  }
+  signalAt(point) {
+    return this.#index.links.get(pointKey(point))?.signal;
+  }
+  part(id) {
+    return this.#index.parts.get(id);
+  }
+
+  #setPart(part, next) {
+    const { parts, wires } = this.drawing;
+    const index = parts.indexOf(part);
+    if (index < 0) throw new Error("This part has changed. Select it again.");
+    this.replace({ parts: parts.with(index, next), wires });
   }
   unmount(part) {
-    this.#replacePart({ id: part.id, type: part.type });
+    this.#setPart(part, { type: part.type, id: part.id });
   }
   rotate(part) {
-    const turns = (part.turns + this.library[part.type].rotationStep) % 4;
-    this.#replacePart({ ...part, turns });
+    const step = this.library[part.type].rotationStep;
+    this.#setPart(part, { ...part, turns: (part.turns + step) % 4 });
   }
-  placement(part, x, y) {
-    const directions = onBoard(part) ? [part.turns] : [0, 1, 2, 3];
-    return directions.map((turns) => ({ ...part, x, y, turns })).find((candidate) => this.fits(candidate));
+  remove(id) {
+    const parts = this.drawing.parts.filter((part) => part.id !== id);
+    const wires = this.drawing.wires.filter((wire) => wire.from.part !== id && wire.to.part !== id);
+    this.replace({ parts, wires });
   }
-  fits(candidate) {
-    return this.#index.mounts.fits(candidate);
+  placement(part, locate) {
+    for (const turns of onBoard(part) ? [part.turns] : [0, 1, 2, 3]) {
+      const { x, y } = locate(turns);
+      const candidate = { ...part, x, y, turns };
+      if (fits(candidate, this.drawing.parts, this.config, this.library)) return candidate;
+    }
   }
-  position(part, x, y) {
-    const placement = this.placement(part, x, y);
-    if (!placement) throw new Error("Parts overlap or extend beyond the holes.");
-    this.#replacePart(placement);
+  position(part, locate) {
+    const next = this.placement(part, locate);
+    if (!next) throw new Error(overlapMessage);
+    this.#setPart(part, next);
   }
   add(type, external) {
-    const part = { id: crypto.randomUUID(), type };
-    const place = (candidate) => this.replace({ ...this.drawing, parts: [...this.drawing.parts, candidate] });
-    if (external || !this.library[type].mountable) {
-      place(part);
-      return part.id;
+    if (!known(type, this.library)) throw new Error("Unknown footprint.");
+    const item = { type, id: crypto.randomUUID() };
+    const { parts, wires } = this.drawing;
+    const shape = this.library[type];
+    let next = item;
+    if (!external && shape.mountable) {
+      const { columns, rows } = this.config.grid;
+      next = undefined;
+      for (let y = 0; y < rows && !next; y++)
+        for (let x = 0; x < columns && !next; x++) {
+          const spot = this.placement(item, () => hole(x, y));
+          if (spot && !shape.pins.some((pin) => this.signalAt(terminalPosition(spot, pin, this.library)))) next = spot;
+        }
+      if (!next) throw new Error("There is no open area for this footprint.");
     }
-    const { columns, rows } = this.config.grid;
-    for (let i = 0; i < rows * columns; i++) {
-      const candidate = this.placement(part, i % columns, Math.floor(i / columns));
-      if (!candidate) continue;
-      try {
-        place(candidate);
-      } catch {
-        continue;
-      }
-      return part.id;
-    }
-    throw new Error("There is no open area for this footprint.");
+    this.replace({ parts: parts.concat(next), wires });
+    return item.id;
   }
-  connect(from, to, selectedSignal) {
-    const start = pointKey(from);
-    const end = pointKey(to);
-    const { wires, parts } = this.#index.drawing;
-    if (this.#index.links.get(start)?.targets.has(end)) throw new Error("Those pads are already connected.");
-    const signal = this.#index.links.get(start)?.signal ?? this.#index.links.get(end)?.signal ?? selectedSignal;
-    this.replace({ parts, wires: [...wires, { id: crypto.randomUUID(), signal, from, to }] });
+  connect(from, to, selected) {
+    const signal = this.signalAt(from) ?? this.signalAt(to) ?? selected;
+    const wire = { id: crypto.randomUUID(), from, to, signal };
+    this.replace({ ...this.drawing, wires: this.drawing.wires.concat(wire) });
     return signal;
   }
   removeWire(id) {
-    this.replace({ ...this.#index.drawing, wires: this.#index.drawing.wires.filter((wire) => wire.id !== id) });
+    this.replace({ ...this.drawing, wires: this.drawing.wires.filter((item) => item.id !== id) });
   }
   editWire(id, { label, color, voltage }) {
-    const { parts, wires } = this.#index.drawing;
-    const updated = wires.map((wire) => {
-      if (wire.id !== id) return wire;
-      const { signal, from, to } = wire;
-      const next = { id, signal, from, to };
-      if (label.trim()) next.label = label.trim();
-      if (color !== this.nets[signal].color) next.color = color;
-      if (voltage !== undefined) next.voltage = voltage;
-      return next;
-    });
-    this.replace({ parts, wires: updated });
+    const { wires } = this.drawing;
+    const index = wires.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const { signal, from, to } = wires[index];
+    const next = { id, signal, from, to };
+    if (label.trim()) next.label = label.trim();
+    if (color !== this.nets[signal].color) next.color = color;
+    if (voltage !== undefined) next.voltage = voltage;
+    this.replace({ ...this.drawing, wires: wires.with(index, next) });
   }
 }

@@ -22,7 +22,7 @@ class BootTest(unittest.TestCase):
                 boot.main()
                 command, args, env = launch.call_args.args
                 self.assertEqual(command, "node")
-                self.assertIn("--split-hosts", args)
+                self.assertIn("--node", args)
                 self.assertIn(str(data / "matter-data"), args)
                 self.assertEqual(args[-2:], ["--bluetooth-adapter", "2"])
                 self.assertEqual(env["HUB_PASSWORD"], "test-password")

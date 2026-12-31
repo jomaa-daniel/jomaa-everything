@@ -87,6 +87,11 @@ def save_layout(path: Path, previous: bytes | None, layout: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def check_room_name(rooms, name, current=None):
+    if any(room is not current and room["name"].casefold() == name.casefold() for room in rooms):
+        raise HubError("Group name already exists")
+
+
 def register(layout: dict, device: dict, room_id: str | None, room_name: str | None) -> dict:
     """Add a light and its room membership without replacing existing targets."""
     result = copy.deepcopy(layout)
@@ -96,8 +101,8 @@ def register(layout: dict, device: dict, room_id: str | None, room_name: str | N
         raise HubError(f"target {device['id']} already exists; choose a different --id")
     driver = Driver(device["driver"])
     address = driver.address(device)
-    for other in devices:
-        if other["driver"] == driver.value and driver.address(other) == address:
+    for other in driver.devices(result):
+        if driver.address(other) == address:
             raise HubError(f"this light is already registered as {other['id']}")
     devices.append(device)
     if room_id:
@@ -107,6 +112,7 @@ def register(layout: dict, device: dict, room_id: str | None, room_name: str | N
         if room is None:
             if not room_name or not room_name.strip():
                 raise HubError(f"new room {room_id} needs --room-name")
+            check_room_name(rooms, room_name.strip())
             rooms.append({"id": room_id, "name": room_name.strip(), "members": [device["id"]]})
         else:
             if room_name and room_name.strip() != room["name"]:

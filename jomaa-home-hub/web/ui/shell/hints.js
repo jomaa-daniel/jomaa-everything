@@ -1,39 +1,36 @@
-import { $, element } from "../dom.js";
+import { $, element, group } from "../dom.js";
 export const nativeArrows =
   'textarea, select, input:not([type="checkbox"]):not([type="radio"]), [contenteditable="true"], [data-native-arrows]';
-
-const fields = ["Alt+↑↓", "Fields"];
-const activate = ["Enter", "Activate"];
-const toggle = ["Space", "Toggle"];
+export const next = ["Tab", "Next"],
+  activate = ["Enter", "Activate"],
+  toggle = ["Space", "Toggle"];
 const navigate = ["↑↓←→", "Navigate"];
-const next = ["Tab", "Next"];
-function commandHints(node) {
-  if (node.matches("[data-native-arrows]")) return [["↑↓", "Scroll"], ["PageUp/Down", "Pages"], next];
-  if (node.matches(nativeArrows)) {
-    const adjust = node.matches('select,input[type="range"],input[type="number"]');
-    return [adjust ? ["Arrows", "Adjust"] : ["←→", "Edit"], fields, next];
+function commandsFor(control) {
+  if (control.matches("[data-native-arrows]")) return [["↑↓", "Scroll"], ["PageUp/Down", "Pages"], next];
+  if (control.matches(nativeArrows)) {
+    const keys = control.matches('select,input[type="range"],input[type="number"]')
+      ? ["Arrows", "Adjust"]
+      : ["←→", "Edit"];
+    return [keys, ["Alt+↑↓", "Fields"], next];
   }
-  if (node.closest("tbody")) return [["↑↓", "Rows"], ["←→", "Actions"], node.type === "checkbox" ? toggle : activate];
-  if (node.closest("[data-tui-nav], .management-list, .swatches, #color-grid"))
+  if (control.closest("tbody")) {
+    const action = control.matches('input[type="checkbox"]') ? toggle : activate;
+    return [["↑↓", "Rows"], ["←→", "Actions"], action];
+  }
+  if (control.closest("[data-tui-nav], .management-list, .swatches, #color-grid"))
     return [navigate, activate, ["Tab", "Next panel"]];
-  if (node.matches("input[type=checkbox],input[type=radio]")) return [["↑↓", "Options"], toggle, next];
+  if (control.matches("input[type=checkbox],input[type=radio]")) return [["↑↓", "Options"], toggle, next];
   return [navigate, activate, next];
 }
 export function updateUIHints() {
-  const focus = document.activeElement;
-  const commands = commandHints(focus);
-  if (focus.closest("dialog")) commands.push(["Esc", "Close"]);
-  renderHints(commands);
+  const control = document.activeElement;
+  renderHints(commandsFor(control), control.closest("dialog"));
 }
-
-export function renderHints(commands) {
+export function renderHints(commands, dialog = false) {
   const list = $("command-hints");
   if (!list) return;
+  const entries = dialog ? [...commands, ["Esc", "Close"]] : commands;
   list.replaceChildren(
-    ...commands.map(([key, hint]) => {
-      const entry = element("span", undefined, "key-command");
-      entry.append(element("kbd", key), element("span", hint));
-      return entry;
-    }),
+    ...entries.map(([key, hint]) => group("span", "key-command", element("kbd", key), element("span", hint))),
   );
 }

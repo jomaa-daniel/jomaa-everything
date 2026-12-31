@@ -9,30 +9,22 @@ import {
   validStripColor,
   sensorPinsMatch,
   validPixelCount,
+  wiringFields,
   wiringGroups,
   wiringParts,
 } from "./pico-pins.js";
 
-export function picoDeviceWiring(
-  value: unknown,
-  transport: WifiTransport | null,
-  features: readonly string[],
-): PicoWiring {
+type ImageInputs = [value: unknown, transport: WifiTransport | null, features: readonly string[]];
+export function picoDeviceWiring(...[value, transport, features]: ImageInputs) {
   const reported = new Fields(value, "Pico device wiring").only(...wiringGroups).required("sensor", "fan");
-  const catalog = wiringCatalog();
-  const board = new PicoBoard(catalog, transport, features);
-  const hardware = (group: "strip" | "encoder") =>
-    !reported.has(group) && !board.supports(wiringParts[group]) ? catalog.defaults[group] : reported.value(group);
-  return installedWiring(
-    {
-      sensor: reported.value("sensor"),
-      fan: reported.value("fan"),
-      encoder: hardware("encoder"),
-      strip: hardware("strip"),
-      ...(reported.has("button") ? { button: reported.value("button") } : {}),
-    },
-    board,
-  );
+  const board = new PicoBoard(wiringCatalog(), transport, features);
+  const fields: Partial<Record<keyof PicoWiring, unknown>> = {};
+  for (const group of wiringGroups) {
+    if (reported.has(group)) fields[group] = reported.value(group);
+    else if (group !== "button")
+      fields[group] = board.supports(wiringParts[group]) ? null : board.catalog.defaults[group];
+  }
+  return installedWiring(fields, board);
 }
 
 function stripSettings(fields: Fields, maxPixels: number) {
@@ -44,42 +36,41 @@ function stripSettings(fields: Fields, maxPixels: number) {
 }
 
 function headerPin(value: number | null, problem: string): number {
-  if (value !== null && picoHeader.some((pin) => pin === value)) return value;
+  if (value !== null && picoHeader.includes(value)) return value;
   throw new Error(problem);
 }
 
 export function stripReading(value: unknown) {
   const strip = new Fields(value, "WS2815 strip").exact("gpio", "pixels", "color");
   const gpio = headerPin(strip.int(Signal.Gpio), "Invalid WS2815 data GPIO");
-  const { maxPixels } = wiringCatalog().strip;
-  return { gpio, ...stripSettings(strip, maxPixels) };
+  return { gpio, ...stripSettings(strip, wiringCatalog().strip.maxPixels) };
 }
 
 export function encoderReading(value: unknown) {
   const reading = new Fields(value, "rotary encoder")
     .only("position", Signal.Clk, Signal.Dt, Signal.Sw, "clicks")
     .required("position", Signal.Clk, Signal.Dt);
+  const level = (key: Signal.Clk | Signal.Dt | Signal.Sw, error: string) => {
+    const bit = reading.int(key);
+    if (bit !== 0 && bit !== 1) throw new Error(error);
+    return bit;
+  };
+  const invalid = "Invalid rotary encoder reading";
   const position = reading.int("position");
-  const clk = reading.int(Signal.Clk);
-  const dt = reading.int(Signal.Dt);
-  if (position === null || (clk !== 0 && clk !== 1) || (dt !== 0 && dt !== 1))
-    throw new Error("Invalid rotary encoder reading");
-  if (!reading.has(Signal.Sw) && !reading.has("clicks")) return { position, clk, dt };
-  const sw = reading.int(Signal.Sw);
+  if (position === null) throw new Error(invalid);
+  const state = { position, clk: level(Signal.Clk, invalid), dt: level(Signal.Dt, invalid) };
+  if (!reading.has(Signal.Sw) && !reading.has("clicks")) return state;
+  const switchError = "Invalid encoder switch reading";
+  const sw = level(Signal.Sw, switchError);
   const clicks = reading.int("clicks");
-  if ((sw !== 0 && sw !== 1) || clicks === null || clicks < 0) throw new Error("Invalid encoder switch reading");
-  return { position, clk, dt, sw, clicks };
+  if (clicks === null || clicks < 0) throw new Error(switchError);
+  return { ...state, sw, clicks };
 }
 
 /** Installed functions can be disconnected without changing the image. */
-export function configuredWiring(
-  value: unknown,
-  transport: WifiTransport | null,
-  features: readonly string[],
-): PicoWiring {
+export function configuredWiring(...[value, transport, features]: ImageInputs) {
   return installedWiring(value, new PicoBoard(wiringCatalog(), transport, features));
 }
-
 function installedWiring(value: unknown, board: PicoBoard): PicoWiring {
   const wiring = readWiring(value, board);
   const problem = board.missingFeature(wiring);
@@ -88,7 +79,7 @@ function installedWiring(value: unknown, board: PicoBoard): PicoWiring {
 }
 
 /** Explicit wiring for a new image must connect every selected function. */
-export function imageWiring(value: unknown, transport: WifiTransport | null, features: readonly string[]): PicoWiring {
+export function imageWiring(...[value, transport, features]: ImageInputs) {
   const board = new PicoBoard(wiringCatalog(), transport, features);
   const wiring = readWiring(value, board);
   if (!board.matchesImage(wiring)) throw new Error("Wiring must match the selected functions");
@@ -102,53 +93,48 @@ export function simulatedWiring(value: unknown, transport: WifiTransport | null)
 
 function readWiring(value: unknown, board: PicoBoard): PicoWiring {
   const { catalog } = board;
-  const root = new Fields(value, "Pico wiring").only(...wiringGroups).required(...Object.keys(catalog.defaults));
-  function part(group: keyof PicoWiring, ...keys: string[]) {
-    const definition = wiringParts[group];
-    return new Fields(root.value(group), definition.name).exact("enabled", ...definition.signals, ...keys);
+  const { sensor, fan, encoder, strip, button } = wiringFields(value, catalog);
+  function enabled(fields: Fields) {
+    const value = fields.value("enabled");
+    if (typeof value !== "boolean") throw new Error("Enabled must be true or false");
+    return value;
   }
-  const sensor = part("sensor", "bus", "address");
-  const fan = part("fan");
-  const encoder = new Fields(root.value("encoder"), "rotary encoder")
-    .only("enabled", ...wiringParts.encoder.signals, "target")
-    .required("enabled", Signal.Clk, Signal.Dt);
-  const strip = part("strip", "pixels", "color");
-  const enabled = (f: Fields) => {
-    const state = f.value("enabled");
-    if (state === true || state === false) return state;
-    throw new Error("Enabled must be true or false");
-  };
-  const pin = (f: Fields, key: Signal) => headerPin(f.int(key), `${key} must be a Pico header GPIO`);
+  function pin(fields: Fields, key: Signal) {
+    return headerPin(fields.int(key), key + " must be a Pico header GPIO");
+  }
   const bus = sensor.int("bus");
   const address = sensor.int("address");
   if ((bus !== 0 && bus !== 1) || !validSensorAddress(address))
     throw new Error("Select I²C0 or I²C1 and an MCP9808 address from 0x18 to 0x1f");
-  const result: PicoWiring = {
-    sensor: { enabled: enabled(sensor), bus, sda: pin(sensor, Signal.Sda), scl: pin(sensor, Signal.Scl), address },
-    fan: {
-      enabled: enabled(fan),
-      pwm: pin(fan, Signal.Pwm),
-      tach: fan.value(Signal.Tach) === null ? null : pin(fan, Signal.Tach),
-    },
-    encoder: { enabled: enabled(encoder), clk: pin(encoder, Signal.Clk), dt: pin(encoder, Signal.Dt) },
-    strip: { enabled: enabled(strip), data: pin(strip, Signal.Data), ...stripSettings(strip, catalog.strip.maxPixels) },
+  const sensorWiring = {
+    enabled: enabled(sensor),
+    bus,
+    sda: pin(sensor, Signal.Sda),
+    scl: pin(sensor, Signal.Scl),
+    address,
   };
+  const fanWiring = {
+    enabled: enabled(fan),
+    pwm: pin(fan, Signal.Pwm),
+    tach: fan.value(Signal.Tach) === null ? null : pin(fan, Signal.Tach),
+  };
+  const rotary = { enabled: enabled(encoder), clk: pin(encoder, Signal.Clk), dt: pin(encoder, Signal.Dt) };
+  const leds = {
+    enabled: enabled(strip),
+    data: pin(strip, Signal.Data),
+    ...stripSettings(strip, catalog.strip.maxPixels),
+  };
+  const result: PicoWiring = { sensor: sensorWiring, fan: fanWiring, encoder: rotary, strip: leds };
   function buttonTarget(control: Fields) {
     const target = control.string("target");
     if (!board.validButtonTarget(result, target)) throw new Error("Choose an enabled button target");
     return target;
   }
   if (encoder.has(Signal.Sw)) {
-    result.encoder = {
-      ...result.encoder,
-      sw: pin(encoder, Signal.Sw),
-      ...(encoder.has("target") ? { target: buttonTarget(encoder) } : {}),
-    };
+    const sw = pin(encoder, Signal.Sw);
+    result.encoder = encoder.has("target") ? { ...rotary, sw, target: buttonTarget(encoder) } : { ...rotary, sw };
   } else if (encoder.has("target")) throw new Error("Connect SW before choosing an encoder switch target");
-  if (root.has("button")) {
-    const button = new Fields(root.value("button"), "momentary button").exact("gpio", "target");
-    result.button = { gpio: pin(button, Signal.Gpio), target: buttonTarget(button) };
-  }
+  if (button) result.button = { gpio: pin(button, Signal.Gpio), target: buttonTarget(button) };
   if (!sensorPinsMatch(result.sensor)) throw new Error("SDA and SCL must support the selected hardware I²C bus");
   const problem = board.pins(result.sensor).conflict(result);
   if (problem) throw new Error(problem);

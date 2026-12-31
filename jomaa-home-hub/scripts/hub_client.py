@@ -18,9 +18,12 @@ class Driver(str, Enum):
     MATTER = "matter"
     GOVEE = "govee"
 
+    def devices(self, layout):
+        return (device for device in layout.get("devices", ()) if Driver(device["driver"]) is self)
+
     def address(self, device):
         if self is Driver.MATTER:
-            return device["nodeId"], device.get("endpoint", DOMAIN["matter"]["endpoint"])
+            return device["nodeId"], device.get("endpoint") or DOMAIN["matter"]["endpoint"]
         return device["device"].casefold()
 
 

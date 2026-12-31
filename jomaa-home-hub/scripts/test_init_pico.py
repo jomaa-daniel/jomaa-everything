@@ -63,6 +63,23 @@ class ProvisioningTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(init_pico.main(self.args(output)), 1)
 
+    def test_invalid_wifi_is_rejected_before_issuing_credentials(self):
+        for invalid in ("a\nb", "a\rb", "a\0b"):
+            for field in ("ssid", "password"):
+                with self.subTest(field=field, invalid=invalid):
+                    output = self.root / "invalid-wifi"
+                    args = init_pico.build_parser().parse_args(self.args(output))
+                    args.credential_file = None
+                    if field == "ssid":
+                        args.ssid = invalid
+                    password = invalid if field == "password" else "test-password"
+                    with patch.object(init_pico, "secret", return_value=password), \
+                            patch.object(init_pico, "issue_credential") as issue, \
+                            self.assertRaisesRegex(init_pico.ProvisionError, "Wi-Fi"):
+                        init_pico.prepare(args)
+                    issue.assert_not_called()
+                    self.assertFalse(output.exists())
+
     def test_install_requires_explicit_port_and_flag(self):
         for extra in (["--install"], ["--port", "/dev/ttyACM0"]):
             with patch.object(init_pico, "install") as install, contextlib.redirect_stderr(io.StringIO()):
@@ -81,6 +98,17 @@ class ProvisioningTests(unittest.TestCase):
         install.assert_not_called()
         self.assertEqual(json.loads((output / "device_config.json").read_text())["wifi_transport"], "esp8285")
         self.assertEqual((output / "esp8285.py").stat().st_mode & 0o777, 0o600)
+
+    def test_unknown_transport_rejected_before_firmware_files_or_usb(self):
+        output = self.root / "unsupported-radio"
+        output.mkdir()
+        with self.assertRaises(ValueError):
+            init_pico.prepare_firmware(output, "unsupported")
+        self.assertEqual(list(output.iterdir()), [])
+        (output / "device_config.json").write_text(json.dumps({"wifi_transport": "unsupported"}))
+        with patch.object(init_pico.subprocess, "run") as run, self.assertRaises(ValueError):
+            init_pico.install("/dev/selected", output)
+        run.assert_not_called()
 
     def test_install_passes_the_isolated_tools_environment_to_all_usb_operations(self):
         output = self.root / "usb-environment"

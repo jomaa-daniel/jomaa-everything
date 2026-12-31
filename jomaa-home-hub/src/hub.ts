@@ -1,8 +1,7 @@
 import type { Config } from "./config.js";
 import type { Driver, roomKind, testKind } from "./lights/protocol.js";
-import { validate, type Device, type Features, type State, type Command } from "./device.js";
+import type { Features, State, Command } from "./device.js";
 import type { GoveeClient } from "./govee.js";
-import { failures, type Group } from "./group.js";
 import type { MatterNodes } from "./matter/nodes.js";
 import { observe } from "./lights/observation.js";
 import { Synchronizer } from "./lights/synchronizer.js";
@@ -57,39 +56,31 @@ export interface SyncResult {
 
 /** Replacing the topology preserves command history for each client. */
 export class Hub {
-  readonly #sync = new Synchronizer();
   #graph = new TargetGraph();
-  #build: (config: Config) => TargetGraph = () => {
+  readonly #sync = new Synchronizer();
+  #factory: (config: Config) => TargetGraph = () => {
     throw new Error("hub has no configured device factory");
   };
-
   static build(config: Config, govee: GoveeClient, matter: MatterNodes) {
     const hub = new Hub();
-    hub.#build = (layout) => TargetGraph.build(layout, govee, matter);
+    hub.#factory = (layout) => TargetGraph.build(layout, govee, matter);
     hub.reload(config);
     return hub;
   }
-  #peer: { applyLayout(config: Config): void } | undefined;
-  pair(peer: { applyLayout(config: Config): void }) {
-    this.#peer = peer;
-  }
   reload(config: Config) {
-    this.applyLayout(config);
-    this.#peer?.applyLayout(config);
-  }
-  applyLayout(config: Config) {
-    this.#graph = this.#build(config);
+    this.#graph = this.#factory(config);
+    this.#sync.retireLayout();
   }
   addDevice(...binding: DeviceBinding) {
     this.#graph.register(...binding);
   }
-  addRoom(group: Group) {
-    this.#graph.addRoom(group);
+  addRoom(room: import("./group.js").Group) {
+    this.#graph.addRoom(room);
   }
-  get(id: string): Device | null {
+  get(id: string) {
     return this.#graph.get(id);
   }
-  list(): Target[] {
+  list() {
     return this.#graph.list();
   }
   rooms() {
@@ -98,41 +89,29 @@ export class Hub {
   cloudLights() {
     return this.#graph.cloudLights();
   }
-  groupsForMatter(nodeId: number) {
-    return this.#graph.groupsForMatter(nodeId);
+  groupNames(ids: readonly string[]) {
+    return this.#graph.groupNames(ids);
   }
-  directGroupsForMatter(nodeId: number) {
-    return this.#graph.directGroupsForMatter(nodeId);
+  groupsForMatter(id: number) {
+    return this.#graph.groupsForMatter(id);
+  }
+  directGroupsForMatter(id: number) {
+    return this.#graph.directGroupsForMatter(id);
   }
   directGroupsForTarget(id: string) {
     return this.#graph.directGroupsForTarget(id);
-  }
-  groupNames(ids: string[]) {
-    return this.#graph.groupNames(ids);
   }
   async state(id: string, signal: AbortSignal): Promise<StateResult> {
     return (await observe(this.#graph.require(id), signal)).report;
   }
   async command(
     id: string,
-    command: Command,
-    clientId: string,
-    revision: number | null,
-    signal: AbortSignal,
-  ): Promise<Record<string, string>> {
+    ...request: [command: Command, clientId: string, revision: number | null, signal: AbortSignal]
+  ) {
     const target = this.#graph.require(id);
-    validate(command);
-    this.#sync.note(clientId, revision);
-    try {
-      signal.throwIfAborted();
-      await target.apply(command, signal);
-      return {};
-    } catch (err) {
-      return failures(id, err);
-    }
+    return this.#sync.command(target, ...request);
   }
   async sync(id: string, want: Desired, signal: AbortSignal): Promise<SyncResult> {
-    const graph = this.#graph;
-    return this.#sync.sync(graph.require(id), want, signal, () => graph === this.#graph);
+    return this.#sync.sync(this.#graph.require(id), want, signal);
   }
 }

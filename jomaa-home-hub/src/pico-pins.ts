@@ -1,10 +1,17 @@
+import { Fields } from "./json.js";
 import type { PicoWiring, wiringCatalog } from "./pico-wiring.js";
 
 export const Radio = { Native: "native", Esp8285: "esp8285" } as const;
 export type WifiTransport = (typeof Radio)[keyof typeof Radio];
 
+const transports: ReadonlySet<unknown> = new Set(Object.values(Radio));
 export function isWifiTransport(value: unknown): value is WifiTransport {
-  return Object.values(Radio).some((radio) => radio === value);
+  return transports.has(value);
+}
+
+/** The HTTP precondition identifies the installed image and its desired wiring revision. */
+export function configurationTag({ installId, revision }: { installId: string; revision: number }) {
+  return `"${installId}.${revision}"`;
 }
 
 export enum PicoFeature {
@@ -38,26 +45,29 @@ function part<T extends object>(
   optional: (`${Signal}` & keyof T)[] = [],
 ) {
   const signals = [...required, ...optional];
-  function present(wiring: PicoWiring) {
-    const value = select(wiring);
-    return value && (!("enabled" in value) || value.enabled) ? value : undefined;
+  function connection(wiring: PicoWiring) {
+    const item = select(wiring);
+    if (item && "enabled" in item && !item.enabled) return;
+    return item;
   }
   return {
-    feature,
     name,
+    feature,
     signals,
-    active: (wiring: PicoWiring) => !!present(wiring),
+    active: (wiring: PicoWiring) => connection(wiring) !== undefined,
     connected(wiring: PicoWiring) {
-      const value = present(wiring);
-      return !!value && required.every((key) => Number.isInteger(value[key]));
+      const item = connection(wiring);
+      return item !== undefined && required.every((key) => Number.isInteger(item[key]));
     },
     pins(wiring: PicoWiring) {
-      const connection = present(wiring);
-      if (!connection) return [];
-      return signals.flatMap((signal) => {
-        const pin = connection[signal];
-        return typeof pin === "number" ? [pin] : [];
-      });
+      const item = connection(wiring);
+      const assigned: number[] = [];
+      if (item)
+        for (const key of signals) {
+          const value = item[key];
+          if (typeof value === "number") assigned.push(value);
+        }
+      return assigned;
     },
   };
 }
@@ -80,7 +90,7 @@ export const wiringGroups = Object.keys(wiringParts) as (keyof PicoWiring)[];
 export const sensorAddresses = Array.from({ length: 8 }, (_, index) => 0x18 + index);
 
 export function validSensorAddress(address: unknown): address is number {
-  return typeof address === "number" && sensorAddresses.includes(address);
+  return sensorAddresses.some((candidate) => candidate === address);
 }
 export function validStripColor(color: unknown): color is string {
   return typeof color === "string" && /^#[0-9a-f]{6}$/.test(color);
@@ -95,7 +105,9 @@ export function pinBus(gpio: number): number {
 
 /** The first wire may use either bus. Its partner must use the same one. */
 export function supportsI2c(signal: Signal.Sda | Signal.Scl, gpio: number, bus: number | null): boolean {
-  return gpio % 2 === (signal === Signal.Sda ? 0 : 1) && (bus === null || pinBus(gpio) === bus);
+  const parity = signal === Signal.Sda ? 0 : 1;
+  if (gpio % 2 !== parity) return false;
+  return bus === null || pinBus(gpio) === bus;
 }
 
 export function sensorPinsMatch({ bus, sda, scl }: PicoWiring["sensor"]): boolean {
@@ -104,17 +116,37 @@ export function sensorPinsMatch({ bus, sda, scl }: PicoWiring["sensor"]): boolea
 
 type Catalog = ReturnType<typeof wiringCatalog>;
 
-export function validFeatures(values: unknown, catalog: Catalog["features"]): values is readonly string[] {
-  return (
-    Array.isArray(values) &&
-    new Set(values).size === values.length &&
-    values.every((value) => typeof value === "string" && catalog.some(({ id }) => id === value))
-  );
+/** Stored drafts and submitted wiring have the same fields, including disabled components. */
+export function wiringFields(value: unknown, catalog: Catalog) {
+  const root = new Fields(value, "Pico wiring").only(...wiringGroups).required(...Object.keys(catalog.defaults));
+  const section = (key: keyof PicoWiring, label = wiringParts[key].name) => new Fields(root.value(key), label);
+  const { sensor, fan, encoder, strip, button } = wiringParts;
+  return {
+    sensor: section("sensor").exact("enabled", ...sensor.signals, "bus", "address"),
+    fan: section("fan").exact("enabled", ...fan.signals),
+    encoder: section("encoder", "rotary encoder")
+      .only("enabled", ...encoder.signals, "target")
+      .required("enabled", Signal.Clk, Signal.Dt),
+    strip: section("strip").exact("enabled", ...strip.signals, "pixels", "color"),
+    button: root.has("button") ? section("button", "momentary button").exact(...button.signals, "target") : null,
+  };
 }
+
+export function enabledButtonTargets(catalog: Catalog, wiring: PicoWiring) {
+  return catalog.buttonTargets.filter((key) => wiringParts[key].active(wiring));
+}
+
+export function validFeatures(values: unknown, catalog: Catalog["features"]): values is readonly string[] {
+  if (!Array.isArray(values)) return false;
+  const available = new Set(catalog.map((item) => item.id));
+  for (const value of values) if (typeof value !== "string" || !available.delete(value)) return false;
+  return true;
+}
+const parts = Object.values(wiringParts);
 
 /** Capabilities and reserved GPIOs of one installed or simulated image. */
 export class PicoBoard {
-  readonly #installed: ReadonlySet<string>;
+  readonly #installed: ReadonlySet<PicoFeature>;
   readonly transport: WifiTransport;
 
   constructor(
@@ -126,7 +158,9 @@ export class PicoBoard {
     if (!isWifiTransport(radio)) throw new Error("Invalid Pico transport");
     if (!validFeatures(features, catalog.features)) throw new Error("Invalid installed Pico features");
     this.transport = radio;
-    this.#installed = new Set(features);
+    const installed = new Set<PicoFeature>();
+    for (const feature of Object.values(PicoFeature)) if (features.includes(feature)) installed.add(feature);
+    this.#installed = installed;
   }
 
   supports(part: (typeof wiringParts)[keyof PicoWiring]): boolean {
@@ -134,11 +168,11 @@ export class PicoBoard {
   }
 
   get hasWiring(): boolean {
-    return Object.values(wiringParts).some((part) => this.supports(part));
+    return parts.some((part) => this.supports(part));
   }
 
   buttonTargets(wiring: PicoWiring) {
-    return this.catalog.buttonTargets.filter((key) => wiringParts[key].active(wiring));
+    return enabledButtonTargets(this.catalog, wiring);
   }
 
   validButtonTarget(wiring: PicoWiring, target: unknown): target is Catalog["buttonTargets"][number] {
@@ -146,49 +180,36 @@ export class PicoBoard {
   }
 
   missingFeature(wiring: PicoWiring): string {
-    const missing = wiringGroups.find(
-      (group) => wiringParts[group].active(wiring) && !this.supports(wiringParts[group]),
-    );
-    return missing ? wiringParts[missing].name + " is not imaged on this Pico" : "";
+    const missing = parts.find((part) => part.active(wiring) && !this.supports(part));
+    return missing ? missing.name + " is not imaged on this Pico" : "";
   }
-
   matchesImage(wiring: PicoWiring): boolean {
-    return wiringGroups.every((group) => wiringParts[group].active(wiring) === this.supports(wiringParts[group]));
+    return parts.every((part) => this.supports(part) === part.active(wiring));
   }
-
   /** Raw logging follows the sensor on its bus and uses the configured pins on the other buses. */
   pins(sensor: PicoWiring["sensor"]) {
-    const radio = this.transport === Radio.Esp8285 ? this.catalog.reserved : [];
-    const logging = this.#installed.has(PicoFeature.Logging)
-      ? this.catalog.loggingBuses
-          .filter(({ id }) => !sensor.enabled || id !== sensor.bus)
-          .flatMap(({ sda, scl }) => [sda, scl])
-      : [];
-    return new BoardPins(this.catalog.header, radio, logging);
-  }
-}
-
-class BoardPins {
-  constructor(
-    private readonly header: Catalog["header"],
-    readonly radio: readonly number[],
-    readonly logging: readonly number[],
-  ) {}
-
-  available(gpio: number): boolean {
-    return this.availableForSensor(gpio) && !this.logging.includes(gpio);
-  }
-
-  /** Moving the sensor also moves raw logging on the selected bus. */
-  availableForSensor(gpio: number): boolean {
-    return typeof gpio === "number" && this.header.some((pin) => pin === gpio) && !this.radio.includes(gpio);
-  }
-
-  conflict(wiring: PicoWiring): string {
-    const used = Object.values(wiringParts).flatMap((part) => part.pins(wiring));
-    if (new Set(used).size !== used.length) return "Each connection needs a separate GPIO";
-    if (used.some((gpio) => this.radio.includes(gpio))) return "Leave the ESP8285 radio pins clear";
-    if (used.some((gpio) => this.logging.includes(gpio))) return "Leave the raw I²C logging pins clear";
-    return "";
+    const { reserved, loggingBuses } = this.catalog;
+    const radio = this.transport === Radio.Esp8285 ? reserved : [];
+    const logging: number[] = [];
+    if (this.#installed.has(PicoFeature.Logging)) {
+      for (const { id, sda, scl } of loggingBuses) if (!sensor.enabled || sensor.bus !== id) logging.push(sda, scl);
+    }
+    const header = this.catalog.header;
+    const availableForSensor = (gpio: number) =>
+      typeof gpio === "number" && header.includes(gpio) && !radio.includes(gpio);
+    return {
+      radio,
+      logging,
+      availableForSensor,
+      available: (gpio: number) => availableForSensor(gpio) && !logging.includes(gpio),
+      conflict(wiring: PicoWiring) {
+        const connections = parts.flatMap((part) => part.pins(wiring));
+        const used = new Set(connections);
+        if (used.size !== connections.length) return "Each connection needs a separate GPIO";
+        if (radio.some((pin) => used.has(pin))) return "Leave the ESP8285 radio pins clear";
+        if (logging.some((pin) => used.has(pin))) return "Leave the raw I²C logging pins clear";
+        return "";
+      },
+    };
   }
 }

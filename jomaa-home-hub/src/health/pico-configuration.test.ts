@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -81,7 +84,11 @@ test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins"
       status: "healthy",
     });
     const initial = report();
-    assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 0, wiring: initial.wiring });
+    assert.deepEqual(store.configurations.report("pico-test", initial), {
+      debug: null,
+      revision: 0,
+      wiring: initial.wiring,
+    });
     const desired = {
       ...initial.wiring,
       sensor: { ...initial.wiring.sensor, enabled: true, sda: 8, scl: 9 },
@@ -94,19 +101,24 @@ test("Wi-Fi wiring stays pending until the installed Pico acknowledges its pins"
       assert.throws(() => store.configurations.report("pico-test", { ...initial, ...invalid }), /transport|features/i);
       assert.deepEqual(store.configurations.get("pico-test"), queued);
     }
-    assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 1, wiring: desired });
+    assert.deepEqual(store.configurations.report("pico-test", initial), { debug: null, revision: 1, wiring: desired });
     store.configurations.report("pico-test", report(initial.wiring, 1));
     assert.equal(store.configurations.get("pico-test")?.appliedRevision, 0);
     store.configurations.report("pico-test", { ...report(desired, 1), celsius: -5.25 });
     const applied = store.configurations.get("pico-test");
     assert.equal(applied?.appliedRevision, 1);
     assert.equal(applied.celsius, -5.25);
-    assert.deepEqual(store.configurations.report("pico-test", initial), { revision: 1, wiring: desired });
+    assert.deepEqual(store.configurations.report("pico-test", initial), { debug: null, revision: 1, wiring: desired });
     assert.deepEqual(
       store.configurations.get("pico-test"),
       applied,
       "a delayed report cannot replace acknowledged wiring or telemetry",
     );
+    const conflicting = { ...report(initial.wiring, 1), celsius: 77 };
+    assert.throws(() => store.configurations.report("pico-test", conflicting), { status: 409 });
+    assert.deepEqual(store.configurations.get("pico-test"), applied);
+    store.configurations.report("pico-test", { ...report(desired, 1), celsius: 18.75 });
+    assert.equal(store.configurations.get("pico-test")?.celsius, 18.75);
     assert.throws(() => store.configurations.report("pico-test", report(desired, 2)), /revision/);
     store.configurations.report("pico-test", { ...initial, installId: "b".repeat(32) });
     assert.equal(store.configurations.get("pico-test")?.revision, 0);
@@ -145,7 +157,7 @@ test("Fan and sensor wiring and live samples work without encoder or strip field
   const { installId, features, uniqueId, transport } = report();
   db.exec("CREATE TABLE credentials (id TEXT PRIMARY KEY)");
   db.prepare("INSERT INTO credentials (id) VALUES (?)").run(id);
-  const configurations = new PicoConfigurations(db, (deviceId) => store.get(deviceId));
+  const configurations = new PicoConfigurations(db, (deviceId) => store.get(deviceId), store.debug);
   db.prepare("INSERT INTO pico_configuration VALUES (?, ?)").run(
     id,
     JSON.stringify({
@@ -163,7 +175,7 @@ test("Fan and sensor wiring and live samples work without encoder or strip field
   );
   assert.deepEqual(configurations.get(id)?.reportedWiring, { ...defaults, ...saved });
   const current = { ...report(), appliedRevision: revision, wiring: saved };
-  assert.deepEqual(configurations.report(id, current), { revision, wiring: { ...defaults, ...saved } });
+  assert.deepEqual(configurations.report(id, current), { debug: null, revision, wiring: { ...defaults, ...saved } });
   assert.throws(
     () => configurations.report(id, { ...current, features: [...features, "encoder"] }),
     /Invalid reported wiring/,
@@ -179,7 +191,7 @@ test("Fan and sensor wiring and live samples work without encoder or strip field
   assert.equal(debug.view(id).samples[0]?.encoder, null);
 
   const next = configurations.write(id, { ...defaults, ...saved, fan: { ...saved.fan, pwm: 22 } });
-  assert.deepEqual(configurations.report(id, current), { revision: revision + 1, wiring: next.wiring });
+  assert.deepEqual(configurations.report(id, current), { debug: null, revision: revision + 1, wiring: next.wiring });
   configurations.report(id, { ...current, appliedRevision: revision + 1, wiring: next.wiring });
   assert.equal(configurations.get(id)?.appliedRevision, revision + 1);
 
@@ -188,14 +200,21 @@ test("Fan and sensor wiring and live samples work without encoder or strip field
   for (const [field, invalid] of [
     ["transport", "unknown-radio"],
     ["features", [...features, "unknown-function"]],
+    ["reportedWiring", saved],
   ] as const) {
     const update = db.prepare("UPDATE pico_configuration SET value = ? WHERE device_id = ?");
     const corrupted = JSON.stringify({ ...configurations.get(id), [field]: invalid });
     update.run(corrupted, id);
-    assert.throws(() => configurations.write(id, defaults), /transport|features/i);
+    assert.throws(() => configurations.write(id, defaults), /transport|features|wiring/i);
     assert.equal(db.prepare("SELECT value FROM pico_configuration WHERE device_id = ?").get(id)?.["value"], corrupted);
     update.run(String(persisted), id);
   }
+  const inconsistent = JSON.stringify({ ...configurations.get(id), reportedWiring: saved });
+  db.prepare("UPDATE pico_configuration SET value = ? WHERE device_id = ?").run(inconsistent, id);
+  assert.throws(() => configurations.get(id), { status: 409 });
+  assert.throws(() => configurations.report(id, { ...current, appliedRevision: next.revision }), { status: 409 });
+  configurations.report(id, { ...current, appliedRevision: next.revision, wiring: next.wiring });
+  assert.deepEqual(configurations.get(id)?.reportedWiring, next.wiring);
 });
 
 test("Reported image features limit Wi-Fi configuration without changing the installed image", () => {
@@ -296,4 +315,139 @@ test("a reversed timestamp rejects the entire debug batch and a retry can still 
     debug.view(id).samples.map((s) => s.sequence),
     [0, 1, 2],
   );
+});
+
+test("revoked Pico reports cannot replace the installation or read a pending command", () => {
+  const store = new HealthStore(":memory:");
+  try {
+    const id = "pico-test";
+    store.enroll({ id, name: "Office" });
+    store.configurations.report(id, report());
+    const saved = store.configurations.get(id);
+    store.revoke(id);
+    const replacement = { ...report(), installId: "b".repeat(32) };
+    assert.throws(() => store.configurations.report(id, replacement), { status: 401 });
+    assert.deepEqual(store.configurations.get(id), saved);
+    store.rotate(id);
+    store.configurations.report(id, replacement);
+    assert.equal(store.configurations.get(id)?.installId, replacement.installId);
+  } finally {
+    store.close();
+  }
+});
+
+test("an earlier installation cannot replace the current board settings after the store reopens", (t) => {
+  const db = new DatabaseSync(":memory:");
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    db.close();
+    store.close();
+  });
+  db.exec("CREATE TABLE credentials (id TEXT PRIMARY KEY)");
+  const id = "pico-test";
+  db.prepare("INSERT INTO credentials VALUES (?)").run(id);
+  store.enroll({ id, name: "Test" });
+  const open = () => new PicoConfigurations(db, (key) => store.get(key), store.debug);
+  const config = open();
+  const older = report();
+  config.report(id, older);
+  config.report(id, { ...older, installId: "b".repeat(32) });
+  const reopened = open();
+  const saved = reopened.get(id);
+  assert.throws(() => reopened.report(id, older), { status: 409 });
+  assert.deepEqual(reopened.get(id), saved);
+});
+
+const picoHeartbeat = {
+  bootId: "a".repeat(16),
+  sequence: 0,
+  firmware: "jomaa-pico-health/1.1.1",
+  uptimeSeconds: 1,
+  freeHeapBytes: 100000,
+  status: "healthy",
+};
+
+test("credential changes retire only the affected device's debug capture", (t) => {
+  const store = new HealthStore(":memory:");
+  t.after(() => {
+    store.close();
+  });
+  const config = report();
+  const id = "pico-test",
+    other = "pico-other";
+  for (const device of [id, other]) {
+    store.enroll({ id: device, name: device });
+    store.record(device, picoHeartbeat);
+    store.configurations.report(device, config);
+    store.debug.view(device);
+  }
+  const second = store.configurations.report(other, config).debug;
+  assert.ok(second);
+  for (const revoke of [false, true]) {
+    const session = store.configurations.report(id, config).debug;
+    assert.ok(session);
+    const debug = {
+      session,
+      bootId: picoHeartbeat.bootId,
+      samples: [[0, 1, null, null, null, null, null, null, null]],
+    };
+    store.configurations.report(id, { ...config, debug });
+    assert.equal(store.debug.view(id).samples.length, 1);
+    if (revoke) {
+      store.revoke(id);
+      assert.throws(() => store.debug.view(id), { status: 409 });
+    }
+    store.rotate(id);
+    assert.equal(store.configurations.report(id, { ...config, debug }).debug, null);
+    assert.deepEqual(store.debug.view(id).samples, []);
+    const current = store.configurations.report(id, { ...config, debug }).debug;
+    assert.ok(current);
+    assert.notEqual(current, session);
+    assert.deepEqual(store.debug.view(id).samples, []);
+    assert.equal(store.configurations.report(other, config).debug, second);
+  }
+});
+
+test("an inconsistent acknowledgement hides only that board's wiring and keeps its identity offline", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "pico-inventory-"));
+  const path = join(folder, "health.sqlite");
+  const store = new HealthStore(path);
+  const db = new DatabaseSync(path);
+  t.after(() => {
+    db.close();
+    store.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const id = "desk-pico",
+    other = "office-pico";
+  const initial = report();
+  const intact = { ...initial, uniqueId: "f".repeat(16) };
+  for (const [device, config] of [
+    [id, initial],
+    [other, intact],
+  ] as const) {
+    store.enroll({ id: device, name: device });
+    store.record(device, picoHeartbeat);
+    store.configurations.report(device, config);
+  }
+  const bad = {
+    ...store.configurations.get(id),
+    reportedWiring: { ...initial.wiring, fan: { ...initial.wiring.fan, enabled: true } },
+  };
+  db.prepare("UPDATE pico_configuration SET value=? WHERE device_id=?").run(JSON.stringify(bad), id);
+  assert.throws(() => store.configurations.get(id), { status: 409 });
+  assert.throws(() => store.configurations.write(id, initial.wiring), { status: 409 });
+  assert.throws(() => store.debug.view(id), { status: 409 });
+  for (const offline of [false, true]) {
+    if (offline) store.now = () => Date.now() + 3600000;
+    const boards = store.picos();
+    assert.equal(boards.length, 2);
+    const board = boards.find((entry) => entry.id === id);
+    assert.equal(board?.uniqueId, initial.uniqueId);
+    assert.equal(board.configuration, null);
+    assert.equal(board.status, offline ? "offline" : "online");
+    assert.deepEqual(boards.find((entry) => entry.id === other)?.configuration, store.configurations.get(other));
+  }
+  store.configurations.report(id, initial);
+  assert.deepEqual(store.picos().find((entry) => entry.id === id)?.configuration, store.configurations.get(id));
 });

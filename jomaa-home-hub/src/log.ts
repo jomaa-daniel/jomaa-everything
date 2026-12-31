@@ -12,40 +12,31 @@ enum Level {
   Error = "ERROR",
 }
 
+function display(value: unknown): string {
+  if (value instanceof Error) return value.message;
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, (_key, item: unknown) => (typeof item === "bigint" ? String(item) : item));
+}
+
 function quoted(value: unknown) {
-  const text =
-    value instanceof Error
-      ? value.message
-      : typeof value === "string"
-        ? value
-        : JSON.stringify(value, (_key, v: unknown) => (typeof v === "bigint" ? String(v) : v));
+  const text = display(value);
   return /^[^\s"=]+$/.test(text) ? text : JSON.stringify(text);
 }
 
-class Journal implements Log {
-  constructor(
-    private readonly base: Attrs,
-    private readonly write: (line: string) => void,
-  ) {}
-  with(attrs: Attrs): Log {
-    return new Journal({ ...this.base, ...attrs }, this.write);
-  }
-  info(msg: string, attrs: Attrs) {
-    this.emit(Level.Info, msg, attrs);
-  }
-  warn(msg: string, attrs: Attrs) {
-    this.emit(Level.Warn, msg, attrs);
-  }
-  error(msg: string, attrs: Attrs) {
-    this.emit(Level.Error, msg, attrs);
-  }
-  private emit(level: Level, message: string, attrs: Attrs) {
-    const fields = Object.entries({ ...this.base, ...attrs }).map(([key, value]) => key + "=" + quoted(value));
-    this.write([`time=${new Date().toISOString()}`, `level=${level}`, `msg=${quoted(message)}`, ...fields].join(" "));
-  }
-}
 export function newLog(base: Attrs, write: (line: string) => void): Log {
-  return new Journal(base, write);
+  function log(level: Level) {
+    return (message: string, attrs: Attrs) => {
+      const fields = [`time=${new Date().toISOString()}`, `level=${level}`, "msg=" + quoted(message)];
+      for (const [name, value] of Object.entries({ ...base, ...attrs })) fields.push(name + "=" + quoted(value));
+      write(fields.join(" "));
+    };
+  }
+  return {
+    info: log(Level.Info),
+    warn: log(Level.Warn),
+    error: log(Level.Error),
+    with: (attrs) => newLog({ ...base, ...attrs }, write),
+  };
 }
 export const stderrLog = newLog({}, (line) => {
   process.stderr.write(line + "\n");

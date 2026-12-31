@@ -14,26 +14,32 @@ export function createLightsGateway({
   requestTimeoutSeconds,
   refreshPicker,
 }) {
-  const options = (signal) => {
-    const deadline = AbortSignal.timeout(requestTimeoutSeconds * 1000);
-    return { signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
-  };
-  const get = (url, signal) => client.request(url, options(signal));
+  function deadline(parent) {
+    const timeout = AbortSignal.timeout(requestTimeoutSeconds * 1000);
+    return parent ? AbortSignal.any([parent, timeout]) : timeout;
+  }
   return {
-    prepare: ({ signal }) => refreshPicker(options(signal)),
-    signIn: async (credentials, { signal }) =>
-      expect(isRecord(await client.login(credentials, options(signal).signal))),
-    targets: async ({ signal }) => parseTargets(await get(targets, signal)),
-    state: async (id, { signal }) =>
-      parseObservation(await get(target(id) + "/state", signal)),
-    command: async (id, changes) => {
-      const answer = await client.post(
+    prepare: ({ signal }) => refreshPicker({ signal: deadline(signal) }),
+    async signIn(credentials, { signal }) {
+      const response = await client.login(credentials, deadline(signal));
+      expect(isRecord(response));
+    },
+    async targets({ signal }) {
+      return parseTargets(await client.get(targets, deadline(signal)));
+    },
+    async state(id, { signal }) {
+      return parseObservation(
+        await client.get(target(id) + "/state", deadline(signal)),
+      );
+    },
+    async command(id, changes) {
+      const response = await client.post(
         target(id) + "/command",
         changes,
-        options().signal,
+        deadline(),
       );
-      expect(isRecord(answer));
-      return parseFailed(answer.failed);
+      expect(isRecord(response));
+      return parseFailed(response.failed);
     },
   };
 }

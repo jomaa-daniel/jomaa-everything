@@ -196,7 +196,7 @@ test("Shared Pico copies follow invite and account lifetimes without inheriting 
   assert.deepEqual(user.grants, [{ node, scopes: ["pico"] }]);
   assert.equal(accounts.board(invite.id, user.username), "second");
   accounts.setGrants(user.username, [{ node, scopes: ["lights"] }]);
-  const direct = accounts.shareBoard(node, user.username, "third");
+  const direct = accounts.shareBoard(node, " Reader ", "third", user.createdAt);
   assert.equal(direct.token, null);
   assert.deepEqual(accounts.account(user.username)?.grants, [{ node, scopes: ["lights", "pico"] }]);
   assert.equal(accounts.boards(user.username).length, 2);

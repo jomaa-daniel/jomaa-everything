@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
+import { Radio, PicoFeature } from "../pico-pins.js";
+import { configuredWiring, wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 import type { MockModule } from "./mock-browser.js";
 
 export function configurationMock({
@@ -28,11 +29,20 @@ export function configurationMock({
     sensor: { ...settings.defaults.sensor, enabled: true },
     fan: { ...settings.defaults.fan, enabled: false },
   };
+  const features = [PicoFeature.Wifi, PicoFeature.Health, PicoFeature.Sensor, PicoFeature.Fan];
+  const transport = Radio.Esp8285;
+  function desiredWiring(body: unknown) {
+    try {
+      return { wiring: configuredWiring(body, transport, features) };
+    } catch (error) {
+      return { status: 400, json: { error: error instanceof Error ? error.message : "Invalid wiring" } };
+    }
+  }
   let configuration = {
     installId: "a".repeat(32),
-    features: ["wifi", "health", "mcp9808", "fan"],
+    features,
     uniqueId: officeUniqueId,
-    transport: "esp8285",
+    transport,
     revision: 0,
     appliedRevision: 0,
     wiring,
@@ -148,7 +158,7 @@ export function configurationMock({
             ? { status: 503, json: { error: "USB inspection timed out" } }
             : {
                 json: {
-                  features: ["wifi", "health", "mcp9808", "fan"],
+                  features,
                   wifi: { ssid: "Fixture network", transport: configuration.transport },
                   wiring,
                 },
@@ -168,7 +178,9 @@ export function configurationMock({
         path: "/api/devices/office-pico/configuration",
         method: "PUT",
         respond: ({ body }) => {
-          configuration = { ...configuration, revision: configuration.revision + 1, wiring: body as PicoWiring };
+          const result = desiredWiring(body);
+          if ("status" in result) return result;
+          configuration = { ...configuration, revision: configuration.revision + 1, wiring: result.wiring };
           reads = 0;
           return { status: 202, json: { configuration } };
         },
@@ -212,11 +224,13 @@ export function configurationMock({
         path: "/api/picos/runtime-usb/configuration",
         method: "PUT",
         respond: ({ body }) => {
-          const desired = body as PicoWiring;
+          const result = desiredWiring(body);
+          if ("status" in result) return result;
+          const desired = result.wiring;
           assert.equal(desired.fan.pwm, 22);
           return {
             json: {
-              features: ["wifi", "health", "mcp9808", "fan"],
+              features,
               wifi: { ssid: "Fixture network", transport: configuration.transport },
               wiring: desired,
             },

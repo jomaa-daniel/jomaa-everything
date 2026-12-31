@@ -17,6 +17,7 @@ import { silentLog } from "../log.js";
 import type { MatterAdmin } from "../matter/nodes.js";
 import { catalog } from "../nodes.js";
 import { imageSettings, PicoRuns, type PicoImager, type PicoState, type PicoTarget } from "../picos.js";
+import { configurationTag } from "../pico-pins.js";
 import { wiringCatalog, type PicoWiring } from "../pico-wiring.js";
 
 const matter: MatterAdmin = {
@@ -569,7 +570,11 @@ test("Browser queues Wi-Fi wiring in the real backend until the mocked Pico appl
   }
   assert.equal(fixture.store().configurations.get(wifiId)?.revision, 0);
   await page.locator("#open-simulator").click();
+  const writing = page.waitForRequest(
+    (request) => request.method() === "PUT" && request.url() === origin + `/api/devices/${wifiId}/configuration`,
+  );
   await page.getByRole("button", { name: "Save connections", exact: true }).click();
+  assert.equal(await (await writing).headerValue("if-match"), configurationTag(before));
   await page.locator("#apply-status", { hasText: "Saving to Pico" }).waitFor();
   const queued = fixture.store().configurations.get(wifiId);
   assert.ok(queued);
@@ -1138,6 +1143,17 @@ test("Home opens Pico Debug and a shared board only allows switches and voltage 
   await page.locator(".extra[data-kind=supply] [data-setting=amps]").fill("2");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.locator("#format-layout").click();
+  await page.route(
+    "**/api/accounts",
+    (route) => route.fulfill({ status: 503, json: { error: "Directory unavailable" } }),
+    { times: 1 },
+  );
+  await page.locator("#share-board").click();
+  await page.locator("#share-status", { hasText: "Directory unavailable" }).waitFor();
+  assert.ok(await page.locator("#create-board-link").isDisabled());
+  await page.locator("#create-share").dispatchEvent("submit");
+  await page.locator("#close-sharing").click();
+  assert.equal(requests.filter((r) => r.method === "POST" && r.path === "/api/pico-boards").length, 0);
   await page.locator("#share-board").click();
   await page.locator("#create-board-link").click();
   await page.locator("#board-url").waitFor();

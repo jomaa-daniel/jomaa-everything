@@ -1,65 +1,65 @@
 import { $, setText } from "./dom.js";
-import { components, rail } from "/manage/circuit.js";
+import { components, addPartButton } from "/manage/circuit.js";
 import { terminalFor } from "/debug/wiring-draft.js";
-import { Signal } from "/debug/pico-pins.js";
+
 export function spliceMenu(scene) {
-  const {
-    canvas,
-    power: { attached, powerType, powerTarget, sourceKey },
-  } = scene;
   const menu = $("wire-menu");
-  let menuAnchor;
-  function closeWireMenu() {
+  const { attached, powerTarget, powerType, sourceKey } = scene.power;
+  let anchor;
+  function close() {
     if (menu.matches(":popover-open")) menu.hidePopover();
   }
-  function openWireMenu(port, point) {
-    const { signal } = port.dataset;
-    const conductor = signal ?? powerType(port);
-    const owner = scene.diagram;
-    const read = () => (signal ? terminalFor(signal).assigned(scene.selection.wiring) : powerTarget(port));
-    const available = () =>
-      scene.selection?.editable && !scene.choice && scene.diagram === owner && port.isConnected && attached(port);
-    if (!available()) return;
+  function open(port, point) {
+    const { diagram, selection } = scene;
+    const valid = () =>
+      selection === scene.selection &&
+      diagram === scene.diagram &&
+      selection?.editable &&
+      !scene.choice &&
+      port.isConnected &&
+      attached(port);
+    if (!valid()) return;
+    const terminal = terminalFor(port.dataset.signal);
+    const read = () => (terminal ? terminal.assigned(selection.wiring) : powerTarget(port));
     const source = read();
-    setText("wire-name", port.getAttribute("aria-label"));
-    for (const button of menu.querySelectorAll("button")) {
-      const kind = button.dataset.mode;
-      button.hidden =
-        (!components[kind].inline && conductor !== rail.external) ||
-        (components[kind] === components.parallel && [Signal.Tach, rail.analog].includes(conductor));
+    const connection = { rail: terminal?.signal ?? powerType(port), signal: terminal?.signal };
+    function connect(part) {
+      if (terminal) return;
+      diagram.connect(part.querySelector("[data-port]").dataset.port, sourceKey(source));
+      diagram.connect(port.dataset.port, sourceKey(part.querySelector("[data-source]")));
+    }
+    for (const { button, insertion, kind } of choices) {
+      button.hidden = !insertion.accepts(connection.rail);
       button.onclick = () => {
-        closeWireMenu();
-        if (!available() || source !== read()) return;
-        const item = { kind, id: "part-" + crypto.randomUUID(), rail: conductor, signal };
-        if (!scene.diagram.add(item)) return;
-        const part = scene.insert(item);
-        if (!signal) {
-          const input = part.querySelector("[data-port]");
-          const through = part.querySelector("[data-source]");
-          scene.diagram.power[input.dataset.port] = sourceKey(source);
-          scene.diagram.power[port.dataset.port] = sourceKey(through);
-        }
-        scene.index();
-        scene.viewport.positionParts();
-        scene.viewport.placeSplice(part, point);
-        scene.save();
-        scene.cancelWire();
-        part.scrollIntoView({ block: "nearest", inline: "nearest" });
+        close();
+        if (valid() && source === read()) scene.add(kind, { connection, point, connect });
       };
     }
-    menuAnchor = canvas.getBoundingClientRect();
+    setText("wire-name", port.ariaLabel);
+    anchor = scene.canvas.getBoundingClientRect();
     menu.showPopover();
-    menu.style.left = Math.max(8, Math.min(point.x + 4, innerWidth - menu.offsetWidth - 8)) + "px";
-    menu.style.top = Math.max(8, Math.min(point.y + 4, innerHeight - menu.offsetHeight - 8)) + "px";
+    const offset = (value, limit) => Math.max(8, Math.min(value + 4, limit - 8)) + "px";
+    menu.style.left = offset(point.x, innerWidth - menu.offsetWidth);
+    menu.style.top = offset(point.y, innerHeight - menu.offsetHeight);
     menu.querySelector("button:not([hidden])").focus({ preventScroll: true });
   }
-  window.addEventListener("resize", closeWireMenu);
-  const onScroll = ({ target }) => {
-    if (menu.contains(target) || !menu.matches(":popover-open")) return;
-    const { x, y } = canvas.getBoundingClientRect();
-    if (menuAnchor.x !== x || menuAnchor.y !== y) closeWireMenu();
-  };
-  document.addEventListener("scroll", onScroll, true);
-
-  return { open: openWireMenu, close: closeWireMenu };
+  const choices = [];
+  for (const [kind, { insertion }] of Object.entries(components)) {
+    if (!insertion) continue;
+    const button = addPartButton(kind, insertion.label);
+    button.dataset.mode = kind;
+    menu.append(button);
+    choices.push({ kind, button, insertion });
+  }
+  window.addEventListener("resize", close);
+  document.addEventListener(
+    "scroll",
+    ({ target }) => {
+      if (!menu.matches(":popover-open") || menu.contains(target)) return;
+      const { x, y } = scene.canvas.getBoundingClientRect();
+      if (anchor.x !== x || anchor.y !== y) close();
+    },
+    true,
+  );
+  return { open, close };
 }

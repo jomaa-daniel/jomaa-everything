@@ -2,7 +2,7 @@ import { FanControl } from "@matter/main/clusters";
 import type { DatabaseSync } from "node:sqlite";
 import { parseJson } from "../json.js";
 import { settings } from "../settings.js";
-import { HealthError, ReporterState, online, type ManagedDevice } from "./reporter.js";
+import { HealthError, revoked, integer, online, type ManagedDevice } from "./reporter.js";
 import { FanProfile, report, verifyReport, type FanCommand, type FanReport, type FanState } from "./fan-report.js";
 export type { FanState } from "./fan-report.js";
 
@@ -29,25 +29,20 @@ export class FanStore {
   }
   #authorized(id: string) {
     const device = this.device(id);
-    if (device.status === ReporterState.Revoked) throw new HealthError(403, "device credential revoked");
+    if (revoked(device)) throw new HealthError(403, "device credential revoked");
     return device;
   }
-  #saved(id: string) {
-    const row = this.db
-      .prepare("SELECT revision,percent_setting,report,reported_at FROM fans WHERE device_id=?")
-      .get(id);
-    const percentSetting = row ? Number(row["percent_setting"]) : this.#profile.startupPercent;
-    const command: FanCommand = {
-      revision: row ? Number(row["revision"]) : 0,
-      percentSetting,
-      fanMode: this.#profile.mode(percentSetting),
-    };
-    return {
-      command,
-      reading: row
-        ? { measured: report(parseJson(String(row["report"]))), reportedAt: Number(row["reported_at"]) }
-        : null,
-    };
+  #saved(id: string, bootId: string) {
+    const query = this.db.prepare("SELECT revision,percent_setting,report,reported_at FROM fans WHERE device_id=?");
+    const row = query.get(id);
+    if (!row) return { command: this.#profile.command(0, this.#profile.startupPercent), reading: null };
+    const { revision, percent_setting, report: raw, reported_at } = row;
+    const command = this.#profile.command(revision, percent_setting);
+    const measured = report(parseJson(String(raw)));
+    verifyReport(measured, undefined, command);
+    const reportedAt = integer(reported_at, "reportedAt");
+    const reading = measured.bootId === bootId ? { measured, reportedAt } : null;
+    return { command, reading };
   }
   get(id: string): FanState {
     const state = this.forDevice(this.#authorized(id));
@@ -56,14 +51,14 @@ export class FanStore {
   }
 
   forDevice(device: ManagedDevice): FanState | null {
-    if (device.status === ReporterState.Revoked || !device.latest) return null;
-    const { command, reading } = this.#saved(device.id);
-    if (reading?.measured.bootId !== device.latest.bootId) return null;
+    if (revoked(device) || !device.latest) return null;
+    const { command, reading } = this.#saved(device.id, device.latest.bootId);
+    if (!reading) return null;
     const { measured, reportedAt } = reading;
     const ageMilliseconds = Math.max(0, this.now() - reportedAt);
     const available = online(device) && ageMilliseconds <= this.#profile.staleMilliseconds;
     const { appliedRevision, percentCurrent } = measured;
-    const recentDuty = this.#history.get(device.id) ?? [percentCurrent];
+    const recentDuty = this.#history.get(device.id)?.slice() ?? [percentCurrent];
     return {
       ...command,
       appliedRevision,
@@ -72,7 +67,7 @@ export class FanStore {
       available,
       pending: appliedRevision !== command.revision || !available,
       report: measured,
-      recentDuty: [...recentDuty],
+      recentDuty,
       currentMeasurement: "pwmDuty",
       percentCurrent: available ? percentCurrent : null,
       rpm: available ? speed(measured) : null,
@@ -85,27 +80,26 @@ export class FanStore {
   write(id: string, body: Record<string, unknown>): FanState {
     const state = this.get(id);
     const percent = this.#profile.request(body, state);
-    if (percent === state.percentSetting) return state;
-    if (state.revision >= Number.MAX_SAFE_INTEGER) throw new HealthError(409, "Fan revision exhausted");
+    const { percentSetting, revision } = state;
+    if (percent === percentSetting) return state;
+    if (revision >= Number.MAX_SAFE_INTEGER) throw new HealthError(409, "Fan revision exhausted");
     this.db.prepare("UPDATE fans SET revision=revision+1,percent_setting=? WHERE device_id=?").run(percent, id);
     return this.get(id);
   }
 
   record(id: string, body: Record<string, unknown>): { ok: true; command: FanCommand } {
     const incoming = report(body);
-    if (this.#authorized(id).latest?.bootId !== incoming.bootId)
+    const { latest } = this.#authorized(id);
+    if (!latest || latest.bootId !== incoming.bootId)
       throw new HealthError(409, "Send health from this boot before fan state");
-    const { reading, command } = this.#saved(id);
-    const previous = reading?.measured.bootId === incoming.bootId ? reading.measured : undefined;
+    const { reading, command } = this.#saved(id, latest.bootId);
+    const previous = reading?.measured;
     if (verifyReport(incoming, previous, command)) {
-      this.db
-        .prepare(
-          `INSERT INTO fans(device_id,revision,percent_setting,report,reported_at)
-        VALUES(?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET reported_at=excluded.reported_at,report=excluded.report`,
-        )
-        .run(id, command.revision, command.percentSetting, JSON.stringify(incoming), this.now());
-      const recent = previous ? (this.#history.get(id) ?? [previous.percentCurrent]) : [];
-      this.#history.set(id, [...recent, incoming.percentCurrent].slice(-settings.health.historyLimit));
+      const save = this.db.prepare(`INSERT INTO fans(device_id,revision,percent_setting,report,reported_at)
+       VALUES(?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET reported_at=excluded.reported_at,report=excluded.report`);
+      save.run(id, command.revision, command.percentSetting, JSON.stringify(incoming), this.now());
+      const history = previous ? (this.#history.get(id) ?? [previous.percentCurrent]) : [];
+      this.#history.set(id, history.concat(incoming.percentCurrent).slice(-settings.health.historyLimit));
     }
     return { ok: true, command };
   }

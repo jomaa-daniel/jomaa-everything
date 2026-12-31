@@ -6,130 +6,128 @@ export function bindDiscovery({ gateway, scope, refresh, choose, fail }) {
   const scan = scope.operation(),
     pair = scope.operation();
   const dialog = $("discover-dialog"),
-    pairDialog = $("matter-pair-dialog"),
-    code = $("matter-code");
-  const rescan = $("rescan"),
-    back = $("back-to-discovery"),
+    results = $("scan-results"),
+    loading = $("scan-loading"),
+    error = $("scan-error"),
+    rescan = $("rescan");
+  const pairing = $("matter-pair-dialog"),
+    code = $("matter-code"),
     progress = $("matter-pair-progress"),
-    problem = $("matter-pair-error");
-  let interval, timer, device;
+    problem = $("matter-pair-error"),
+    back = $("back-to-discovery");
+  let delay, timer, selected;
   function stop() {
     clearTimeout(timer);
     scan.cancel();
+    results.replaceChildren();
   }
-  function start() {
-    stop();
-    $("scan-results").replaceChildren();
-    $("scan-loading").hidden = false;
-    $("scan-error").hidden = $("scan-empty").hidden = true;
-    $("scan-status").textContent = "Scanning your network…";
-    discover();
-  }
-  function open() {
-    dialog.showModal();
-    start();
-  }
-  function discover() {
+  function scanAgain() {
     if (!dialog.open) return;
     rescan.disabled = true;
     void scan.run(
-      (signal) => gateway.scan(signal),
+      gateway.scan,
       ({ devices }) => {
         if (!dialog.open) return;
         renderDiscovered(devices, select);
-        $("scan-error").hidden = true;
-        timer = setTimeout(discover, interval);
+        error.hidden = true;
+        timer = setTimeout(scanAgain, delay);
       },
-      (error) =>
-        fail(error, () => {
+      (reason) =>
+        fail(reason, () => {
           $("scan-status").textContent = "Scan unavailable";
-          $("scan-error").textContent = error.message;
-          $("scan-error").hidden = false;
           $("scan-empty").hidden = true;
+          error.hidden = false;
+          error.textContent = reason.message;
         }),
       () => {
         rescan.disabled = false;
-        $("scan-loading").hidden = true;
+        loading.hidden = true;
       },
     );
   }
-  function select(target) {
+  function start() {
+    stop();
+    if (!dialog.open) dialog.showModal();
+    loading.hidden = false;
+    error.hidden = $("scan-empty").hidden = true;
+    $("scan-status").textContent = "Scanning your network…";
+    scanAgain();
+  }
+  function select(device) {
+    if (!dialog.open) return;
     stop();
     dialog.close();
-    device = target;
-    code.value = "";
+    selected = device;
+    code.value = progress.textContent = problem.textContent = "";
     $("matter-pair-name").textContent = device.deviceName || "Matter device";
-    progress.textContent = problem.textContent = "";
-    pairDialog.showModal();
+    pairing.showModal();
     code.focus();
   }
   function busy(value) {
     $("matter-register").disabled = back.disabled = code.disabled = value;
   }
   function reset() {
-    device = undefined;
+    selected = undefined;
     code.value = "";
   }
-  function close() {
-    stop();
-    pair.cancel();
-    busy(false);
-    reset();
-    dialog.close();
-    pairDialog.close();
-    $("scan-results").replaceChildren();
+  async function registered({ node }, request) {
+    pairing.close();
+    notify("Matter device registered.", true);
+    try {
+      await choose(request, deviceSources.matter.key(node.node_id));
+    } catch {
+      if (request.isCurrent()) $("notice").textContent = "Matter device registered. Refresh to check its connection.";
+    }
   }
-  $("add").onclick = open;
+  function rejected(reason) {
+    return fail(reason, () => {
+      progress.textContent = "";
+      problem.textContent = reason.message;
+      return refresh().catch(() => {});
+    });
+  }
+  $("matter-pair-form").onsubmit = (event) => {
+    event.preventDefault();
+    if (!pairing.open || !selected || code.disabled) return;
+    busy(true);
+    progress.textContent = "Pairing and registering… This can take a few minutes.";
+    problem.textContent = "";
+    void pair.run(
+      (signal) => gateway.pair(selected, code.value, signal),
+      registered,
+      rejected,
+      () => {
+        code.value = "";
+        busy(false);
+      },
+    );
+  };
+  $("add").onclick = rescan.onclick = start;
   $("close-discover").onclick = () => dialog.close();
   dialog.onclose = () => {
     if (!dialog.open) stop();
   };
-  rescan.onclick = start;
   back.onclick = () => {
-    if (code.disabled) return;
-    pairDialog.close();
-    open();
+    pairing.close();
+    start();
   };
-  pairDialog.oncancel = (event) => {
+  pairing.oncancel = (event) => {
     if (code.disabled) event.preventDefault();
   };
-  pairDialog.onclose = () => {
-    if (!pairDialog.open) reset();
-  };
-  $("matter-pair-form").onsubmit = (event) => {
-    event.preventDefault();
-    if (code.disabled || !device) return;
-    busy(true);
-    problem.textContent = "";
-    progress.textContent = "Pairing and registering… This can take a few minutes.";
-    void pair.run(
-      () => gateway.pair(device, code.value),
-      async ({ node }, request) => {
-        pairDialog.close();
-        notify("Matter device registered.", true);
-        try {
-          await choose(request, deviceSources.matter.key(node.node_id));
-        } catch {
-          if (request.isCurrent())
-            $("notice").textContent = "Matter device registered. Refresh to check its connection.";
-        }
-      },
-      (error) =>
-        fail(error, () => {
-          progress.textContent = "";
-          problem.textContent = error.message;
-          return refresh().catch(() => {});
-        }),
-      () => {
-        busy(false);
-        code.value = "";
-      },
-    );
+  pairing.onclose = () => {
+    if (!pairing.open) reset();
   };
   return {
-    close,
     configure(settings) {
-      interval = settings.discoveryRefreshSeconds * 1000;
+      delay = settings.discoveryRefreshSeconds * 1000;
+    },
+    close() {
+      stop();
+      pair.cancel();
+      busy(false);
+      reset();
+      dialog.close();
+      pairing.close();
     },
   };
 }

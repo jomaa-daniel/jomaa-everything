@@ -18,8 +18,8 @@ export class FeaturePlan {
     return choice;
   }
   has(id: string) {
-    const candidate = this.#catalog.get(id);
-    return candidate !== undefined && this.#enabled.has(candidate);
+    const feature = this.#catalog.get(id);
+    return feature !== undefined && this.#enabled.has(feature);
   }
   get usesWifi() {
     return this.has(PicoFeature.Wifi);
@@ -37,49 +37,49 @@ export class FeaturePlan {
     return this.features.find((item) => this.#needsOutput(item));
   }
   get canFlash() {
-    return !this.#problem();
+    return !this.#problem(this.features);
   }
-  #problem() {
-    if (!this.#enabled.size) return new PicoError(400, "Select supported features without duplicates");
-    for (const feature of this.features) {
-      if (!feature.requires.every((id) => this.has(id)))
-        return new PicoError(400, "Select required features for " + feature.label);
-      if (this.#needsOutput(feature)) return new PicoError(400, "Select an output for " + feature.label);
+  #problem(selected: Feature[]) {
+    if (!selected.length) return "Select supported features without duplicates";
+    for (const feature of selected) {
+      if (!feature.requires.every((id) => this.has(id))) return "Select required features for " + feature.label;
+      if (this.#needsOutput(feature)) return "Select an output for " + feature.label;
     }
     return null;
   }
 
   /** An explicit flash request must contain the whole choice, including all prerequisites. */
   forFlash() {
-    const reason = this.#problem();
-    if (reason) throw reason;
-    return this.features.map((feature) => feature.id);
+    const selected = this.features;
+    const reason = this.#problem(selected);
+    if (reason) throw new PicoError(400, reason);
+    return selected.map((feature) => feature.id);
   }
 
   /** In the editor, selecting a function includes its prerequisites. Removing one drops dependents. */
-  #enable(feature: Feature) {
-    if (this.#enabled.has(feature)) return;
-    this.#enabled.add(feature);
-    for (const id of feature.requires) this.#enable(this.#feature(id));
-  }
-  #disable(feature: Feature) {
-    if (!this.#enabled.delete(feature)) return;
+  #select(feature: Feature, selected: boolean) {
+    if (this.#enabled.has(feature) === selected) return;
+    if (selected) {
+      this.#enabled.add(feature);
+      for (const id of feature.requires) this.#select(this.#feature(id), true);
+      return;
+    }
+    this.#enabled.delete(feature);
     for (const item of this.#enabled) {
       if (item.requires.includes(feature.id) || (item.requiresAny?.includes(feature.id) && this.#needsOutput(item)))
-        this.#disable(item);
+        this.#select(item, false);
     }
   }
   static restore(catalog: Feature[], ids: unknown) {
-    const choices = new FeaturePlan(catalog, ids);
-    const plan = new FeaturePlan(catalog, []);
-    for (const item of choices.features) plan.#enable(item);
+    const plan = new FeaturePlan(catalog, ids);
+    const chosen = plan.features;
+    plan.#enabled.clear();
+    for (const feature of chosen) plan.#select(feature, true);
     return plan;
   }
   change(id: string, checked: boolean) {
-    const next = new FeaturePlan([...this.#catalog.values()], [...this]);
-    const item = next.#feature(id);
-    if (checked) next.#enable(item);
-    else next.#disable(item);
-    return next;
+    const plan = new FeaturePlan([...this.#catalog.values()], [...this]);
+    plan.#select(plan.#feature(id), checked);
+    return plan;
   }
 }

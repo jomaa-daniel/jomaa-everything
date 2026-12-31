@@ -13,18 +13,21 @@ import {
 export function flashRequest(value: unknown, catalog: Feature[]): FlashRequest {
   const f = new Fields(value, "image request").only("features", "wifi", "wiring").required("features", "wifi");
   const plan = new FeaturePlan(catalog, f.value("features"));
-  const ordered = plan.forFlash();
-  const supplied = f.value("wifi");
-  if (plan.usesWifi !== (supplied !== null)) throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
-  const wifi = supplied === null ? null : wifiSettings(supplied);
-  if (!f.has("wiring")) return { features: ordered, wifi };
-  let wiring: PicoWiring;
+  const features = plan.forFlash();
+  const radio = f.value("wifi");
+  if (plan.usesWifi !== (radio !== null)) throw new PicoError(400, "Supply Wi-Fi settings only for Wi-Fi images");
+  const wifi = radio === null ? null : wifiSettings(radio);
+  if (!f.has("wiring")) return { features, wifi };
+  const wiring = validatedWiring(() => imageWiring(f.value("wiring"), wifi?.transport ?? null, features));
+  return { features, wifi, wiring };
+}
+
+export function validatedWiring(read: () => PicoWiring) {
   try {
-    wiring = imageWiring(f.value("wiring"), wifi?.transport ?? null, ordered);
+    return read();
   } catch (error) {
     throw new PicoError(400, error instanceof Error ? error.message : "Invalid wiring");
   }
-  return { features: ordered, wifi, wiring };
 }
 
 export function wifiSettings(value: unknown): WifiSettings {

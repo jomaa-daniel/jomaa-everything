@@ -20,7 +20,7 @@ class Program(StrEnum):
 def hub() -> list[str]:
     os.environ.update(settings.load_env(ROOT / ".env"))
     os.environ.setdefault("NOBLE_BINDINGS", "dbus")
-    return ["node", str(ROOT / "dist/main.js"), "--split-hosts", "--node", settings.current_node()["id"],
+    return ["node", str(ROOT / "dist/main.js"), "--node", settings.current_node()["id"],
             "--config", str(ROOT / "config.json"), "--matter-storage", str(DATA / "matter-data"),
             "--bluetooth-adapter", os.environ.get("MATTER_BLUETOOTH_ADAPTER", "0")]
 

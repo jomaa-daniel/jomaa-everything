@@ -1,44 +1,48 @@
-export function pending(configuration) {
-  return Boolean(
-    configuration &&
-    (configuration.appliedRevision !== configuration.revision ||
-      JSON.stringify(configuration.reportedWiring) !== JSON.stringify(configuration.wiring)),
-  );
+export function sameWiring(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const fields = Object.keys(a);
+  if (fields.length !== Object.keys(b).length) return false;
+  for (const field of fields) if (!Object.hasOwn(b, field) || !sameWiring(a[field], b[field])) return false;
+  return true;
 }
 
-/** Each Wi-Fi acknowledgement belongs to one installation and revision. */
+export function pending(configuration) {
+  if (!configuration) return false;
+  const { appliedRevision, revision, reportedWiring, wiring } = configuration;
+  return revision !== appliedRevision || !sameWiring(wiring, reportedWiring);
+}
+
+// Only a transition from a queued write to its matching report acknowledges a Wi-Fi save.
 export class WiringSave {
-  #last = null;
-  #saved = false;
-
+  #receipt;
   confirmUsb() {
-    this.#last = null;
-    this.#saved = true;
+    this.#receipt = { waiting: false };
   }
-
   observe(configuration) {
-    const previous = this.#last;
-    this.#last = configuration;
-    const sameSave =
-      previous &&
-      configuration.installId === previous.installId &&
-      configuration.revision === previous.revision &&
-      JSON.stringify(configuration.wiring) === JSON.stringify(previous.wiring);
-    if (!sameSave || pending(configuration)) {
-      this.#saved = false;
+    if (pending(configuration)) {
+      this.#receipt = { waiting: true, configuration };
       return false;
     }
-    if (!pending(previous)) return false;
-    this.#saved = true;
-    return true;
+    const expected = this.#receipt?.configuration;
+    if (
+      !expected ||
+      expected.installId !== configuration.installId ||
+      expected.revision !== configuration.revision ||
+      !sameWiring(expected.wiring, configuration.wiring)
+    ) {
+      this.#receipt = undefined;
+      return false;
+    }
+    const acknowledged = this.#receipt.waiting;
+    this.#receipt.waiting = false;
+    return acknowledged;
   }
-
   edited() {
-    this.#saved = false;
+    if (!this.#receipt?.waiting) this.#receipt = undefined;
   }
-
   get message() {
-    if (pending(this.#last)) return "Saving to Pico…";
-    return this.#saved ? "Saved" : "";
+    if (!this.#receipt) return "";
+    return this.#receipt.waiting ? "Saving to Pico…" : "Saved";
   }
 }

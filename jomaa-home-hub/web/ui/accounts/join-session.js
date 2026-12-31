@@ -1,51 +1,60 @@
 const tokenKey = "jomaa-invite";
-
 export class JoinSession {
   #client;
+  #signIn;
+  #request;
   #token;
-  #credentials;
-  #op;
   constructor(client, scope) {
     this.#client = client;
-    this.#op = scope.operation();
+    this.#request = scope.operation();
     this.#token = location.hash.slice(1) || sessionStorage.getItem(tokenKey);
     if (location.hash) {
       sessionStorage.setItem(tokenKey, this.#token);
       history.replaceState(null, "", location.pathname);
     }
   }
-  #retireToken() {
-    this.#token = null;
-    sessionStorage.removeItem(tokenKey);
+  get current() {
+    return !!this.#token && this.#token === sessionStorage.getItem(tokenKey);
   }
   close() {
-    this.#op.cancel();
-    this.#credentials = undefined;
+    this.#request.cancel();
+    this.#signIn = undefined;
   }
-  async #post(path, body) {
-    try {
-      return await this.#op.run((signal) => this.#client.post(path, body, signal));
-    } catch (error) {
-      if (error.status === 404 && this.#token) this.#retireToken();
-      throw error;
-    }
+  #submit(path, fields, accept) {
+    if (!this.current) return null;
+    return this.#request.run(
+      (signal) => this.#client.post(path, { token: this.#token, ...fields }, signal),
+      (result) => {
+        if (!this.current) return;
+        accept?.(result);
+        return result;
+      },
+      (error) => {
+        if (error.status === 404 && this.current) sessionStorage.removeItem(tokenKey);
+        throw error;
+      },
+    );
   }
   check() {
-    return this.#token ? this.#post("/api/invites/check", { token: this.#token }) : null;
+    return this.#submit("/api/invites/check");
   }
-  async claim(username, password) {
-    if (!this.#token) return;
-    const result = await this.#post("/api/join", { token: this.#token, username, password });
-    if (!result) return;
-    this.#retireToken();
-    if (result.destinations.length) this.#credentials = { username: result.account.username, password };
-    return result;
+  claim(username, password) {
+    return this.#submit("/api/join", { username, password }, ({ destinations, account }) => {
+      sessionStorage.removeItem(tokenKey);
+      if (!destinations.length) return;
+      this.#signIn = (destination) => {
+        if (!destinations.includes(destination)) return;
+        return this.#request.run(
+          (signal) => this.#client.login({ username: account.username, password }, signal),
+          () => {
+            this.close();
+            location.replace(destination.href);
+          },
+        );
+      };
+    });
   }
-  async enter(destination) {
-    if (!this.#credentials) return;
-    const result = await this.#op.run((signal) => this.#client.login(this.#credentials, signal));
-    if (!result) return;
-    this.close();
-    location.replace(destination.href);
+  enter(destination) {
+    return this.#signIn?.(destination);
   }
 }

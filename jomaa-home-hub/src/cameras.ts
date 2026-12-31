@@ -3,14 +3,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { releaseRoot, settings } from "./settings.js";
 import { CameraMonitoring, parseMonitoringConfig } from "./camera-monitoring.js";
 import { catalog } from "./nodes.js";
-import { CameraError, CameraSources, parseCameraConfig, type CameraConfig } from "./video/config.js";
+import { cameraPath, CameraError, CameraSources, parseCameraConfig, type CameraConfig } from "./video/config.js";
 import { deliver } from "./video/transfer.js";
 export { CameraError, parseCameraConfig, type CameraConfig };
 const mediaFile = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(m3u8|mp4|m4s|ts|aac)$/;
 const masterPlaylist = "index.m3u8";
 const readerCheck = "cookieCheck";
-const readerSession = "session";
-const hlsParameters = new Set(["_HLS_msn", "_HLS_part", "_HLS_skip", readerCheck, readerSession]);
+const hlsParameters = new Set(["_HLS_msn", "_HLS_part", "_HLS_skip", readerCheck, "session"]);
 /** Authenticated metadata and HLS media from the local MediaMTX service. */
 export class Cameras {
   readonly #sources: CameraSources;
@@ -38,7 +37,7 @@ export class Cameras {
         id,
         name,
         configured,
-        stream: `/api/cameras/${encodeURIComponent(id)}/hls/${masterPlaylist}`,
+        stream: `${cameraPath}/${encodeURIComponent(id)}/hls/${masterPlaylist}`,
       })),
     };
   }
@@ -46,15 +45,13 @@ export class Cameras {
     const camera = this.#sources.lookup(id);
     if (!camera.configured) throw new CameraError(503, "Camera source is not configured");
     if (!mediaFile.test(file) || file.includes("..")) throw new CameraError(400, "Invalid media file");
-    const requested = new URL(req.url ?? "/", "http://hub");
-    const url = new URL(
-      `/${encodeURIComponent(id)}/${encodeURIComponent(file)}`,
-      `http://${this.config.server.hlsAddress}`,
-    );
+    const origin = `http://${this.config.server.hlsAddress}`;
+    const requested = new URL(req.url ?? "/", origin);
+    const url = new URL("/" + encodeURIComponent(id) + "/" + encodeURIComponent(file), origin);
     for (const [key, value] of requested.searchParams) if (hlsParameters.has(key)) url.searchParams.append(key, value);
     if (file === masterPlaylist) url.searchParams.set(readerCheck, "1");
 
-    await deliver(
+    return deliver(
       this.transport,
       url,
       {

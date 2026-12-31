@@ -1,23 +1,27 @@
-import { $, element } from "../dom.js";
+import { $, element, group } from "../dom.js";
 import { deviceCount } from "../devices/labels.js";
-function result(device, pair) {
-  const { addresses, instanceName, commissioningMode, deviceName } = device;
-  const available = commissioningMode > 0;
-  const item = element("li", undefined, "discovered-device");
-  const button = element("button", "Pair and register", "primary");
-  button.disabled = !available;
-  button.onclick = () => pair(device);
-  item.append(
-    element("strong", deviceName || "Matter device"),
-    element("span", addresses.join(", ") || instanceName, "muted network-address"),
-    element("span", available ? "Ready to pair" : "Pairing mode is off", "discovery-state"),
-    button,
-  );
-  return item;
-}
+
 export function renderDiscovered(devices, pair) {
   const count = devices.length;
   $("scan-empty").hidden = !!count;
   $("scan-status").textContent = count ? deviceCount(count) + " found · Looking for more…" : "Looking for devices…";
-  $("scan-results").replaceChildren(...devices.map((device) => result(device, pair)));
+  const results = $("scan-results");
+  const rows = devices.map((device) => {
+    const { deviceName, instanceName, addresses, commissioningMode } = device;
+    const available = Number.isInteger(commissioningMode) && commissioningMode > 0;
+    const button = element("button", "Pair and register", "primary");
+    button.disabled = !available;
+    button.onclick = () => {
+      if (available && results.contains(button)) pair(device);
+    };
+    return group(
+      "li",
+      "discovered-device",
+      element("strong", deviceName || "Matter device"),
+      element("span", addresses.join(", ") || instanceName, "muted network-address"),
+      element("span", available ? "Ready to pair" : "Pairing mode is off", "discovery-state"),
+      button,
+    );
+  });
+  results.replaceChildren(...rows);
 }

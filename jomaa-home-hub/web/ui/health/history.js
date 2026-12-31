@@ -1,42 +1,44 @@
 import { $, element } from "../dom.js";
 import { stamp } from "./facts.js";
 
+function logRow({ heartbeat, receivedAt }) {
+  const row = element("tr");
+  row.insertCell().textContent = stamp(receivedAt);
+  row.insertCell().append(element("span", heartbeat.status, "status " + heartbeat.status));
+  row.insertCell().textContent = Math.round(heartbeat.freeHeapBytes / 1024) + " KB";
+  row.insertCell().textContent = heartbeat.message || "—";
+  return row;
+}
+
 export function bindHistory({ gateway, scope, fail }) {
   const read = scope.operation();
   const section = $("health-logs"),
     rows = $("log-rows"),
     more = $("more"),
-    loading = $("logs-loading");
-  let id, limit, loaded, older, cursor;
+    loading = $("logs-loading"),
+    empty = $("no-logs");
+  let id, limit, page;
   function select(device, count) {
     read.cancel();
     id = device;
     limit = count;
-    loaded = older = section.open = more.disabled = false;
-    cursor = null;
-    loading.hidden = $("no-logs").hidden = more.hidden = true;
+    page = undefined;
+    section.open = more.disabled = false;
+    loading.hidden = empty.hidden = more.hidden = true;
     rows.replaceChildren();
   }
-  function load(append = false) {
+  function load(before = null) {
     if (!id || !section.open) return;
     more.disabled = true;
-    loading.hidden = loaded;
+    loading.hidden = !!page;
     return read.run(
-      (signal) => gateway.history(id, limit, append ? cursor : null, signal),
+      (signal) => gateway.history(id, limit, before, signal),
       ({ logs, nextCursor }) => {
-        loaded = true;
-        older = append;
-        if (!append) rows.replaceChildren();
-        for (const { heartbeat, receivedAt } of logs) {
-          const row = rows.insertRow();
-          row.insertCell().textContent = stamp(receivedAt);
-          row.insertCell().append(element("span", heartbeat.status, "status " + heartbeat.status));
-          row.insertCell().textContent = Math.round(heartbeat.freeHeapBytes / 1024) + " KB";
-          row.insertCell().textContent = heartbeat.message || "—";
-        }
-        cursor = nextCursor;
-        more.hidden = cursor === null;
-        $("no-logs").hidden = rows.children.length > 0;
+        if (before === null) rows.replaceChildren();
+        rows.append(...logs.map(logRow));
+        page = { before, nextCursor };
+        more.hidden = nextCursor === null;
+        empty.hidden = !!rows.childElementCount;
       },
       fail,
       () => {
@@ -45,16 +47,16 @@ export function bindHistory({ gateway, scope, fail }) {
       },
     );
   }
-  more.onclick = () => {
-    if (cursor !== null && !more.disabled) void load(true);
-  };
   section.ontoggle = () => {
-    if (!loaded && !more.disabled) void load();
+    if (!page && !more.disabled) void load();
+  };
+  more.onclick = () => {
+    if (page && page.nextCursor !== null && !more.disabled) void load(page.nextCursor);
   };
   return {
     select,
     refresh(force) {
-      if (force || (!older && !more.disabled)) return load();
+      if (force || (!more.disabled && (!page || page.before === null))) return load();
     },
   };
 }

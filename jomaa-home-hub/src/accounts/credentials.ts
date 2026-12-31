@@ -15,14 +15,12 @@ export async function hashPassword(password: string) {
 }
 
 export async function passwordMatches(password: string, stored: string) {
-  const [salt, hash, extra] = stored.split(":");
-  if (!salt || !hash || extra !== undefined || salt.length !== 2 * saltBytes || hash.length !== 2 * keyLength)
-    return false;
-  const saltBuffer = Buffer.from(salt, "hex"),
-    reference = Buffer.from(hash, "hex");
-  if (saltBuffer.length !== saltBytes || reference.length !== keyLength) return false;
-  const actual = await derive(password, saltBuffer, keyLength);
-  return timingSafeEqual(actual, reference);
+  const offset = 2 * saltBytes;
+  if (stored.length !== offset + 1 + 2 * keyLength || stored[offset] !== ":") return false;
+  const salt = Buffer.from(stored.slice(0, offset), "hex");
+  const expected = Buffer.from(stored.slice(offset + 1), "hex");
+  if (salt.length !== saltBytes || expected.length !== keyLength) return false;
+  return timingSafeEqual(await derive(password, salt, keyLength), expected);
 }
 
 export function digest(token: string): string {
@@ -34,7 +32,7 @@ export function newToken(): string {
 }
 
 /** Verifies unknown usernames against this so a miss takes as long as a wrong password. */
-export const absentHash = `${"00".repeat(16)}:${"00".repeat(keyLength)}`;
+export const absentHash = `${"00".repeat(saltBytes)}:${"00".repeat(keyLength)}`;
 
 export function validUsername(value: string): string {
   const normalized = value.trim().toLowerCase();

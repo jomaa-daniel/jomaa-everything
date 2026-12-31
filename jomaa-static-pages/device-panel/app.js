@@ -4,7 +4,7 @@ import { nodeURL, refreshNodePicker } from "/home/nodes.js";
 import { createJsonClient } from "/home/json-client.js";
 import { RequestScope } from "/home/request-scope.js";
 import config from "/lights/config.mjs";
-import { LightsController } from "/lights/controller.mjs";
+import { LightsController, Status } from "/lights/controller.mjs";
 import { createLightsGateway } from "/lights/hub-gateway.mjs";
 import { lightsView } from "./lights-view.mjs";
 const controller = new LightsController({
@@ -16,47 +16,49 @@ const controller = new LightsController({
   requests: new RequestScope(),
 });
 
-const labels = {
+const { canRefreshQuietly } = lightsView(controller, {
   mixed: "Mixed",
-  devices: {
-    on: "on",
-    off: "off",
-    offline: "not answering",
-    pending: "updating",
-    unknown: "unknown",
-  },
-};
-const { canRefreshQuietly } = lightsView(controller, labels);
+  devices: new Map([
+    [Status.on, { className: "on", label: "on" }],
+    [Status.off, { className: "off", label: "off" }],
+    [Status.offline, { className: "offline", label: "not answering" }],
+    [Status.pending, { className: "pending", label: "updating" }],
+    [Status.unknown, { className: "unknown", label: "unknown" }],
+  ]),
+});
+
 function quietRefresh() {
   if (canRefreshQuietly()) void controller.refresh(true);
 }
-let interval;
 function start() {
-  interval = setInterval(quietRefresh, config.refreshSeconds * 1000);
+  const timer = setInterval(quietRefresh, config.refreshSeconds * 1000);
+  window.addEventListener("pagehide", () => clearInterval(timer), {
+    once: true,
+  });
 }
 document.addEventListener("visibilitychange", quietRefresh);
-window.addEventListener("pagehide", () => clearInterval(interval));
-window.addEventListener("pageshow", (event) => {
-  if (!event.persisted) return;
-  start();
-  quietRefresh();
+window.addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) {
+    start();
+    quietRefresh();
+  }
 });
 start();
 void controller.refresh();
 
 // Safari supplies haptic feedback for a switch toggle even without navigator.vibrate.
+const trigger = document.createElement("label");
+trigger.hidden = true;
+trigger.setAttribute("aria-hidden", "true");
+const control = Object.assign(document.createElement("input"), {
+  type: "checkbox",
+});
+control.toggleAttribute("switch", true);
+trigger.append(control);
 document.addEventListener("click", ({ target }) => {
-  if (!(target instanceof Element) || !target.closest("button:enabled")) return;
+  if (!target.closest?.("button:enabled")) return;
   navigator.vibrate?.(haptics.tapMilliseconds);
-  const trigger = document.createElement("label");
-  trigger.hidden = true;
-  trigger.setAttribute("aria-hidden", "true");
-  const control = Object.assign(document.createElement("input"), {
-    type: "checkbox",
-  });
-  control.toggleAttribute("switch", true);
-  trigger.appendChild(control);
-  document.head.appendChild(trigger);
+  document.head.append(trigger);
   try {
     trigger.click();
   } finally {

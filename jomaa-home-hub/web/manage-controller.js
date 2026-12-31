@@ -1,24 +1,26 @@
-import { accessDenied } from "./json-client.js";
+import { accessDenied, HttpError } from "./json-client.js";
 import { permissions } from "./ui/access.js";
 
+function deviceAccess(actor) {
+  const { manage, health } = permissions(actor);
+  if (manage || health) return { manage, health };
+  const error = new HttpError(403, "Your account has no device access. Ask the hub owner to grant it.");
+  error.missingAccess = true;
+  throw error;
+}
+
 export class ManageController {
-  #scope;
-  #fetch;
-  #save;
-  #authenticate;
-  #gateway;
-  #createCatalog;
-  #catalog;
+  #services;
+  #read;
+  #write;
   #access;
-  #saving;
+  #catalog;
+  #pending;
   #stale;
-  constructor({ operations, gateway, createCatalog }) {
-    this.#scope = operations;
-    this.#fetch = operations.operation();
-    this.#save = operations.operation();
-    this.#authenticate = operations.operation();
-    this.#gateway = gateway;
-    this.#createCatalog = createCatalog;
+  constructor(services) {
+    this.#services = services;
+    this.#read = services.operations.operation();
+    this.#write = services.operations.operation();
     this.reset();
   }
   get catalog() {
@@ -28,89 +30,82 @@ export class ManageController {
     return this.#access;
   }
   get pending() {
-    return this.#saving;
+    return this.#pending;
   }
   get stale() {
     return this.#stale;
   }
   get locked() {
-    return this.#saving || this.#stale;
+    return this.#pending || this.#stale;
   }
   reset() {
-    this.#scope.reset();
-    this.#catalog = this.#createCatalog();
+    this.#services.operations.reset();
+    this.#catalog = this.#services.createCatalog();
     this.#access = { health: false, manage: false };
-    this.#stale = this.#saving = false;
+    this.#stale = this.#pending = false;
   }
   async load(publish) {
-    const loaded = await this.#fetch.run(
-      async (signal, request) => {
-        await this.#gateway.prepare(signal);
-        if (!request.isCurrent()) return;
-        const actor = await this.#gateway.session(signal);
-        if (!request.isCurrent()) return;
-        const { manage, health } = permissions(actor);
-        if (!manage && !health)
-          throw Object.assign(new Error("Your account has no device access. Ask the hub owner to grant it."), {
-            status: 403,
-            missingAccess: true,
-          });
-        const result = manage ? await this.#gateway.catalog(signal) : null;
-        if (!request.isCurrent()) return;
-        if (result) this.#catalog.load(result);
-        else if (this.#access.manage) this.#catalog = this.#createCatalog();
-        if (!health) this.#catalog.clearHealth();
-        this.#access = { manage, health };
-        await publish(request);
-        return true;
+    const { gateway, createCatalog } = this.#services;
+    const result = await this.#read.run(
+      async (signal) => {
+        await gateway.prepare(signal);
+        signal.throwIfAborted();
+        const access = deviceAccess(await gateway.session(signal));
+        signal.throwIfAborted();
+        const catalog = access.manage ? await gateway.catalog(signal) : null;
+        return { access, catalog };
       },
-      () => {
+      async ({ access, catalog }, request) => {
+        if (catalog) this.#catalog.load(catalog);
+        else if (this.#access.manage) this.#catalog = createCatalog();
+        if (!access.health) this.#catalog.clearHealth();
+        this.#access = access;
+        await publish(request);
+        if (!request.isCurrent()) return false;
         this.#stale = false;
         return true;
       },
     );
-    return !!loaded;
+    return !!result;
   }
   async save(change, { onStart, onWrite, reload }) {
-    if (this.locked) return null;
-    this.#saving = true;
-    const result = await this.#save.run(
+    if (this.locked || !change.allowed(this.access)) return null;
+    this.#pending = true;
+    const result = await this.#write.run(
       (signal) => {
         onStart();
-        return this.#gateway.save(change, signal);
+        return this.#services.gateway.save(change, signal);
       },
-      async (_, operation) => {
+      async (_, request) => {
         onWrite();
         try {
-          return (await reload()) && operation.isCurrent() ? { refreshError: null } : null;
+          if ((await reload()) && request.isCurrent()) return { refreshError: null };
         } catch (error) {
-          if (!operation.isCurrent()) return null;
+          if (!request.isCurrent()) return;
           if (accessDenied(error)) throw error;
           this.#stale = true;
           return { refreshError: error };
         }
       },
       undefined,
-      () => (this.#saving = false),
+      () => (this.#pending = false),
     );
     return result ?? null;
   }
   signIn(credentials) {
-    return this.#changeSession((signal) => this.#gateway.login(credentials, signal), false);
+    return this.#authenticate((signal) => this.#services.gateway.login(credentials, signal));
   }
   signOut() {
-    return this.#changeSession((signal) => this.#gateway.logout(signal), true);
+    return this.#authenticate((signal) => this.#services.gateway.logout(signal));
   }
-  async #changeSession(send, leaving) {
-    this.#fetch.cancel();
-    this.#save.cancel();
-    this.#saving = leaving;
-    const active = await this.#authenticate.run(
+  async #authenticate(send) {
+    this.#read.cancel();
+    this.#pending = true;
+    return !!(await this.#write.run(
       send,
       () => true,
       undefined,
-      () => (this.#saving = false),
-    );
-    return !!active;
+      () => (this.#pending = false),
+    ));
   }
 }

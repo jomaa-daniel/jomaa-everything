@@ -1,43 +1,36 @@
-import { createServer, type RequestListener, type Server } from "node:http";
-import { createServer as tls } from "node:https";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { runtime } from "../runtime-settings.js";
+import { createServer as http, type RequestListener, type Server } from "node:http";
+import { createServer as https } from "node:https";
 import { parseListen } from "../config.js";
+import { runtime } from "../runtime-settings.js";
 import type { Lifetime } from "./lifetime.js";
 
-async function drain(server: Server) {
-  const timeout = setTimeout(() => {
-    server.closeAllConnections();
-  }, runtime.closeTimeoutMs);
-  timeout.unref();
-  try {
-    await new Promise<void>((resolve) => {
-      server.close(() => {
-        resolve();
-      });
-      server.closeIdleConnections();
+function createServer(handle: RequestListener, env: NodeJS.ProcessEnv) {
+  const { HUB_TLS_CERT: cert, HUB_TLS_KEY: key } = env;
+  const limits = { requestTimeout: runtime.requestTimeoutMs, headersTimeout: runtime.headersTimeoutMs };
+  if (!cert && !key) return http(limits, handle);
+  if (!cert || !key) throw new Error("set both HUB_TLS_CERT and HUB_TLS_KEY");
+  return https({ ...limits, minVersion: "TLSv1.2", cert: readFileSync(cert), key: readFileSync(key) }, handle);
+}
+
+function drain(server: Server) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+    }, runtime.closeTimeoutMs).unref();
+    server.close(() => {
+      clearTimeout(timer);
+      resolve();
     });
-  } finally {
-    clearTimeout(timeout);
-  }
+    server.closeIdleConnections();
+  });
 }
 
 export async function listen(address: string, handle: RequestListener, env: NodeJS.ProcessEnv, life: Lifetime) {
   const { host, port } = parseListen(address);
-  const cert = env["HUB_TLS_CERT"],
-    key = env["HUB_TLS_KEY"];
-  if (Boolean(cert) !== Boolean(key)) throw new Error("set both HUB_TLS_CERT and HUB_TLS_KEY");
-  const options = { requestTimeout: runtime.requestTimeoutMs, headersTimeout: runtime.headersTimeoutMs };
-  const server =
-    cert && key
-      ? tls({ ...options, cert: readFileSync(cert), key: readFileSync(key), minVersion: "TLSv1.2" }, handle)
-      : createServer(options, handle);
+  const server = createServer(handle, env);
   life.defer(() => drain(server));
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(host === null ? { port } : { host, port }, () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
+  server.listen(host === null ? { port } : { host, port });
+  await once(server, "listening");
 }

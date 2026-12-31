@@ -323,3 +323,101 @@ test("a malformed installed feature list never enables flashing by substring", a
     assert.match(f.controller.state.panel.message, /features/i);
   }
 });
+
+test("a completed poll leaves the imaged features editable with dependency checks", async () => {
+  const f = fixture();
+  const { controller } = f;
+  await load(f, [target("A")]);
+  await open(f, "A");
+  const flashing = controller.flash("");
+  f.next("flash", "A").resolve(imageRun("A", "queued"));
+  await flashing;
+  f.poll();
+  f.next("run", "run-A").resolve(imageRun("A", "passed"));
+  await Promise.resolve();
+  f.next("inventory").resolve(result([target("A")]));
+  await Promise.resolve();
+  assert.equal(canFlash(controller.state), true);
+  controller.select("health", true);
+  assert.ok(controller.state.panel.selected.has("wifi"));
+});
+
+test("USB inventory and run reads reject invalid imaging states before rendering", async () => {
+  const { createPicoGateway } = await import("./ui/imaging/gateway.js");
+  const run = {
+    ...imageRun("A", "running"),
+    stage: "testing",
+    message: "Busy",
+    updatedAt: 0,
+    checks: [{ feature: "temperature", status: "pending", message: "Waiting", evidence: null }],
+  };
+  const gateway = createPicoGateway({
+    get: async (path) => (path === "/api/picos" ? result([target("A", [run])]) : { run }),
+    post: async () => ({ run }),
+  });
+  assert.deepEqual(await gateway.run(run.id), run);
+  assert.equal((await gateway.inventory()).targets[0].history[0].status, "running");
+  await assert.rejects(gateway.run("other"));
+  await assert.rejects(gateway.flash("other", {}));
+  run.status = "passed";
+  await assert.rejects(gateway.run(run.id));
+  run.status = "unknown";
+  await assert.rejects(gateway.inventory());
+  await assert.rejects(gateway.flash("A", {}));
+});
+
+test("unknown radios cannot be restored or submitted from an edited panel", async () => {
+  const f = fixture();
+  const { controller } = f;
+  await load(f, [target("A")]);
+  await open(f, "A", { features: ["wifi"], wifi: { ...savedWifi, transport: "unknown" } });
+  assert.equal(canFlash(controller.state), false);
+  await open(f, "A", { features: ["wifi"], wifi: null });
+  controller.setWifi({ ssid: savedWifi.ssid, transport: "unknown", reuseWifi: false });
+  assert.equal(canFlash(controller.state), false);
+  assert.equal(controller.flash(""), undefined);
+  controller.setWifi({ ...savedWifi, reuseWifi: false });
+  assert.equal(canFlash(controller.state), true);
+  const flashing = controller.flash("");
+  const request = f.next("flash", "A");
+  assert.deepEqual(request.params[1].wifi, { ...savedWifi, password: "" });
+  request.resolve(imageRun("A", "queued"));
+  await flashing;
+});
+
+test("an old flash error cannot overwrite a new inspection of the same target", async () => {
+  const f = fixture();
+  const { controller } = f;
+  await load(f, [target("A")]);
+  await open(f, "A");
+  const flashing = controller.flash("");
+  const request = f.next("flash", "A");
+  controller.close();
+  await open(f, "A");
+  request.reject(new Error("Old request failed"));
+  await flashing;
+  assert.equal(controller.state.panel.message, "");
+  f.next("inventory").resolve(result([target("A")]));
+});
+
+test("Pico save acknowledgement compares actual wiring across serialization order", async () => {
+  const { WiringSave, pending } = await import("./wiring-save.js");
+  const { wiringCatalog } = await import("../dist/pico-wiring.js");
+  const wiring = wiringCatalog().defaults;
+  const reportedWiring = Object.fromEntries(
+    Object.entries(wiring)
+      .reverse()
+      .map(([key, value]) => [key, Object.fromEntries(Object.entries(value).reverse())]),
+  );
+  const save = new WiringSave();
+  const queued = { installId: "A", revision: 1, appliedRevision: 0, wiring, reportedWiring };
+  save.observe(queued);
+  const confirmed = { ...queued, appliedRevision: 1 };
+  assert.equal(pending(confirmed), false);
+  assert.equal(save.observe(confirmed), true);
+  assert.equal(save.observe(confirmed), false);
+  reportedWiring.fan.enabled = !wiring.fan.enabled;
+  assert.equal(pending(confirmed), true);
+  save.observe(queued);
+  assert.equal(save.observe({ ...confirmed, installId: "B", reportedWiring: wiring }), false);
+});

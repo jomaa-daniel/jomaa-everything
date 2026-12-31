@@ -46,38 +46,43 @@ const readDomain = section({
   }),
 });
 export function parseDomain(source: string) {
-  const { layout, ...config } = readDomain(parseJson(source), "domain");
-  const { matter, health } = config;
-  if (matter.minKelvin >= matter.maxKelvin || matter.initialRetryMs > matter.maxRetryMs)
-    throw new Error("Invalid Matter ranges");
-  if (
-    health.logLimit > health.logMax ||
-    health.intervalSeconds < 15 ||
-    health.intervalSeconds > 3600 ||
-    health.retentionDays > 3650
-  )
+  const { layout, matter, health, ...common } = readDomain(parseJson(source), "domain");
+  const thermal = matter.minKelvin < matter.maxKelvin;
+  const retry = matter.initialRetryMs <= matter.maxRetryMs;
+  if (!thermal || !retry) throw new Error("Invalid Matter ranges");
+  const validPeriod = health.intervalSeconds >= 15 && health.intervalSeconds <= 3600;
+  if (!validPeriod || health.retentionDays > 3650 || health.logLimit > health.logMax)
     throw new Error("Invalid reporter limits");
-  const { command, ...bounds } = layout;
-  return { ...config, layout: { ...command, ...bounds } };
-}
-const deployment = new Fields(parseJson(readFileSync(deployFile, "utf8")), "deployment");
-const origin = deployment.string("origin");
-export const previewHostname = text(deployment.value("previewHostname"), "previewHostname");
-const applicationHosts = new Set([previewHostname]);
-for (const item of deployment.list("routes")) {
-  const route = new Fields(item, "route");
-  const name = route.string("hostname");
-  if (!name) throw new Error("Missing route hostname");
-  const pattern = route.string("path");
-  if (!pattern) continue;
-  const app = new RegExp(pattern);
-  if (app.test("/") && app.test("/home")) applicationHosts.add(name.toLowerCase());
+  return {
+    ...common,
+    health,
+    matter,
+    layout: { ...layout.command, maxBytes: layout.maxBytes, timeoutMs: layout.timeoutMs },
+  };
 }
 
-export function landingPage(host: string | undefined) {
-  const hostname = host?.split(":")[0]?.toLowerCase();
-  return hostname && applicationHosts.has(hostname) ? "/home" : "/manage";
+function readDeployment(source: string) {
+  const deployment = new Fields(parseJson(source), "deployment");
+  const origin = deployment.string("origin");
+  const hosts = new Set<string>();
+  for (const raw of deployment.list("routes")) {
+    const route = new Fields(raw, "route");
+    const name = route.string("hostname");
+    if (!name) throw new Error("Missing route hostname");
+    const pattern = route.string("path");
+    if (pattern) {
+      const match = new RegExp(pattern);
+      if (match.test("/") && match.test("/home")) hosts.add(name.toLowerCase());
+    }
+  }
+  const { port } = new URL(origin ?? "");
+  if (!port) throw new Error("Missing deployment port");
+  return { hosts, listen: ":" + port };
 }
-const port = new URL(origin ?? "").port;
-if (!port) throw new Error("Missing deployment port");
-export const domain = { ...parseDomain(readFileSync(domainFile, "utf8")), listen: `:${port}` };
+
+const { hosts, listen } = readDeployment(readFileSync(deployFile, "utf8"));
+export const domain = { ...parseDomain(readFileSync(domainFile, "utf8")), listen };
+export function landingPage(host: string | undefined) {
+  const name = host?.split(":", 1)[0]?.toLowerCase();
+  return name && hosts.has(name) ? "/home" : "/manage";
+}

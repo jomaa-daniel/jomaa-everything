@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { CaptureLog } from "../health/i2c.js";
 import type { ManagedDevice } from "../health/store.js";
 import type { NodeSummary } from "../matter/nodes.js";
+import { RoomEdit, TypeEdit } from "../layout/protocol.js";
 import type { DeviceType } from "../organization.js";
 import { settings } from "../settings.js";
 import type { MockModule, MockRequest } from "./mock-browser.js";
@@ -101,6 +102,37 @@ export function createDeviceMocks({
   const groupNames = (ids: readonly string[]) =>
     groups.filter((group) => ids.includes(group.id)).map(({ name }) => name);
 
+  type Edit = (body: Record<string, unknown>) => void;
+  const create =
+    (add: (item: Group) => void): Edit =>
+    (body) => {
+      const name = text(body, "name");
+      add({ id: name.toLowerCase().replaceAll(" ", "-"), name });
+    };
+  const rename =
+    (collection: Group[]): Edit =>
+    (body) => {
+      const id = text(body, "id");
+      const item = collection.find((entry) => entry.id === id);
+      assert.ok(item, `unknown item ${id}`);
+      item.name = text(body, "name");
+    };
+  const remove =
+    (collection: Group[]): Edit =>
+    (body) => {
+      const id = text(body, "id");
+      const index = collection.findIndex((entry) => entry.id === id);
+      assert.ok(index >= 0, `unknown item ${id}`);
+      collection.splice(index, 1);
+    };
+  const edits = new Map<unknown, Edit>([
+    [RoomEdit.Create, create((item) => groups.push(item))],
+    [RoomEdit.Rename, rename(groups)],
+    [RoomEdit.Delete, remove(groups)],
+    [TypeEdit.Create, create((item) => types.push({ ...item, hue: 137 }))],
+    [TypeEdit.Rename, rename(types)],
+    [TypeEdit.Delete, remove(types)],
+  ]);
   const organization: MockModule = {
     name: "device organization",
     routes: [
@@ -116,25 +148,9 @@ export function createDeviceMocks({
           const body = mockBody(request);
           actions.push(body);
           const action = text(body, "action");
-          const [kind, operation] = action.split(".");
-          assert.ok(kind === "group" || kind === "type", `unexpected mock action ${action}`);
-          const collection = kind === "group" ? groups : types;
-          if (operation === "create") {
-            const name = text(body, "name");
-            const id = name.toLowerCase().replaceAll(" ", "-");
-            if (kind === "group") groups.push({ id, name });
-            else types.push({ id, name, hue: 137 });
-          } else {
-            const id = text(body, "id");
-            const index = collection.findIndex((entry) => entry.id === id);
-            const item = collection[index];
-            assert.ok(item, `unknown ${kind} ${id}`);
-            if (operation === "rename") item.name = text(body, "name");
-            else {
-              assert.equal(operation, "delete");
-              collection.splice(index, 1);
-            }
-          }
+          const apply = edits.get(action);
+          if (!apply) return { status: 400, json: { error: "Unknown management action" } };
+          apply(body);
           return { json: { ok: true } };
         },
       },

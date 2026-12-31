@@ -1,7 +1,6 @@
-import { configuredWiring, type PicoWiring } from "./pico-wiring.js";
+import { configuredWiring } from "./pico-wiring.js";
 import { ImageHistory } from "./images/history.js";
-import { ImageVerification } from "./images/verification.js";
-import { flashRequest } from "./images/selection.js";
+import { flashRequest, validatedWiring } from "./images/selection.js";
 import { PicoError, type ImageSettings, type PicoImager } from "./images/types.js";
 
 export type { WifiTransport } from "./pico-pins.js";
@@ -28,56 +27,44 @@ export class PicoRuns {
   async inventory() {
     return this.#history.inventory(await this.imager.discover(), this.settings.pollMilliseconds);
   }
-  #acquire(message: string) {
+  async start(targetId: string, value: unknown) {
+    return this.#usb("Another Pico is being imaged; wait for its results", async () => {
+      const { features } = await this.imager.catalog();
+      const request = flashRequest(value, features);
+      const inventory = await this.imager.discover();
+      const board = inventory.find((target) => target.id === targetId);
+      if (!board) throw new PicoError(404, "The selected Pico is no longer connected");
+      if (!board.available) throw new PicoError(503, board.unavailableReason ?? "The Pico is not accessible");
+      return this.#history.begin(board.id, request, this.imager);
+    });
+  }
+  state(targetId: string) {
+    return this.#usb("Another USB imaging operation is active; retry after it completes", async () => ({
+      snapshot: await this.imager.state(targetId),
+    }));
+  }
+  configure(targetId: string, value: unknown) {
+    return this.#usb("Another USB imaging operation is active; wait for it to complete", async () => {
+      if (!this.imager.configure) throw new PicoError(503, "USB wiring configuration is unavailable");
+      const { wifi, features } = await this.imager.state(targetId);
+      const wiring = validatedWiring(() => configuredWiring(value, wifi?.transport ?? null, features));
+      return { snapshot: await this.imager.configure(targetId, wiring) };
+    });
+  }
+  async #usb<T>(message: string, run: () => Promise<{ snapshot: T; completion?: Promise<void> }>) {
     if (this.#busy) throw new PicoError(409, message);
     this.#busy = true;
-  }
-  async start(targetId: string, value: unknown) {
-    this.#acquire("Another Pico is being imaged; wait for its results");
+    const release = () => {
+      this.#busy = false;
+    };
     try {
-      const request = flashRequest(value, (await this.imager.catalog()).features);
-      const target = (await this.imager.discover()).find((item) => item.id === targetId);
-      if (!target) throw new PicoError(404, "The selected Pico is no longer connected");
-      if (!target.available) throw new PicoError(503, target.unavailableReason ?? "The Pico is not accessible");
-      const run = this.#history.begin(targetId, request);
-      const snapshot = this.get(run.id);
-      void new ImageVerification(run, this.#history)
-        .flash(this.imager, request)
-        .catch(() => {
-          run.status = "failed";
-          run.message = "Unable to persist the imaging result";
-        })
-        .finally(() => {
-          this.#busy = false;
-        });
+      const { snapshot, completion } = await run();
+      if (completion) void completion.then(release, release);
+      else release();
       return snapshot;
     } catch (error) {
-      this.#busy = false;
+      release();
       throw error;
-    }
-  }
-  async state(targetId: string) {
-    this.#acquire("Another USB imaging operation is active; retry after it completes");
-    try {
-      return await this.imager.state(targetId);
-    } finally {
-      this.#busy = false;
-    }
-  }
-  async configure(targetId: string, value: unknown) {
-    this.#acquire("Another USB imaging operation is active; wait for it to complete");
-    try {
-      if (!this.imager.configure) throw new PicoError(503, "USB wiring configuration is unavailable");
-      const state = await this.imager.state(targetId);
-      let wiring: PicoWiring;
-      try {
-        wiring = configuredWiring(value, state.wifi?.transport ?? null, state.features);
-      } catch (error) {
-        throw new PicoError(400, error instanceof Error ? error.message : "Invalid wiring");
-      }
-      return await this.imager.configure(targetId, wiring);
-    } finally {
-      this.#busy = false;
     }
   }
 }

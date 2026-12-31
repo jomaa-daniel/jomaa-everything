@@ -5,7 +5,7 @@ import { Api } from "./api.js";
 import { allFeatures, type Command, type Device, type Features, type State } from "./device.js";
 import { Group } from "./group.js";
 import { Hub } from "./hub.js";
-import { Accounts } from "./accounts.js";
+import { Accounts, accountTag } from "./accounts.js";
 import { Clicks } from "./clicks.js";
 import { silentLog } from "./log.js";
 import {
@@ -1030,4 +1030,25 @@ test("the prefetch list names every page with the files it loads, most-clicked f
     assert.equal((await fetch(env.url + retired)).status, 404, retired);
   }
   assert.equal((await listed(env)).length, pages.length, "the owner gets every page");
+});
+
+test("a stale account edit cannot change or delete a replacement with the same name", async () => {
+  const env = await setup();
+  const join = () => env.accounts.join(env.accounts.createInvite().token, "visitor", accountPassword);
+  const first = await join();
+  const path = "/api/accounts/visitor";
+  const stale = { "If-Match": accountTag(first) };
+  assert.equal((await call(env, "DELETE", path, undefined, stale)).status, 200);
+  env.accounts.now = () => first.createdAt;
+  const second = await join();
+  const body = JSON.stringify({ grants: [{ node: catalog.defaultNode, scopes: ["manage"] }] });
+  assert.equal((await call(env, "PUT", path + "/grants", body, stale)).status, 412);
+  assert.equal((await call(env, "DELETE", path, undefined, stale)).status, 412);
+  assert.throws(
+    () => env.accounts.shareBoard(catalog.defaultNode, "visitor", "snapshot", first.createdAt),
+    /Account changed/,
+  );
+  assert.deepEqual(env.accounts.boards("visitor"), []);
+  assert.deepEqual(env.accounts.account("visitor"), second);
+  assert.equal((await call(env, "PUT", path + "/grants", body, { "If-Match": accountTag(second) })).status, 200);
 });

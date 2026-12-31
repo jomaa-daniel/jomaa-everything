@@ -10,79 +10,80 @@ import { bindDetails } from "./ui/health/details.js";
 export function createHealth(client, nodeURL, scope, { receive, select, denied }) {
   const gateway = healthGateway(client, nodeURL);
   const inventory = scope.operation();
-  let timer, selected, settings, reading;
+  let settings, reporter, timer;
   function fail(error, display) {
     if (accessDenied(error)) return denied();
     if (display) return display();
     notify(error.message || "Request failed");
   }
   async function choose(request, key) {
-    await refresh();
-    if (request.isCurrent()) select(key);
+    if ((await refresh()) && request.isCurrent()) select(key);
   }
   const handlers = { gateway, scope, refresh, choose, fail, denied };
   const details = bindDetails(handlers),
-    credentials = bindEnrollment(handlers),
-    history = bindHistory(handlers);
-  const discovery = bindDiscovery(handlers),
+    enrollment = bindEnrollment(handlers),
+    history = bindHistory(handlers),
+    discovery = bindDiscovery(handlers),
     captures = bindCaptures(handlers);
 
   function show(device) {
-    const reporter = device?.reporterId;
-    if (device?.key !== selected) {
-      selected = device?.key;
-      credentials.select(reporter);
-      captures.select(reporter, settings?.i2c.liveRows);
+    if (reporter !== device?.reporterId) {
+      reporter = device?.reporterId;
+      enrollment.select(reporter);
       history.select(reporter, settings?.health.historyLimit);
+      captures.select(reporter, settings?.i2c.liveRows);
     }
     details.show(device, settings?.groups ?? []);
     if (reporter) captures.open();
   }
   function reset() {
+    clearTimeout(timer);
     scope.reset();
-    clearInterval(timer);
-    reading = settings = undefined;
-    $("add").hidden = true;
+    settings = undefined;
     discovery.close();
-    credentials.close();
-    details.reset();
+    enrollment.close();
     show(null);
-    captures.stop();
+    $("add").hidden = true;
   }
-  async function load(force = false, signal) {
-    await refresh(signal);
-    if (signal?.aborted) return;
-    await history.refresh(force);
-    if (!signal?.aborted) captures.open();
+  function schedule() {
+    if (settings) timer = setTimeout(poll, settings.health.refreshSeconds * 1000);
   }
-  function refresh(signal) {
-    reading = true;
+  function poll() {
+    if ($("management").hidden || $("devices-panel").hidden || document.querySelector("dialog[open]"))
+      return schedule();
+    void load().catch(fail);
+  }
+  function refresh(parent) {
+    clearTimeout(timer);
     return inventory.run(
-      (local) => gateway.inventory(signal ? AbortSignal.any([signal, local]) : local),
+      (signal) => gateway.inventory(parent ? AbortSignal.any([signal, parent]) : signal),
       (result) => {
-        if (signal?.aborted) return;
+        if (parent?.aborted) return;
+        const previous = settings;
         settings = result;
+        try {
+          receive(result);
+        } catch (error) {
+          settings = previous;
+          throw error;
+        }
         discovery.configure(result.health);
         $("retention").textContent = `${result.retentionDays} days retained · ${result.health.refreshSeconds}s refresh`;
         $("add").hidden = false;
-        clearInterval(timer);
-        timer = setInterval(poll, result.health.refreshSeconds * 1000);
-        receive(result);
+        return true;
       },
       (error) => {
-        if (signal?.aborted) return;
-        if (accessDenied(error)) denied();
+        if (parent?.aborted) return;
+        if (accessDenied(error)) return denied();
         throw error;
       },
-      () => (reading = false),
+      schedule,
     );
   }
-  function poll() {
-    if (reading || $("management").hidden || $("devices-panel").hidden || document.querySelector("dialog[open]"))
-      return;
-    void refresh()
-      .then(() => history.refresh())
-      .catch(fail);
+  async function load(force = false, signal) {
+    if (!(await refresh(signal)) || signal?.aborted) return;
+    await history.refresh(force);
+    if (!signal?.aborted) captures.open();
   }
-  return { reset, load, select: show, pause: captures.stop };
+  return { load, reset, select: show, pause: captures.stop };
 }

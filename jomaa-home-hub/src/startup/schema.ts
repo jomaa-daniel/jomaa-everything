@@ -5,13 +5,13 @@ type Schema<T> = { [K in keyof T]: Reader<T[K]> };
 
 /** Each field reader provides the type and the validation rule for its value. */
 export function section<T extends object>(schema: Schema<T>, allowExtra = false): Reader<T> {
-  const keys = Object.keys(schema) as (keyof T & string)[];
+  const readers = Object.entries<Reader<unknown>>(schema);
+  const keys = readers.map(([key]) => key);
   return (raw, path) => {
     const fields = new Fields(raw, path);
     if (!allowExtra) fields.only(...keys);
-    const result = {} as T;
-    for (const key of keys) result[key] = schema[key](fields.value(key), path + "." + key);
-    return result;
+    const values = readers.map(([key, read]) => [key, read(fields.value(key), path + "." + key)] as const);
+    return Object.fromEntries(values) as T;
   };
 }
 export function text(raw: unknown, path: string) {
@@ -19,8 +19,9 @@ export function text(raw: unknown, path: string) {
   return raw;
 }
 export function positive(raw: unknown, path: string) {
-  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 1) return raw;
-  throw new Error(path + " must be a whole number of at least 1");
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 1)
+    throw new Error(path + " must be a whole number of at least 1");
+  return raw;
 }
 export function flag(raw: unknown, path: string) {
   if (typeof raw !== "boolean") throw new Error(path + " must be a boolean");

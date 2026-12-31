@@ -1,3 +1,4 @@
+import type { Invocation } from "./protocol.js";
 import type { Observation } from "./inventory.js";
 export { summarize } from "./descriptors.js";
 /**
@@ -48,14 +49,7 @@ export interface MatterNodes {
   readonly ready: boolean;
   /** The node, or null if it isn't commissioned (or the controller isn't ready). */
   node(nodeId: number): MatterNode | null;
-  invoke(
-    nodeId: number,
-    endpoint: number,
-    cluster: number,
-    command: string,
-    payload: Record<string, unknown>,
-    signal: AbortSignal,
-  ): Promise<void>;
+  invoke(nodeId: number, endpoint: number, ...operation: Invocation): Promise<void>;
 }
 
 /** Pairing and fabric management, used by the API. */
@@ -88,19 +82,23 @@ export class MatterError extends Error {
 }
 
 /** Rejects with the signal's reason if it aborts before p settles. */
-export async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  let cancel = () => {};
-  const promise = new Promise<never>((_, reject) => {
+export function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  let cancel: () => void;
+  const cancellation = new Promise<never>((_, reject) => {
     cancel = () => {
       const reason: unknown = signal.reason;
       reject(reason instanceof Error ? reason : new Error(String(reason)));
     };
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
   });
-  if (signal.aborted) cancel();
-  else signal.addEventListener("abort", cancel, { once: true });
-  try {
-    return await Promise.race([promise, pending]);
-  } finally {
+  return Promise.race([cancellation, pending]).finally(() => {
     signal.removeEventListener("abort", cancel);
-  }
+  });
+}
+
+export function nodeName(name: string) {
+  const label = name.trim();
+  if (!label || label.length > 80) throw new RangeError("name must contain 1 to 80 characters");
+  return label;
 }

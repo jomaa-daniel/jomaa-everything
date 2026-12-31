@@ -129,15 +129,9 @@
               <section class="sim-main" aria-label="Simulation controls and readings">
                 <div class="sim-controls">
                   <label for="sim-mode">Fan control</label>
-                  <select id="sim-mode">
-                    <option value="auto">Temperature curve</option>
-                    <option value="manual">Manual PWM</option>
-                  </select>
+                  <select id="sim-mode"></select>
                   <label for="sim-polarity">Pico PWM polarity</label>
-                  <select id="sim-polarity">
-                    <option value="normal">Normal</option>
-                    <option value="inverted">Inverted</option>
-                  </select>
+                  <select id="sim-polarity"></select>
                   <label class="sim-range" id="sim-manual" hidden>
                     Default duty
                     <input type="range" id="sim-duty" />
@@ -442,11 +436,6 @@
     </main>
     <div id="wire-menu" popover="auto" role="group" aria-label="Splice wire">
       <strong id="wire-name"></strong>
-      <button type="button" data-mode="series">Series splice</button>
-      <button type="button" data-mode="parallel">Parallel branch</button>
-      <button type="button" data-mode="switch">Insert switch</button>
-      <button type="button" data-mode="buck">Insert buck</button>
-      <button type="button" data-mode="boost">Insert boost</button>
     </div>
     <svg width="0" height="0" aria-hidden="true" class="part-art">
       <defs>

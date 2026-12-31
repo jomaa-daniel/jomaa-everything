@@ -2,42 +2,33 @@ import { $ } from "../dom.js";
 import { Playback } from "./playback.js";
 
 export class RecordingView {
-  #selection;
-  #playback;
+  #current;
   constructor(createPlayer) {
     this.createPlayer = createPlayer;
   }
   render(recording, settings) {
-    if (this.#selection === recording) return;
-    this.#selection = recording;
+    if (this.#current?.recording === recording) return;
+    this.#current?.clip.dispose();
+    this.#current = undefined;
     const region = $("history-player"),
       container = $("recording-video");
-    this.#playback?.dispose();
-    this.#playback = null;
     region.hidden = !recording;
-    if (!recording) {
-      container.replaceChildren();
-      return;
-    }
-    const date = new Date(1000 * recording.start);
-    const label = [recording.label, date.toLocaleString()].join(" · ");
+    if (!recording) return container.replaceChildren();
+    const label = recording.label + " · " + new Date(recording.start * 1000).toLocaleString();
     $("recording-title").textContent = label;
-    const message = $("recording-notice");
-    message.textContent = "Loading recording…";
-    const clip = (this.#playback = new Playback(this.createPlayer, container, label, {
+    const show = (text) => ($("recording-notice").textContent = text);
+    show("Loading recording…");
+    const clip = new Playback(this.createPlayer, container, label, {
       autoplay: false,
-      preload: "metadata",
       muted: settings.muted,
-    }));
-    clip.on("loadedmetadata", () => {
-      message.textContent = "";
+      preload: "metadata",
     });
-    clip.on("error", () => {
-      message.textContent = "Recording unavailable. It may have expired or this time may have no retained footage.";
-    });
-    clip.open({ type: "video/mp4", src: recording.src }, () => {
-      message.textContent = "Press play to start the recording.";
-    });
+    this.#current = { recording, clip };
+    clip.on("loadedmetadata", () => show(""));
+    clip.on("error", () =>
+      show("Recording unavailable. It may have expired or this time may have no retained footage."),
+    );
+    clip.open({ type: "video/mp4", src: recording.src }, () => show("Press play to start the recording."));
     region.scrollIntoView({ block: "center" });
   }
 }

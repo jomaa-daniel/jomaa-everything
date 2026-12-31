@@ -1,69 +1,58 @@
-import { terminalFor } from "/debug/wiring-draft.js";
+export const simulatorKey = Symbol();
+const simulatorName = "simulator";
+const storedKey = (key) => (key === simulatorKey ? simulatorName : key);
 
-export const simulatorKey = "simulator";
+function read(key, decode) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? null : decode(value);
+  } catch {
+    return null;
+  }
+}
 
 export class BoardStorage {
-  #key;
+  #account;
   constructor(username, node, notify) {
-    this.#key = JSON.stringify(["pico", username, node]);
+    this.#account = JSON.stringify(["pico", username, node]);
     this.notify = notify;
   }
-
-  #read(key) {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
-  #write(key, value, problem) {
+  #write(key, value, warning) {
     try {
       if (value == null) localStorage.removeItem(key);
       else localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
       return true;
     } catch {
-      if (problem) this.notify(problem, true);
+      if (warning) this.notify(warning, true);
       return false;
     }
   }
-  selected() {
-    return this.#read(this.#key);
+  select(board) {
+    this.#write(this.#account, storedKey(board) || null);
   }
-  select(key) {
-    this.#write(this.#key, key || null);
+  selected() {
+    return read(this.#account, (value) => (value === simulatorName ? simulatorKey : value));
   }
   draftKey(board) {
-    return JSON.stringify([this.#key, "draft", board]);
-  }
-
-  readDraft(board) {
-    const saved = this.load(this.draftKey(board));
-    if (!saved?.wiring || (saved.installId !== undefined && typeof saved.installId !== "string")) return null;
-    return saved;
-  }
-
-  writeDraft(board, snapshot) {
-    return this.#write(this.draftKey(board), snapshot, "This browser cannot save the wiring draft.");
+    return JSON.stringify([this.#account, "draft", board]);
   }
   drawingKey(board, simulated) {
-    return JSON.stringify([this.#key, "diagram", board, ...(simulated ? [simulatorKey] : [])]);
+    const address = [this.#account, "diagram", storedKey(board)];
+    if (simulated) address.push(simulatorName);
+    return JSON.stringify(address);
   }
-
+  readDraft(board) {
+    const draft = this.load(this.draftKey(board));
+    if (!draft?.wiring) return null;
+    return draft.installId === undefined || typeof draft.installId === "string" ? draft : null;
+  }
+  writeDraft(board, draft) {
+    return this.#write(this.draftKey(board), draft, "This browser cannot save the wiring draft.");
+  }
   load(key) {
-    try {
-      return JSON.parse(this.#read(key));
-    } catch {
-      return null;
-    }
+    return read(key, JSON.parse);
   }
-
   save(key, drawing) {
     this.#write(key, drawing, "This browser cannot save the diagram.");
   }
-}
-
-export function readPart(item, library) {
-  if (!item || !Object.hasOwn(library, item.kind) || !/^part-[0-9a-f-]+$/.test(item.id)) return false;
-  if (item.signal !== undefined && (!terminalFor(item.signal) || item.signal !== item.rail)) return false;
-  return !library[item.kind].inline || typeof item.rail === "string";
 }

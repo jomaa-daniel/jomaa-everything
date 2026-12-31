@@ -96,3 +96,25 @@ test("changes are validated before anything is applied", () => {
     password,
   );
 });
+
+test("saved values remain one readable entry under the deployment's line splitting rules", () => {
+  const file = parseEnv("A=original\n");
+  for (const separator of ["\r", "\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]) {
+    assert.throws(
+      () =>
+        applyEnvChanges(
+          file,
+          [
+            { key: "A", value: "updated" },
+            { key: "B", value: "first" + separator + "second" },
+          ],
+          minimum,
+        ),
+      /line breaks/,
+    );
+    assert.equal(serializeEnv(file), "A=original\n");
+  }
+  const value = "café\t六月=ok";
+  const saved = serializeEnv(applyEnvChanges(file, [{ key: "A", value }], minimum));
+  assert.equal(envValue(parseEnv(saved), "A"), value);
+});

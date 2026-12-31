@@ -28,6 +28,8 @@ test("rejects bad layouts", () => {
     "unknown driver": '{"devices":[{"id":"a","driver":"hue"}]}',
     "govee no sku": '{"devices":[{"id":"a","driver":"govee","device":"x","minKelvin":1,"maxKelvin":2}]}',
     "govee no range": '{"devices":[{"id":"a","driver":"govee","sku":"s","device":"x"}]}',
+    "negative endpoint": '{"devices":[{"id":"a","driver":"matter","nodeId":1,"endpoint":-1}]}',
+    "reversed white range": '{"devices":[{"id":"a","driver":"matter","nodeId":1,"minKelvin":6000,"maxKelvin":3000}]}',
     "matter no node": '{"devices":[{"id":"a","driver":"matter"}]}',
     "node id not a number": '{"devices":[{"id":"a","driver":"matter","nodeId":"1"}]}',
     "unknown member": '{"rooms":[{"id":"r","members":["ghost"]}]}',

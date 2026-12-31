@@ -1,187 +1,168 @@
-import { componentFor, rail, readSettings } from "/manage/circuit.js";
+import { componentFor, inputFor, rail, readSettings } from "/manage/circuit.js";
 import { reachesHeader } from "./ui/board/power.js";
 import { $, element } from "./ui/board/dom.js";
 import { DisplayBus } from "./ui/board/display.js";
-import { Signal } from "/debug/pico-pins.js";
+import { Signal, wiringParts } from "/debug/pico-pins.js";
 
-const EMPTY = "—";
-const byte = (value) => "0x" + value.toString(16).toUpperCase().padStart(2, "0");
-export const clickCount = (count) => count + (count === 1 ? " click" : " clicks");
+const byte = (n) => "0x" + n.toString(16).padStart(2, "0").toUpperCase();
+export const clickCount = (count) => `${count} ${count === 1 ? "click" : "clicks"}`;
 
 export function clearMonitor(pins) {
-  $("pin-values").replaceChildren();
-  $("screen-controls").replaceChildren();
+  for (const id of ["pin-values", "screen-controls"]) $(id).replaceChildren();
   $("pin-transfers").hidden = true;
-  document.querySelectorAll(".oled-pixels").forEach((display) => {
-    display.hidden = true;
-  });
-  pins.forEach((pin) => {
-    pin.removeAttribute("data-sample");
-    pin.removeAttribute("aria-describedby");
-  });
+  for (const screen of document.querySelectorAll(".oled-pixels")) screen.hidden = true;
+  for (const node of pins.values()) {
+    delete node.dataset.sample;
+    node.removeAttribute("aria-describedby");
+  }
 }
 
-class Channel {
-  samples = [];
-  constructor(pin) {
-    this.pin = pin;
-    this.name = "GP" + pin;
-  }
-  add(direction, role, value, badge = EMPTY) {
-    this.samples.push({ direction, role, value, badge });
-  }
-  #command({ outputs, run }) {
-    const { pwm } = outputs;
-    const value = pwm[this.pin];
-    const automatic = value === undefined;
-    const field = Object.assign(element("input"), {
-      type: "number",
-      min: 0,
-      max: 100,
-      placeholder: "0–100",
-      required: true,
-      value: value ?? "",
-    });
-    field.setAttribute("aria-label", this.name + " duty percent");
-    const label = element("label", (automatic ? "Override " : "Duty on ") + this.name);
-    label.append(field, " %");
-    const follow = Object.assign(element("button", "Follow default"), { type: "button", hidden: automatic });
-    follow.onclick = () => {
-      delete pwm[this.pin];
-      run();
-    };
-    const form = element("form");
-    form.setAttribute("aria-label", this.name + " · PWM");
-    form.append(label, element("button", "Send"), follow);
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      pwm[this.pin] = field.valueAsNumber;
-      run();
-    };
-    return form;
-  }
-  #sample({ direction, role, value }) {
-    const row = Object.assign(element("div"), { className: "pin-sample" });
+function pwmCommand(pin, { outputs: { pwm }, run }) {
+  const name = "GP" + pin;
+  const manual = pwm[pin] !== undefined;
+  const field = Object.assign(element("input"), {
+    ariaLabel: name + " duty percent",
+    type: "number",
+    value: pwm[pin] ?? "",
+    placeholder: "0–100",
+    required: true,
+    min: 0,
+    max: 100,
+  });
+  const label = element("label", (manual ? "Duty on " : "Override ") + name);
+  label.append(field, " %");
+  const reset = Object.assign(element("button", "Follow default"), { type: "button", hidden: !manual });
+  reset.onclick = () => {
+    delete pwm[pin];
+    run();
+  };
+  const form = element("form");
+  form.ariaLabel = name + " · PWM";
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    pwm[pin] = field.valueAsNumber;
+    run();
+  };
+  form.append(label, element("button", "Send"), reset);
+  return form;
+}
+
+function transfers(entries) {
+  const container = $("pin-transfers");
+  container.hidden = !entries.length;
+  const log = entries.map(({ address, register, bytes }) =>
+    element("code", `${byte(address)} · reg ${byte(register)} → ${bytes.map(byte).join(" ")}`),
+  );
+  container.querySelector("div").replaceChildren(...log);
+}
+
+function pinReadings(options) {
+  const channels = new Map();
+  const record = (direction) => (pin, role, value, badge, command) => {
+    if (!Number.isInteger(pin)) return;
+    if (!channels.has(pin)) channels.set(pin, { group: element("div") });
+    const channel = channels.get(pin);
+    // Several fans may share one PWM output.
+    if (command && channel.command) return;
+    channel.command ??= command;
+    channel.badge ??= badge;
+    const row = element("div", undefined, "pin-sample");
     row.dataset.direction = direction;
-    for (const [tag, text] of [
-      ["b", this.name],
-      ["small", direction],
-      ["span", role],
-      ["strong", value],
-    ])
-      row.append(element(tag, text));
-    return row;
-  }
-  view(options) {
-    const group = Object.assign(element("div"), { id: "pin-value-" + this.pin });
-    group.append(...this.samples.map((entry) => this.#sample(entry)));
-    const button = options.pins.get(this.pin);
-    button.dataset.sample = this.samples.find((entry) => entry.badge !== EMPTY)?.badge ?? EMPTY;
-    button.setAttribute("aria-describedby", group.id);
-    if (this.canOverride && !options.readOnly) group.append(this.#command(options));
-    return group;
-  }
-}
-
-class Monitor {
-  #lines = new Map();
-  #displays = new DisplayBus();
-  constructor(options) {
-    this.options = options;
-    this.clock = options.model.i2cHz / 1000 + " kHz";
-  }
-  channel(gpio) {
-    if (!Number.isInteger(gpio)) return;
-    if (!this.#lines.has(gpio)) this.#lines.set(gpio, new Channel(gpio));
-    return this.#lines.get(gpio);
-  }
-  input(gpio, ...reading) {
-    this.channel(gpio)?.add("IN", ...reading);
-  }
-  output(gpio, ...reading) {
-    this.channel(gpio)?.add("OUT", ...reading);
-  }
-  sensor({ address, sda, scl }) {
-    const { result, rawText } = this.options;
-    const device = " · MCP9808 " + byte(address);
-    if (result.raw === null) this.input(sda, "SDA" + device, "No response");
-    else this.input(sda, "SDA" + device, result.temperature + " °C · " + rawText(result), result.temperature + "°");
-    const active = sda !== null;
-    this.output(scl, "SCL" + device, active ? this.clock : "Connect SDA", active ? this.clock : undefined);
-  }
-  encoder(connection) {
-    const reading = this.options.result.encoder;
-    const line = (pin, detail) => {
-      const level = reading?.[pin];
-      const value = level === undefined ? "Waiting for encoder" : "Level " + level + " · " + detail();
-      this.input(connection[pin], "Encoder · " + pin.toUpperCase(), value, level?.toString());
-    };
-    for (const pin of [Signal.Clk, Signal.Dt]) line(pin, () => "position " + reading.position);
-    if (Number.isInteger(connection.sw)) line(Signal.Sw, () => clickCount(reading.clicks));
-  }
-  fan({ pwm, tach, signalPercent, hz, inverted, rpm }) {
-    const channel = this.channel(pwm);
-    if (channel && !channel.canOverride) {
-      channel.canOverride = true;
-      const label = signalPercent + "%";
-      const detail = [label, hz / 1000 + " kHz"];
-      if (inverted) detail.push("inverted");
-      if (this.options.outputs.pwm[pwm] !== undefined) detail.push("override");
-      this.output(pwm, "Fan PWM", detail.join(" · "), label);
+    row.append(element("b", "GP" + pin), element("small", direction), element("span", role), element("strong", value));
+    channel.group.append(row);
+  };
+  function render() {
+    const rows = [];
+    for (const pin of [...channels.keys()].sort((a, b) => a - b)) {
+      const { badge, command, group } = channels.get(pin);
+      group.id = "pin-value-" + pin;
+      const button = options.pins.get(pin);
+      button.dataset.sample = badge ?? "—";
+      button.setAttribute("aria-describedby", group.id);
+      if (command && !options.readOnly) group.append(command(pin, options));
+      rows.push(group);
     }
-    if (tach) {
-      const description = rpm + " RPM · " + tach.pulses + " pulses / " + tach.elapsedMilliseconds + " ms";
-      this.input(tach.gpio, "Tach reading", description, rpm + " rpm");
-    }
-  }
-  #port(part, signal) {
-    return part.querySelector('[data-port][data-kind="' + signal + '"]');
-  }
-  #powered(part) {
-    return [rail.sensorSupply, rail.ground].every((line) =>
-      reachesHeader(this.#port(part, line), this.options.powerTarget),
-    );
-  }
-  display(part) {
-    const gpio = (signal) => this.options.gpioFor(this.#port(part, signal));
-    this.#displays.add(part, gpio(Signal.Sda), gpio(Signal.Scl), readSettings(part).address, this.#powered(part));
-  }
-  wiper(part) {
-    const gpio = this.options.gpioFor(this.#port(part, rail.analog));
-    const { position } = readSettings(part);
-    const volts = ((Number(position) * this.options.model.referenceVolts) / 100).toFixed(2) + " V";
-    const label = "ADC · Wiper";
-    if (this.#powered(part)) this.input(gpio, label, volts + " · " + position + "%", volts);
-    else this.input(gpio, label, "Connect 3V3 and GND");
-  }
-  render() {
-    const { wiring, result, parts, undriven } = this.options;
-    if (wiring.sensor.enabled) this.sensor(wiring.sensor);
-    if (wiring.encoder.enabled) this.encoder(wiring.encoder);
-    if (result.strip) {
-      const { gpio, color, pixels } = result.strip;
-      this.output(gpio, "WS2815 · DIN", pixels + " pixels · " + color, color);
-    }
-    result.fans.forEach((fan) => this.fan(fan));
-    for (const { pwm, tach, reason } of undriven) {
-      this.output(pwm, "Fan PWM", reason);
-      this.input(tach, "Fan tach", "No pulses");
-    }
-    for (const part of parts) if (!part.hidden) componentFor(part)?.sample?.(this, part);
-    $("screen-controls").replaceChildren(...this.#displays.render(this.options, this));
-    const rows = [...this.#lines.values()].sort((a, b) => a.pin - b.pin).map((channel) => channel.view(this.options));
     if (!rows.length) rows.push(element("p", "Connect a component to a GPIO to see its signals."));
     $("pin-values").replaceChildren(...rows);
   }
+  return { input: record("IN"), output: record("OUT"), clock: options.model.i2cHz / 1000 + " kHz", render };
+}
+
+function boardSignals({ wiring, result, rawText }, { input, output, clock }) {
+  const { sensor, encoder } = wiring;
+  if (sensor.enabled) {
+    const suffix = " · MCP9808 " + byte(sensor.address);
+    const responding = result.raw !== null;
+    const value = responding ? result.temperature + " °C · " + rawText(result) : "No response";
+    input(sensor.sda, "SDA" + suffix, value, responding ? result.temperature + "°" : undefined);
+    const rate = sensor.sda === null ? undefined : clock;
+    output(sensor.scl, "SCL" + suffix, rate ?? "Connect SDA", rate);
+  }
+  if (encoder.enabled) encoderSignals(encoder, result.encoder, input);
+  if (result.strip) {
+    const { gpio, color, pixels } = result.strip;
+    output(gpio, "WS2815 · DIN", `${pixels} pixels · ${color}`, color);
+  }
+}
+
+function encoderSignals(encoder, reading, input) {
+  for (const signal of wiringParts.encoder.signals) {
+    const role = "Encoder · " + signal.toUpperCase();
+    const level = reading?.[signal];
+    if (level === undefined) input(encoder[signal], role, "Waiting for encoder");
+    else {
+      const detail = signal === Signal.Sw ? clickCount(reading.clicks) : "position " + reading.position;
+      input(encoder[signal], role, `Level ${level} · ${detail}`, String(level));
+    }
+  }
+}
+
+function fans({ result, outputs, undriven }, { input, output }) {
+  for (const { pwm, tach, signalPercent, hz, inverted, rpm } of result.fans) {
+    const badge = signalPercent + "%";
+    const text = [badge, hz / 1000 + " kHz"];
+    if (inverted) text.push("inverted");
+    if (outputs.pwm[pwm] !== undefined) text.push("override");
+    output(pwm, "Fan PWM", text.join(" · "), badge, pwmCommand);
+    if (tach) {
+      const sample = `${rpm} RPM · ${tach.pulses} pulses / ${tach.elapsedMilliseconds} ms`;
+      input(tach.gpio, "Tach reading", sample, rpm + " rpm");
+    }
+  }
+  for (const { pwm, tach, reason } of undriven) {
+    output(pwm, "Fan PWM", reason);
+    input(tach, "Fan tach", "No pulses");
+  }
+}
+
+function peripherals(options, readings) {
+  const { parts, gpioFor, powerTarget, model } = options;
+  const { input } = readings;
+  const screens = new DisplayBus();
+  const powered = (part) =>
+    [rail.sensorSupply, rail.ground].every((line) => reachesHeader(inputFor(part, line), powerTarget));
+  const monitor = {
+    display(part) {
+      const gpio = (signal) => gpioFor(inputFor(part, signal));
+      screens.add(part, gpio(Signal.Sda), gpio(Signal.Scl), readSettings(part).address, powered(part));
+    },
+    wiper(part) {
+      const pin = gpioFor(inputFor(part, rail.analog));
+      if (!powered(part)) return input(pin, "ADC · Wiper", "Connect 3V3 and GND");
+      const { position } = readSettings(part);
+      const volts = ((position * model.referenceVolts) / 100).toFixed(2) + " V";
+      input(pin, "ADC · Wiper", `${volts} · ${position}%`, volts);
+    },
+  };
+  for (const part of parts) if (!part.hidden) componentFor(part)?.sample?.(monitor, part);
+  $("screen-controls").replaceChildren(...screens.render(options, readings));
 }
 
 export function renderMonitor(options) {
-  const transfers = $("pin-transfers");
-  const log = options.result.transfers.map(({ address, register, bytes }) => {
-    const command = byte(address) + " · reg " + byte(register);
-    return element("code", command + " → " + bytes.map(byte).join(" "));
-  });
-  transfers.hidden = log.length === 0;
-  transfers.querySelector("div").replaceChildren(...log);
-  new Monitor(options).render();
+  transfers(options.result.transfers);
+  const readings = pinReadings(options);
+  boardSignals(options, readings);
+  fans(options, readings);
+  peripherals(options, readings);
+  readings.render();
 }

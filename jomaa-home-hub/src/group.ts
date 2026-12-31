@@ -1,4 +1,4 @@
-import { errorMessage, noFeatures, type Command, type Device, type Features, type State } from "./device.js";
+import { errorMessage, type Command, type Device, type Features, type State } from "./device.js";
 
 export class GroupError extends Error {
   constructor(readonly failed: ReadonlyMap<string, unknown>) {
@@ -20,7 +20,31 @@ export function roomState(members: readonly Device[], read: (id: string) => Stat
   return first;
 }
 
-/** A room's commands and reads run independently for each direct member. */
+/** Settle every device independently, keeping layout order even when replies arrive out of order. */
+async function across<T>(devices: readonly Device[], run: (device: Device) => Promise<T>) {
+  const values = new Map<Device, T>();
+  const failed = new Map<string, unknown>();
+  const results = await Promise.allSettled(devices.map(async (device) => run(device)));
+  for (const [index, device] of devices.entries()) {
+    const result = results[index];
+    if (result?.status === "fulfilled") values.set(device, result.value);
+    else failed.set(device.id, result?.reason);
+  }
+  return { values, failed };
+}
+
+export async function readLights(devices: readonly Device[], signal: AbortSignal) {
+  const { values, failed } = await across(devices, (device) => device.state(signal));
+  const states = Object.fromEntries(Array.from(values, ([device, state]) => [device.id, state]));
+  return {
+    observed: values,
+    failed,
+    devices: states,
+    state: roomState(devices, (id) => (Object.hasOwn(states, id) ? states[id] : undefined)),
+  };
+}
+
+/** Each physical device participates once, in layout order, even in overlapping rooms. */
 export class Group implements Device {
   constructor(
     readonly id: string,
@@ -28,51 +52,33 @@ export class Group implements Device {
     readonly members: readonly Device[],
   ) {}
   leaves() {
-    return this.members.flatMap(leaves);
+    return [...new Set(this.members.flatMap(leaves))];
   }
   async apply(command: Command, signal: AbortSignal): Promise<void> {
-    const error = await this.#across((member) => member.apply(command, signal));
-    if (error) throw error;
+    const { failed } = await across(this.leaves(), (device) => device.apply(command, signal));
+    if (failed.size) throw new GroupError(failed);
   }
   async state(signal: AbortSignal): Promise<State> {
-    const { states, error } = await this.memberStates(signal);
-    const result = roomState(this.members, (id) => states.get(id));
-    if (!result) throw error ?? new Error("group has no members");
-    return result;
+    const { state, failed } = await readLights(this.leaves(), signal);
+    if (state) return state;
+    if (failed.size) throw new GroupError(failed);
+    throw new Error("group has no members");
   }
   features(): Features {
-    const result = { ...noFeatures };
-    for (const member of this.members) {
-      const features = member.features();
-      result.brightness ||= features.brightness;
-      result.color ||= features.color;
-      result.colorTemperature ||= features.colorTemperature;
-    }
-    return result;
-  }
-  async memberStates(signal: AbortSignal) {
-    const states = new Map<string, State>();
-    const error = await this.#across(async (member) => {
-      states.set(member.id, await member.state(signal));
-    });
-    return { states, error };
-  }
-  async #across(run: (member: Device) => Promise<void>) {
-    const results = await Promise.allSettled(this.members.map(async (member) => run(member)));
-    const failed = new Map<string, unknown>();
-    results.forEach((result, index) => {
-      const member = this.members[index];
-      if (member && result.status === "rejected") failed.set(member.id, result.reason);
-    });
-    return failed.size ? new GroupError(failed) : null;
+    const lights = this.leaves().map((device) => device.features());
+    return {
+      brightness: lights.some((f) => f.brightness),
+      color: lights.some((f) => f.color),
+      colorTemperature: lights.some((f) => f.colorTemperature),
+    };
   }
 }
 
 export function failures(id: string, err: unknown): Record<string, string> {
   if (!(err instanceof GroupError)) return { [id]: errorMessage(err) };
-  const result: Record<string, string> = {};
-  for (const [member, reason] of err.failed) Object.assign(result, failures(member, reason));
-  return result;
+  return Object.fromEntries(
+    Array.from(err.failed, ([member, reason]) => Object.entries(failures(member, reason))).flat(),
+  );
 }
 
 export function leaves(device: Device): Device[] {

@@ -27,7 +27,16 @@ at home, because Matter only works on the local network.
   doesn't add it to a room.
 - **Login.** The hub exchanges valid credentials for a session token. The
   browser stores the session token in a cookie.
-- **Updates.** Clients poll state; the hub doesn't push.
+- **Updates.** Clients poll device state. Live I²C captures use server-sent events.
 - **Govee.** The hub uses Govee's cloud API.
 
 See [Web UI architecture](web-architecture.md) for the browser controllers, gateways, and request lifetimes.
+
+## Layout changes
+
+Both hostnames reach the same API. It decodes management requests in
+`http/layout.ts` and sends typed edits to `LayoutChanges`. At the head of
+the queue, the hub checks permissions again and resolves current device
+identities. After saving the layout, it swaps in the new set of targets and
+retires pending corrections. Failed edits leave the queue available for the
+next request. Device reports use the credential checks in `http/reports.ts`.

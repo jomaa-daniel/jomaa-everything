@@ -5,6 +5,14 @@ import type { NodeCatalog, NodeConfig } from "../nodes.js";
 
 export class NodeError extends Rejection {}
 
+function allowed(home: NodeConfig, grants: Grant[] | null, scope: Scope) {
+  return (
+    home.enabled &&
+    home.scopes.includes(scope) &&
+    (grants === null || grants.some((grant) => grant.node === home.id && grant.scopes.includes(scope)))
+  );
+}
+
 /** Keep node policy and account grants in one intersection, including when grants change mid-session. */
 export class Homes {
   readonly local: NodeConfig;
@@ -19,47 +27,34 @@ export class Homes {
   assignedByAccount(scope: Scope) {
     return assignedByAccount(this.config.routing, scope);
   }
-  #visible(grants: Grant[] | null, scope?: Scope) {
-    const result = [];
-    for (const home of this.config.nodes) {
-      if (!home.enabled) continue;
-      const permitted =
-        grants === null
-          ? home.scopes
-          : home.scopes.filter((capability) =>
-              grants.some((grant) => grant.node === home.id && grant.scopes.includes(capability)),
-            );
-      if (scope ? !permitted.includes(scope) : grants !== null && !permitted.length) continue;
-      result.push({ home, permitted });
-    }
-    return result;
-  }
   available(grants: Grant[] | null) {
-    return this.#visible(grants).map(({ home, permitted }) => ({
-      id: home.id,
-      name: home.name,
-      scopes: [...permitted],
-    }));
+    return this.config.nodes.flatMap((home) => {
+      if (!home.enabled) return [];
+      const scopes = home.scopes.filter((scope) => allowed(home, grants, scope));
+      if (grants && !scopes.length) return [];
+      return [{ id: home.id, name: home.name, scopes }];
+    });
   }
-  permits(grants: Grant[] | null, scope: Scope, target: NodeConfig) {
-    return this.#visible(grants, scope).some(({ home }) => home.id === target.id);
+  permits(grants: Grant[] | null, scope: Scope, target?: NodeConfig) {
+    return this.config.nodes.some((home) => (!target || target.id === home.id) && allowed(home, grants, scope));
   }
   target(grants: Grant[] | null, scope: Scope, requested: string | null): NodeConfig {
-    const eligible = this.#visible(grants, scope);
-    if (grants && this.assignedByAccount(scope)) {
+    const assigned = this.assignedByAccount(scope);
+    const eligible = this.config.nodes.filter((home) => allowed(home, grants, scope));
+    if (assigned && grants) {
       if (requested !== null) throw new NodeError(400, "This capability uses the account's assigned home");
-      const [first, ...others] = eligible;
-      if (!first || others.length)
+      const [only] = eligible;
+      if (!only || eligible.length !== 1)
         throw new NodeError(
           403,
           "This account needs one assigned home for this capability. Ask the hub owner to set it.",
         );
-      return first.home;
+      return only;
     }
-    const selected = requested ?? (this.assignedByAccount(scope) ? this.config.defaultNode : eligible[0]?.home.id);
-    const match = eligible.find(({ home }) => home.id === selected);
-    if (!match) throw new NodeError(403, "Your account does not have access to this capability on this node.");
-    return match.home;
+    const id = requested ?? (assigned ? this.config.defaultNode : eligible[0]?.id);
+    const chosen = eligible.find((home) => home.id === id);
+    if (!chosen) throw new NodeError(403, "Your account does not have access to this capability on this node.");
+    return chosen;
   }
   validateGrants(grants: Grant[]) {
     const unclaimed = new Map(this.config.nodes.filter((n) => n.enabled).map((home) => [home.id, home]));
@@ -69,7 +64,8 @@ export class Homes {
       if (!home || !scopes.every((scope) => home.scopes.includes(scope)))
         throw new NodeError(400, "Grants must name unique enabled nodes and their allowed capabilities");
       unclaimed.delete(node);
-      for (const scope of scopes.filter((scope) => this.assignedByAccount(scope))) {
+      for (const scope of scopes) {
+        if (!this.assignedByAccount(scope)) continue;
         if (assigned.has(scope)) throw new NodeError(400, "Assign only one node to each account-routed capability");
         assigned.add(scope);
       }

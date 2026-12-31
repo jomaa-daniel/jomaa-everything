@@ -1,34 +1,34 @@
 import { $, element } from "../dom.js";
+
 export class Credentials {
-  #value;
-  #url;
+  #dialog = $("credential-dialog");
+  #field = $("credential-value");
+  #link = element("a");
   constructor() {
     $("close-credential").onclick = () => this.close();
-    $("credential-dialog").onclose = () => {
-      if (!$("credential-dialog").open) this.close();
-    };
     $("download-credential").onclick = () => this.download();
+    this.#dialog.onclose = () => {
+      if (!this.#dialog.open) this.#clear();
+    };
+  }
+  #clear() {
+    this.#field.value = "";
+    if (this.#link.hasAttribute("href")) URL.revokeObjectURL(this.#link.href);
+    this.#link.removeAttribute("href");
   }
   show({ device, token }) {
-    this.#value = { id: device.id, token };
-    $("credential-value").value = token;
-    $("credential-dialog").showModal();
+    this.#clear();
+    this.#field.value = token;
+    const payload = JSON.stringify({ id: device.id, token }, null, 2) + "\n";
+    this.#link.href = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
+    this.#link.download = device.id + "-credential.json";
+    this.#dialog.showModal();
   }
   close() {
-    this.#value = undefined;
-    if (this.#url) URL.revokeObjectURL(this.#url);
-    this.#url = undefined;
-    $("credential-value").value = "";
-    $("credential-dialog").close();
+    this.#clear();
+    this.#dialog.close();
   }
   download() {
-    if (!this.#value) return;
-    if (this.#url) URL.revokeObjectURL(this.#url);
-    const blob = new Blob([JSON.stringify(this.#value, null, 2) + "\n"], { type: "application/json" });
-    this.#url = URL.createObjectURL(blob);
-    const link = element("a");
-    link.href = this.#url;
-    link.download = this.#value.id + "-credential.json";
-    link.click();
+    if (this.#dialog.open && this.#link.hasAttribute("href")) this.#link.click();
   }
 }

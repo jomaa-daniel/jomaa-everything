@@ -58,8 +58,8 @@ test("an anonymous sync cannot retire a named client's revision", async () => {
   assert.equal(result.stale, false);
 });
 
-test("a layout change retires corrections for a detached device", async () => {
-  const empty = parseConfig("{}");
+const empty = parseConfig("{}");
+test("reloading the layout retires corrections for a detached device", async () => {
   const hub = Hub.build(empty, new GoveeClient("", defaultBaseURL), nodes);
   let commands = 0;
   hub.addDevice(testKind, {

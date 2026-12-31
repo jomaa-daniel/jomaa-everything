@@ -1,7 +1,7 @@
 import { wiringCatalog } from "./pico-wiring.js";
 import { catalog } from "./nodes.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -441,4 +441,76 @@ test("USB configuration preserves imaged functions, rejects absent features and 
   assert.deepEqual(result.features, installed.features);
   assert.deepEqual(result.wiring, desired);
   assert.equal(configured, 1);
+});
+
+test("restored success requires one confirmed check per selected function from the same boot", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pico-restore-"));
+  const file = join(directory, "runs.json");
+  try {
+    const imager = new Imager();
+    const runs = new PicoRuns(imager, imageSettings(), file);
+    const run = await runs.start(target.id, { features: ["temperature"], wifi: null });
+    imager.events = passedTemperature;
+    imager.release();
+    await tick();
+    const saved = runs.get(run.id);
+    const [check] = saved.checks;
+    assert.ok(check);
+    assert.deepEqual(new PicoRuns(imager, imageSettings(), file).get(run.id), saved);
+    for (const change of [
+      { status: "unknown" },
+      { status: "pending" },
+      { checks: [] },
+      { checks: [check, check] },
+      { checks: [{ ...check, status: "queued" }] },
+      { checks: [{ ...check, status: "running", evidence: null }] },
+      { checks: [{ ...check, evidence: null }] },
+      { checks: [{ ...check, evidence: { bootId: "bad" } }] },
+      {
+        features: ["temperature", "wifi"],
+        checks: [check, { ...check, feature: "wifi", evidence: { bootId: "b".repeat(32) } }],
+      },
+    ]) {
+      writeFileSync(file, JSON.stringify([{ ...saved, ...change }]));
+      assert.throws(() => new PicoRuns(imager, imageSettings(), file));
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a failed function cannot be overwritten by a later success", async () => {
+  const imager = new Imager();
+  const runs = new PicoRuns(imager, imageSettings(), null);
+  const run = await runs.start(target.id, { features: ["temperature"], wifi: null });
+  imager.events = [
+    { type: "check", check: { feature: "temperature", status: "failed", message: "Not installed", evidence: null } },
+    ...passedTemperature,
+  ];
+  imager.release();
+  await tick();
+  assert.equal(runs.get(run.id).status, "failed");
+  assert.equal(runs.get(run.id).checks[0]?.message, "Not installed");
+});
+
+test("a failed history save leaves the last verified image in memory and on disk", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "pico-history-"));
+  t.after(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const file = join(directory, "runs.json");
+  const imager = new Imager();
+  const settings = { ...imageSettings(), historyLimit: 1 };
+  const runs = new PicoRuns(imager, settings, file);
+  const request = { features: ["temperature"], wifi: null };
+  const run = await runs.start(target.id, request);
+  imager.events = passedTemperature;
+  imager.release();
+  await tick();
+  const before = readFileSync(file, "utf8");
+  mkdirSync(file + ".new");
+  await assert.rejects(runs.start(target.id, request));
+  assert.equal(imager.calls.length, 1);
+  assert.equal(readFileSync(file, "utf8"), before);
+  assert.equal(runs.get(run.id).status, "passed");
 });

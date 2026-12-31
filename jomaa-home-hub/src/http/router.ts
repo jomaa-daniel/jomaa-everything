@@ -1,8 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Scope, Access } from "../accounts.js";
-import { HttpError, writeJSON } from "./message.js";
 import type { Principal } from "../access/principal.js";
+import type { Scope } from "../accounts.js";
+import { HttpError, writeJSON } from "./message.js";
 
+export { ScopeId as Capability } from "../accounts.js";
+export enum Entry {
+  Public,
+  Session,
+  Owner,
+  Reporter,
+}
+export type Requirement = Entry | Scope;
 export interface RequestContext {
   req: IncomingMessage;
   res: ServerResponse;
@@ -10,83 +18,77 @@ export interface RequestContext {
   principal: Principal | null;
   params: string[];
   url: URL;
-  currentAccess: () => Access;
+  canContinue: () => boolean;
 }
+type Invoke = (context: RequestContext) => void | Promise<void>;
+type Action = (context: RequestContext) => object | Promise<object>;
+type Operation = { requires: Requirement; invoke: Invoke; responseLimit?: number | undefined };
+enum Verb {
+  Read = "GET",
+  Create = "POST",
+  Replace = "PUT",
+  Modify = "PATCH",
+  Remove = "DELETE",
+}
+const methods = new Map<string, Verb>(Object.values(Verb).map((verb) => [verb, verb]));
+type Route = { method: Verb; pattern: RegExp; operation: Operation };
 
-export enum Entry {
-  Public,
-  Session,
-  Owner,
-  Reporter,
-}
-export { ScopeId as Capability } from "../accounts.js";
-type Requirement = Entry | Scope;
-type Endpoint = (context: RequestContext) => void | Promise<void>;
-type JsonHandler = (context: RequestContext) => object | Promise<object>;
-type Operation = { requires: Requirement; invoke: Endpoint; responseLimit: number | undefined };
-type Resource = { pattern: RegExp; methods: Map<string, Operation> };
-
-function compile(path: string) {
-  const parts = path
-    .split(/(\{\w+\})/)
-    .map((piece) => (/^\{\w+\}$/.test(piece) ? "([^/]+)" : piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  return new RegExp("^" + parts.join("") + "$");
-}
-export function decodeParam(raw: string) {
+export function decodeParam(encoded: string) {
   try {
-    return decodeURIComponent(raw);
+    return decodeURIComponent(encoded);
   } catch {
     throw new HttpError(400, "malformed path");
   }
 }
 
-/** Routes bind access policy to the only operation that handles a method and path. */
-export class Router {
-  readonly #resources = new Map<string, Resource>();
-  #add(method: string, path: string, requires: Requirement, invoke: Endpoint, responseLimit?: number) {
-    let resource = this.#resources.get(path);
-    if (!resource) {
-      resource = { pattern: compile(path), methods: new Map() };
-      this.#resources.set(path, resource);
-    }
-    if (resource.methods.has(method)) throw new Error("Duplicate route " + method + " " + path);
-    resource.methods.set(method, { requires, invoke, responseLimit });
-  }
-  stream(path: string, requires: Scope, invoke: Endpoint, limit?: number) {
-    this.#add("GET", path, requires, invoke, limit);
-  }
+function pattern(path: string) {
+  const pieces = path
+    .split("/")
+    .map((segment) => (/^\{\w+\}$/.test(segment) ? "([^/]+)" : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  return new RegExp("^" + pieces.join("/") + "$");
+}
 
-  /** Bind the group's access rule before registering individual paths. */
-  json(requires: Requirement, prefix = "", options: { noStore?: boolean } = {}) {
-    const route =
-      (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE") =>
-      (path: string, handle: JsonHandler, status?: 200 | 201 | 202) => {
-        this.#add(method, prefix + path, requires, async (context) => {
-          const { res } = context;
-          if (options.noStore) res.setHeader("Cache-Control", "no-store");
-          const result = await handle(context);
-          writeJSON(res, status ?? res.statusCode, result);
-        });
-      };
+/** A fixed path takes precedence over a matching parameter in a route template. */
+export class Router {
+  readonly #entries: Route[] = [];
+  #bind(method: Verb, path: string, operation: Operation) {
+    const matcher = pattern(path);
+    if (this.#entries.some((r) => r.method === method && r.pattern.source === matcher.source))
+      throw new Error("Duplicate route " + method + " " + path);
+    const route = { method, pattern: matcher, operation };
+    if (path.includes("{")) this.#entries.push(route);
+    else this.#entries.unshift(route);
+  }
+  stream(path: string, requires: Scope, invoke: Invoke, responseLimit?: number) {
+    this.#bind(Verb.Read, path, { requires, invoke, responseLimit });
+  }
+  json(requires: Requirement, base = "", { noStore = false } = {}) {
+    const bind = (method: Verb) => (suffix: string, run: Action, status?: 200 | 201 | 202) => {
+      this.#bind(method, base + suffix, {
+        requires,
+        async invoke(ctx) {
+          if (noStore) ctx.res.setHeader("Cache-Control", "no-store");
+          const body = await run(ctx);
+          writeJSON(ctx.res, status ?? ctx.res.statusCode, body);
+        },
+      });
+    };
     return {
-      get: route("GET"),
-      post: route("POST"),
-      put: route("PUT"),
-      patch: route("PATCH"),
-      delete: route("DELETE"),
+      get: bind(Verb.Read),
+      post: bind(Verb.Create),
+      put: bind(Verb.Replace),
+      patch: bind(Verb.Modify),
+      delete: bind(Verb.Remove),
     };
   }
-
   match(method: string, path: string) {
+    const verb = methods.get(method);
     let known = false;
-    const exact = path.includes("{") ? undefined : this.#resources.get(path)?.methods.get(method);
-    if (exact) return { operation: exact, params: [], known: true };
-    for (const resource of this.#resources.values()) {
-      const m = resource.pattern.exec(path);
-      if (!m) continue;
-      const operation = resource.methods.get(method);
-      if (operation) return { operation, params: m.slice(1), known: true };
-      if ([...resource.methods.values()].some((op) => op.requires !== Entry.Public)) known = true;
+    for (const route of this.#entries) {
+      const match = route.pattern.exec(path);
+      if (!match) continue;
+      if (route.method === verb) return { operation: route.operation, params: match.slice(1), known: true };
+      known ||= route.operation.requires !== Entry.Public;
     }
     return { operation: undefined, params: [], known };
   }

@@ -1,28 +1,22 @@
 import { parseCli } from "./cli.js";
 import { stderrLog } from "./log.js";
 
-async function main() {
+const shutdown = new AbortController();
+const interrupt = () => {
+  shutdown.abort();
+};
+const signals = ["SIGINT", "SIGTERM"] as const;
+try {
   const options = parseCli(process.argv.splice(2));
-  if (!options) return;
-  const stop = new AbortController();
-  const shutdown = () => {
-    stop.abort();
-  };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
-  try {
-    const { run } = await import("./startup/runtime.js");
-    await run(options, process.env, stderrLog, stop.signal);
-  } finally {
-    process.off("SIGINT", shutdown);
-    process.off("SIGTERM", shutdown);
+  if (options) {
+    for (const signal of signals) process.once(signal, interrupt);
+    const runtime = await import("./startup/runtime.js");
+    await runtime.run(options, process.env, stderrLog, shutdown.signal);
   }
+} catch (error) {
+  stderrLog.error("hub stopped", { error });
+  process.exitCode = 1;
+} finally {
+  for (const signal of signals) process.off(signal, interrupt);
 }
-
-main().then(
-  () => process.exit(0),
-  (error: unknown) => {
-    stderrLog.error("hub stopped", { error });
-    process.exit(1);
-  },
-);
+process.exit(process.exitCode ?? 0);

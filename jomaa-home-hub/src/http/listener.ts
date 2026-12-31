@@ -1,57 +1,59 @@
-import { Rejection } from "../rejection.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { InvalidCommandError } from "../device.js";
 import { NotFoundError } from "../hub.js";
-import type { Dispatch } from "../access/policy.js";
 import { HealthError } from "../health/store.js";
 import { JsonShapeError } from "../json.js";
-import { visitorScheme } from "../limiter.js";
-import type { Log } from "../log.js";
 import { BodyLimitError } from "../request-body.js";
-import { runtime } from "../runtime-settings.js";
+import { Rejection } from "../rejection.js";
 import { deploySettings } from "../settings.js";
+import { runtime } from "../runtime-settings.js";
+import type { Dispatch } from "../access/policy.js";
+import type { Log } from "../log.js";
+import { VisitorScheme, visitorScheme } from "./proxy.js";
 import { HttpError, writeJSON } from "./message.js";
 
-function refuse(req: IncomingMessage, res: ServerResponse) {
-  const host = req.headers.host ?? "";
-  if ((req.method === "HEAD" || req.method === "GET") && /^[a-z0-9.-]+(:\d+)?$/i.test(host)) {
-    res.writeHead(308, { Location: `https://${host}${req.url ?? "/"}`, "Cache-Control": "no-store" });
-    res.end();
-  } else writeJSON(res, 403, { error: "use HTTPS" });
-}
-
-function failure(error: unknown, log: Log): Rejection {
-  if (error instanceof Rejection) return error;
-  if (error instanceof InvalidCommandError) return new HttpError(400, error.message);
-  if (error instanceof NotFoundError) return new HttpError(404, error.message);
-  if (error instanceof BodyLimitError) return new HttpError(413, error.message);
-  if (error instanceof JsonShapeError) return new HttpError(400, `bad request body: ${error.message}`);
-  log.error("request failed", { type: error instanceof Error ? error.name : typeof error });
+function rejection(cause: unknown, log: Log) {
+  if (cause instanceof Rejection) return cause;
+  if (cause instanceof BodyLimitError) return new HttpError(413, cause.message);
+  if (cause instanceof NotFoundError) return new HttpError(404, cause.message);
+  if (cause instanceof JsonShapeError) return new HttpError(400, "bad request body: " + cause.message);
+  if (cause instanceof InvalidCommandError) return new HttpError(400, cause.message);
+  log.error("request failed", { type: cause instanceof Error ? cause.name : typeof cause });
   return new HttpError(500, "internal error");
 }
+function redirect(req: IncomingMessage, res: ServerResponse) {
+  const { host } = req.headers;
+  if (!host || !/^[a-zA-Z0-9.-]+(?::\d+)?$/.test(host) || (req.method !== "GET" && req.method !== "HEAD")) {
+    writeJSON(res, 403, { error: "use HTTPS" });
+    return;
+  }
+  res.writeHead(308, { "Cache-Control": "no-store", Location: "https://" + host + (req.url ?? "/") }).end();
+}
 
-export function listener(dispatch: Dispatch, log: Log) {
-  return (req: IncomingMessage, res: ServerResponse): void => {
-    const scheme = visitorScheme(req);
-    if (scheme === "http") {
-      refuse(req, res);
-      return;
+export function listener(dispatch: Pick<Dispatch, "handle">, log: Log) {
+  return (req: IncomingMessage, res: ServerResponse) => {
+    switch (visitorScheme(req)) {
+      case VisitorScheme.Plain:
+        redirect(req, res);
+        return;
+      case VisitorScheme.Secure:
+        res.setHeader("Strict-Transport-Security", "max-age=" + String(deploySettings.hstsMaxAgeSeconds));
+        break;
     }
-    if (scheme === "https") res.setHeader("Strict-Transport-Security", `max-age=${deploySettings.hstsMaxAgeSeconds}`);
-    const lifetime = new AbortController();
+    const connection = new AbortController();
     res.once("close", () => {
-      if (!res.writableFinished) lifetime.abort();
+      if (!res.writableFinished) connection.abort();
     });
-    void dispatch.handle(req, res, lifetime.signal).catch((error: unknown) => {
+    void dispatch.handle(req, res, connection.signal).catch((cause: unknown) => {
       if (res.destroyed) return;
       if (res.headersSent) {
         res.destroy();
         return;
       }
-      const result = failure(error, log);
+      const result = rejection(cause, log);
       if (result instanceof HealthError && result.status === 429)
-        res.setHeader("Retry-After", String(runtime.reportRetrySeconds));
-      writeJSON(res, result.status, { error: result.message });
+        res.setHeader("Retry-After", runtime.reportRetrySeconds);
+      writeJSON(res, result.status, result.response());
     });
   };
 }

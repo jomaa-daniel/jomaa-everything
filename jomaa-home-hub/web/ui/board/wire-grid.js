@@ -1,129 +1,92 @@
-// Route orthogonal wires through the visible grid. Equal-cost arrivals share a stack for each priority.
-class Frontier {
-  #buckets = new Map();
-  #next = Infinity;
-  add(cell, priority) {
-    if (!this.#buckets.has(priority)) this.#buckets.set(priority, []);
-    this.#buckets.get(priority).push(cell);
-    this.#next = Math.min(this.#next, priority);
-  }
-  take() {
-    const priority = this.#next;
-    const stack = this.#buckets.get(priority);
-    if (!stack) return null;
-    const cell = stack.pop();
-    if (stack.length === 0) {
-      this.#buckets.delete(priority);
-      this.#next = Infinity;
-      for (const cost of this.#buckets.keys()) this.#next = Math.min(cost, this.#next);
-    }
-    return { cell, priority };
-  }
-}
-
-class Tracks {
-  constructor(origin, pitch, obstacles) {
-    this.pitch = pitch;
-    const count = (span) => Math.max(1, Math.round(span / pitch));
-    this.width = count(origin.width);
-    this.height = count(origin.height);
-    this.cost = new Uint32Array(this.width * this.height);
-    this.used = new Set();
-    const padding = pitch * 0.8;
-    const interval = (low, high, anchor, size) => [
-      Math.max(0, Math.ceil((low - anchor - padding) / pitch - 0.5)),
-      Math.min(size, Math.floor((high - anchor + padding) / pitch - 0.5) + 1),
-    ];
-    for (const rect of obstacles) {
-      const [left, right] = interval(rect.left, rect.right, origin.left, this.width);
-      const [top, bottom] = interval(rect.top, rect.bottom, origin.top, this.height);
-      if (left >= right) continue;
-      for (let y = top; y < bottom; y++) {
-        const offset = y * this.width;
-        this.cost.fill(this.width + this.height, offset + left, offset + right);
-      }
-    }
-  }
-  row(cell) {
-    return Math.floor(cell / this.width);
-  }
-  column(cell) {
-    return cell % this.width;
-  }
-  x(cell) {
-    return (this.column(cell) + 0.5) * this.pitch;
-  }
-  y(cell) {
-    return (this.row(cell) + 0.5) * this.pitch;
-  }
-  anchor({ x, y, left }) {
-    const clamp = (n, size) => Math.min(size - 1, Math.max(n, 0));
-    let col = x / this.pitch - 0.5;
-    if (left === undefined) col = Math.round(col);
-    else col = left ? Math.floor(col) - 1 : Math.ceil(col) + 1;
-    return this.width * clamp(Math.floor(y / this.pitch), this.height) + clamp(col, this.width);
-  }
-  find(start, goal) {
-    const score = new Float64Array(this.cost.length).fill(Infinity);
-    const direction = new Int32Array(this.cost.length);
-    const endX = this.column(goal),
-      endY = this.row(goal);
-    const remaining = (at) => Math.abs(this.column(at) - endX) + Math.abs(this.row(at) - endY);
-    const pending = new Frontier();
-    score[start] = 0;
-    pending.add(start, remaining(start));
-    const offsets = [-1, 1, -this.width, this.width];
-    for (let next = pending.take(); next; next = pending.take()) {
-      const { cell, priority } = next;
-      if (score[cell] + remaining(cell) !== priority) continue;
-      if (cell === goal) break;
-      for (const step of offsets) {
-        const to = cell + step;
-        if (to < 0 || to >= score.length || Math.abs(this.column(cell) - this.column(to)) > 1) continue;
-        const turn = direction[cell] && step !== direction[cell] ? 3 : 0;
-        const crossing = this.used.has(to) ? 6 : 0;
-        const attempt = score[cell] + this.cost[to] + 1 + turn + crossing;
-        if (attempt < score[to]) {
-          direction[to] = step;
-          score[to] = attempt;
-          pending.add(to, attempt + remaining(to));
-        }
-      }
-    }
-    const points = [];
-    for (let cursor = goal; ; cursor -= direction[cursor]) {
-      points.push(cursor);
-      this.used.add(cursor);
-      if (cursor === start) break;
-      if (!direction[cursor]) throw new Error("No path between these grid points");
-    }
-    return points.reverse();
-  }
-  draw(start, end, formatted) {
-    const track = this.find(this.anchor(start), this.anchor(end));
-    const corners = [];
-    for (let i = 1; i < track.length - 1; i++) if (track[i + 1] + track[i - 1] !== 2 * track[i]) corners.push(track[i]);
-    const commands = ["M" + start.x + " " + start.y];
-    const across = formatted && start.left !== end.left && end.left !== undefined;
-    if (across && corners.every((turn) => this.column(turn) === this.column(corners[0]))) {
-      const at = corners[0] ?? track[Math.floor(track.length / 2)];
-      commands.push("H" + this.x(at));
-    } else {
-      let prev = track[0];
-      commands.push("H" + this.x(prev), "V" + this.y(prev));
-      for (const at of [...corners, track.at(-1)]) {
-        if (prev === at) continue;
-        const horizontal = this.row(at) === this.row(prev);
-        commands.push(horizontal ? "H" + this.x(at) : "V" + this.y(at));
-        prev = at;
-      }
-    }
-    commands.push("V" + end.y, "H" + end.x);
-    return commands.join(" ");
-  }
-}
-
+// A route pays for distance, bends, crossing older wires and passing through a part.
 export function wireGrid(origin, pitch, obstacles, formatted) {
-  const grid = new Tracks(origin, pitch, obstacles);
-  return (from, to) => grid.draw(from, to, formatted);
+  const columns = Math.max(1, Math.round(origin.width / pitch));
+  const rows = Math.max(1, Math.round(origin.height / pitch));
+  const size = columns * rows;
+  const occupied = new Uint8Array(size);
+  const weight = new Uint32Array(size);
+  const row = (index) => Math.floor(index / columns);
+  const col = (index) => index % columns;
+  const horizontal = (index) => "H" + (col(index) + 0.5) * pitch;
+  const vertical = (index) => "V" + (row(index) + 0.5) * pitch;
+
+  function span(from, to, offset, count) {
+    const margin = pitch * 0.8;
+    return [
+      Math.max(0, Math.ceil((from - offset - margin) / pitch - 0.5)),
+      Math.min(count - 1, Math.floor((to - offset + margin) / pitch - 0.5)),
+    ];
+  }
+  for (const obstacle of obstacles) {
+    const [x0, x1] = span(obstacle.left, obstacle.right, origin.left, columns);
+    const [y0, y1] = span(obstacle.top, obstacle.bottom, origin.top, rows);
+    if (x0 > x1) continue;
+    for (let y = y0; y <= y1; y++) weight.fill(columns + rows, y * columns + x0, y * columns + x1 + 1);
+  }
+  function cell({ x, y, left }) {
+    const anchor = x / pitch - 0.5;
+    const column = left === undefined ? Math.round(anchor) : left ? Math.floor(anchor) - 1 : Math.ceil(anchor) + 1;
+    const clamp = (index, count) => Math.max(0, Math.min(index, count - 1));
+    return clamp(Math.floor(y / pitch), rows) * columns + clamp(column, columns);
+  }
+
+  const cost = new Float64Array(size),
+    step = new Int32Array(size);
+  const directions = [-1, 1, -columns, columns];
+  function route(start, goal) {
+    cost.fill(Infinity);
+    step.fill(0);
+    const x = col(goal),
+      y = row(goal);
+    const distance = (index) => Math.abs(x - col(index)) + Math.abs(y - row(index));
+    cost[start] = 0;
+    const queue = new Map([[distance(start), [start]]]);
+    while (queue.size) {
+      const score = Math.min(...queue.keys());
+      const stack = queue.get(score);
+      const at = stack.pop();
+      if (!stack.length) queue.delete(score);
+      if (score !== cost[at] + distance(at)) continue;
+      if (at === goal) break;
+      for (const delta of directions) {
+        const next = at + delta;
+        if (next < 0 || next >= size || Math.abs(col(at) - col(next)) > 1) continue;
+        const bend = step[at] && step[at] !== delta ? 3 : 0;
+        const price = cost[at] + 1 + weight[next] + occupied[next] + bend;
+        if (price >= cost[next]) continue;
+        cost[next] = price;
+        step[next] = delta;
+        const estimate = price + distance(next);
+        const bucket = queue.get(estimate);
+        if (bucket) bucket.push(next);
+        else queue.set(estimate, [next]);
+      }
+    }
+    const path = [goal];
+    occupied[goal] = 6;
+    for (let at = goal; at !== start;) {
+      if (!step[at]) throw new Error("No path between these grid points");
+      at -= step[at];
+      occupied[at] = 6;
+      path.push(at);
+    }
+    return path.reverse();
+  }
+  return (from, to) => {
+    const first = cell(from),
+      last = cell(to);
+    const track = route(first, last);
+    const corners = track.filter((at, i) => i && i < track.length - 1 && step[at] !== step[track[i + 1]]);
+    const commands = [`M${from.x} ${from.y}`];
+    const across = formatted && to.left !== undefined && from.left !== to.left;
+    if (across && new Set(corners.map(col)).size <= 1) {
+      commands.push(horizontal(corners[0] ?? track[Math.floor(track.length / 2)]));
+    } else {
+      commands.push(horizontal(first), vertical(first));
+      for (const at of [...corners, last]) {
+        if (at !== first) commands.push(Math.abs(step[at]) === 1 ? horizontal(at) : vertical(at));
+      }
+    }
+    return [...commands, "V" + to.y, "H" + to.x].join(" ");
+  };
 }

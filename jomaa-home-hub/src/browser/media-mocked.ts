@@ -1,11 +1,12 @@
+import { roomKind, testKind } from "../lights/protocol.js";
 import type { MockModule } from "./mock-browser.js";
 
 const features = { brightness: true, colorTemperature: true, color: true };
 const lights = [
-  { id: "lounge", name: "Lounge", kind: "room", members: ["lamp"], features },
-  { id: "office", name: "Office", kind: "room", members: ["desk"], features },
-  { id: "lamp", name: "Lamp", kind: "device", features },
-  { id: "desk", name: "Desk lamp", kind: "device", features },
+  { id: "lounge", name: "Lounge", kind: roomKind, members: ["lamp"], features },
+  { id: "office", name: "Office", kind: roomKind, members: ["desk"], features },
+  { id: "lamp", name: "Lamp", kind: testKind, features },
+  { id: "desk", name: "Desk lamp", kind: testKind, features },
 ];
 const readings = {
   lamp: { on: true, brightness: 55, colorTemperaturePct: 50 },
@@ -65,6 +66,7 @@ export function mockLights({
 }
 
 const recentItem = {
+  camera: "entry",
   id: 1,
   kind: "object",
   label: "Dog",

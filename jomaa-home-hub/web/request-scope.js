@@ -1,57 +1,54 @@
-/** Each operation owns its current request. The scope retires all operations together. */
+/** Each operation has one slot. Remove it before notifying abort listeners. */
 export class RequestScope {
-  #active = new Set();
+  #requests = new Map();
+
+  reset() {
+    const retired = this.#requests;
+    this.#requests = new Map();
+    for (const controller of retired.values()) controller.abort();
+  }
 
   operation() {
-    let active;
-    const retire = () => {
-      const request = active;
-      active = undefined;
-      if (request) this.#active.delete(request);
-      return request;
-    };
+    const slot = Symbol();
     const begin = () => {
-      const previous = retire();
-      const next = new AbortController();
-      active = next;
-      this.#active.add(next);
+      const previous = this.#requests.get(slot);
+      const controller = new AbortController();
+      const isCurrent = () => this.#requests.get(slot) === controller;
+      this.#requests.set(slot, controller);
       previous?.abort();
       return {
-        signal: next.signal,
-        isCurrent: () => this.#active.has(next),
+        signal: controller.signal,
+        isCurrent,
         finish: () => {
-          if (active === next) retire();
+          if (isCurrent()) this.#requests.delete(slot);
         },
       };
     };
-    return {
-      begin,
-      cancel: () => retire()?.abort(),
-      /** Only the current operation may publish results, handle errors or update busy state. */
-      async run(send, accept, fail, settled) {
-        const request = begin();
-        try {
-          const value = await send(request.signal, request);
-          if (!request.isCurrent()) return;
-          const result = accept ? accept(value, request) : value;
-          return result?.then ? await result : result;
-        } catch (error) {
-          if (!request.isCurrent()) return;
-          if (!fail) throw error;
-          const result = fail(error);
-          return result?.then ? await result : result;
-        } finally {
-          const current = request.isCurrent();
-          request.finish();
-          if (current) settled?.();
-        }
-      },
+    const cancel = () => {
+      const controller = this.#requests.get(slot);
+      this.#requests.delete(slot);
+      controller?.abort();
     };
-  }
-
-  reset() {
-    const outstanding = this.#active;
-    this.#active = new Set();
-    for (const item of outstanding) item.abort();
+    async function run(send, accept, fail, settled) {
+      const request = begin();
+      try {
+        const value = await send(request.signal, request);
+        if (!request.isCurrent()) return;
+        if (!accept) return value;
+        const result = accept(value, request);
+        return result?.then ? await result : result;
+      } catch (error) {
+        if (!request.isCurrent()) return;
+        if (!fail) throw error;
+        const result = fail(error);
+        return result?.then ? await result : result;
+      } finally {
+        if (request.isCurrent()) {
+          request.finish();
+          settled?.();
+        }
+      }
+    }
+    return { begin, cancel, run };
   }
 }

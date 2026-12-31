@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cpSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { assetFiles, pageFiles, panelFiles } from "../dist/browser-assets/catalog.js";
 import { picoHeader } from "../dist/pico-wiring.js";
 
@@ -65,10 +65,4 @@ for (const extension of [".js", ".mjs"]) {
     outExtension: { ".js": extension },
     plugins: [externals],
   });
-}
-
-const production = new URL("dist/production/web/", hub);
-cpSync(new URL("production-web/", hub), production, { recursive: true });
-for (const file of [...vendor, ...generated.keys()]) {
-  copyFileSync(new URL(file, output), new URL(file, production));
 }

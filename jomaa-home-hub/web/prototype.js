@@ -16,21 +16,35 @@ export function openPrototype(storage) {
   const geometry = prototypeGeometry(model);
   const files = prototypeFiles(storage, model, geometry);
   files.load();
-  const initial = () => ({
-    selected: model.first,
-    selectedSignal: net.pwm,
-    hoveredWire: null,
-    editingWire: null,
-    moving: false,
-    start: null,
-    dragPoint: null,
-  });
-  const state = initial();
-  const editor = { model, geometry, state, change, choose, cancel, position, unmount };
+  const state = {};
+  function reset() {
+    state.selected = model.first;
+    state.selectedSignal = net.pwm;
+    state.editingWire = null;
+    $("isolate").checked = $("signal-picker").open = false;
+  }
+  reset();
+  const editor = {
+    state,
+    model,
+    geometry,
+    change,
+    choose,
+    cancel,
+    position: (part, locate) =>
+      change(() => {
+        model.position(part, locate);
+        state.selected = part.id;
+      }),
+    unmount: (part) => change(() => model.unmount(part)),
+  };
   const inspector = wireInspector(editor, on);
   const view = boardRenderer(editor, inspector);
   const stop = bindPrototypeGestures(editor, view, inspector, on, signal);
-
+  function clearGesture() {
+    state.start = state.dragPoint = state.hoveredWire = null;
+    state.moving = false;
+  }
   function change(edit, message = "") {
     if (signal.aborted) return false;
     try {
@@ -39,82 +53,57 @@ export function openPrototype(storage) {
       say(error.message, true);
       return false;
     }
+    clearGesture();
     say(message);
     files.save();
-    view.renderParts();
+    view.render();
     return true;
   }
   function cancel() {
-    state.start = state.dragPoint = state.hoveredWire = null;
-    state.moving = false;
+    clearGesture();
     say();
     view.render();
-  }
-  function position(part, point) {
-    change(() => {
-      model.position(part, point.x, point.y);
-      state.selected = part.id;
-      state.moving = false;
-    });
-  }
-  function unmount(part) {
-    change(() => {
-      model.unmount(part);
-      state.start = null;
-      state.moving = false;
-    });
   }
   function choose(point, location) {
     if (state.moving) {
       if (!location) return say("Choose a hole to place the part.", true);
-      return position(model.part(state.selected), location);
+      return editor.position(state.moving, () => location);
     }
     if (!state.start) {
-      state.selectedSignal = model.signalAt(point) ?? state.selectedSignal;
       state.start = point;
+      state.selectedSignal = model.signalAt(point) ?? state.selectedSignal;
       say();
-      view.render();
-      return;
+      return view.render();
     }
     if (pointKey(state.start) === pointKey(point)) return cancel();
-    const changed = change(() => {
+    change(() => {
       state.selectedSignal = model.connect(state.start, point, state.selectedSignal);
-      state.start = null;
     });
-    if (!changed) view.render();
   }
   function replace(load, message) {
     change(() => {
       load();
-      Object.assign(state, initial());
-      closePicker();
+      reset();
     }, message);
   }
-  function choosePosition() {
-    state.start = null;
-    state.moving = true;
+  function place() {
+    clearGesture();
+    state.moving = model.part(state.selected);
     say();
     view.render();
     $("pads").querySelector("[data-x][data-y]").focus();
   }
-  on($("move"), "click", choosePosition);
+  on($("move"), "click", place);
   on($("mount"), "click", () => {
     const part = model.part(state.selected);
-    if (!onBoard(part)) return choosePosition();
-    unmount(part);
+    if (onBoard(part)) editor.unmount(part);
+    else place();
   });
-  on($("rotate"), "click", () =>
-    change(() => {
-      model.rotate(model.part(state.selected));
-      state.start = null;
-    }),
-  );
+  on($("rotate"), "click", () => change(() => model.rotate(model.part(state.selected))));
   on($("remove"), "click", () =>
     change(() => {
       model.remove(state.selected);
-      state.start = null;
       state.selected = model.first;
-      state.moving = false;
     }),
   );
   on($("reset"), "click", () => {
@@ -129,33 +118,27 @@ export function openPrototype(storage) {
       const control = button(label);
       control.dataset.signal = id;
       control.style.setProperty("--signal", color);
-      on(control, "click", () => {
+      control.onclick = () => {
         state.selectedSignal = id;
         $("signal-picker").open = false;
         $("signal").focus();
         cancel();
-      });
+      };
       return control;
     }),
   );
   $("library").replaceChildren(
-    ...Object.entries(model.library).map(([type, { label, mountable }]) => {
-      return addPartButton(type, mountable ? label : label + " · Off board", () =>
+    ...Object.entries(model.library).map(([type, { label, mountable }]) =>
+      addPartButton(type, mountable ? label : label + " · Off board", () =>
         change(() => {
           state.selected = model.add(type, $("external").checked);
-          state.start = null;
-          state.moving = false;
         }),
-      );
-    }),
+      ),
+    ),
   );
   files.bind(on, signal, replace);
-  function closePicker() {
-    $("isolate").checked = false;
-    $("signal-picker").open = false;
-  }
-  closePicker();
-  view.renderParts();
+  clearGesture();
+  view.render();
   return () => {
     controller.abort();
     stop();

@@ -1,115 +1,98 @@
-import { $, element } from "../dom.js";
+import { revoked } from "../../../dist/health/reporter-state.js";
+import { $, element, group } from "../dom.js";
 
 const none = "—";
 const unavailable = "Unavailable";
+
 function duration(seconds) {
   if (seconds === undefined) return none;
-  const minutes = Math.floor(seconds / 60),
-    hours = Math.floor(minutes / 60),
-    days = Math.floor(hours / 24);
-  if (days > 0) return days + "d " + (hours % 24) + "h";
-  if (hours > 0) return hours + "h " + (minutes % 60) + "m";
-  return minutes > 0 ? minutes + "m" : seconds + "s";
+  if (seconds < 60) return seconds + "s";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + "m";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + "h " + (minutes % 60) + "m";
+  return Math.floor(hours / 24) + "d " + (hours % 24) + "h";
 }
 
 export function stamp(value) {
-  return value === null ? "Awaiting first report" : new Date(value).toLocaleString();
-}
-function showFacts(container, list, fields) {
-  container.hidden = false;
-  const entries = Object.entries(fields).map(([name, description]) => {
-    const group = element("div");
-    group.append(element("dt", name), element("dd", description));
-    return group;
-  });
-  list.replaceChildren(...entries);
+  if (value === null) return "Awaiting first report";
+  return new Date(value).toLocaleString();
 }
 
-function membership(device, groups, dirty, saving) {
+function fact(title, value) {
+  return group("div", "", element("dt", title), element("dd", value));
+}
+const membershipNames = (device) => fact("Groups", device.groups.join(", ") || none);
+const category = (device) => fact("Category", device.assignedType?.name || device.type);
+const capabilities = (device) => fact("Capabilities", device.capabilities.join(", ") || none);
+
+function membership({ groupIds, lightEndpoints }, groups, dirty, saving) {
   const field = $("matter-group");
-  const multiple = Object.assign(new Option("Multiple groups", "__multiple__"), { disabled: true });
-  const ids = device.groupIds;
-  const choices = [new Option("No group", "")];
-  if (ids.length > 1) choices.push(multiple);
-  const chosen = dirty ? field.value : ids.length > 1 ? multiple.value : (ids[0] ?? "");
-  field.replaceChildren(...choices, ...groups.map(({ id, name }) => new Option(name, id)));
-  field.value = chosen;
-  $("save-matter-group").disabled = field.disabled = saving || !device.lightEndpoints.length;
+  const current = dirty ? field.value : (groupIds[0] ?? "");
+  const options = [new Option("No group", "")];
+  if (groupIds.length > 1)
+    options.push(Object.assign(new Option("Multiple groups", "__multiple__"), { disabled: true }));
+  for (const { id, name } of groups) options.push(new Option(name, id));
+  field.replaceChildren(...options);
+  if (!dirty && groupIds.length > 1) field.selectedIndex = 1;
+  else field.value = current;
+  $("save-matter-group").disabled = field.disabled = saving || !lightEndpoints.length;
 }
 
 export function presentMatter(device, groups, dirty, saving) {
-  const {
-    nodeId,
-    type,
-    assignedType,
-    available,
-    lastSeen,
-    uptimeSeconds,
-    uptimeObservedAt,
-    vendor,
-    product,
-    isBridge,
-    lightEndpoints,
-    capabilities,
-  } = device;
-  showFacts($("matter-detail"), $("matter-facts"), {
-    "Matter node": nodeId,
-    "Reported type": type,
-    Category: assignedType?.name || type,
-    Connection: available ? "Connected" : "Offline",
-    "Last seen": lastSeen === null ? "Not seen yet" : stamp(lastSeen),
-    "Reported uptime": uptimeSeconds === null ? unavailable : duration(uptimeSeconds),
-    "Uptime reported": uptimeObservedAt === null ? unavailable : stamp(uptimeObservedAt),
-    Manufacturer: vendor || none,
-    Product: product || none,
-    Bridge: isBridge ? "Yes" : "No",
-    "Lights and plugs": lightEndpoints.length,
-    Groups: device.groups.join(", ") || none,
-    Capabilities: capabilities.join(", ") || none,
-  });
+  const { lastSeen, uptimeSeconds, uptimeObservedAt } = device;
+  $("matter-facts").replaceChildren(
+    fact("Matter node", device.nodeId),
+    fact("Reported type", device.type),
+    category(device),
+    fact("Connection", device.available ? "Connected" : "Offline"),
+    fact("Last seen", lastSeen === null ? "Not seen yet" : stamp(lastSeen)),
+    fact("Reported uptime", uptimeSeconds === null ? unavailable : duration(uptimeSeconds)),
+    fact("Uptime reported", uptimeObservedAt === null ? unavailable : stamp(uptimeObservedAt)),
+    fact("Manufacturer", device.vendor || none),
+    fact("Product", device.product || none),
+    fact("Bridge", device.isBridge ? "Yes" : "No"),
+    fact("Lights and plugs", device.lightEndpoints.length),
+    membershipNames(device),
+    capabilities(device),
+  );
   membership(device, groups, dirty, saving);
+  $("matter-detail").hidden = false;
 }
 
 export function presentReporter(device, dirty) {
-  const { id, status, latest, registeredAt, lastSeen, intervalSeconds, capabilities, groups } = device;
-  showFacts($("detail"), $("device-facts"), {
-    "Device ID": id,
-    Status: status,
-    Firmware: latest?.firmware || none,
-    "IP address": latest?.ip || none,
-    "First report": stamp(registeredAt),
-    "Last seen": stamp(lastSeen),
-    Uptime: duration(latest?.uptimeSeconds),
-    Signal: latest?.rssi === undefined ? none : latest.rssi + " dBm",
-    "Free heap": latest ? Math.round(latest.freeHeapBytes / 1024) + " KB" : none,
-    "Report interval": intervalSeconds + "s",
-    Capabilities: capabilities.join(", "),
-    Groups: groups.join(", ") || none,
-  });
+  const { latest, intervalSeconds } = device;
+  const signal = latest?.rssi === undefined ? none : latest.rssi + " dBm";
+  const heap = latest ? Math.round(latest.freeHeapBytes / 1024) + " KB" : none;
+  $("device-facts").replaceChildren(
+    fact("Device ID", device.id),
+    fact("Status", device.status),
+    fact("Firmware", latest?.firmware || none),
+    fact("IP address", latest?.ip || none),
+    fact("First report", stamp(device.registeredAt)),
+    fact("Last seen", stamp(device.lastSeen)),
+    fact("Uptime", duration(latest?.uptimeSeconds)),
+    fact("Signal", signal),
+    fact("Free heap", heap),
+    fact("Report interval", intervalSeconds + "s"),
+    fact("Capabilities", device.capabilities.join(", ")),
+    membershipNames(device),
+  );
   if (!dirty) $("device-interval").value = intervalSeconds;
-  $("revoke").disabled = status === "revoked";
+  $("revoke").disabled = device.status === undefined || revoked(device);
+  $("detail").hidden = false;
 }
-
-export function presentGovee({
-  id,
-  type,
-  assignedType,
-  capabilities,
-  groups,
-  statusSource,
-  status,
-  checkedAt,
-  reason,
-}) {
-  showFacts($("govee-detail"), $("govee-facts"), {
-    "Device ID": id,
-    Type: type,
-    Category: assignedType?.name || type,
-    Capabilities: capabilities.join(", ") || none,
-    Groups: groups.join(", ") || none,
-    "Status source": statusSource,
-    Connection: status,
-    Checked: stamp(checkedAt),
-    Result: reason || "Cloud connection flag received",
-  });
+export function presentGovee(device) {
+  $("govee-facts").replaceChildren(
+    fact("Device ID", device.id),
+    fact("Type", device.type),
+    category(device),
+    capabilities(device),
+    membershipNames(device),
+    fact("Status source", device.statusSource),
+    fact("Connection", device.status),
+    fact("Checked", stamp(device.checkedAt)),
+    fact("Result", device.reason || "Cloud connection flag received"),
+  );
+  $("govee-detail").hidden = false;
 }

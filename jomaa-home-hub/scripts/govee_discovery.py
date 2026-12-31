@@ -1,12 +1,24 @@
 """Discover candidate devices and extract supported light capabilities."""
 from __future__ import annotations
 
+from enum import Enum
 import json
 import os
 import urllib.error
 import urllib.request
 
 from hub_client import CLIENT, DOMAIN, Driver, HubError, NoRedirect
+
+
+class Control(Enum):
+    POWER = "powerSwitch"
+    BRIGHTNESS = "brightness"
+    COLOR = "colorRgb"
+    TEMPERATURE = "colorTemperatureK"
+
+
+def is_light(raw):
+    return raw.get("type") == "devices.types.light"
 
 
 def govee_devices(env: dict[str, str]) -> list[dict]:
@@ -36,16 +48,21 @@ def govee_devices(env: dict[str, str]) -> list[dict]:
 
 def govee_light(raw: dict, device_id: str, name: str | None) -> dict:
     """Build a config entry for a Govee light the driver can fully control."""
-    if raw.get("type") != "devices.types.light":
+    if not is_light(raw):
         raise HubError("device is not a Govee light")
     capabilities = raw.get("capabilities", [])
     if not isinstance(capabilities, list) or not all(isinstance(c, dict) for c in capabilities):
         raise HubError("Govee device has invalid capabilities")
-    instances = {c["instance"] for c in capabilities if isinstance(c.get("instance"), str)}
-    required = {"powerSwitch", "brightness", "colorRgb", "colorTemperatureK"}
-    if not required.issubset(instances):
+    controls = {}
+    for capability in capabilities:
+        try:
+            control = Control(capability.get("instance"))
+        except ValueError:
+            continue
+        controls.setdefault(control, capability)
+    if not all(control in controls for control in Control):
         raise HubError("light needs power, brightness, RGB and white temperature support")
-    temperature = next(c for c in capabilities if c.get("instance") == "colorTemperatureK")
+    temperature = controls[Control.TEMPERATURE]
     parameters = temperature.get("parameters", {})
     bounds = parameters.get("range", {}) if isinstance(parameters, dict) else {}
     if not isinstance(bounds, dict):

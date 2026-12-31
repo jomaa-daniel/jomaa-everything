@@ -12,177 +12,131 @@ import { liveCapture } from "./ui/board/capture.js";
 import { simulator } from "./ui/board/simulator.js";
 import { $, denied, notice, setText } from "./ui/board/dom.js";
 
-const client = createJsonClient();
-const session = new BoardSession(new BoardGateway(client), {
-  render,
-  notice,
-  leaveSelection,
-  enter(access) {
-    $("workspace").hidden = false;
-    $("prototype-link").hidden = !access.edit || access.requested !== null;
-    $("refresh").hidden = false;
-    view.mode();
-  },
-  enterShared() {
-    $("workspace").setAttribute("data-shared", "");
-    $("refresh").hidden = true;
-  },
-  reset() {
-    leaveSelection();
-    closeSharing();
-    selectFan(null);
-    scene.clear();
-    view.clear();
-  },
-  refreshing(busy) {
-    $("refresh").disabled = busy;
-  },
-  inventory() {
-    view.action();
-    view.inventory();
-    if (session.selection?.simulating) view.status();
-  },
-  selected() {
-    $("refresh").disabled = false;
-    setText("apply-error", "");
-    view.mode();
-    view.inventory();
-  },
-  example(drawing, display) {
-    notice("");
-    scene.clear();
-    scene.load(drawing);
-    simulation.controls(drawing.controls);
-    render();
-    if (display) $("format-layout").click();
-    $("simulator").scrollIntoView({ block: "nearest" });
-  },
-  confirmStrip(strip) {
-    observations.strip(strip);
-  },
-  beginSave() {
-    capture.stop();
-    scene.release();
-    setText("apply-error", "");
-  },
-  saveFailed(error) {
-    setText("apply-error", `Save was not confirmed: ${error.message}. Check reported connections before retrying.`);
-  },
-});
-const view = boardView(session);
-const activity = wireActivity($("wire-traces"));
-const observations = wireObservations(() => session.selection, activity);
-const capture = liveCapture(session, observations);
-const scene = new BoardCanvas(session, activity, { render, simulate: () => simulation.schedule() });
-const simulation = simulator(scene, session, observations);
-const closeSharing = setupSharing(client, simulation.snapshot);
-const selectFan = setupFanControl(
-  client,
-  devicesPath,
-  (error) => {
-    if (!denied(error)) return false;
-    session.failed(error);
-    return true;
-  },
-  observations.fan,
-);
-
-function render() {
-  const current = session.selection;
-  if (!current) return;
-  selectFan(current.fan?.id ?? null, current.catalog.pollMilliseconds);
-  if (!current.canCapture) capture.stop();
-  view.detail();
-  scene.render();
-}
-function leaveSelection() {
-  capture.stop();
-  simulation.stop();
-  observations.reset();
-  scene.release();
-  if (session.selection?.virtual) notice("");
-}
-
-$("wiring-form").onsubmit = (event) => {
-  event.preventDefault();
-  void session.save();
-};
-$("refresh").onclick = () => void session.refresh();
-$("discard").onclick = () => {
-  session.selection.discard();
-  scene.release();
-  setText("apply-error", "");
-  render();
-};
-$("retry-inspection").onclick = () => void session.inspect();
-$("open-simulator").onclick = () => {
-  if (session.pending) return;
-  const selected = session.selection;
-  if (!selected) return session.openExample();
-  if (selected.standalone || !scene.diagram) return;
-  scene.release();
-  if (selected.simulating) {
-    simulation.stop();
-    scene.stopPreview();
-    void session.refresh(true);
-  } else {
-    capture.stop();
-    selected.startSimulation();
-    scene.load();
-    simulation.controls(scene.diagram.controls);
-  }
-  view.mode();
-  render();
-};
-for (const [id, display] of [
-  ["sim-example", false],
-  ["sim-oled-example", true],
-]) {
-  $(id).onclick = () => {
-    if (!session.shared && confirm("Replace the saved simulator drawing? Physical wiring stays unchanged."))
-      session.openExample(true, display);
-  };
-}
-let leaving = false;
-document.addEventListener("click", (event) => {
-  const link = event.target.closest("a[href]");
-  if (
-    !link ||
-    link.target === "_blank" ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey ||
-    !session.selection?.unsavedChanges
-  )
-    return;
-  const destination = new URL(link.href, location.href);
-  if (destination.pathname === location.pathname && destination.search === location.search) return;
-  leaving = session.canLeave();
-  if (!leaving) event.preventDefault();
-});
-window.addEventListener("beforeunload", (event) => {
-  if (session.selection?.unsavedChanges && !leaving) {
+function protectDraft(session) {
+  let confirmed = false;
+  document.addEventListener("click", (event) => {
+    if (!session.selection?.unsavedChanges || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const link = event.target.closest("a[href]");
+    if (!link || link.target === "_blank") return;
+    const { pathname, search } = new URL(link.href, location.href);
+    if (pathname === location.pathname && search === location.search) return;
+    confirmed = session.canLeave();
+    if (!confirmed) event.preventDefault();
+  });
+  window.addEventListener("pageshow", () => {
+    confirmed = false;
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (confirmed || !session.selection?.unsavedChanges) return;
     event.preventDefault();
     event.returnValue = "";
+  });
+}
+
+function mountBoard(session) {
+  const { client } = session.gateway;
+  const activity = wireActivity($("wire-traces"));
+  const observations = wireObservations(() => session.selection, activity);
+  const capture = liveCapture(session, observations);
+  const scene = new BoardCanvas(session, activity, { render, simulate: () => simulation.schedule() });
+  const simulation = simulator(scene, session, observations);
+  const closeSharing = setupSharing(client, simulation.snapshot);
+  const selectFan = setupFanControl(
+    client,
+    devicesPath,
+    (error) => {
+      if (!denied(error)) return false;
+      session.failed(error);
+      return true;
+    },
+    observations.fan,
+  );
+  const view = boardView(session, {
+    render,
+    closeSharing,
+    confirmStrip: observations.strip,
+    leaveSelection() {
+      capture.stop();
+      simulation.stop();
+      observations.reset();
+      selectFan(null);
+      scene.clear();
+      if (session.selection?.virtual) notice("");
+    },
+    example(drawing, display) {
+      notice("");
+      scene.load(drawing);
+      simulation.controls(drawing.controls);
+      render();
+      if (display) $("format-layout").click();
+      $("simulator").scrollIntoView({ block: "nearest" });
+    },
+    beginSave() {
+      capture.stop();
+      release();
+    },
+  });
+
+  function render() {
+    const board = session.selection;
+    if (!board) return;
+    if (!board.canCapture) capture.stop();
+    selectFan(board.fan?.id ?? null, board.catalog.pollMilliseconds);
+    view.detail();
+    scene.render();
   }
-});
-window.addEventListener("pageshow", () => {
-  leaving = false;
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    capture.stop();
-    observations.reset();
+  function release() {
+    scene.release();
+    setText("apply-error", "");
   }
-  session.setVisible(!document.hidden);
-});
-bindAccess(
-  client,
-  {
-    open: (access, failed, request) => session.open(access, failed, request),
-    close: () => session.close(),
-    forget: () => session.forget(),
-    canLeave: () => !session.selection?.unsavedChanges || confirm("Discard unsaved connection changes and sign out?"),
-  },
-  $("prototype-link"),
-);
+  $("wiring-form").onsubmit = (event) => {
+    event.preventDefault();
+    void session.save();
+  };
+  $("refresh").onclick = () => session.refresh();
+  $("retry-inspection").onclick = () => session.inspect();
+  $("discard").onclick = () => {
+    release();
+    session.selection.discard();
+    render();
+  };
+  $("open-simulator").onclick = () => {
+    if (session.pending) return;
+    const board = session.selection;
+    if (!board) return session.openExample();
+    if (!scene.diagram || board.standalone) return;
+    scene.release();
+    if (board.simulating) {
+      simulation.stop();
+      scene.stopPreview();
+      void session.refresh(true);
+    } else {
+      capture.stop();
+      board.startSimulation();
+      scene.load();
+      simulation.controls(scene.diagram.controls);
+    }
+    view.mode();
+    render();
+  };
+  const replace = (display) => () => {
+    if (session.shared) return;
+    if (confirm("Replace the saved simulator drawing? Physical wiring stays unchanged."))
+      session.openExample(true, display);
+  };
+  $("sim-example").onclick = replace(false);
+  $("sim-oled-example").onclick = replace(true);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      capture.stop();
+      observations.reset();
+    }
+    session.setVisible(!document.hidden);
+  });
+  return view;
+}
+
+const client = createJsonClient();
+const session = new BoardSession(new BoardGateway(client), mountBoard);
+protectDraft(session);
+bindAccess(client, session, $("prototype-link"));

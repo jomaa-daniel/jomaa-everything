@@ -19,7 +19,7 @@ const powerOnly = { brightness: false, color: false, colorTemperature: false };
 const device = (id, features) => ({
   id,
   name: id,
-  kind: "light",
+  kind: "test",
   members: [],
   features,
 });
@@ -237,7 +237,7 @@ test("failed devices retain their previous state and others receive commands", a
 });
 
 test("each device's status settles when its own answer arrives", async () => {
-  const { deviceStatus } = await controllerModule;
+  const { deviceStatus, Status } = await controllerModule;
   const { controller, gateway } = await panel();
   const commands = Object.fromEntries(
     ["bulb", "plug", "white"].map((id) => [id, gateway.holdCommand(id)]),
@@ -245,16 +245,16 @@ test("each device's status settles when its own answer arrives", async () => {
   const sent = controller.command({ on: false });
   const status = () =>
     ["bulb", "plug", "white"].map((id) => deviceStatus(controller.state, id));
-  assert.deepEqual(status(), ["pending", "pending", "pending"]);
+  assert.deepEqual(status(), [Status.pending, Status.pending, Status.pending]);
   commands.plug.resolve({ plug: "offline" });
   await tick();
-  assert.deepEqual(status(), ["pending", "offline", "pending"]);
+  assert.deepEqual(status(), [Status.pending, Status.offline, Status.pending]);
   commands.white.resolve({});
   await tick();
-  assert.deepEqual(status(), ["pending", "offline", "off"]);
+  assert.deepEqual(status(), [Status.pending, Status.offline, Status.off]);
   commands.bulb.resolve({});
   await sent;
-  assert.deepEqual(status(), ["off", "offline", "off"]);
+  assert.deepEqual(status(), [Status.off, Status.offline, Status.off]);
 });
 
 test("one press turns a mixed room off, and the next turns it on", async () => {
@@ -460,7 +460,10 @@ test("refusal ends the session and an old error cannot expire the next session",
   await tick();
   bulb.reject(http(403, "Ask the owner for Lights access."));
   await tick();
-  assert.equal(controller.state.authentication, "signedOut");
+  assert.equal(
+    controller.state.authentication,
+    (await controllerModule).Access.signedOut,
+  );
   assert.deepEqual(controller.state.loginMessage, {
     text: "Ask the owner for Lights access.",
     error: true,
@@ -471,7 +474,10 @@ test("refusal ends the session and an old error cannot expire the next session",
   plug.reject(http(401, "expired"));
   oldRead.reject(http(401, "expired"));
   await Promise.all([sent, checking]);
-  assert.equal(controller.state.authentication, "signedIn");
+  assert.equal(
+    controller.state.authentication,
+    (await controllerModule).Access.signedIn,
+  );
   assert.equal(controller.state.session, newSession);
   assert.deepEqual(controller.state.devices, defaultObservation().devices);
 });
@@ -488,14 +494,23 @@ test("valid credentials establish a new session before an access refusal", async
   const access = deferred();
   gateway.nextTargets = access;
   const signedIn = controller.signIn({ password: "test" });
-  assert.equal(controller.state.authentication, "signingIn");
+  assert.equal(
+    controller.state.authentication,
+    (await controllerModule).Access.signingIn,
+  );
   assert.equal(await controller.signIn({ password: "second" }), false);
   login.resolve();
   await tick();
-  assert.equal(controller.state.authentication, "signedIn");
+  assert.equal(
+    controller.state.authentication,
+    (await controllerModule).Access.signedIn,
+  );
   access.reject(http(403, "Lights access is required."));
   assert.equal(await signedIn, false);
-  assert.equal(controller.state.authentication, "signedOut");
+  assert.equal(
+    controller.state.authentication,
+    (await controllerModule).Access.signedOut,
+  );
   assert.equal(
     controller.state.loginMessage.text,
     "Lights access is required.",
@@ -518,7 +533,10 @@ test("expiry clears a queued action and releases a selection waiting on an unres
     await Promise.race([selected.then(() => true), tick().then(() => false)]),
     true,
   );
-  assert.equal(controller.state.authentication, "signedOut");
+  assert.equal(
+    controller.state.authentication,
+    (await controllerModule).Access.signedOut,
+  );
   assert.equal(controller.state.loading, false);
   assert.equal(controller.state.busy, false);
   assert.equal(nextRoom.signal, undefined);
@@ -628,6 +646,8 @@ test("Lights refuses an unknown driver, ambiguous ID or invalid room before issu
   const { createLightsGateway } = await gatewayModule;
   const cases = [
     [{ ...targets[0], kind: "unrecognized" }],
+    [{ ...targets[0], kind: "light" }],
+    [{ ...targets[0], kind: "device" }],
     [targets[0], targets[0]],
     [room("orphan", ["missing"])],
     [room("cycle", ["other"]), room("other", ["cycle"])],
@@ -663,4 +683,76 @@ test("a server refusal keeps its supplied message even if it matches the client 
     );
     assert.equal(controller.state.loginMessage.error, !!detail);
   }
+});
+
+test("a room membership change drops the prior devices before a delayed power toggle", async () => {
+  const { controller, gateway } = await panel();
+  gateway.inventory = [targets[1], room("room", ["plug"])];
+  const read = gateway.holdRead("room");
+  const refresh = controller.refresh(true);
+  await tick();
+  assert.equal(controller.state.devices, null);
+  controller.togglePower();
+  assert.deepEqual(gateway.calls, []);
+  read.resolve(observation({ plug: light(false) }));
+  await refresh;
+  assert.deepEqual(gateway.calls, [command("plug", { on: true })]);
+});
+
+test("a different room's observation cannot change the selected room's power decision", async () => {
+  const { controller, gateway } = await panel();
+  gateway.observations.set(
+    "nested",
+    observation({ plug: light(false), white: light(false), bulb: light(true) }),
+  );
+  await controller.select(["nested"]);
+  assert.equal(Object.hasOwn(controller.state.devices, "bulb"), false);
+  await controller.togglePower();
+  assert.deepEqual(
+    gateway.calls,
+    ["plug", "white"].map((id) => command(id, { on: true })),
+  );
+});
+
+test("Lights accepts the hub inventory for individual lights and rooms", async () => {
+  const { parseTargets } = await import("./decoders.mjs");
+  const { testKind, Driver } =
+    await import("../../jomaa-home-hub/dist/lights/protocol.js");
+  const config = JSON.parse(
+    readFileSync(
+      join(__dirname, "../../jomaa-home-hub/config.example.json"),
+      "utf8",
+    ),
+  );
+  const { Hub } = await import("../../jomaa-home-hub/dist/hub.js");
+  const { GoveeLight } = await import("../../jomaa-home-hub/dist/govee.js");
+  const { Group } = await import("../../jomaa-home-hub/dist/group.js");
+  for (const kind of [testKind, Driver.Govee]) {
+    const light = new GoveeLight(
+      undefined,
+      config.devices.find((device) => device.driver === Driver.Govee),
+    );
+    const hub = new Hub();
+    hub.addDevice(kind, light);
+    hub.addRoom(new Group("gallery", "Gallery", [light]));
+    const targets = hub.list();
+    const parsed = parseTargets({ targets });
+    assert.deepEqual(
+      parsed.map((item) => item.id),
+      targets.map((item) => item.id),
+    );
+    assert.deepEqual(parsed[1].members, [light.id]);
+  }
+});
+
+test("the haptic setting is documented and a positive integer", () => {
+  const config = JSON.parse(
+    readFileSync(join(__dirname, "haptics.json"), "utf8"),
+  );
+  const documentation = readFileSync(join(__dirname, "haptics.md"), "utf8");
+  assert.deepEqual(Object.keys(config), ["tapMilliseconds"]);
+  assert.ok(
+    Number.isSafeInteger(config.tapMilliseconds) && config.tapMilliseconds > 0,
+  );
+  assert.ok(documentation.includes("`tapMilliseconds`"));
 });

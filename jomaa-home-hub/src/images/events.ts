@@ -1,6 +1,16 @@
-import { Fields, isObject } from "../json.js";
+import { Fields } from "../json.js";
 import { isWifiTransport } from "../pico-pins.js";
-import { oneOf, runStatuses, checkStatuses, reportedStatuses, resultStatuses, type ImageRun } from "./types.js";
+import {
+  ImageStatus,
+  bootIdFormat,
+  terminal,
+  runStatuses,
+  checkStatuses,
+  reportedStatuses,
+  resultStatuses,
+  type ImageCheck,
+  type ImageRun,
+} from "./types.js";
 
 class EventData extends Fields {
   constructor(
@@ -15,67 +25,120 @@ class EventData extends Fields {
   text(key: string) {
     return this.string(key) ?? this.fail();
   }
-  timestamp(key: string) {
-    return this.int(key) ?? this.fail();
-  }
   status<T extends string>(choices: readonly T[]) {
     const value = this.string("status");
-    return oneOf(choices, value) ? value : this.fail();
+    return choices.find((choice) => choice === value) ?? this.fail();
   }
   check<T extends string>(choices: readonly T[]) {
-    const feature = this.text("feature"),
-      message = this.text("message");
-    return { feature, status: this.status(choices), message, evidence: this.value("evidence") };
+    this.exact("feature", "status", "message", "evidence");
+    const result = { feature: this.text("feature"), message: this.text("message"), status: this.status(choices) };
+    const raw = this.value("evidence");
+    if (result.status !== ImageStatus.Passed) {
+      if (raw !== null) this.fail();
+      return { ...result, evidence: null };
+    }
+    const evidence = new Fields(raw, "installed startup").exact("bootId");
+    const bootId = evidence.string("bootId");
+    if (!bootId || !bootIdFormat.test(bootId)) this.fail();
+    return { ...result, evidence: { bootId } };
   }
-  storedCheck() {
-    const check = this.check(checkStatuses);
-    const { evidence } = check;
-    if (evidence !== null && !isObject(evidence)) this.fail();
-    return { ...check, evidence };
+  summary() {
+    const seen = new Set<string>();
+    for (const feature of this.list("features")) {
+      if (typeof feature !== "string" || !feature || seen.has(feature)) this.fail();
+      seen.add(feature);
+    }
+    if (!seen.size) this.fail();
+    return {
+      id: this.text("id"),
+      createdAt: this.int("createdAt") ?? this.fail(),
+      status: this.status(runStatuses),
+      features: [...seen],
+    };
+  }
+  runtimeTargetId() {
+    const id = this.string("runtimeTargetId");
+    if (id !== null && !/^runtime-[a-f0-9]+$/.test(id)) this.fail();
+    return id;
   }
 }
 
-const Output = { Stage: "stage", Check: "check", Result: "result" } as const;
+export enum Output {
+  Stage = "stage",
+  Check = "check",
+  Result = "result",
+}
 export function imageEvent(value: unknown) {
   const data = new EventData(value, "imaging event");
-  switch (data.string("type")) {
-    case Output.Check: {
-      data.exact("type", "check");
-      const item = new EventData(data.value("check"), "check event").exact("feature", "status", "message", "evidence");
-      return { type: Output.Check, ...item.check(reportedStatuses) } as const;
+  const type = data.string("type");
+  if (type === Output.Check) {
+    const raw = data.exact("type", "check").value("check");
+    const check = new EventData(raw, "check event").check(reportedStatuses);
+    return { type, ...check } as const;
+  }
+  if (type === Output.Result) {
+    data.exact("type", "status", "message");
+    return { type, status: data.status(resultStatuses), message: data.text("message") } as const;
+  }
+  if (type !== Output.Stage) return data.fail();
+  data.exact("type", "stage", "message", "runtimeTargetId");
+  return {
+    type,
+    stage: data.text("stage"),
+    message: data.text("message"),
+    runtimeTargetId: data.runtimeTargetId(),
+  } as const;
+}
+
+export function imageSummary(value: unknown) {
+  return new EventData(value, "imaging summary").summary();
+}
+
+export function verifyStartup(checks: ImageCheck[], status: ImageRun["status"]) {
+  let startup: string | undefined;
+  for (const { status: result, evidence } of checks) {
+    if (status === ImageStatus.Queued && result !== ImageStatus.Pending) throw new Error("Invalid queued check");
+    if (terminal(status) && !terminal(result)) throw new Error("Unfinished check in completed image");
+    if (status === ImageStatus.Passed && result !== ImageStatus.Passed)
+      throw new Error("Selected functions did not pass verification");
+    if (evidence) {
+      startup ??= evidence.bootId;
+      if (startup !== evidence.bootId) throw new Error("Inconsistent boot IDs from installed startup");
     }
-    case Output.Stage: {
-      data.exact("type", "stage", "message", "runtimeTargetId");
-      const runtimeTargetId = data.string("runtimeTargetId");
-      if (runtimeTargetId !== null && !/^runtime-[a-f0-9]+$/.test(runtimeTargetId))
-        throw new Error("Invalid stage event");
-      return { type: Output.Stage, runtimeTargetId, stage: data.text("stage"), message: data.text("message") } as const;
-    }
-    case Output.Result:
-      data.exact("type", "status", "message");
-      return { type: Output.Result, status: data.status(resultStatuses), message: data.text("message") } as const;
-    default:
-      return data.fail();
   }
 }
 
-export function storedRun(value: unknown): ImageRun {
-  const data = new EventData(value, "stored imaging run");
+export function imageRun(value: unknown): ImageRun {
+  const data = new EventData(value, "imaging run");
+  const summary = data.summary();
+  data.exact(
+    ...Object.keys(summary),
+    "targetId",
+    "runtimeTargetId",
+    "checks",
+    "wifiTransport",
+    "message",
+    "stage",
+    "updatedAt",
+  );
   const wifiTransport = data.string("wifiTransport");
   if (wifiTransport !== null && !isWifiTransport(wifiTransport)) return data.fail();
-  const features = data.list("features").map((id) => (typeof id === "string" ? id : data.fail()));
-  const checks = data.list("checks").map((item) => new EventData(item, "stored image check").storedCheck());
+  const raw = data.list("checks");
+  if (raw.length !== summary.features.length) data.fail();
+  const checks = raw.map((row, index) => {
+    const check = new EventData(row, "image check").check(checkStatuses);
+    if (check.feature !== summary.features[index]) data.fail();
+    return check;
+  });
+  verifyStartup(checks, summary.status);
   return {
-    id: data.text("id"),
+    ...summary,
     targetId: data.text("targetId"),
-    features,
     checks,
     wifiTransport,
-    runtimeTargetId: data.string("runtimeTargetId"),
-    status: data.status(runStatuses),
+    runtimeTargetId: data.runtimeTargetId(),
     message: data.text("message"),
     stage: data.text("stage"),
-    createdAt: data.timestamp("createdAt"),
-    updatedAt: data.timestamp("updatedAt"),
+    updatedAt: data.int("updatedAt") ?? data.fail(),
   };
 }

@@ -243,3 +243,19 @@ test("Matter group membership uses configured endpoints and includes nested room
   assert.deepEqual(hub.groupsForMatter(4), ["Bedroom", "Home"]);
   assert.deepEqual(hub.groupsForMatter(99), []);
 });
+
+test("a matching observation is stale when a newer command arrived during the read", async () => {
+  const bulb = new Bulb("b", state(true, 50));
+  const hub = room(bulb);
+  bulb.onState = async () => {
+    await hub.command("b", { ...noChange, brightness: 90 }, "phone", 2, signal);
+  };
+  const result = await hub.sync(
+    "living-room",
+    { ...checkNothing, clientId: "phone", revision: 1, brightness: 50 },
+    signal,
+  );
+  assert.equal(result.stale, true);
+  assert.equal(result.synchronized, false);
+  assert.equal(bulb.current.brightness, 90);
+});

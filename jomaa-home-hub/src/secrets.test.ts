@@ -92,6 +92,7 @@ const noMatter: MatterAdmin = {
 
 /** A fake GitHub API with one push run of the deploy workflow on main. */
 class FakeGitHub {
+  id = 42;
   attempt = 1;
   status = "completed";
   conclusion: string | null = "success";
@@ -110,7 +111,7 @@ class FakeGitHub {
     const base = `/repos/${deploySettings.repo}/actions`;
     const workflow = deploySettings.workflow.split("/").at(-1) ?? "";
     const run = () => ({
-      id: 42,
+      id: this.id,
       html_url: "https://example.test/runs/42",
       run_attempt: this.attempt,
       status: this.status,
@@ -196,10 +197,14 @@ async function call(
 test("saving writes the link's target atomically, keeps the link and the mode", async () => {
   const { root, checkout } = release();
   const secrets = envFiles(root);
-  await secrets.save("app/.env", [
-    { key: "HUB_SECRET", value: "changed" },
-    { key: "ADDED", value: "new" },
-  ]);
+  await secrets.save(
+    "app/.env",
+    [
+      { key: "HUB_SECRET", value: "changed" },
+      { key: "ADDED", value: "new" },
+    ],
+    () => {},
+  );
   assert.ok(lstatSync(join(root, "app/.env")).isSymbolicLink(), "the release keeps its symlink");
   assert.equal(statSync(join(checkout, "app/.env")).mode & 0o777, 0o600);
   assert.equal(
@@ -208,7 +213,7 @@ test("saving writes the link's target atomically, keeps the link and the mode", 
   );
   assert.deepEqual(readdirSync(join(checkout, "app")), [".env"], "no temporary file is left behind");
   chmodSync(join(checkout, "net/.env"), 0o640);
-  await secrets.save("net/.env", [{ key: "TAILSCALE_API_KEY", value: "other" }]);
+  await secrets.save("net/.env", [{ key: "TAILSCALE_API_KEY", value: "other" }], () => {});
   assert.equal(statSync(join(checkout, "net/.env")).mode & 0o777, 0o640, "the target's own mode is kept");
 });
 
@@ -218,7 +223,11 @@ test("only listed files can be read or written", async () => {
   const refused = (err: unknown) => err instanceof SecretsError && err.status === 400;
   for (const file of ["unlisted.env", "../checkout/unlisted.env", "app/../unlisted.env", "/etc/passwd", ""]) {
     await assert.rejects(secrets.reveal(file, "OTHER"), refused, file);
-    await assert.rejects(secrets.save(file, [{ key: "OTHER", value: "x" }]), refused, file);
+    await assert.rejects(
+      secrets.save(file, [{ key: "OTHER", value: "x" }], () => {}),
+      refused,
+      file,
+    );
   }
   assert.equal(readFileSync(join(checkout, "unlisted.env"), "utf8"), "OTHER=not-editable\n");
   assert.deepEqual(
@@ -375,6 +384,14 @@ test("redeploy reruns the latest push run on main and reports its status", async
   assert.equal((await call(env, env.owner, "GET", "/api/secrets/redeploy/0")).status, 400);
   assert.equal((await call(env, env.owner, "GET", "/api/secrets/redeploy/7")).status, 502, "GitHub's 404 is a 502");
 
+  env.fake.id = 43;
+  const unrelated = await call(env, env.owner, "GET", "/api/secrets/redeploy/42");
+  assert.equal(unrelated.status, 502);
+  assert.equal(unrelated.body.bool("retryable"), false);
+  env.fake.id = 42;
+  env.fake.attempt = 0;
+  assert.equal((await call(env, env.owner, "POST", "/api/secrets/redeploy", { password: ownerPassword })).status, 502);
+  assert.equal(env.fake.reruns, 1, "invalid attempts cannot trigger another rerun");
   env.fake.runs = false;
   const none = await call(env, env.owner, "POST", "/api/secrets/redeploy", { password: ownerPassword });
   assert.equal(none.status, 404);
@@ -437,4 +454,174 @@ test("the page is public on the hub and the jomaa.org route leaves out the page 
     });
     assert.equal(response.status, api ? 403 : 200, `${method} ${path}: pages are public, the API is owner-only`);
   }
+});
+
+test("an unrecognized or contradictory run cannot start a deployment", async () => {
+  const env = await setup();
+  for (const [status, conclusion] of [
+    ["unknown", null],
+    ["completed", null],
+    ["completed", "unsupported"],
+    ["queued", "success"],
+  ] as const) {
+    env.fake.status = status;
+    env.fake.conclusion = conclusion;
+    assert.equal(
+      (await call(env, env.owner, "POST", "/api/secrets/redeploy", { password: ownerPassword })).status,
+      502,
+    );
+  }
+  assert.equal(env.fake.reruns, 0);
+});
+
+test("concurrent sessions serialize edits to one environment file and report the same refusals", async (t) => {
+  const { Lifetime } = await import("./startup/lifetime.js");
+  const { parseCli } = await import("./cli.js");
+  const { startMatter } = await import("./startup/matter.js");
+  const { HealthStore } = await import("./health/store.js");
+  const { Organization } = await import("./organization.js");
+  const { fileURLToPath } = await import("node:url");
+  const life = new Lifetime();
+  t.after(() => life.stop());
+  const options = parseCli([
+    "--no-matter",
+    "--config",
+    fileURLToPath(new URL("../config.example.json", import.meta.url)),
+  ]);
+  assert.ok(options);
+  const { root, checkout } = release();
+  const files = envFiles(root);
+  const log = newLog({}, () => {});
+  const matter = await startMatter(options, log);
+  life.defer(() => matter.stop());
+  const health = life.own(new HealthStore(":memory:"));
+  const org = life.own(new Organization(":memory:"));
+  const api = new Api(
+    new Hub(),
+    matter,
+    ownerPassword,
+    life.own(new Accounts(":memory:")),
+    life.own(new Clicks(":memory:")),
+    log,
+    {
+      health,
+      organization: org,
+      picos: null,
+      layoutPath: null,
+      secrets: {
+        files,
+        cli: new GitHubCli(gh.missing, 5000),
+        workflow: new DeployWorkflow({
+          api: "https://example.test",
+          repo: "test/test",
+          workflow: "test.yml",
+          timeoutMs: 5000,
+        }),
+      },
+    },
+  );
+  const connect = async (handle: typeof api.handle) => {
+    const url = await serve(handle);
+    const login = await fetch(url + "/api/login", {
+      method: "POST",
+      body: JSON.stringify({ password: ownerPassword }),
+    });
+    assert.equal(login.status, 200);
+    const token = new Fields(parseJson(await login.text()), "login").string("token");
+    assert.ok(token);
+    const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+    const save = (key: string, value: string) =>
+      fetch(url + "/api/secrets", {
+        method: "PUT",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ password: ownerPassword, file: "app/.env", changes: [{ key, value }] }),
+      });
+    return {
+      save,
+      reveal: () =>
+        fetch(url + "/api/secrets/reveal", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ password: ownerPassword, file: "app/.env", key: "HUB_SECRET" }),
+        }),
+      logout: () => fetch(url + "/api/logout", { method: "POST", headers }),
+    };
+  };
+  const firstSession = await connect(api.handle);
+  const secondSession = await connect(api.handle);
+  for (const { save } of [firstSession, secondSession]) {
+    const rejected = await save("BAD", "broken\nvalue");
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(await rejected.json(), { error: "BAD: values may not contain line breaks" });
+  }
+  const saved = await Promise.all([firstSession.save("FIRST", "one"), secondSession.save("SECOND", "two")]);
+  for (const response of saved) assert.equal(response.status, 200, await response.text());
+  const contents = readFileSync(join(checkout, "app/.env"), "utf8");
+  assert.match(contents, /^FIRST=one$/m);
+  assert.match(contents, /^SECOND=two$/m);
+  const reveal = files.reveal.bind(files);
+  for (const host of [firstSession, secondSession]) {
+    files.reveal = async (file, key) => {
+      const value = await reveal(file, key);
+      assert.equal((await host.logout()).status, 200);
+      return value;
+    };
+    const refused = await host.reveal();
+    assert.equal(refused.status, 401);
+    assert.ok(!(await refused.text()).includes(hubSecret));
+  }
+});
+
+test("a queued save and a prepared replacement both stop when the owner loses access", async () => {
+  const { root, checkout } = release();
+  const files = envFiles(root);
+  const target = "app/.env";
+  const folder = join(checkout, "app");
+  const revoked = new SecretsError(403, "Access changed");
+  const reject = () => {
+    throw revoked;
+  };
+  const first = files.save(target, [{ key: "FIRST", value: "saved" }], () => {});
+  const waiting = files.save(target, [{ key: "SECOND", value: "blocked" }], reject);
+  await Promise.all([first, assert.rejects(waiting, revoked)]);
+  const previous = readFileSync(join(checkout, target), "utf8");
+  assert.match(previous, /^FIRST=saved$/m);
+  assert.doesNotMatch(previous, /SECOND/);
+  await assert.rejects(
+    files.save(target, [{ key: "THIRD", value: "blocked" }], () => {
+      const draft = readdirSync(folder).find((name) => name.endsWith(".tmp"));
+      if (draft && statSync(join(folder, draft)).size > 0) reject();
+    }),
+    revoked,
+  );
+  assert.equal(readFileSync(join(checkout, target), "utf8"), previous);
+  assert.deepEqual(readdirSync(folder), [".env"]);
+  await files.save(target, [{ key: "FOURTH", value: "saved" }], () => {});
+  assert.equal(await files.reveal(target, "FOURTH"), "saved");
+});
+
+test("the hub refuses to rerun a workflow after access ends during token lookup or run discovery", async () => {
+  const github = new FakeGitHub();
+  const workflow = new DeployWorkflow({
+    api: await serve(github.handle),
+    repo: deploySettings.repo,
+    workflow: deploySettings.workflow,
+    timeoutMs: 5000,
+  });
+  const denied = new SecretsError(403, "Expired");
+  await assert.rejects(
+    workflow.rerunLatest(deployToken, () => {
+      throw denied;
+    }),
+    denied,
+  );
+  assert.deepEqual(github.queries, []);
+  await assert.rejects(
+    workflow.rerunLatest(deployToken, () => {
+      if (github.queries.length) throw denied;
+    }),
+    denied,
+  );
+  assert.equal(github.queries.length, 1);
+  assert.equal(github.reruns, 0);
 });

@@ -100,7 +100,7 @@ test("a rejected jumper or footprint leaves the board and its assignments unchan
   const location = terminalPosition(sensor, board.library.sensor.pins[0], board.library);
   assert.throws(() => board.connect(fan.to, fan.from, net.pwm), /already connected/);
   assert.throws(() => board.connect(fan.to, ground.to, net.ground), /Different signals/);
-  assert.throws(() => board.position(sensor, 0, 0), /overlap/);
+  assert.throws(() => board.position(sensor, () => ({ x: 0, y: 0 })), /overlap/);
   assert.deepEqual(board.drawing, saved);
   assert.equal(board.signalAt(fan.to), net.pwm);
   assert.equal(board.signalAt(ground.to), net.ground);
@@ -110,4 +110,53 @@ test("a rejected jumper or footprint leaves the board and its assignments unchan
   assert.equal(board.atHole(location)?.terminal, undefined);
   board.replace(saved);
   assert.equal(board.atHole(location).terminal.id, board.library.sensor.pins[0].id);
+});
+
+test("imported jumpers follow the same pad and signal rules as interactive wiring", () => {
+  const board = new PrototypeBoard(config, picoHeader, { ...components, ...picoParts });
+  const saved = board.drawing;
+  const first = saved.wires[0];
+  for (const invalid of [
+    { ...first, id: "extra", from: first.to, to: first.from },
+    { ...first, from: { ...first.from, ...first.to } },
+    { ...first, signal: [first.signal] },
+    { ...first, signal: "unknown" },
+    { ...first, id: "" },
+  ]) {
+    const wires = invalid.id === "extra" ? [...saved.wires, invalid] : [invalid];
+    assert.throws(() => board.replace({ ...saved, wires }));
+    assert.equal(board.drawing, saved);
+  }
+  for (const type of [["sensor"], "unknown"]) {
+    assert.throws(() => board.replace({ parts: [{ id: "test", type }], wires: [] }));
+    assert.equal(board.drawing, saved);
+  }
+  board.replace(structuredClone(saved));
+  assert.deepEqual(board.drawing, saved);
+});
+
+test("a pending prototype move cannot overwrite the replacement board", () => {
+  const board = new PrototypeBoard(config, picoHeader, { ...components, ...picoParts });
+  const sensor = board.part("sensor");
+  board.reset();
+  const current = board.drawing;
+  assert.throws(() => board.unmount(sensor));
+  assert.equal(board.drawing, current);
+});
+
+test("restored parts obey the wire menu's insertion rules", async () => {
+  const { validPart, rail } = await import("./circuit.js");
+  const base = { id: "part-123", kind: "parallel" };
+  assert.ok(validPart({ ...base, rail: rail.sda, signal: rail.sda }));
+  assert.ok(validPart({ ...base, rail: rail.external, kind: "buck" }));
+  for (const item of [
+    base,
+    { ...base, rail: "unknown" },
+    { ...base, rail: rail.tach, signal: rail.tach },
+    { ...base, rail: rail.sda, signal: rail.scl },
+    { ...base, rail: rail.sda, kind: "buck" },
+    { ...base, rail: rail.sda, kind: ["series"] },
+    { ...base, rail: rail.sda, id: [base.id] },
+  ])
+    assert.equal(validPart(item), false);
 });

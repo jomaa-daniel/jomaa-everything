@@ -23,21 +23,19 @@ const noMatter: MatterService = {
   stop: () => Promise.resolve(),
 };
 
-export async function startMatter(cliOptions: CliOptions, log: Log): Promise<MatterService> {
-  if (!cliOptions.matter) {
+export async function startMatter(options: CliOptions, log: Log): Promise<MatterService> {
+  if (!options.matter) {
     log.info("running without Matter (--no-matter)", {});
     return noMatter;
   }
-  // Loaded only when wanted: matter.js sets up its runtime as soon as it loads.
-  const { Matter } = cliOptions.splitHosts
-    ? await import("../production/matter/controller.js")
-    : await import("../matter/controller.js");
-  const controller = new Matter({
-    storagePath: cliOptions.matterStorage,
-    bluetoothAdapter: cliOptions.bluetoothAdapter,
+  const settings = {
+    storagePath: options.matterStorage,
+    bluetoothAdapter: options.bluetoothAdapter,
     log: log.with({ component: "matter" }),
-  });
-  // The API answers while the controller starts; Matter calls get a 503 until it's ready.
-  void controller.run();
-  return controller;
+  };
+  // Importing the controller initializes matter.js.
+  const { Matter } = await import("../matter/controller.js");
+  const service = new Matter(settings);
+  void service.run();
+  return service;
 }

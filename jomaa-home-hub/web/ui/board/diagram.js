@@ -1,35 +1,32 @@
-import { readPart } from "./storage.js";
-import { components } from "/manage/circuit.js";
+import { validPart } from "/manage/circuit.js";
 import { wiringParts } from "/debug/pico-pins.js";
-
 import { virtualGroups } from "./board.js";
 
 export class Diagram {
-  power = {};
-  positions = {};
-  settings = {};
   items = [];
+  power = {};
+  settings = {};
+  positions = {};
+
   constructor(saved) {
-    this.outputs = { pwm: saved?.outputs?.pwm ?? {}, screens: saved?.outputs?.screens ?? {} };
-    this.controls = saved?.controls;
-    this.grid = saved?.grid;
+    const { outputs, controls, grid } = saved ?? {};
+    this.outputs = { pwm: outputs?.pwm ?? {}, screens: outputs?.screens ?? {} };
+    this.controls = controls;
+    this.grid = grid;
   }
   add(item) {
-    if (!readPart(item, components) || this.items.some((other) => other.id === item.id)) return false;
+    if (!validPart(item) || this.items.some((existing) => existing.id === item.id)) return false;
     this.items.push(item);
     return true;
   }
   remove(id, inputs, outputs) {
+    this.items = this.items.filter((part) => part.id !== id);
+    for (const store of [this.settings, this.positions, this.grid, this.outputs.screens]) delete store?.[id];
     for (const [port, source] of Object.entries(this.power))
-      if (inputs.has(port) || outputs.has(source)) delete this.power[port];
-    delete this.positions[id];
-    delete this.grid?.[id];
-    delete this.settings[id];
-    delete this.outputs.screens[id];
-    this.items = this.items.filter((item) => item.id !== id);
+      if (inputs.has(port) || outputs.has(source)) this.disconnect(port);
   }
   connect(port, source) {
-    for (const key of Object.keys(this.power)) if (this.power[key] === source) delete this.power[key];
+    for (const [input, output] of Object.entries(this.power)) if (output === source) this.disconnect(input);
     this.power[port] = source;
   }
   disconnect(port) {
@@ -38,30 +35,36 @@ export class Diagram {
   resetButton() {
     delete this.controls?.buttonClicks;
   }
-  clickButton() {
-    this.controls = { ...this.controls, buttonClicks: ((this.controls?.buttonClicks ?? 0) % 2) + 1 };
-  }
   resetSwitch() {
     delete this.controls?.encoderClicks;
   }
+  clickButton() {
+    const controls = (this.controls ??= {});
+    controls.buttonClicks = controls.buttonClicks === 1 ? 2 : 1;
+  }
   clickSwitch(limit) {
-    const count = this.controls?.encoderClicks ?? 0;
-    if (count < limit) this.controls = { ...this.controls, encoderClicks: count + 1 };
+    const controls = (this.controls ??= {});
+    const clicks = controls.encoderClicks ?? 0;
+    if (clicks < limit) controls.encoderClicks = clicks + 1;
   }
   rotate(turn, limit) {
+    const controls = (this.controls ??= {});
     if (!turn) this.resetSwitch();
-    const next = (this.controls?.encoderSteps ?? 0) + turn;
-    this.controls = { ...this.controls, encoderSteps: turn ? Math.max(-limit, Math.min(limit, next)) : 0 };
+    const steps = turn ? (controls.encoderSteps ?? 0) + turn : 0;
+    controls.encoderSteps = Math.max(-limit, Math.min(limit, steps));
   }
   physicalPower(selection, ports) {
-    const power = { ...this.power };
-    if (!selection.hasBoardWiring) return power;
-    for (const group of virtualGroups)
-      if (selection.virtualPart(wiringParts[group])) for (const port of ports(group)) delete power[port];
-    return power;
+    const keep = { ...this.power };
+    if (selection.hasBoardWiring) {
+      const temporary = virtualGroups.filter((group) => selection.virtualPart(wiringParts[group]));
+      for (const input of temporary.flatMap(ports)) delete keep[input];
+    }
+    return keep;
   }
   snapshot(selection, ports) {
-    if (selection.standalone || selection.virtualDrawing) return { ...this, wiring: selection.wiring };
-    return { ...this, power: this.physicalPower(selection, ports) };
+    const saved = { ...this };
+    if (selection.standalone || selection.virtualDrawing) saved.wiring = selection.wiring;
+    else saved.power = this.physicalPower(selection, ports);
+    return saved;
   }
 }

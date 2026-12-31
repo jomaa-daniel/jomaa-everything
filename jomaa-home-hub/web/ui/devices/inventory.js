@@ -1,238 +1,269 @@
-import { $, element, restoreFocus, action } from "../dom.js";
-import { assign } from "./actions.js";
+import { $, element, restoreFocus, action, group } from "../dom.js";
 import { panels } from "./workspace.js";
 import { deviceCount } from "./labels.js";
-export function inventoryView({ controller, workspace, health, setBusy, update, showTab, emptyFilter }) {
-  const filters = Object.keys(workspace.filters).map((field) => ({ field, control: $(field + "-filter") }));
-  const filtered = () => Object.values(workspace.filters).some((value) => value !== null);
-  function renderFilters() {
-    const choices = controller.catalog.filterChoices();
-    for (const { field, control } of filters) {
-      const selected = workspace.filters[field];
-      const empty = control === $("group-filter") ? "No group" : "Not reported";
-      const distinct = new Set(choices[field]);
-      const values = [null, ...Array.from(distinct).sort()];
-      if (selected !== null && !distinct.has(selected)) values.push(selected);
-      const changed =
-        values.length !== control.options.length ||
-        values.some((item, index) => JSON.stringify(item) !== control.options[index].value);
-      if (changed) {
-        const options = values.map(
-          (value) => new Option(value === null ? "All" : value === emptyFilter ? empty : value, JSON.stringify(value)),
-        );
-        control.replaceChildren(...options);
-      }
-      control.value = JSON.stringify(selected);
-    }
-    $("status-filter-field").hidden = !controller.access.health;
-    const counts = controller.catalog.statusCounts();
-    const status = $("device-summary");
-    status.hidden = !controller.access.health || counts.size === 0;
-    status.textContent = Array.from(counts, ([label, count]) => count + " " + label).join(" · ");
-    $("clear-filters").hidden = !filtered();
-  }
 
-  function groupOptions(device) {
-    const { groups } = controller.catalog;
-    if (!groups.length) {
-      const button = element("button", "+ Create a group", "quiet");
-      button.onclick = () => {
-        showTab(panels.groups);
-        $("group-name").focus();
-      };
-      return [button];
-    }
-    return groups.map(({ id, name }) => {
-      const label = element("label", undefined, "group-option");
-      const input = Object.assign(element("input"), {
-        type: "checkbox",
-        id: device.key + ":group:" + id,
-        value: id,
-        checked: device.groupIds.includes(id),
-        onchange: saveAssignment,
-      });
-      label.append(input, element("span", name));
-      return label;
-    });
+function assignments(device, { controller, workspace, showTab, update }) {
+  const groups = controller.catalog.groups;
+  if (!groups.length) {
+    const add = element("button", "+ Create a group", "quiet");
+    add.onclick = () => {
+      showTab(panels.groups);
+      $("group-name").focus();
+    };
+    return [add];
   }
-  function renderEditor() {
-    const device = workspace.device;
+  const inputs = groups.map((item) =>
+    Object.assign(element("input"), {
+      type: "checkbox",
+      value: item.id,
+      id: device.key + ":group:" + item.id,
+      checked: device.groupIds.includes(item.id),
+      onchange() {
+        const change = workspace.assignment(
+          device,
+          groups.filter((_, i) => inputs[i].checked),
+        );
+        if (change) void update(change);
+      },
+    }),
+  );
+  return groups.map((item, index) => group("label", "group-option", inputs[index], element("span", item.name)));
+}
+
+function bindEditor(options, focusRow) {
+  const { workspace, controller, health, update, setBusy } = options;
+  const title = $("selected-name"),
+    field = $("device-name"),
+    rename = $("edit-device-name"),
+    form = $("device-rename");
+  function render() {
+    const { device, editorOpen, canRename, renaming } = workspace;
+    $("device-workspace").classList.toggle("editor-open", !!device && editorOpen);
     $("device-editor").hidden = !device;
-    $("device-workspace").classList.toggle("editor-open", workspace.editorOpen && !!device);
-    if (!device) {
-      health.select(null);
-      return;
-    }
-    $("selected-name").textContent = device.name;
+    if (!device) return health.select(null);
+    const editing = canRename && renaming?.key === device.key;
+    title.textContent = device.name;
+    title.hidden = editing;
     $("selected-source").textContent = device.profile.label;
-    const { canRename } = workspace;
-    const editingName = workspace.renaming?.key === device.key && canRename;
-    $("selected-name").hidden = editingName;
-    $("device-name").hidden = !editingName;
-    $("device-name").required = editingName;
-    $("edit-device-name").hidden = !canRename || editingName;
-    $("edit-device-name").setAttribute("aria-expanded", String(editingName));
-    $("save-device-name").hidden = !editingName;
-    $("detail-refresh").hidden = !controller.access.health;
-    $("device-name").value = workspace.renaming?.value ?? device.name;
-    $("editor-fields").hidden = !controller.access.manage;
-    $("matter-group-form").hidden = controller.access.manage;
-    if (controller.access.health) health.select(device);
-    $("assigned-groups").replaceChildren(...groupOptions(device));
+    Object.assign(field, { hidden: !editing, required: editing, value: renaming?.value ?? device.name });
+    rename.hidden = editing || !canRename;
+    rename.setAttribute("aria-expanded", String(editing));
+    $("save-device-name").hidden = !editing;
+    const { manage, health: inspect } = controller.access;
+    $("detail-refresh").hidden = !inspect;
+    $("editor-fields").hidden = !manage;
+    $("matter-group-form").hidden = manage;
+    if (inspect) health.select(device);
+    $("assigned-groups").replaceChildren(...assignments(device, options));
     setBusy();
   }
-
-  function rowStatus(device) {
-    const value = device.status;
-    const missing = controller.access.health ? "Checking…" : "Health access required";
-    const status = element("td", value || missing, value ? "health-state " + value : "unassigned");
-    const details = device.connection;
-    if (details)
-      status.title = [details.statusSource, "Checked " + new Date(details.checkedAt).toLocaleString(), details.reason]
-        .filter(Boolean)
-        .join(" · ");
-    return status;
-  }
-  function categoryCell(device) {
-    const category = device.assignedType;
-    const label = element("span", undefined, "category-name");
-    if (category) {
-      const swatch = element("span", undefined, "type-swatch");
-      swatch.style.setProperty("--type-hue", category.hue);
-      label.append(swatch);
-    }
-    label.append(element("span", category?.name || device.reportedType));
-    const cell = element("td");
-    cell.append(label);
-    return cell;
-  }
-  function deviceRow(device, index, visible) {
-    const selected = device.key === workspace.selected;
-    const row = element("tr", undefined, selected ? "selected" : undefined);
-    const open = () => selectDevice(device.key, true);
-    const button = action(undefined, "Edit " + device.name, "device-select", open);
-    button.id = device.key + ":select";
-    button.tabIndex = selected ? 0 : -1;
-    button.setAttribute("aria-pressed", String(selected));
-    button.append(element("span", device.name), element("span", device.profile.label, "device-source"));
-    button.onkeydown = (event) => {
-      const destinations = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: visible.length - 1 };
-      if (!Object.hasOwn(destinations, event.key)) return;
-      event.preventDefault();
-      selectDevice((visible[destinations[event.key]] ?? device).key);
-    };
-    row.onclick = (event) => {
-      if (!button.contains(event.target)) open();
-    };
-    row.insertCell().append(button);
-    const groups = element("td", device.groups.join(", ") || "—", device.groups.length ? undefined : "unassigned");
-    row.append(categoryCell(device), groups, rowStatus(device));
-    return row;
-  }
-  function render() {
-    renderFilters();
-    const visible = workspace.visible();
-    const count = controller.catalog.devices.length;
-    const matches = visible.length;
-    const limited = workspace.search || filtered();
-    $("device-count").textContent = count;
-    $("visible-count").textContent = (limited ? matches + " of " : "") + deviceCount(count);
-    const index = visible.findIndex((device) => device.key === workspace.selected);
-    $("selection-position").textContent = index < 0 ? "" : index + 1 + " / " + matches;
-    $("assignment-rows").replaceChildren(...visible.map(deviceRow));
-    $("assignment-table-wrap").hidden = !visible.length;
-    $("devices-empty").hidden = !!controller.catalog.devices.length;
-    $("devices-no-match").hidden = !(controller.catalog.devices.length && !visible.length);
-    $("devices-no-match").textContent = "No matching devices.";
-    $("matter-unavailable").hidden = controller.catalog.matterConnected !== false;
-    renderEditor();
-  }
-
-  function selectDevice(key, open = false) {
-    workspace.select(key, open);
-    render();
-    if (open) {
-      if (controller.pending || controller.stale) $("selected-name").scrollIntoView({ block: "nearest" });
-      else
-        (workspace.renaming?.key === key
-          ? $("device-name")
-          : $("edit-device-name").hidden
-            ? $("selected-name")
-            : $("edit-device-name")
-        ).focus({ preventScroll: true });
-    } else {
-      restoreFocus(key + ":select");
-      $(key + ":select")?.scrollIntoView({ block: "nearest" });
-    }
-  }
-
-  function closeEditor() {
+  function close() {
     workspace.close();
-    renderEditor();
+    render();
     health.pause();
-    restoreFocus(workspace.selected + ":select");
-    $(workspace.selected + ":select")?.scrollIntoView({ block: "nearest" });
+    focusRow();
   }
-  async function saveAssignment() {
-    const device = workspace.device;
-    if (!device || controller.locked || !controller.access.manage) return;
-    const groupIds = Array.from($("assigned-groups").querySelectorAll("input:checked"), (input) => input.value);
-    const change = assign(device, groupIds);
-    if (change) await update(change);
+  function finish() {
+    render();
+    restoreFocus(rename.id);
   }
-  $("device-name").oninput = (event) => {
-    if (workspace.renaming) workspace.renaming.value = event.target.value;
+  field.oninput = () => {
+    if (workspace.renaming) workspace.renaming.value = field.value;
   };
-  $("edit-device-name").onclick = () => {
+  rename.onclick = () => {
     workspace.rename();
     if (!workspace.renaming) return;
-    renderEditor();
-    $("device-name").focus();
-    $("device-name").select();
+    render();
+    field.focus();
+    field.select();
   };
-  $("device-rename").onsubmit = async (event) => {
+  form.onsubmit = async (event) => {
     event.preventDefault();
-    const { device, renaming } = workspace;
-    const name = $("device-name").value.trim();
-    const change = workspace.renameChange(name);
-    if (change && (await update(change, renaming))) {
-      if (controller.stale) device.name = name;
-      renderEditor();
-      restoreFocus("edit-device-name");
-    }
+    const { renaming, device } = workspace;
+    const value = field.value.trim();
+    const change = workspace.renameChange(value);
+    if (!change || !(await update(change, renaming))) return;
+    if (controller.stale) device.name = value;
+    finish();
   };
-  $("editor-back").onclick = closeEditor;
-  for (const { control, field } of filters) {
+  $("editor-back").onclick = close;
+  return {
+    render,
+    close,
+    escape(target) {
+      if (!workspace.renaming || !form.contains(target) || controller.pending) return false;
+      workspace.finish(workspace.renaming);
+      finish();
+      return true;
+    },
+    focus() {
+      if (controller.locked) return title.scrollIntoView({ block: "nearest" });
+      [field, rename, title].find((control) => !control.hidden)?.focus({ preventScroll: true });
+    },
+  };
+}
+
+function rowStatus({ connection, status }, access) {
+  if (!status) return element("td", access.health ? "Checking…" : "Health access required", "unassigned");
+  const cell = element("td", status, "health-state " + status);
+  if (connection) {
+    const { statusSource, checkedAt, reason } = connection;
+    const checked = "Checked " + new Date(checkedAt).toLocaleString();
+    cell.title = [statusSource, checked, reason].filter(Boolean).join(" · ");
+  }
+  return cell;
+}
+export function inventoryView(options) {
+  const { controller, workspace, emptyFilter } = options;
+  const editor = bindEditor(options, focusRow);
+  const search = $("device-search");
+  const filtered = () => Object.values(workspace.filters).some((value) => value !== null);
+  function filter(control, read, write, empty = "Not reported") {
+    let values = [];
     control.onchange = () => {
-      workspace.filters[field] = JSON.parse(control.value);
+      if (control.selectedIndex < 0 || control.selectedIndex >= values.length) return;
+      write(workspace.filters, values[control.selectedIndex]);
       workspace.editorOpen = false;
       render();
     };
+    return (choices) => {
+      const selected = read(workspace.filters);
+      const distinct = new Set(read(choices));
+      const next = [
+        null,
+        ...Array.from(distinct).sort((a, b) => (a === emptyFilter ? -1 : b === emptyFilter ? 1 : a.localeCompare(b))),
+      ];
+      if (selected !== null && !distinct.has(selected)) next.push(selected);
+      if (next.length !== values.length || next.some((value, index) => value !== values[index])) {
+        values = next;
+        control.replaceChildren(
+          ...values.map((value) => new Option(value === null ? "All" : value === emptyFilter ? empty : value)),
+        );
+      }
+      control.selectedIndex = values.indexOf(selected);
+    };
   }
+  const filters = [
+    filter(
+      $("group-filter"),
+      (values) => values.group,
+      (values, choice) => (values.group = choice),
+      "No group",
+    ),
+    filter(
+      $("capability-filter"),
+      (values) => values.capability,
+      (values, choice) => (values.capability = choice),
+    ),
+    filter(
+      $("status-filter"),
+      (values) => values.status,
+      (values, choice) => (values.status = choice),
+    ),
+  ];
+  function renderFilters() {
+    const choices = controller.catalog.filterChoices();
+    for (const show of filters) show(choices);
+
+    const health = controller.access.health;
+    $("status-filter-field").hidden = !health;
+    const counts = controller.catalog.statusCounts();
+    Object.assign($("device-summary"), {
+      hidden: !health || !counts.size,
+      textContent: Array.from(counts, ([status, count]) => count + " " + status).join(" · "),
+    });
+    $("clear-filters").hidden = !filtered();
+  }
+
+  function categoryCell({ assignedType, reportedType }) {
+    const label = group("span", "category-name", element("span", assignedType?.name || reportedType));
+    if (assignedType) {
+      const swatch = element("span", undefined, "type-swatch");
+      swatch.style.setProperty("--type-hue", assignedType.hue);
+      label.prepend(swatch);
+    }
+    return group("td", "", label);
+  }
+  function deviceRow(device, index, visible) {
+    const { key, name, profile, groups } = device;
+    const selected = key === workspace.selected;
+    const open = () => select(key, true);
+    const button = action(undefined, "Edit " + name, "device-select", open);
+    button.id = key + ":select";
+    button.tabIndex = selected ? 0 : -1;
+    button.setAttribute("aria-pressed", String(selected));
+    button.append(element("span", name), element("span", profile.label, "device-source"));
+    button.onkeydown = (event) => {
+      let target;
+      if (event.key === "ArrowDown") target = visible[index + 1] ?? device;
+      if (event.key === "ArrowUp") target = visible[index - 1] ?? device;
+      if (event.key === "Home") target = visible[0];
+      if (event.key === "End") target = visible.at(-1);
+      if (!target) return;
+      event.preventDefault();
+      select(target.key);
+    };
+    const row = group(
+      "tr",
+      selected ? "selected" : "",
+      group("td", "", button),
+      categoryCell(device),
+      element("td", groups.join(", ") || "—", groups.length ? "" : "unassigned"),
+      rowStatus(device, controller.access),
+    );
+    row.onclick = (event) => {
+      if (!button.contains(event.target)) open();
+    };
+    return row;
+  }
+
+  function render() {
+    const rows = workspace.visible();
+    const total = controller.catalog.devices.length;
+    const position = rows.indexOf(workspace.device);
+    const prefix = workspace.search || filtered() ? rows.length + " of " : "";
+    $("device-count").textContent = total;
+    $("visible-count").textContent = prefix + deviceCount(total);
+    $("selection-position").textContent = position < 0 ? "" : position + 1 + " / " + rows.length;
+    $("assignment-rows").replaceChildren(...rows.map(deviceRow));
+    $("devices-empty").hidden = total !== 0;
+    $("assignment-table-wrap").hidden = rows.length === 0;
+    Object.assign($("devices-no-match"), { hidden: !total || !!rows.length, textContent: "No matching devices." });
+    $("matter-unavailable").hidden = controller.catalog.matterConnected !== false;
+    renderFilters();
+    editor.render();
+  }
+  function focusRow() {
+    const id = workspace.selected + ":select";
+    restoreFocus(id);
+    $(id)?.scrollIntoView({ block: "nearest" });
+  }
+  function select(key, open = false) {
+    workspace.select(key, open);
+    render();
+    if (open) editor.focus();
+    else focusRow();
+  }
+  search.oninput = () => {
+    workspace.search = search.value.trim();
+    workspace.editorOpen = false;
+    render();
+  };
+  search.onkeydown = (event) => {
+    if (!workspace.selected || !["ArrowDown", "Enter"].includes(event.key)) return;
+    event.preventDefault();
+    select(workspace.selected);
+  };
   $("clear-filters").onclick = () => {
     workspace.clearFilters();
     render();
   };
-  $("device-search").oninput = (event) => {
-    workspace.search = event.target.value.trim();
-    workspace.editorOpen = false;
-    render();
-  };
-  $("device-search").onkeydown = (event) => {
-    if ((event.key === "ArrowDown" || event.key === "Enter") && workspace.selected) {
-      event.preventDefault();
-      selectDevice(workspace.selected);
-    }
-  };
   function escape(target) {
-    if (workspace.renaming && target.closest("#device-rename") && !controller.pending) {
-      workspace.finish(workspace.renaming);
-      renderEditor();
-      restoreFocus("edit-device-name");
-    } else if (target === $("device-search") && workspace.search) {
-      workspace.search = $("device-search").value = "";
-      render();
-    } else if (workspace.tab === panels.devices) closeEditor();
+    if (editor.escape(target)) return;
+    if (target === search && workspace.search) {
+      search.value = "";
+      search.oninput();
+    } else if (workspace.tab === panels.devices) editor.close();
   }
-  return { select: selectDevice, render, close: closeEditor, escape };
+  return { render, select, close: editor.close, escape };
 }

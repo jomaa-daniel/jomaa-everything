@@ -8,228 +8,219 @@ import { updateCommands } from "./hints.js";
 function notice(textContent, className = "") {
   Object.assign($("notice"), { textContent, className });
 }
+
+function setupTabs(workspace, show) {
+  const controls = new Map(tabs.map((tab) => [tab, $(tab.id + "-tab")]));
+  for (const [tab, button] of controls) {
+    button.onclick = () => show(tab);
+    button.onkeydown = (event) => {
+      const next = workspace.destination(tab, event.key);
+      if (!next) return;
+      event.preventDefault();
+      show(next);
+      controls.get(next).focus();
+    };
+  }
+  return () => {
+    const selected = workspace.tab;
+    history.replaceState(null, "", "#" + selected.id);
+    const allowed = workspace.available;
+    for (const [tab, button] of controls) {
+      button.hidden = !allowed.includes(tab);
+      button.setAttribute("aria-selected", String(tab === selected));
+      button.tabIndex = tab === selected ? 0 : -1;
+      $(tab.id + "-panel").hidden = tab !== selected;
+    }
+  };
+}
+
 export function mountDevices({ controller, workspace, createHealth, createImaging, emptyFilter, updateUIHints }) {
+  const management = $("management");
+  const hints = () => updateCommands(workspace, updateUIHints);
+  const renderTabs = setupTabs(workspace, showTab);
+  const imaging = createImaging(endSession);
   const health = createHealth({
-    denied: endSession,
     select: (key) => inventory.select(key, true),
-    receive: (result) => {
+    denied: endSession,
+    receive(result) {
       if (!controller.access.health) return;
-      const focus = document.activeElement.id;
       controller.catalog.loadHealth(result);
-      if (!$("management").hidden) {
-        inventory.render();
-        restoreFocus(focus);
-      }
+      if (management.hidden) return;
+      const focus = document.activeElement.id;
+      inventory.render();
+      restoreFocus(focus);
     },
   });
-  const imaging = createImaging(endSession);
   const options = { controller, workspace, update, setBusy };
-  const views = collections(options);
+  const lists = collections(options);
   const inventory = inventoryView({ ...options, showTab, health, emptyFilter });
-  const hints = () => updateCommands(workspace, updateUIHints);
 
   function setBusy() {
-    for (const id of ["editor-fields", "device-name", "save-device-name", "edit-device-name"])
-      $(id).disabled = controller.locked;
+    const controls = document.querySelectorAll(
+      "#editor-fields,#device-name,#save-device-name,#edit-device-name,:is(#type-create,#group-create,#type-list,#group-list) :is(input,button)",
+    );
+    for (const input of controls) input.disabled = controller.locked;
     $("detail-refresh").disabled = $("refresh").disabled = controller.pending;
-    for (const region of ["type-create", "group-create", "type-list", "group-list"]) {
-      for (const control of $(region).querySelectorAll("input,button")) control.disabled = controller.locked;
-    }
     hints();
   }
 
-  function signedIn(value) {
-    imaging.session(value && controller.access.health);
+  function session(open) {
     $("page-loading").hidden = true;
-    $("login-section").hidden = value;
-    for (const id of ["management", "logout", "refresh", "command-hints", "node-picker"]) $(id).hidden = !value;
-    if (value) return;
-    health.reset();
+    $("login-section").hidden = open;
+    for (const control of [management, $("logout"), $("refresh"), $("command-hints"), $("node-picker")])
+      control.hidden = !open;
+    imaging.session(open && controller.access.health);
+    if (open) return;
     controller.reset();
     workspace.reset();
+    health.reset();
     $("device-search").value = "";
-    $("assigned-groups").replaceChildren();
-    $("assignment-rows").replaceChildren();
-    $("type-list").replaceChildren();
-    $("group-list").replaceChildren();
+    for (const id of ["assigned-groups", "assignment-rows", "type-list", "group-list"]) $(id).replaceChildren();
   }
-
   function endSession() {
-    signedIn(false);
+    session(false);
     notice("Session ended. Sign in to continue.", "error");
   }
-
-  function error(reason, login = false) {
-    if (accessDenied(reason)) {
-      if (!login && !reason.missingAccess) return endSession();
-      signedIn(false);
+  function failure(error, login = false) {
+    if (accessDenied(error)) {
+      if (!login && !error.missingAccess) return endSession();
+      session(false);
     }
-    notice(reason.message || "Request failed", "error");
+    notice(error.message || "Request failed", "error");
   }
-
-  function showTab(tab, focus = false) {
+  function showTab(tab) {
     workspace.change(tab);
-    const active = workspace.tab;
-    history.replaceState(null, "", "#" + active.id);
-    for (const link of tabs) {
-      const button = $(link.id + "-tab");
-      button.hidden = !link.allowed(controller.access);
-      button.setAttribute("aria-selected", String(link === active));
-      button.tabIndex = link === active ? 0 : -1;
-      $(link.id + "-panel").hidden = link !== active;
-    }
-    if (active !== panels.devices) health.pause();
+    renderTabs();
+    if (workspace.tab !== panels.devices) health.pause();
     else if (controller.access.health) health.select(workspace.device);
     hints();
-    if (focus) $(active.id + "-tab").focus();
   }
 
-  async function load(refreshHistory = false) {
-    const focused = document.activeElement.id;
-    if ($("management").hidden) {
+  async function load(force = false) {
+    const focus = document.activeElement.id;
+    if (management.hidden) {
       $("page-loading").hidden = false;
       $("login-section").hidden = true;
     }
     try {
-      const loaded = await controller.load(async (operation) => {
+      return await controller.load(async (request) => {
         try {
-          if (controller.access.health) await health.load(refreshHistory, operation.signal);
+          if (controller.access.health) await health.load(force, request.signal);
           else health.reset();
         } finally {
-          if (operation.isCurrent()) {
-            signedIn(true);
-            views.render();
+          if (request.isCurrent()) {
+            session(true);
+            lists.render();
             inventory.render();
-            setBusy();
             showTab(workspace.tab);
-            restoreFocus(focused);
+            restoreFocus(focus);
           }
         }
       });
-      if (loaded) setBusy();
-      return loaded;
-    } catch (reason) {
-      if ($("management").hidden) signedIn(false);
-      throw reason;
+    } catch (error) {
+      if (management.hidden) session(false);
+      throw error;
+    } finally {
+      if (!management.hidden) setBusy();
     }
+  }
+
+  function saving() {
+    setBusy();
+    notice("Saving…");
   }
   async function update(change, draft, returnTo) {
     if (controller.locked) return false;
-    const focused = document.activeElement.id;
+    const focus = document.activeElement.id;
     try {
       const result = await controller.save(change, {
         reload: load,
-        onStart() {
-          setBusy();
-          notice("Saving…");
-        },
-        onWrite() {
-          if (draft) workspace.finish(draft);
-        },
+        onStart: saving,
+        onWrite: () => workspace.finish(draft),
       });
       if (!result) return false;
       if (result.refreshError)
-        error(
-          new Error("Changes saved, but refresh failed. Refresh to continue editing. " + result.refreshError.message),
+        notice(
+          "Changes saved, but refresh failed. Refresh to continue editing. " + result.refreshError.message,
+          "error",
         );
       else notice("Changes saved.", "success");
       return true;
-    } catch (reason) {
-      error(reason);
-      if (!$("management").hidden) inventory.render();
+    } catch (error) {
+      failure(error);
+      if (!management.hidden) inventory.render();
       return false;
     } finally {
-      if (!$("management").hidden) {
+      if (!management.hidden) {
         setBusy();
-        if (document.activeElement === document.body || document.activeElement.id === focused)
-          restoreFocus($(focused) ? focused : (returnTo ?? workspace.selected + ":select"));
+        if (document.activeElement === document.body || document.activeElement.id === focus)
+          restoreFocus($(focus) ? focus : (returnTo ?? workspace.selected + ":select"));
       }
     }
   }
 
-  function bindTab(tab) {
-    const button = $(tab.id + "-tab");
-    button.onclick = () => showTab(tab);
-    button.onkeydown = (event) => {
-      const available = tabs.filter((page) => page.allowed(controller.access));
-      const index = available.indexOf(tab);
-      let next;
-      if (event.key === "ArrowRight") next = available[(index + 1) % available.length];
-      if (event.key === "ArrowLeft") next = available[(index + available.length - 1) % available.length];
-      if (event.key === "Home") next = available[0];
-      if (event.key === "End") next = available.at(-1);
-      if (!next) return;
-      event.preventDefault();
-      showTab(next, true);
-    };
-  }
-  tabs.forEach(bindTab);
   document.addEventListener("focusin", hints);
   document.addEventListener("keydown", (event) => {
-    if ($("management").hidden || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
-    const target = event.target;
-    if (event.key === "Escape") {
-      if (workspace.edit && workspace.tab.collection === workspace.edit.collection) views.cancelRename();
+    if (management.hidden || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+    const { key, target } = event;
+    if (key === "Escape") {
+      if (workspace.edit && workspace.tab.collection === workspace.edit.collection) lists.cancelRename();
       else inventory.escape(target);
-      return;
-    }
-    if (
-      event.key === "ArrowDown" &&
+    } else if (
+      key === "ArrowDown" &&
       workspace.tab === panels.devices &&
       workspace.selected &&
       (target === $("devices-tab") || target === document.body)
     ) {
       event.preventDefault();
       inventory.select(workspace.selected);
-      return;
+    } else if (key === "/" && !target.matches("input,select,textarea") && !target.isContentEditable) {
+      event.preventDefault();
+      showTab(panels.devices);
+      inventory.close();
+      $("device-search").focus();
     }
-    if (event.key !== "/" || target.matches("input, select, textarea") || target.isContentEditable) return;
-    event.preventDefault();
-    showTab(panels.devices);
-    inventory.close();
-    $("device-search").focus();
   });
 
-  bindLogin(async (credentials) => {
+  const prompt = () => {
+    session(false);
+    notice("Sign in to manage devices.");
+  };
+  async function open(credentials) {
     try {
-      if (!(await controller.signIn(credentials))) return;
-      notice("");
+      if (credentials) {
+        if (!(await controller.signIn(credentials))) return;
+        notice("");
+      }
       if (!(await load())) return;
       notice("Ready.");
-      $(workspace.tab.id + "-tab").focus();
-    } catch (reason) {
-      error(reason, true);
+      if (credentials) $(workspace.tab.id + "-tab").focus();
+    } catch (error) {
+      if (!credentials && error.status === 401) return prompt();
+      failure(error, !!credentials);
     }
-  });
+  }
+  bindLogin(open);
   $("logout").onclick = async () => {
     try {
-      const request = controller.signOut();
+      const leaving = controller.signOut();
       setBusy();
-      if (!(await request)) return;
-      signedIn(false);
-      notice("Sign in to manage devices.");
-      $("password").focus();
-    } catch (reason) {
-      error(reason);
+      if (await leaving) {
+        prompt();
+        $("password").focus();
+      }
+    } catch (error) {
+      failure(error);
     } finally {
       setBusy();
     }
   };
-  const reload = () =>
-    load(true)
-      .then((changed) => {
-        if (changed) notice("Refreshed.");
-      })
-      .catch(error);
-  $("refresh").onclick = $("detail-refresh").onclick = reload;
-  async function start() {
+  $("refresh").onclick = $("detail-refresh").onclick = async () => {
     try {
-      if (await load()) notice("Ready.");
-    } catch (reason) {
-      if (reason.status !== 401) return error(reason);
-      signedIn(false);
-      notice("Sign in to manage devices.");
+      if (await load(true)) notice("Refreshed.");
+    } catch (error) {
+      failure(error);
     }
-  }
-  mountPage(start, () => signedIn(false));
+  };
+  mountPage(open, () => session(false));
 }

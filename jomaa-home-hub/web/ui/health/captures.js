@@ -3,97 +3,94 @@ import { stamp } from "./facts.js";
 import { renderCaptures } from "./capture-view.js";
 
 export function bindCaptures({ gateway, scope, fail, denied }) {
-  const lines = new Map();
   const section = $("i2c-section"),
     more = $("i2c-more"),
     toggle = $("i2c-pause"),
     status = $("i2c-status");
-  const page = scope.operation(),
-    probe = scope.operation();
-  let stream,
-    id,
-    limit,
-    cursor,
-    paused = false;
+  const lines = new Map();
+  const read = scope.operation();
+  let stream, reporter, limit, cursor, paused;
   function stop() {
-    page.cancel();
-    probe.cancel();
+    read.cancel();
     stream?.close();
     stream = undefined;
     more.disabled = false;
-  }
-  function pause(value) {
-    paused = value;
-    toggle.textContent = paused ? "Resume" : "Pause";
-    if (!paused) return open();
-    stop();
-    status.textContent = "Paused";
   }
   function display({ logs, nextCursor }) {
     for (const row of logs) lines.set(row.id, row);
     cursor = nextCursor;
     renderCaptures(lines, cursor);
   }
-  function select(device, count) {
+  function select(id, count) {
     stop();
-    id = device;
+    reporter = id;
     limit = count;
+    section.open = paused = false;
+    toggle.textContent = "Pause";
     lines.clear();
-    section.open = false;
-    pause(false);
     display({ logs: [], nextCursor: null });
   }
-  function older() {
-    if (!id || cursor === null) return;
-    if (!paused) pause(true);
-    more.disabled = true;
-    return page.run(
-      (signal) => gateway.earlier(id, cursor, signal),
-      display,
-      fail,
-      () => (more.disabled = false),
-    );
+  function pause() {
+    stop();
+    paused = true;
+    toggle.textContent = "Resume";
+    status.textContent = "Paused";
+  }
+  function capture(entry) {
+    lines.set(entry.id, entry);
+    const ids = [...lines.keys()].sort((a, b) => b - a);
+    for (const id of ids.slice(limit)) lines.delete(id);
+    if (ids.length >= limit) cursor = ids[limit - 1];
+    status.textContent = "Live · Received " + stamp(entry.receivedAt);
+    renderCaptures(lines, cursor);
   }
   function open() {
     if (
-      paused ||
       stream ||
-      !id ||
+      paused ||
+      !reporter ||
       !section.open ||
       $("devices-panel").hidden ||
       !$("device-editor").getClientRects().length
     )
       return;
-    page.cancel();
-    more.disabled = false;
+    stop();
     status.textContent = "Connecting…";
-    const connection = (stream = gateway.listen(id));
-    const on = (name, receive) =>
-      connection.addEventListener(name, (event) => {
-        if (stream === connection) receive(event);
+    const source = gateway.listen(reporter);
+    stream = source;
+    const listen = (event, handle) =>
+      source.addEventListener(event, (message) => {
+        if (source === stream) handle(message);
       });
-    on("snapshot", (event) => {
+    listen("snapshot", (message) => {
       lines.clear();
-      display(JSON.parse(event.data));
+      display(JSON.parse(message.data));
       status.textContent = "Live · Waiting for captures";
     });
-    on("capture", (event) => {
-      const entry = JSON.parse(event.data);
-      lines.set(entry.id, entry);
-      const ids = [...lines.keys()].sort((a, b) => b - a);
-      for (const old of ids.slice(limit)) lines.delete(old);
-      if (ids.length >= limit) cursor = ids[limit - 1];
-      status.textContent = "Live · Received " + stamp(entry.receivedAt);
-      renderCaptures(lines, cursor);
-    });
-    on("denied", denied);
-    on("error", () => {
+    listen("capture", (message) => capture(JSON.parse(message.data)));
+    listen("denied", denied);
+    listen("error", () => {
       status.textContent = "Disconnected · Reconnecting…";
-      void probe.run((signal) => gateway.session(signal), undefined, fail);
+      void read.run(gateway.session, undefined, fail);
     });
   }
   section.ontoggle = () => (section.open ? open() : stop());
-  toggle.onclick = () => pause(!paused);
-  more.onclick = older;
+  toggle.onclick = () => {
+    if (!paused) return pause();
+    paused = false;
+    toggle.textContent = "Pause";
+    open();
+  };
+  more.onclick = () => {
+    if (!reporter || cursor === null || more.disabled) return;
+    pause();
+    more.disabled = true;
+    return read.run(
+      (signal) => gateway.earlier(reporter, cursor, signal),
+      display,
+      fail,
+      () => (more.disabled = false),
+    );
+  };
   return { select, open, stop };
 }

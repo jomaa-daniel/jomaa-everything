@@ -1,203 +1,179 @@
-import { componentFor, components, rail, readSettings } from "/manage/circuit.js";
+import { componentFor, components, rail, readSettings, inputFor } from "/manage/circuit.js";
 import { pinBus } from "/debug/pico-pins.js";
 
 const failed = new WeakSet();
-const inputOf = (part) =>
-  part.querySelector(
-    part.hasAttribute("data-rail") && !part.hasAttribute("data-trunk")
-      ? "[data-port]"
-      : '[data-kind="external"][data-port],[data-port="fan-power"]',
-  );
-const returnsOf = (part) => part.querySelectorAll('[data-kind="return"][data-port],[data-port="fan-ground"]');
-const owner = (terminal) => terminal?.closest(".part");
-function rating(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : null;
+const owner = (pin) => pin?.closest(".part");
+const positive = (part) =>
+  part.dataset.rail && !part.dataset.trunk ? part.querySelector("[data-port]") : inputFor(part, rail.external);
+function rating(raw) {
+  const value = Number(raw);
+  return value > 0 && Number.isFinite(value) ? value : null;
 }
 
-// A route through a splice or switch keeps the source at its incoming voltage.
-function follow(part, target) {
-  const visited = new Set();
-  let open = false;
-  while (part) {
-    const component = componentFor(part);
-    const toggle = component === components.switch;
-    if (!component?.inline && !toggle) break;
-    if (visited.has(part)) return { open, source: null };
-    visited.add(part);
-    if (toggle && !readSettings(part).closed) open = true;
-    const input = inputOf(part);
-    part = input && owner(target(input));
-  }
-  return { source: part, open };
-}
-export function createsLoop(part, source, target) {
-  const visited = new Set([part]);
-  while (source) {
-    if (visited.has(source)) return true;
-    visited.add(source);
-    const next = inputOf(source);
-    source = next && owner(target(next));
-  }
-  return false;
-}
-export function supplyVoltage(pin, target) {
-  const { source } = follow(owner(pin), target);
-  return source && rating(readSettings(source).volts);
-}
-
-class Reading {
-  info = "";
-  limit = "";
-  issues = [];
-  constructor(part, network) {
-    this.part = part;
-    this.network = network;
-    this.settings = readSettings(part);
-    this.volts = rating(this.settings.volts);
-    this.amps = rating(this.settings.amps);
-    const numeric = part.querySelectorAll('input[type="number"]');
-    if ([...numeric].some((input) => input.validity.badInput || (input.value !== "" && input.valueAsNumber <= 0)))
-      this.issues.push("Enter positive ratings.");
-    const line = inputOf(part);
-    if (line && (!part.dataset.rail || part.dataset.rail === rail.external)) this.feed(line);
-    componentFor(part)?.measure?.(this);
-  }
-  feed(line) {
-    const { target } = this.network;
-    const { source, open } = follow(owner(target(line)), target);
-    if (!source) {
-      this.info = "Connect input power";
-      return;
-    }
-    const negative = returnsOf(this.part)[0];
-    const back = negative && follow(owner(target(negative)), target).source;
-    if (back && back !== source) this.issues.push("Use the return on the same supply.");
-    const settings = readSettings(source);
-    this.source = source;
-    this.connected = !open && back === source;
-    this.inputVolts = rating(settings.volts);
-    this.inputAmps = rating(settings.amps);
-    if (open) this.info = "Switch open";
-    else if (this.inputVolts && this.inputAmps) this.info = this.inputVolts + " V · " + this.inputAmps + " A max";
-    else this.info = "Set the source ratings";
-  }
-  switch() {
-    const on = this.settings.closed;
-    this.part
-      .querySelector(".toggle")
-      .setAttribute("aria-label", on ? "Switch on · click to open" : "Switch off · click to close");
-    this.info = on ? "On · closed" : "Off · open";
-  }
-  display() {
-    const gpio = (kind) => this.network.gpioFor(this.part.querySelector('[data-kind="' + kind + '"]'));
-    const data = gpio(rail.sda);
-    this.info =
-      data !== null && gpio(rail.scl) !== null
-        ? ["I²C" + pinBus(data), this.settings.address].join(" · ")
-        : "Connect SDA and SCL";
-  }
-  wiper() {
-    const level = Number(this.settings.position);
-    const volts = (level * this.network.referenceVolts) / 100;
-    this.part.style.setProperty("--knob-angle", 2.7 * (level - 50) + "deg");
-    this.info = this.settings.position + "% · " + volts.toFixed(2) + " V at 3V3";
-  }
-  supply() {
-    const { volts, amps } = this.settings;
-    if (volts) this.info = [this.info, volts + " V" + (amps ? " · " + amps + " A" : "")].filter(Boolean).join(" → ");
-  }
-  conversion(accepts, warning) {
-    const { volts, amps, inputVolts, inputAmps } = this;
-    if (inputVolts && volts && !accepts(inputVolts, volts)) this.issues.push(warning);
-    if (inputVolts && inputAmps && volts * amps > inputVolts * inputAmps)
-      this.limit = "Input power limits available output.";
-    this.supply();
-  }
-  fan() {
-    if (this.connected && this.amps) {
-      const { loads } = this.network;
-      loads.set(this.source, (loads.get(this.source) ?? 0) + this.amps);
-    }
-    if (this.inputVolts && this.volts) {
-      if (this.inputVolts > this.volts) this.issues.push("Fan voltage mismatch.");
-      if (this.inputVolts < this.volts) this.limit = "Below fan voltage rating.";
-    }
-    if (this.inputAmps && this.amps > this.inputAmps) this.issues.push("Fan exceeds current rating.");
-  }
-  publish(note) {
-    const lines = [this.info, this.limit, ...this.issues];
-    const load = this.network.loads.get(this.part);
-    const overloaded = Boolean(load && this.amps && load > this.amps);
-    if (load) lines.push(Number(load.toFixed(4)) + " A fan load");
-    if (overloaded) lines.push("Over current rating");
-    const text = lines.filter(Boolean).join(" · ");
-    if (note.textContent !== text) note.textContent = text;
-    const warning = overloaded || this.issues.length > 0;
-    if (warning) failed.add(this.part);
-    else failed.delete(this.part);
-    note.classList.toggle("warning", warning);
-  }
-}
-
-export function updateReadings(parts, target, gpioFor, referenceVolts) {
-  const network = { target, gpioFor, referenceVolts, loads: new Map() };
-  const readings = new Map();
-  for (const part of parts) {
-    if (!part.matches(".part:not([hidden])")) continue;
-    const note = part.querySelector(".reading");
-    if (note) readings.set(note, new Reading(part, network));
-  }
-  for (const [note, reading] of readings) reading.publish(note);
-}
-
-export function reachesHeader(input, target) {
-  const visited = new Set();
-  for (let terminal = input; terminal && !visited.has(terminal);) {
-    visited.add(terminal);
-    const pin = target(terminal);
-    if (pin?.closest(".pin-bank")) return true;
-    terminal = pin?.closest("[data-rail]")?.querySelector("[data-port]");
-  }
-  return false;
-}
-
-// Pair both leads of each converter before tracing the preceding stage.
-export function powerPath(input, returns, target) {
+// A single lead can pass through splices and switches before reaching a supply or converter.
+function trace(pin, target) {
   const ports = new Set();
-  const upstream = new Set();
-  const record = (port) => {
-    ports.add(port);
-    return target(port);
-  };
-  const trace = (port, read) => follow(owner(read(port)), read);
+  let open = false;
+  let part = owner(pin);
+  while (part) {
+    const spec = componentFor(part);
+    if (!spec?.inline && spec !== components.switch) break;
+    if (spec === components.switch && !readSettings(part).closed) open = true;
+    const input = positive(part);
+    if (!input || ports.has(input)) return { ports, open, source: null };
+    ports.add(input);
+    part = owner(target(input));
+  }
+  return { ports, open, source: part };
+}
+
+function lead(port, target) {
+  if (!port) return;
+  const result = trace(target(port), target);
+  result.ports.add(port);
+  return result;
+}
+
+export function createsLoop(part, source, target) {
+  const seen = new Set([part]);
+  for (let point = source; point;) {
+    if (seen.has(point)) return true;
+    seen.add(point);
+    const feed = positive(point);
+    point = feed && owner(target(feed));
+  }
+  return false;
+}
+
+export function supplyVoltage(pin, target) {
+  const { source } = trace(pin, target);
+  return source ? rating(readSettings(source).volts) : null;
+}
+
+export function reachesHeader(port, target) {
+  const seen = new Set();
+  while (port && !seen.has(port)) {
+    seen.add(port);
+    const source = target(port);
+    if (source?.closest(".pin-bank")) return true;
+    port = source?.closest("[data-rail]")?.querySelector("[data-port]");
+  }
+  return false;
+}
+
+export function powerPath(input, returns, target) {
+  const supplies = new Set(),
+    ports = new Set();
   while (input) {
-    const { source, open } = trace(input, record);
-    if (!source || open || failed.has(source) || upstream.has(source)) return null;
-    upstream.add(source);
-    const matching = Array.from(returns).find((port) => trace(port, target).source === source);
-    if (!matching) return null;
-    trace(matching, record);
-    const upstreamLead = inputOf(source);
-    if (!upstreamLead) return { supply: source, ports };
-    input = upstreamLead;
-    returns = returnsOf(source);
+    const feed = lead(input, target);
+    const { source } = feed;
+    if (!source || feed.open || failed.has(source) || supplies.has(source)) return null;
+    supplies.add(source);
+    const back = Array.from(returns, (port) => lead(port, target)).find((path) => path?.source === source);
+    if (!back) return null;
+    for (const path of [feed, back]) for (const port of path.ports) ports.add(port);
+    input = positive(source);
+    if (!input) return { supply: source, ports };
+    returns = [inputFor(source, rail.negative)];
   }
   return null;
 }
+
 export function loadPath(part, target) {
-  return failed.has(part) ? null : powerPath(inputOf(part), returnsOf(part), target);
+  if (failed.has(part)) return null;
+  return powerPath(positive(part), [inputFor(part, rail.negative)], target);
 }
 export function hasCommonGround({ supply }, board, target) {
-  if (supply === board?.supply) return true;
-  return reachesHeader(supply.querySelector('[data-port$="-common-ground"]'), target);
+  return supply === board?.supply || reachesHeader(inputFor(supply, rail.ground), target);
 }
 export function fanPower(path, board, target) {
-  if (path) return hasCommonGround(path, board, target) ? "" : "Missing common ground · PWM and tach unavailable";
-  return "Stopped · check power, return and ratings";
+  if (!path) return "Stopped · check power, return and ratings";
+  return hasCommonGround(path, board, target) ? "" : "Missing common ground · PWM and tach unavailable";
 }
 export function fanVoltages(part, target) {
-  const terminal = target(inputOf(part));
-  const supplyVolts = terminal ? supplyVoltage(terminal, target) : null;
-  return { supplyVolts, ratedVolts: rating(readSettings(part).volts) };
+  return { ratedVolts: rating(readSettings(part).volts), supplyVolts: supplyVoltage(target(positive(part)), target) };
+}
+
+function measure(part, note, { loads, target, gpioFor, referenceVolts }) {
+  const settings = readSettings(part);
+  const volts = rating(settings.volts),
+    amps = rating(settings.amps);
+  const issues = [];
+  const ratings = part.querySelectorAll('input[type="number"]');
+  for (const input of ratings) {
+    if (input.validity.badInput || (input.value && input.valueAsNumber <= 0)) {
+      issues.push("Enter positive ratings.");
+      break;
+    }
+  }
+  const feed = (!part.dataset.rail || part.dataset.rail === rail.external) && lead(positive(part), target);
+  const source = feed && feed.source;
+  const input = source && readSettings(source);
+  const voltage = input && rating(input.volts);
+  const current = input && rating(input.amps);
+  const back = source && lead(inputFor(part, rail.negative), target)?.source;
+  if (back && source !== back) issues.push("Use the return on the same supply.");
+  let info = "",
+    limit = "";
+  if (feed) {
+    if (!source) info = "Connect input power";
+    else if (feed.open) info = "Switch open";
+    else info = voltage && current ? `${voltage} V · ${current} A max` : "Set the source ratings";
+  }
+  function supply() {
+    if (!settings.volts) return;
+    const output = settings.volts + " V" + (settings.amps ? " · " + settings.amps + " A" : "");
+    info = info ? info + " → " + output : output;
+  }
+  componentFor(part)?.measure?.({
+    supply,
+    switch() {
+      const toggle = part.querySelector(".toggle");
+      toggle.ariaLabel = settings.closed ? "Switch on · click to open" : "Switch off · click to close";
+      info = settings.closed ? "On · closed" : "Off · open";
+    },
+    wiper() {
+      const percent = Number(settings.position);
+      part.style.setProperty("--knob-angle", 2.7 * (percent - 50) + "deg");
+      info = `${settings.position}% · ${((percent * referenceVolts) / 100).toFixed(2)} V at 3V3`;
+    },
+    display() {
+      const data = gpioFor(inputFor(part, rail.sda));
+      const clock = gpioFor(inputFor(part, rail.scl));
+      info = data === null || clock === null ? "Connect SDA and SCL" : `I²C${pinBus(data)} · ${settings.address}`;
+    },
+    conversion(accepts, warning) {
+      if (voltage && volts && !accepts(voltage, volts)) issues.push(warning);
+      if (voltage && current && volts * amps > voltage * current) limit = "Input power limits available output.";
+      supply();
+    },
+    fan() {
+      if (source && !feed.open && back === source && amps) loads.set(source, (loads.get(source) ?? 0) + amps);
+      if (voltage && volts && voltage > volts) issues.push("Fan voltage mismatch.");
+      if (voltage && volts && voltage < volts) limit = "Below fan voltage rating.";
+      if (current && amps > current) issues.push("Fan exceeds current rating.");
+    },
+  });
+  return () => {
+    const load = loads.get(part);
+    const messages = [info, limit, ...issues];
+    if (load) messages.push(Number(load.toFixed(4)) + " A fan load");
+    if (load && amps && load > amps) messages.push("Over current rating");
+    const warning = issues.length > 0 || !!(load && amps && load > amps);
+    if (warning) failed.add(part);
+    else failed.delete(part);
+    note.classList.toggle("warning", warning);
+    const text = messages.filter(Boolean).join(" · ");
+    if (note.textContent !== text) note.textContent = text;
+  };
+}
+
+export function updateReadings(parts, target, gpioFor, referenceVolts) {
+  const circuit = { loads: new Map(), target, gpioFor, referenceVolts };
+  const publish = [];
+  for (const part of parts) {
+    const note = !part.hidden && part.querySelector(".reading");
+    if (note && part.matches(".part")) publish.push(measure(part, note, circuit));
+  }
+  for (const render of publish) render();
 }

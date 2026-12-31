@@ -1,3 +1,4 @@
+import { roomKind, testKind } from "../lights/protocol.js";
 import { configurationMock } from "./pico-configuration-mock.js";
 import type { Locator, Page } from "playwright-core";
 import type { MockModule } from "./mock-browser.js";
@@ -115,8 +116,8 @@ export function visualModules(): MockModule[] {
       routes: [
         json("/api/targets", {
           targets: [
-            { id: room, name: "Upstairs gallery and reading room", kind: "room", members: devices, features },
-            ...devices.map((id) => ({ id, name: id.replace("-", " "), kind: "device", features })),
+            { id: room, name: "Upstairs gallery and reading room", kind: roomKind, members: devices, features },
+            ...devices.map((id) => ({ id, name: id.replace("-", " "), kind: testKind, features })),
           ],
         }),
         json(`/api/targets/${room}/state`, {

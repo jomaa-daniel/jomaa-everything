@@ -1,140 +1,135 @@
-import type { Hub, DeviceTarget } from "../hub.js";
-import type { Organization } from "../organization.js";
-import type { MatterAdmin, NodeSummary } from "../matter/nodes.js";
-import type { HealthStore } from "../health/store.js";
+import { nodeLayout } from "../group-assignment.js";
 import { Connectivity } from "../health/connectivity.js";
+import type { HealthStore } from "../health/store.js";
+import type { DeviceTarget, Hub } from "../hub.js";
+import type { MatterAdmin, NodeSummary } from "../matter/nodes.js";
+import type { Organization } from "../organization.js";
+import { Rejection } from "../rejection.js";
 import { settings } from "../settings.js";
-import { HttpError } from "../http/message.js";
+import { DeviceIdentity } from "./identity.js";
 
-import { Reporter, MatterDevice, CloudLight, type DeviceSource } from "./protocol.js";
-type HealthReport = ReturnType<HealthStore["list"]>[number];
 type Membership = { nodeId: number | null; endpoints: number[]; targetIds: string[] };
-export type Resource = {
-  key: string;
-  name: string;
-  reportedType: string;
-  capabilities: string[];
-  source: DeviceSource;
-  groupIds: string[];
-  layout: Membership | null;
-};
 
-function lightFeatures({ features }: DeviceTarget) {
-  const result = ["Power"];
-  if (features.brightness) result.push("Brightness");
-  if (features.color) result.push("Color");
-  if (features.colorTemperature) result.push("White temperature");
-  return result;
-}
-
-/** Both inventory views use the same identities, type assignments and direct memberships. */
 export class DeviceCatalog {
-  readonly #connectivity: Connectivity;
+  readonly #status: Connectivity;
   constructor(
     private readonly hub: Hub,
-    private readonly matter: MatterAdmin,
-    private readonly store: HealthStore | null,
-    private readonly organization: Organization | null,
+    private readonly matter: Pick<MatterAdmin, "ready" | "nodes">,
+    private readonly health: HealthStore | null,
+    private readonly types: Pick<Organization, "groups" | "types" | "assignedType"> | null,
   ) {
-    this.#connectivity = new Connectivity(hub);
+    this.#status = new Connectivity(hub);
   }
-
-  rooms() {
-    return this.hub.rooms();
+  requireRooms(ids: string[], reason = "Group not found") {
+    const available = new Set(this.hub.rooms().map((room) => room.id));
+    if (!ids.every((id) => available.has(id))) throw new Rejection(400, reason);
   }
-
-  #light(target: DeviceTarget): Resource {
-    return {
-      key: CloudLight.key(target.id),
-      name: target.name,
-      source: CloudLight.source,
-      reportedType: "Light",
-      capabilities: lightFeatures(target),
-      groupIds: this.hub.directGroupsForTarget(target.id),
-      layout: { nodeId: null, endpoints: [], targetIds: [target.id] },
-    };
-  }
-  #node(node: NodeSummary): Resource {
-    const key = MatterDevice.key(node.nodeId);
-    const controllable = node.lightEndpoints.length > 0;
-    return {
-      key,
-      name: node.label || node.product || `Matter device ${node.nodeId}`,
-      source: MatterDevice.source,
-      reportedType: node.type,
-      capabilities: node.capabilities,
-      groupIds: controllable ? this.hub.directGroupsForMatter(node.nodeId) : (this.organization?.groups(key) ?? []),
-      layout: controllable ? { nodeId: node.nodeId, endpoints: node.lightEndpoints, targetIds: [] } : null,
-    };
-  }
-  #reporter(device: HealthReport): Resource {
-    const key = Reporter.key(device.id);
+  #describe(
+    key: DeviceIdentity,
+    name: string,
+    reportedType: string,
+    capabilities: string[],
+    layout: Membership | null,
+  ) {
+    const nodeId = layout?.nodeId;
+    const lightId = layout?.targetIds[0];
+    const groupIds = lightId
+      ? this.hub.directGroupsForTarget(lightId)
+      : nodeId != null
+        ? this.hub.directGroupsForMatter(nodeId)
+        : (this.types?.groups(key) ?? []);
+    const assignedType = this.types?.assignedType(key) ?? null;
     return {
       key,
-      name: device.name,
-      source: Reporter.source,
-      reportedType: "Health reporter",
-      capabilities: device.capabilities,
-      groupIds: this.organization?.groups(key) ?? [],
-      layout: null,
+      layout,
+      name,
+      lightId,
+      view: {
+        name,
+        reportedType,
+        capabilities,
+        key: key.toJSON(),
+        source: key.source,
+        groupIds,
+        typeId: assignedType?.id ?? null,
+      },
+      details: () => ({
+        groupIds,
+        assignedType,
+        groups: nodeId == null ? this.hub.groupNames(groupIds) : this.hub.groupsForMatter(nodeId),
+      }),
     };
+  }
+  #lamp({ id, name, features }: DeviceTarget) {
+    const actions = ["Power"];
+    if (features.brightness) actions.push("Brightness");
+    if (features.color) actions.push("Color");
+    if (features.colorTemperature) actions.push("White temperature");
+    return this.#describe(DeviceIdentity.light(id), name, "Light", actions, {
+      nodeId: null,
+      endpoints: [],
+      targetIds: [id],
+    });
+  }
+  #node(node: NodeSummary) {
+    const spec = nodeLayout(node);
+    return this.#describe(
+      DeviceIdentity.matter(node.nodeId),
+      spec.name,
+      node.type,
+      node.capabilities,
+      spec.endpoints.length ? spec : null,
+    );
+  }
+  #report(device: ReturnType<HealthStore["list"]>[number]) {
+    return this.#describe(
+      DeviceIdentity.reporter(device.id),
+      device.name,
+      "Health reporter",
+      device.capabilities,
+      null,
+    );
   }
   #nodes() {
     return this.matter.ready ? this.matter.nodes() : [];
   }
-  #lights() {
-    return this.hub.cloudLights().map(({ target }) => this.#light(target));
+  *#inventory() {
+    for (const binding of this.hub.cloudLights()) yield this.#lamp(binding.target);
+    for (const node of this.#nodes()) yield this.#node(node);
+    for (const reporter of this.health?.list() ?? []) yield this.#report(reporter);
   }
-  #resources() {
-    return [
-      ...this.#lights(),
-      ...this.#nodes().map((n) => this.#node(n)),
-      ...(this.store?.list() ?? []).map((d) => this.#reporter(d)),
-    ];
+  resolve(encoded: string) {
+    for (const { key } of this.#inventory()) if (key.toJSON() === encoded) return key;
+    throw new Rejection(400, "Device not found");
   }
-  find(key: string) {
-    return this.#resources().find((d) => d.key === key);
+  current(id: DeviceIdentity) {
+    for (const item of this.#inventory()) if (item.key.same(id)) return item;
+    throw new Rejection(400, "Device not found");
   }
-  lightId(key: string) {
-    return this.#lights().find((d) => d.key === key)?.layout?.targetIds[0];
-  }
-
   management() {
-    const org = this.organization;
-    if (!org) throw new HttpError(503, "Management is unavailable");
-    const devices = this.#resources().map(({ key, name, source, reportedType, capabilities, groupIds }) => ({
-      key,
-      name,
-      source,
-      reportedType,
-      capabilities,
-      groupIds,
-      typeId: org.assignedType(key)?.id ?? null,
-    }));
-    return { types: org.types(), matterConnected: this.matter.ready, groups: this.rooms(), devices };
+    if (!this.types) throw new Rejection(503, "Management is unavailable");
+    return {
+      types: this.types.types(),
+      groups: this.hub.rooms(),
+      devices: Array.from(this.#inventory(), (item) => item.view),
+      matterConnected: this.matter.ready,
+    };
   }
-
-  #membership({ key, groupIds, layout }: Resource) {
-    const groups =
-      layout && layout.nodeId !== null ? this.hub.groupsForMatter(layout.nodeId) : this.hub.groupNames(groupIds);
-    return { assignedType: this.organization?.assignedType(key) ?? null, groupIds, groups };
-  }
-
   async diagnostics(store: HealthStore) {
-    const lights = await this.#connectivity.govee();
+    const connected = await this.#status.govee();
     const { historyLimit, liveRows, reconnectMilliseconds } = settings.i2c;
     return {
-      goveeDevices: lights.map((light) => {
-        const entry = this.#light(light);
-        return { ...light, ...this.#membership(entry), type: entry.reportedType, capabilities: entry.capabilities };
-      }),
-      matterNodes: this.#nodes().map((node) => ({ ...node, ...this.#membership(this.#node(node)) })),
-      devices: store.list().map((d) => ({ ...d, ...this.#membership(this.#reporter(d)) })),
       matterConnected: this.matter.ready,
-      retentionDays: store.retentionDays,
       health: settings.health,
+      retentionDays: store.retentionDays,
       i2c: { historyLimit, liveRows, reconnectMilliseconds },
-      groups: this.rooms().map(({ id, name }) => ({ id, name })),
+      groups: this.hub.rooms().map(({ id, name }) => ({ id, name })),
+      devices: store.list().map((d) => ({ ...d, ...this.#report(d).details() })),
+      matterNodes: this.#nodes().map((n) => ({ ...n, ...this.#node(n).details() })),
+      goveeDevices: connected.map((d) => {
+        const { details, view } = this.#lamp(d);
+        return { ...d, ...details(), type: view.reportedType, capabilities: view.capabilities };
+      }),
     };
   }
 }

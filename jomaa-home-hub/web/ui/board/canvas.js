@@ -4,6 +4,7 @@ import {
   makePart,
   ratings,
   readSettings,
+  editableSetting,
   writeSettings,
   components,
   addPartButton,
@@ -20,80 +21,57 @@ import { createPins, renderTerminals } from "./terminal-view.js";
 import { updateReadings } from "./power.js";
 import { bindGestures } from "./gestures.js";
 
-function groupPorts(group) {
-  return [...$(group + "-fields").querySelectorAll("[data-port]")].map((port) => port.dataset.port);
+const nodes = (root, selector) => Array.from(root.querySelectorAll(selector));
+const portsOf = (part) => nodes(part, "[data-port]").map((node) => node.dataset.port);
+const groupPorts = (group) => portsOf($(group + "-fields"));
+
+function buildPalette(add) {
+  ratings($("fan-fields"), "Rated", "Draw");
+  for (const [kind, spec] of Object.entries(picoParts)) {
+    buildBody($(kind + "-fields"), spec.name);
+    $("add-" + kind).replaceChildren(partIcon(kind), spec.paletteName ?? spec.name);
+  }
+  for (const [kind, spec] of Object.entries(components)) {
+    if (spec.inline) continue;
+    const button = addPartButton(kind, spec.paletteName ?? spec.name, () => add(kind));
+    button.dataset.add = kind;
+    $("palette").append(button);
+  }
 }
 
 export class BoardCanvas {
-  #session;
-  #selectionKey;
-  #layout;
-  #update;
   canvas = $("canvas");
   pins = new Map();
-  sources = new Map();
   motorSpeeds = new WeakMap();
   diagram = null;
   choice = null;
   drag = null;
+  #session;
+  #callbacks;
+  #key;
+  #resize = new ResizeObserver(() => {
+    if (this.diagram) this.redraw();
+  });
+
   constructor(session, activity, callbacks) {
     this.#session = session;
-    this.#update = callbacks;
-    this.power = connectionsFor(this);
+    this.#callbacks = callbacks;
     this.viewport = createViewport(this);
-    this.draw = wireView(this, activity);
+    this.power = connectionsFor(this);
     this.menu = spliceMenu(this);
-    ratings($("fan-fields"), "Rated", "Draw");
-    this.#palette();
-    this.index();
-    this.signalButtons = [...this.canvas.querySelectorAll("[data-signal]")].map((button) => {
+    this.draw = wireView(this, activity);
+    buildPalette((kind) => this.add(kind));
+    this.signalButtons = nodes(this.canvas, "[data-signal]").map((button) => {
       const terminal = terminalFor(button.dataset.signal);
       if (!terminal) throw new Error("Unknown Pico terminal");
       return { button, terminal };
     });
-    this.#layout = new ResizeObserver(() => {
-      if (this.diagram) this.redraw();
-    });
-    this.#layout.observe(this.canvas);
-    this.parts.forEach((part) => this.#observe(part));
+    this.index();
+    this.#resize.observe(this.canvas);
+    for (const part of this.parts) this.#track(part);
     bindGestures(this);
-  }
-  #observe(part) {
-    this.viewport.bindMovement(part);
-    this.#layout.observe(part);
-  }
-  redraw() {
-    this.viewport.positionParts();
-    this.draw();
-  }
-  get selection() {
-    return this.#session.selection;
-  }
-  #palette() {
-    for (const [kind, { name, paletteName = name }] of Object.entries(picoParts)) {
-      $("add-" + kind).replaceChildren(partIcon(kind), paletteName);
-      buildBody($(kind + "-fields"), name);
-    }
-    for (const button of $("wire-menu").querySelectorAll("[data-mode]")) button.prepend(partIcon(button.dataset.mode));
-    for (const [kind, spec] of Object.entries(components)) {
-      if (spec.inline) continue;
-      const add = addPartButton(kind, spec === components.fan ? "Extra fan" : spec.name, () => {
-        if (!this.selection?.editable) return;
-        const item = { kind, id: "part-" + crypto.randomUUID() };
-        if (!this.diagram.add(item)) return;
-        const part = this.insert(item);
-        this.index();
-        this.save();
-        this.render();
-        part.querySelector(".grip").focus({ preventScroll: true });
-        part.scrollIntoView({ block: "center", inline: "nearest" });
-      });
-      add.dataset.add = kind;
-      $("palette").append(add);
-    }
     this.canvas.addEventListener("input", ({ target }) => {
-      if (!target.dataset.setting || !this.diagram) return;
-      if (this.selection.shared && !target.matches('[data-setting="closed"],[data-setting="volts"]')) return;
+      if (!this.diagram || !editableSetting(target, this.selection.shared)) return;
       const part = target.closest(".part");
       this.diagram.settings[part.id] = readSettings(part);
       this.save();
@@ -101,103 +79,119 @@ export class BoardCanvas {
       this.draw();
     });
   }
-  readings() {
-    const { powerTarget, gpioFor, showSupplyWarning } = this.power;
-    updateReadings(this.parts, powerTarget, gpioFor, this.selection.catalog.simulation.referenceVolts);
-    showSupplyWarning();
-    if (this.selection.virtual) this.#update.simulate();
+
+  get selection() {
+    return this.#session.selection;
   }
-  changed() {
-    if (!Number.isInteger(this.selection.wiring.encoder.sw)) this.diagram.resetSwitch();
-    this.selection.edited();
-    this.#update.render();
-  }
-  release() {
-    this.menu.close();
-    this.choice = this.drag = null;
-  }
-  clear() {
-    this.release();
-    this.#selectionKey = null;
-    this.diagram = null;
-    this.viewport.reset();
-  }
-  cancelWire() {
-    this.release();
-    this.render();
+  #track(part) {
+    this.#resize.observe(part);
+    this.viewport.bindMovement(part);
   }
   index() {
-    this.ports = [...this.canvas.querySelectorAll("[data-port]")];
-    this.parts = [...this.canvas.querySelectorAll("#pico-board,.part")];
-    this.sources.clear();
-    for (const source of this.canvas.querySelectorAll("[data-source]")) this.sources.set(source.dataset.source, source);
+    this.parts = nodes(this.canvas, "#pico-board,.part");
+    this.ports = nodes(this.canvas, "[data-port]");
+    this.sources = new Map(nodes(this.canvas, "[data-source]").map((node) => [node.dataset.source, node]));
   }
-  insert(item) {
-    const part = makePart(item, (part) => this.remove(part), this.selection.catalog.simulation.oled);
-    $("extensions").append(part);
-    this.#observe(part);
-    return part;
+  #mount(item) {
+    if (!this.diagram.add(item)) return;
+    const { oled } = this.selection.catalog.simulation;
+    const node = makePart(item, (part) => this.remove(part), oled);
+    $("extensions").append(node);
+    this.#track(node);
+    return node;
   }
+  add(kind, splice) {
+    if (!this.selection?.editable) return;
+    const part = this.#mount({ id: "part-" + crypto.randomUUID(), kind, ...splice?.connection });
+    if (!part) return;
+    this.index();
+    if (splice) {
+      splice.connect(part);
+      this.viewport.positionParts();
+      this.viewport.placeSplice(part, splice.point);
+      this.release();
+    }
+    this.save();
+    this.render();
+    if (!splice) part.querySelector(".grip").focus({ preventScroll: true });
+    part.scrollIntoView({ block: splice ? "nearest" : "center", inline: "nearest" });
+  }
+
   remove(part) {
-    if (!this.selection.editable) return;
-    const { connectedPort, powerTarget, sourceKey } = this.power;
-    const incoming = part.querySelector("[data-port]");
-    const through = part.querySelector('[data-source$="-out"]');
+    if (!this.selection?.editable || !this.parts.includes(part)) return;
+    const { powerTarget, sourceKey, connectedPort } = this.power;
+    const outputs = nodes(part, "[data-source]");
+    const through = part.dataset.rail && !part.dataset.trunk && outputs[0];
     const destination = through && connectedPort(through);
-    const original = incoming && powerTarget(incoming);
-    this.diagram.remove(
-      part.id,
-      new Set([...part.querySelectorAll("[data-port]")].map((port) => port.dataset.port)),
-      new Set([...part.querySelectorAll("[data-source]")].map(sourceKey)),
-    );
-    if (part.dataset.rail && destination && original)
-      this.diagram.connect(destination.dataset.port, sourceKey(original));
-    this.#layout.unobserve(part);
+    const original = destination && powerTarget(part.querySelector("[data-port]"));
+    this.diagram.remove(part.id, new Set(portsOf(part)), new Set(outputs.map(sourceKey)));
+    if (original) this.diagram.connect(destination.dataset.port, sourceKey(original));
+    this.#resize.unobserve(part);
     part.remove();
     this.index();
     this.save();
     this.cancelWire();
   }
-  load(example) {
-    const selection = this.selection;
-    if (!this.pins.size) createPins(this, selection.catalog);
-    const key = this.#session.storage.drawingKey(selection.key, selection.virtualDrawing);
-    if (this.#selectionKey === key && !example) return;
+  release() {
+    this.menu.close();
+    this.drag = this.choice = null;
+  }
+  cancelWire() {
     this.release();
+    this.render();
+  }
+  clear() {
+    this.release();
+    this.#key = this.diagram = null;
     this.viewport.reset();
-    this.#selectionKey = key;
-    const saved = example ?? this.#session.storage.load(key);
-    selection.restoreSimulation(saved?.wiring);
-    for (const old of $("extensions").children) this.#layout.unobserve(old);
-    $("extensions").replaceChildren();
+    const container = $("extensions");
+    for (const part of container.children) this.#resize.unobserve(part);
+    container.replaceChildren();
+  }
+  load(example) {
+    const board = this.selection;
+    const { storage } = this.#session;
+    const key = storage.drawingKey(board.key, board.virtualDrawing);
+    if (key === this.#key && !example) return;
+    this.clear();
+    this.#key = key;
+    const saved = example ?? storage.load(key);
+    board.restoreSimulation(saved?.wiring);
+    if (!this.pins.size) createPins(this, board.catalog);
     this.diagram = new Diagram(saved);
     this.viewport.setZoom(saved?.zoom);
-    if (Array.isArray(saved?.items)) {
-      for (const item of saved.items) if (!$(item?.id) && this.diagram.add(item)) this.insert(item);
-    }
+    if (Array.isArray(saved?.items)) for (const item of saved.items) if (!$(item?.id)) this.#mount(item);
     this.index();
-    for (const port of this.ports) {
-      const target = this.power.lookupSource(saved?.power?.[port.dataset.port]);
-      if (!target || !this.power.matchesPort(port, target)) continue;
-      const source = this.power.sourceKey(target);
-      if (!Object.values(this.diagram.power).includes(source)) this.diagram.connect(port.dataset.port, source);
-    }
+    this.power.restore(saved?.power);
     for (const part of this.parts) {
-      writeSettings(part, saved?.settings?.[part.id]);
-      this.diagram.settings[part.id] = readSettings(part);
-      const pos = saved?.positions?.[part.id];
-      if (Number.isFinite(pos?.x) && Number.isFinite(pos?.y)) this.diagram.positions[part.id] = pos;
+      const { id } = part;
+      writeSettings(part, saved?.settings?.[id]);
+      this.diagram.settings[id] = readSettings(part);
+      const point = saved?.positions?.[id];
+      if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) this.diagram.positions[id] = point;
     }
   }
   save() {
-    if (!this.diagram || !this.selection || this.selection.shared) return;
-    this.#session.storage.save(this.#selectionKey, this.diagram.snapshot(this.selection, groupPorts));
+    if (this.diagram && this.selection && !this.selection.shared)
+      this.#session.storage.save(this.#key, this.diagram.snapshot(this.selection, groupPorts));
   }
   stopPreview() {
-    if (!this.selection.virtualDrawing) this.diagram.power = this.diagram.physicalPower(this.selection, groupPorts);
-    this.diagram.resetButton();
-    this.diagram.resetSwitch();
-    this.selection.stopSimulation();
+    const { selection, diagram } = this;
+    if (!selection.virtualDrawing) diagram.power = diagram.physicalPower(selection, groupPorts);
+    diagram.resetButton();
+    diagram.resetSwitch();
+    selection.stopSimulation();
+  }
+  changed() {
+    if (!Number.isInteger(this.selection.wiring.encoder.sw)) this.diagram.resetSwitch();
+    this.selection.edited();
+    this.#callbacks.render();
+  }
+  readings() {
+    const { powerTarget, gpioFor, showSupplyWarning } = this.power;
+    updateReadings(this.parts, powerTarget, gpioFor, this.selection.catalog.simulation.referenceVolts);
+    showSupplyWarning();
+    if (this.selection.virtual) this.#callbacks.simulate();
   }
   render() {
     if (!this.selection || $("diagram-cell").hidden) return;
@@ -205,25 +199,25 @@ export class BoardCanvas {
     renderTerminals(this);
     this.redraw();
   }
+  redraw() {
+    this.viewport.positionParts();
+    this.draw();
+  }
   links() {
-    const splices = new Map();
-    for (const part of this.parts) {
-      const signal = part.dataset.trunk;
-      if (signal && !splices.has(signal)) splices.set(signal, part.querySelectorAll("[data-through]"));
-    }
     const links = [];
     for (const { button, terminal } of this.signalButtons) {
-      if (!button.offsetWidth) continue;
       const pin = this.pins.get(terminal.assigned(this.selection.wiring));
-      if (!pin) continue;
-      const line = terminal.signal;
-      const junction = splices.get(line);
-      if (!junction) links.push([button, pin, line]);
-      else links.push([button, junction[1], line, false], [junction[0], pin, line, false]);
+      if (!pin || !button.offsetWidth) continue;
+      const { signal } = terminal;
+      const splice = this.parts.find((node) => node.dataset.trunk === signal);
+      if (splice) {
+        const [input, output] = splice.querySelectorAll("[data-through]");
+        links.push([input, pin, signal, false], [button, output, signal, false]);
+      } else links.push([button, pin, signal]);
     }
-    for (const terminal of this.ports) {
-      const supply = this.power.powerTarget(terminal);
-      if (supply?.offsetWidth) links.push([terminal, supply, terminal.dataset.port]);
+    for (const port of this.ports) {
+      const source = this.power.powerTarget(port);
+      if (source?.offsetWidth) links.push([port, source, port.dataset.port]);
     }
     return links;
   }

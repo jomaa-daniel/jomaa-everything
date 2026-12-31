@@ -1,7 +1,7 @@
-import { $, setText, ground, sensorSupply, vsys, element, showStrip } from "./dom.js";
+import { $, setText, ground, sensorSupply, vsysPin, vsys, element, showStrip } from "./dom.js";
 import { Signal, wiringGroups, wiringParts, pinBus } from "/debug/pico-pins.js";
 import { terminals, terminalFor } from "/debug/wiring-draft.js";
-import { rail } from "/manage/circuit.js";
+import { rail, editableSetting } from "/manage/circuit.js";
 const signalLabels = {
   [Signal.Sda]: "MCP9808 / SDA",
   [Signal.Scl]: "MCP9808 / SCL",
@@ -17,173 +17,6 @@ export const buttonTargetText = {
   fan: { label: "Fan PWM", active: "Fan PWM enabled", paused: "Fan paused" },
   strip: { label: "WS2815 RGB strip", active: "Strip enabled", paused: "Strip off" },
 };
-function headerPin(value, number, pins, sources) {
-  const button = Object.assign(element("button"), { type: "button", disabled: true });
-  const gpio = Number.isInteger(value);
-  const label = gpio ? "GP" + value : value;
-  const address = String(number);
-  button.append(element("small", address), element("span", label));
-  button.setAttribute("aria-label", "Pin " + address + ", " + label);
-  if (gpio) {
-    pins.set(value, button);
-    button.dataset.gpio = String(value);
-  } else if (value === sensorSupply || value === ground) {
-    sources.set(address, button);
-    button.dataset.source = address;
-    if (value === ground) button.dataset.port = "pin-" + address + "-ground";
-  } else if (value === "VSYS") button.dataset.port = vsys;
-  return button;
-}
-export function createPins({ pins, sources }, { header }) {
-  pins.clear();
-  const buttons = header.map((value, i) => headerPin(value, i + 1, pins, sources));
-  const split = buttons.length / 2;
-  $("left-pins").replaceChildren(...buttons.slice(0, split));
-  $("right-pins").replaceChildren(...buttons.slice(split).reverse());
-}
-
-function renderTargets(select, targets, control, enabled, optional = false) {
-  const target = targets.includes(control.target) ? control.target : "";
-  const choices = optional || !target ? ["", ...targets] : targets;
-  const prompt = optional ? "Monitor only" : "Choose a target";
-  if (choices.length !== select.options.length || choices.some((value, i) => select.options[i].value !== value))
-    select.replaceChildren(...choices.map((value) => new Option(buttonTargetText[value]?.label ?? prompt, value)));
-  select.value = target;
-  select.disabled = !enabled || !targets.length;
-}
-
-function sharedControls({ canvas, parts }) {
-  for (const field of canvas.querySelectorAll(".part-settings input,.part-settings select,.erase"))
-    field.disabled = !field.matches('[data-setting="volts"]');
-  for (const part of parts) {
-    const handle = part.querySelector(".grip");
-    const toggle = handle.classList.contains("toggle");
-    const supply = part.querySelector('[data-setting="volts"]');
-    handle.disabled = !(toggle || supply);
-    if (toggle) handle.title = "Flip switch";
-    else if (supply) {
-      handle.title = "Change voltage";
-      handle.setAttribute("aria-haspopup", "dialog");
-    } else handle.title = "Shared board";
-  }
-}
-
-function sensorControls({ draft, wiring, editable }) {
-  const connected = draft.sensorConnected;
-  const address = $("sensor-address");
-  address.disabled = !editable;
-  address.value = wiring.sensor.address;
-  $("sensor-settings").hidden = !connected;
-  $("sensor-instructions").hidden = connected;
-  setText("bus", "I²C" + wiring.sensor.bus);
-}
-
-function signalPads({ signalButtons, selection }, show) {
-  for (const { button, terminal } of signalButtons) {
-    const line = terminal.signal;
-    const gpio = terminal.assigned(selection.wiring);
-    const caption = signalLabels[line];
-    const wired = gpio !== null;
-    const label = wired ? caption + ", GP" + gpio : caption;
-    show(button);
-    button.title = wired ? "Connected to GP" + gpio : "Connect " + caption;
-    button.dataset.wire = wired ? line : "";
-    button.setAttribute("aria-label", label);
-  }
-}
-
-function powerPads({ power, ports, sources }, show) {
-  function present(contact, target) {
-    show(contact);
-    contact.dataset.wire = target?.dataset.port ?? "";
-    contact.toggleAttribute("data-return", !!target && power.powerType(target) === rail.negative);
-  }
-  const caption = (button) => button.getAttribute("aria-label");
-  for (const input of ports) {
-    const pin = power.powerTarget(input);
-    present(input, pin && input);
-    input.title = pin ? "Disconnect from " + caption(pin) : "Connect " + caption(input);
-  }
-  for (const pin of sources.values()) {
-    if (pin.dataset.port && power.powerTarget(pin)) continue;
-    const feed = power.connectedPort(pin);
-    present(pin, feed);
-    pin.title = feed ? "Disconnect " + caption(feed) : caption(pin);
-  }
-}
-
-export function renderTerminals(scene) {
-  const { selection, pins, ports, parts } = scene;
-  const { catalog, board, wiring, draft, shared, editable: enabled } = selection;
-  const { attached, pair, matchesPort, connectedPort } = scene.power;
-  if (!enabled || scene.choice?.closest("[hidden]") || (scene.choice && attached(scene.choice))) scene.choice = null;
-  function showConnector(button, available = true) {
-    const active = button === scene.choice;
-    const eligible = Boolean(scene.choice && pair(scene.choice, button));
-    button.disabled = !enabled || !available || Boolean(scene.choice && !active && !eligible);
-    button.setAttribute("aria-pressed", String(active));
-    button.classList.toggle("eligible", eligible);
-  }
-
-  const { radio, logging } = board.pins(wiring.sensor);
-  for (const [gpio, pin] of pins) {
-    const assignedSignal = draft.at(gpio)?.signal ?? connectedPort(pin)?.dataset.kind;
-    const reserved = radio.includes(gpio) ? "RADIO" : logging.includes(gpio) ? "I²C LOGGING" : "";
-    const role = reserved || assignedSignal?.toUpperCase();
-    pin.dataset.wire = assignedSignal ?? "";
-    pin.setAttribute("aria-label", `Pin ${catalog.header.indexOf(gpio) + 1}, GP${gpio}${role ? ", " + role : ""}`);
-    showConnector(
-      pin,
-      assignedSignal ||
-        terminals.some((terminal) => terminal.connection(wiring, board, gpio)) ||
-        ports.some((port) => matchesPort(port, pin)),
-    );
-    pin.title = reserved ? "Reserved by the image" : assignedSignal ? signalLabels[assignedSignal] : "GP" + gpio;
-  }
-  for (const group of wiringGroups) {
-    const part = wiringParts[group];
-    const supported = board.supports(part);
-    const active = part.active(wiring);
-    const add = $("add-" + group);
-    add.hidden = !supported || active;
-    add.disabled = !enabled;
-    $(group + "-fields").hidden = !supported || !active;
-    $("remove-" + group).disabled = !enabled;
-  }
-  $("encoder-controls").hidden = !selection.virtual || !!shared;
-  $("press-button").hidden = !selection.virtual || !!shared;
-  const targets = board.buttonTargets(wiring);
-  if (wiring.button) renderTargets($("button-target"), targets, wiring.button, enabled);
-  renderTargets($("encoder-target"), targets, wiring.encoder, enabled && Number.isInteger(wiring.encoder.sw), true);
-  const pixels = Number.isFinite(wiring.strip.pixels) ? String(wiring.strip.pixels) : "";
-  if ($("strip-pixels").value !== pixels) $("strip-pixels").value = pixels;
-  $("strip-pixels").max = catalog.strip.maxPixels;
-  $("strip-color").value = wiring.strip.color;
-  $("strip-pixels").disabled = $("strip-color").disabled = !enabled;
-  if (!selection.virtual) {
-    const applied = selection.applied?.strip;
-    showStrip(applied?.enabled ? applied : null);
-  }
-
-  if (scene.choice?.closest("[hidden]")) scene.choice = null;
-  sensorControls(selection);
-  if (shared) sharedControls(scene);
-  signalPads(scene, showConnector);
-  powerPads(scene, showConnector);
-  scene.readings();
-  for (const part of parts) {
-    if (!part.dataset.trunk) continue;
-    const terminal = terminalFor(part.dataset.trunk);
-    const linked = terminal.assigned(wiring) !== null;
-    for (const button of part.querySelectorAll("[data-through]")) {
-      button.disabled = !enabled || !linked || Boolean(scene.choice);
-      button.dataset.wire = linked ? terminal.signal : "";
-    }
-  }
-  $("cancel-wire").hidden = !scene.choice;
-  setText("diagram-hint", hintFor(scene));
-}
-
 const contacts = new Map([
   [ground, ["a GND pin", "a ground terminal"]],
   [sensorSupply, ["Pico 3V3", "sensor VDD"]],
@@ -191,30 +24,185 @@ const contacts = new Map([
   [rail.external, ["external supply +", "fan supply pin 2"]],
 ]);
 
-function hintFor({ selection, choice, power, ports }) {
+export function createPins({ pins, sources }, { header }) {
+  pins.clear();
+  const left = [],
+    right = [];
+  for (const [index, value] of header.entries()) {
+    const number = String(index + 1);
+    const gpio = Number.isInteger(value);
+    const name = gpio ? "GP" + value : value;
+    const pin = Object.assign(element("button"), {
+      type: "button",
+      disabled: true,
+      ariaLabel: `Pin ${number}, ${name}`,
+    });
+    pin.append(element("small", number), element("span", name));
+    if (gpio) {
+      pin.dataset.gpio = value;
+      pins.set(value, pin);
+    } else if (value === sensorSupply || value === ground) {
+      pin.dataset.source = number;
+      sources.set(number, pin);
+      if (value === ground) pin.dataset.port = "pin-" + number + "-ground";
+    } else if (value === vsysPin) pin.dataset.port = vsys;
+    if (index < header.length / 2) left.push(pin);
+    else right.unshift(pin);
+  }
+  $("left-pins").replaceChildren(...left);
+  $("right-pins").replaceChildren(...right);
+}
+
+function configure(selection) {
+  const { board, catalog, editable, wiring, virtual, shared, draft } = selection;
+  for (const group of wiringGroups) {
+    const part = wiringParts[group];
+    const supported = board.supports(part);
+    const present = part.active(wiring);
+    Object.assign($("add-" + group), { hidden: !supported || present, disabled: !editable });
+    $("remove-" + group).disabled = !editable;
+    $(group + "-fields").hidden = !supported || !present;
+  }
+  $("press-button").hidden = $("encoder-controls").hidden = !virtual || !!shared;
+  const targets = board.buttonTargets(wiring);
+  function choices(select, control, optional) {
+    const current = targets.includes(control.target) ? control.target : "";
+    const values = optional || !current ? ["", ...targets] : targets;
+    const prompt = optional ? "Monitor only" : "Choose a target";
+    if (values.length !== select.length || values.some((value, index) => select.options[index].value !== value)) {
+      const option = (value) => new Option(buttonTargetText[value]?.label ?? prompt, value);
+      select.replaceChildren(...values.map(option));
+    }
+    select.value = current;
+    select.disabled = !editable || !targets.length || (optional && !Number.isInteger(control.sw));
+  }
+  const { sensor, button, encoder, strip } = wiring;
+  if (button) choices($("button-target"), button, false);
+  choices($("encoder-target"), encoder, true);
+  Object.assign($("sensor-address"), { disabled: !editable, value: sensor.address });
+  $("sensor-settings").hidden = !draft.sensorConnected;
+  $("sensor-instructions").hidden = draft.sensorConnected;
+  setText("bus", "I²C" + sensor.bus);
+  const pixels = $("strip-pixels");
+  const count = Number.isFinite(strip.pixels) ? String(strip.pixels) : "";
+  if (pixels.value !== count) pixels.value = count;
+  pixels.max = catalog.strip.maxPixels;
+  pixels.disabled = !editable;
+  Object.assign($("strip-color"), { disabled: !editable, value: strip.color });
+  const reported = selection.applied?.strip;
+  if (!virtual) showStrip(reported?.enabled ? reported : null);
+}
+
+function sharedControls(parts) {
+  for (const part of parts) {
+    const handle = part.querySelector(".grip");
+    let adjustable = false;
+    for (const field of part.querySelectorAll(".part-settings input,.part-settings select,.erase")) {
+      field.disabled = !editableSetting(field, true);
+      adjustable ||= !field.disabled;
+    }
+    const toggle = editableSetting(handle, true);
+    handle.disabled = !toggle && !adjustable;
+    handle.title = toggle ? "Flip switch" : adjustable ? "Change voltage" : "Shared board";
+    if (adjustable) handle.setAttribute("aria-haspopup", "dialog");
+  }
+}
+
+function pinRole({ signal, part }, gpio) {
+  if (part === wiringParts.sensor) return `I²C${pinBus(gpio)} ${signal.toUpperCase()}`;
+  if (part === wiringParts.fan) return signal === Signal.Pwm ? "Fan PWM" : "Fan tach";
+  return signalLabels[signal];
+}
+
+function renderPins(scene, show) {
+  const { catalog, board, draft, wiring } = scene.selection;
+  const { radio, logging } = board.pins(wiring.sensor);
+  const roles = [];
+  for (const [gpio, pin] of scene.pins) {
+    const name = "GP" + gpio;
+    const assigned = draft.at(gpio)?.signal ?? scene.power.connectedPort(pin)?.dataset.kind;
+    const reserved = radio.includes(gpio) ? "RADIO" : logging.includes(gpio) ? "I²C LOGGING" : "";
+    const role = reserved || assigned?.toUpperCase();
+    pin.ariaLabel = `Pin ${catalog.header.indexOf(gpio) + 1}, ${name}` + (role ? ", " + role : "");
+    pin.title = reserved ? "Reserved by the image" : assigned ? signalLabels[assigned] : name;
+    pin.dataset.wire = assigned ?? "";
+    const available = terminals.filter((terminal) => terminal.accepts(wiring, board, gpio));
+    show(pin, !!assigned || available.length > 0 || scene.ports.some((port) => scene.power.matchesPort(port, pin)));
+    if (scene.choice === pin) for (const terminal of available) roles.push(pinRole(terminal, gpio));
+  }
+  return roles;
+}
+
+function renderPower({ power, ports, sources }, show, roles) {
+  function wire(contact, port) {
+    contact.dataset.wire = port?.dataset.port ?? "";
+    contact.toggleAttribute("data-return", !!port && power.powerType(port) === rail.negative);
+    return show(contact);
+  }
+  for (const port of ports) {
+    const source = power.powerTarget(port);
+    port.title = source ? "Disconnect from " + source.ariaLabel : "Connect " + port.ariaLabel;
+    if (wire(port, source && port) && !port.closest("[hidden]")) roles.push(port.ariaLabel);
+  }
+  for (const source of sources.values()) {
+    if (source.dataset.port && power.powerTarget(source)) continue;
+    const feed = power.connectedPort(source);
+    source.title = feed ? "Disconnect " + feed.ariaLabel : source.ariaLabel;
+    wire(source, feed);
+  }
+}
+
+function hint({ selection, choice, power }, roles) {
   if (selection.shared)
     return "Shared copy · Flip switches and click components to adjust voltage. Changes reset on reload.";
   if (!choice) return "Drag a part to move it · Drag the grid to pan · Click a part for settings";
-  const { port, kind, source, gpio, signal } = choice.dataset;
+  const { signal, gpio, port, source, kind } = choice.dataset;
+  if (gpio !== undefined) return `GP${gpio} → ${roles.join(" · ")}`;
   if (signal) return signalLabels[signal] + " → choose a highlighted GPIO.";
-  if (gpio !== undefined) {
-    const pin = Number(gpio);
-    const roles = terminals
-      .filter((t) => t.connection(selection.wiring, selection.board, pin))
-      .map(({ signal, part }) => {
-        if (part === wiringParts.sensor) return "I²C" + pinBus(pin) + " " + signal.toUpperCase();
-        if (part === wiringParts.fan) return signal === Signal.Pwm ? "Fan PWM" : "Fan tach";
-        return signalLabels[signal];
-      });
-    for (const pad of ports)
-      if (!pad.closest("[hidden]") && power.pair(pad, choice)) roles.push(pad.getAttribute("aria-label"));
-    return "GP" + gpio + " → " + roles.join(" · ");
-  }
   if (port === vsys) return "VSYS → choose a regulated power output.";
   const type = port ? power.powerType(choice) : power.sourceType(choice);
-  const target = kind
-    ? "choose a highlighted terminal."
-    : (contacts.get(type) ?? contacts.get(rail.external))[port ? 0 : 1];
+  const descriptions = contacts.get(type) ?? contacts.get(rail.external);
+  const target = kind ? "choose a highlighted terminal." : descriptions[port ? 0 : 1];
   const warning = source && power.sourceType(choice) === rail.external && power.voltageWarning(choice);
-  return choice.getAttribute("aria-label") + " → " + target + (warning ? " " + warning : "");
+  return `${choice.ariaLabel} → ${target}` + (warning ? " " + warning : "");
+}
+
+export function renderTerminals(scene) {
+  const { selection, power, parts } = scene;
+  const { editable, wiring } = selection;
+  configure(selection);
+  if (selection.shared) sharedControls(parts);
+  if (scene.choice && (!editable || scene.choice.closest("[hidden]") || power.attached(scene.choice)))
+    scene.choice = null;
+  const { choice } = scene;
+  function show(button, available = true) {
+    const selected = button === choice;
+    const eligible = !!choice && !!power.pair(choice, button);
+    button.ariaPressed = String(selected);
+    button.disabled = !editable || !available || (!!choice && !selected && !eligible);
+    button.classList.toggle("eligible", eligible);
+    return eligible;
+  }
+  for (const { terminal, button } of scene.signalButtons) {
+    const gpio = terminal.assigned(wiring);
+    const name = signalLabels[terminal.signal];
+    button.dataset.wire = gpio === null ? "" : terminal.signal;
+    button.ariaLabel = gpio === null ? name : `${name}, GP${gpio}`;
+    button.title = gpio === null ? "Connect " + name : "Connected to GP" + gpio;
+    show(button);
+  }
+  for (const part of parts) {
+    const trunk = terminalFor(part.dataset.trunk);
+    if (!trunk) continue;
+    const assigned = trunk.assigned(wiring) !== null;
+    for (const node of part.querySelectorAll("[data-through]")) {
+      node.dataset.wire = assigned ? trunk.signal : "";
+      node.disabled = !editable || !assigned || !!choice;
+    }
+  }
+  const roles = renderPins(scene, show);
+  renderPower(scene, show, roles);
+  scene.readings();
+  $("cancel-wire").hidden = !choice;
+  setText("diagram-hint", hint(scene, roles));
 }

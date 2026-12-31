@@ -53,91 +53,68 @@ export function loadConfig(path: string): Config {
   return parseConfig(readFileSync(path, "utf8"));
 }
 
-/** Decodes and validates a layout, filling in defaults. */
+function decodeDevice(raw: unknown, index: number): DeviceConfig {
+  const id = new Fields(raw, `device ${index + 1}`).string("id") ?? "";
+  const label = "device " + JSON.stringify(id);
+  const fields = new Fields(raw, label);
+  const name = fields.string("name") ?? "";
+  const driver = fields.string("driver") ?? "";
+  if (driver === Driver.Matter) {
+    const nodeId = fields.int("nodeId") ?? 0;
+    if (nodeId < 1) throw new JsonShapeError("matter " + label + " needs nodeId");
+    const endpoint = fields.int("endpoint") || domain.matter.endpoint;
+    const minKelvin = fields.int("minKelvin") || domain.matter.minKelvin;
+    const maxKelvin = fields.int("maxKelvin") || domain.matter.maxKelvin;
+    if (endpoint < 1) throw new JsonShapeError("Invalid Matter endpoint");
+    if (minKelvin <= 0 || minKelvin >= maxKelvin) throw new JsonShapeError("Invalid Matter white range");
+    return { driver, id, name, nodeId, endpoint, minKelvin, maxKelvin };
+  }
+  if (driver !== Driver.Govee) throw new JsonShapeError(label + " has unknown driver " + JSON.stringify(driver));
+  const sku = fields.string("sku"),
+    device = fields.string("device");
+  const minKelvin = fields.int("minKelvin") ?? 0,
+    maxKelvin = fields.int("maxKelvin") ?? 0;
+  if (!sku || !device) throw new JsonShapeError("govee " + label + " needs sku and device");
+  if (minKelvin <= 0 || minKelvin >= maxKelvin)
+    throw new JsonShapeError("govee " + label + " needs minKelvin < maxKelvin");
+  return { driver, id, name, sku, device, minKelvin, maxKelvin };
+}
+
 export function parseConfig(raw: string): Config {
+  const known = new Set<string>();
+  function register(id: string) {
+    const label = "id " + JSON.stringify(id);
+    if (!validID.test(id)) throw new JsonShapeError(label + " must be lowercase letters, digits and dashes");
+    if (known.has(id)) throw new JsonShapeError(label + " is used twice");
+    known.add(id);
+  }
   try {
-    const top = new Fields(parseJson(raw), "config");
-    const layout = new Layout();
-    const devices = top.list("devices").map((item, index) => layout.include(parseDevice(item, index)));
-    const rooms = top.list("rooms").map((item, index) => layout.room(parseRoom(item, index)));
-    return { listen: top.string("listen") ?? domain.listen, devices, rooms };
-  } catch (err) {
-    if (err instanceof JsonShapeError) {
-      throw new Error(`config: ${err.message}`, { cause: err });
-    }
-    throw err;
-  }
-}
-
-function parseDevice(raw: unknown, i: number): DeviceConfig {
-  const d = new Fields(raw, `device ${i + 1}`);
-  const id = d.string("id") ?? "";
-  const f = new Fields(raw, `device ${JSON.stringify(id)}`);
-  const name = f.string("name") ?? "";
-  const driver = f.string("driver") ?? "";
-  switch (driver) {
-    case Driver.Govee: {
-      const sku = f.string("sku") ?? "";
-      const device = f.string("device") ?? "";
-      const minKelvin = f.int("minKelvin") ?? 0;
-      const maxKelvin = f.int("maxKelvin") ?? 0;
-      if (sku === "" || device === "") {
-        throw new JsonShapeError(`govee device ${JSON.stringify(id)} needs sku and device`);
+    const root = new Fields(parseJson(raw), "config");
+    const devices = root.list("devices").map((item, index) => {
+      const device = decodeDevice(item, index);
+      register(device.id);
+      return device;
+    });
+    const rooms = root.list("rooms").map((item, index) => {
+      const fields = new Fields(item, `room ${index + 1}`);
+      const id = fields.string("id") ?? "";
+      const label = "room " + JSON.stringify(id);
+      const members = fields.list("members").map((value) => {
+        if (typeof value !== "string") throw new JsonShapeError(label + " members must be strings");
+        return value;
+      });
+      const name = fields.string("name") ?? "";
+      for (const member of members) {
+        if (!known.has(member))
+          throw new JsonShapeError(`${label} lists ${JSON.stringify(member)}, which isn't a device or an earlier room`);
       }
-      if (minKelvin <= 0 || maxKelvin <= minKelvin) {
-        throw new JsonShapeError(`govee device ${JSON.stringify(id)} needs minKelvin < maxKelvin`);
-      }
-      return { driver, id, name, sku, device, minKelvin, maxKelvin };
-    }
-    case Driver.Matter: {
-      const nodeId = f.int("nodeId") ?? 0;
-      if (nodeId <= 0) {
-        throw new JsonShapeError(`matter device ${JSON.stringify(id)} needs nodeId`);
-      }
-      return {
-        driver,
-        id,
-        name,
-        nodeId,
-        endpoint: f.int("endpoint") || domain.matter.endpoint,
-        minKelvin: f.int("minKelvin") || domain.matter.minKelvin,
-        maxKelvin: f.int("maxKelvin") || domain.matter.maxKelvin,
-      };
-    }
-    default:
-      throw new JsonShapeError(`device ${JSON.stringify(id)} has unknown driver ${JSON.stringify(driver)}`);
-  }
-}
-
-function parseRoom(raw: unknown, i: number): RoomConfig {
-  const r = new Fields(raw, `room ${i + 1}`);
-  const id = r.string("id") ?? "";
-  const members: string[] = [];
-  for (const item of r.list("members")) {
-    if (typeof item !== "string") throw new JsonShapeError(`room ${JSON.stringify(id)} members must be strings`);
-    members.push(item);
-  }
-  return { id, name: r.string("name") ?? "", members };
-}
-
-/** Resolve room membership against the devices and rooms already decoded. */
-class Layout {
-  readonly #targets = new Set<string>();
-  include<T extends DeviceConfig | RoomConfig>(entry: T): T {
-    const identifier = JSON.stringify(entry.id);
-    if (!validID.test(entry.id))
-      throw new JsonShapeError(`id ${identifier} must be lowercase letters, digits and dashes`);
-    if (this.#targets.has(entry.id)) throw new JsonShapeError(`id ${identifier} is used twice`);
-    this.#targets.add(entry.id);
-    return entry;
-  }
-  room(entry: RoomConfig) {
-    const missing = entry.members.find((id) => !this.#targets.has(id));
-    if (missing !== undefined)
-      throw new JsonShapeError(
-        `room ${JSON.stringify(entry.id)} lists ${JSON.stringify(missing)}, which isn't a device or an earlier room`,
-      );
-    return this.include(entry);
+      register(id);
+      return { id, name, members };
+    });
+    return { listen: root.string("listen") ?? domain.listen, devices, rooms };
+  } catch (error) {
+    if (!(error instanceof JsonShapeError)) throw error;
+    throw new Error("config: " + error.message, { cause: error });
   }
 }
 
@@ -154,11 +131,8 @@ export interface ListenAddress {
 
 /** Splits a listen address like ":8080", "127.0.0.1:8080" or "[::1]:8080". */
 export function parseListen(listen: string): ListenAddress {
-  const separator = listen.lastIndexOf(":");
-  const address = listen.slice(0, separator);
-  const port = listen.slice(separator + 1);
-  const bracketed = address.startsWith("[") && address.endsWith("]") && address.length > 2;
-  if (separator < 0 || (!bracketed && address.includes(":")) || !/^\d+$/.test(port) || Number(port) > 65535)
+  const parts = /^(?:\[([\s\S]+)\]|([^:]*)):(\d+)$/.exec(listen);
+  if (!parts || Number(parts[3]) > 65535)
     throw new Error(`config: listen ${JSON.stringify(listen)} must look like host:port or :port`);
-  return { host: bracketed ? address.slice(1, -1) : address || null, port: Number(port) };
+  return { host: parts[1] || parts[2] || null, port: Number(parts[3]) };
 }

@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import json
 import sys
+from enum import Enum
 from pathlib import Path
 
 from hub_client import Driver, HubError
-from light_layout import editing, register, unique_id
+from light_layout import MAX_INTEGER, VALID_ID, check_room_name, editing, register, unique_id
 
 
 class Rooms:
@@ -25,18 +26,13 @@ class Rooms:
                 return group
         raise ValueError("Group not found")
 
-    def check_name(self, name, current=None):
-        for group in self.groups:
-            if group is not current and group["name"].casefold() == name.casefold():
-                raise ValueError("Group name already exists")
-
     def create(self, name):
-        self.check_name(name)
+        check_room_name(self.groups, name)
         self.groups.append({"id": unique_id(name, self.layout), "name": name, "members": []})
 
     def rename(self, identifier, name):
         group = self.room(identifier)
-        self.check_name(name, group)
+        check_room_name(self.groups, name, group)
         group["name"] = name
 
     def remove(self, identifier):
@@ -44,7 +40,7 @@ class Rooms:
         self.replace_membership([identifier], [])
 
     def rename_device(self, identifier, name):
-        for device in self.layout.get("devices", []):
+        for device in Driver.GOVEE.devices(self.layout):
             if device["id"] == identifier:
                 device["name"] = name
                 return
@@ -61,14 +57,25 @@ class Rooms:
             yield device["id"]
 
     def assign(self, node_id, endpoints, name, group_ids, target_ids):
+        for identifiers in (group_ids, target_ids):
+            if not isinstance(identifiers, list) or not all(
+                isinstance(value, str) and VALID_ID.fullmatch(value) for value in identifiers
+            ):
+                raise ValueError("Invalid target selection")
+        if not isinstance(endpoints, list) or (node_id is None and (endpoints or not target_ids)):
+            raise ValueError("Invalid light selection")
+        if node_id is not None and (target_ids or not all(
+            type(value) is int and 0 < value <= MAX_INTEGER for value in (node_id, *endpoints)
+        )):
+            raise ValueError("Invalid Matter selection")
         if set(group_ids).difference(room["id"] for room in self.groups):
             raise ValueError("selected group does not exist")
-        devices = self.layout.get("devices", [])
         if node_id is None:
-            ids = [device["id"] for device in devices if device["id"] in target_ids]
+            ids = [device["id"] for device in Driver.GOVEE.devices(self.layout) if device["id"] in target_ids]
+            if set(target_ids).difference(ids):
+                raise ValueError("Device not found")
         else:
-            ids = [device["id"] for device in devices
-                   if device["driver"] == Driver.MATTER.value and device["nodeId"] == node_id]
+            ids = [device["id"] for device in Driver.MATTER.devices(self.layout) if device["nodeId"] == node_id]
             if group_ids and not ids:
                 ids = list(self.new_endpoints(node_id, endpoints, name))
         self.replace_membership(ids, group_ids)
@@ -79,21 +86,37 @@ class Rooms:
             room["members"] = remaining + ids if room["id"] in destinations else remaining
 
 
+class LayoutAction(Enum):
+    ASSIGN = "assign", Rooms.assign, ("nodeId", "endpoints", "name", "groupIds", "targetIds")
+    RENAME_DEVICE = "device.rename", Rooms.rename_device, ("id", "name")
+    CREATE = "group.create", Rooms.create, ("name",)
+    RENAME = "group.rename", Rooms.rename, ("id", "name")
+    DELETE = "group.delete", Rooms.remove, ("id",)
+
+    def __new__(cls, code, operation, fields):
+        action = object.__new__(cls)
+        action._value_ = code
+        action.operation = operation
+        action.fields = fields
+        return action
+
+    def execute(self, rooms, body):
+        if set(body) != {"action", *self.fields}:
+            raise ValueError("Invalid group action fields")
+        self.operation(rooms, *(body[key] for key in self.fields))
+
+
 def apply(config: Path, root: Path, body: dict) -> dict:
     with editing(root, config) as edit:
         rooms = Rooms(edit.layout)
-        actions = {
-            "assign": lambda: rooms.assign(body["nodeId"], body["endpoints"], body["name"],
-                                           body["groupIds"], body["targetIds"]),
-            "device.rename": lambda: rooms.rename_device(body["id"], body["name"]),
-            "group.create": lambda: rooms.create(body["name"]),
-            "group.rename": lambda: rooms.rename(body["id"], body["name"]),
-            "group.delete": lambda: rooms.remove(body["id"]),
-        }
-        operation = actions.get(body["action"])
-        if operation is None:
-            raise ValueError("Unknown group action")
-        operation()
+        try:
+            action = LayoutAction(body["action"])
+        except (ValueError, TypeError, KeyError):
+            raise ValueError("Unknown group action") from None
+        try:
+            action.execute(rooms, body)
+        except HubError as error:
+            raise ValueError(str(error)) from error
         return edit.publish(rooms.layout)
 
 

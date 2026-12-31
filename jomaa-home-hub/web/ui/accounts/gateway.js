@@ -1,15 +1,27 @@
-const invitations = "/api/invites";
-const accounts = "/api/accounts";
-const invitePath = (entry) => invitations + "/" + encodeURIComponent(entry.invite.id);
-const accountPath = (entry) => accounts + "/" + encodeURIComponent(entry.account.username);
-
+import { accountTag } from "../../../dist/access/protocol.js";
+const invitations = "/api/invites",
+  accounts = "/api/accounts";
+const invitePath = ({ invite }) => invitations + "/" + encodeURIComponent(invite.id);
+const remove = { method: "DELETE" };
+const update = (grants) => ({ method: "PUT", body: { grants } });
+function accountWrite({ account }, suffix, options) {
+  return (send) => {
+    const { username, createdAt } = account;
+    if (!Number.isSafeInteger(createdAt) || createdAt < 0) throw new Error("Invalid account identity");
+    return send(accounts + "/" + encodeURIComponent(username) + suffix, { ...options, ifMatch: accountTag(account) });
+  };
+}
+function invitation(entry, options, suffix = "") {
+  const path = invitePath(entry) + suffix;
+  return (send) => send(path, options);
+}
 export const directoryApi = {
   read: (send) => send(accounts),
-  inspect: (entry) => (send) => send(invitePath(entry)),
+  inspect: (entry) => invitation(entry),
   create: (send) => send(invitations, { method: "POST", body: { grants: [] } }),
-  revoke: (entry) => (send) => send(invitePath(entry), { method: "DELETE" }),
-  remove: (entry) => (send) => send(accountPath(entry), { method: "DELETE" }),
-  expire: (entry, expiresAt) => (send) => send(invitePath(entry), { method: "PATCH", body: { expiresAt } }),
-  grantInvite: (entry, grants) => (send) => send(invitePath(entry) + "/grants", { method: "PUT", body: { grants } }),
-  grantAccount: (entry, grants) => (send) => send(accountPath(entry) + "/grants", { method: "PUT", body: { grants } }),
+  revoke: (entry) => invitation(entry, remove),
+  remove: (entry) => accountWrite(entry, "", remove),
+  expire: (entry, expiresAt) => invitation(entry, { method: "PATCH", body: { expiresAt } }),
+  grantInvite: (entry, grants) => invitation(entry, update(grants), "/grants"),
+  grantAccount: (entry, grants) => accountWrite(entry, "/grants", update(grants)),
 };

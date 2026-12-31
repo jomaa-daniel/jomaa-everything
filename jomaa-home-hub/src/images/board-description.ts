@@ -7,18 +7,20 @@ import { Fields, parseJson } from "../json.js";
 import { releaseRoot } from "../settings.js";
 type ButtonTarget = "fan" | "strip";
 function header() {
-  const contacts = image.list("header");
-  if (contacts.length !== 40) throw new Error("Expected the 40-pin Pico header");
-  const gpios = new Set<number>();
-  return contacts.map((pin) => {
-    if (typeof pin === "string" && pin.length) return pin;
-    if (typeof pin !== "number" || !Number.isInteger(pin) || pin < 0 || pin > 28 || gpios.has(pin))
-      throw new Error("Invalid or duplicate Pico header GPIO");
-    gpios.add(pin);
-    return pin;
-  });
+  const pins = image.list("header");
+  if (pins.length !== 40) throw new Error("Expected the 40-pin Pico header");
+  const used = new Set<number>();
+  const validated: (string | number)[] = [];
+  for (const pin of pins) {
+    if (typeof pin === "string" && pin.length > 0) validated.push(pin);
+    else if (typeof pin === "number" && Number.isInteger(pin) && pin >= 0 && pin <= 28 && !used.has(pin)) {
+      used.add(pin);
+      validated.push(pin);
+    } else throw new Error("Invalid or duplicate Pico header GPIO");
+  }
+  return Object.freeze(validated);
 }
-export const picoHeader = Object.freeze(header());
+export const picoHeader = header();
 
 export interface PicoWiring {
   sensor: { enabled: boolean; bus: number; sda: number; scl: number; address: number };
@@ -41,16 +43,13 @@ function numeric(value: unknown, path: string) {
 
 const busPins = section({ id: whole, sda: whole, scl: whole }, true);
 function streamPins() {
-  const path = new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot);
-  const stream = new Fields(parseJson(readFileSync(path, "utf8")), "Pico stream");
-  const { tx, rx } = section({ tx: whole, rx: whole }, true)(stream.value("espUart"), "espUart");
-  return {
-    buses: stream.list("buses").map((row) => busPins(row, "I²C")),
-    reserved: [tx, rx],
-    i2cHz: positive(stream.value("frequencyHz"), "frequencyHz"),
-  };
+  const file = new URL("jomaa-home-hub/devices/pico-health/stream.json", releaseRoot);
+  const stream = new Fields(parseJson(readFileSync(file, "utf8")), "Pico stream");
+  const uart = section({ tx: whole, rx: whole }, true)(stream.value("espUart"), "espUart");
+  const buses = stream.list("buses").map((value) => busPins(value, "I²C"));
+  const i2cHz = positive(stream.value("frequencyHz"), "frequencyHz");
+  return { buses, reserved: [uart.tx, uart.rx], i2cHz };
 }
-
 const { buses, reserved, i2cHz } = streamPins();
 const simulation = section(
   {
@@ -85,28 +84,40 @@ function output(id: unknown): ButtonTarget {
   throw new Error("Invalid momentary button output");
 }
 
-function readCatalog() {
-  const catalog = imageCatalog(image);
-  const definitions = new Map(catalog.features.map((item) => [item.id, item]));
-  for (const feature of Object.values(PicoFeature))
-    if (!definitions.has(feature)) throw new Error("Invalid board feature catalog");
+function buttonConfig(features: ReturnType<typeof imageCatalog>["features"]) {
+  const definitions = new Map(features.map((feature) => [feature.id, feature]));
+  if (Object.values(PicoFeature).some((feature) => !definitions.has(feature)))
+    throw new Error("Invalid board feature catalog");
   const buttonTargets = definitions.get(PicoFeature.Button)?.requiresAny?.map(output) ?? [];
   const button = section({ gpio: whole, target: text }, true)(image.value("button"), "button");
   const target = buttonTargets.find((candidate) => candidate === button.target);
   if (!target) throw new Error("Invalid default button target");
 
+  return { buttonTargets, button: { gpio: button.gpio, target } };
+}
+function sensorDefault() {
   const { bus, address } = section({ bus: whole, address: whole }, true)(image.value("sensor"), "sensor");
   const pins = buses.find((row) => row.id === bus);
   if (!pins) throw new Error("MCP9808 default bus is not configured");
 
+  return { enabled: false, bus, sda: pins.sda, scl: pins.scl, address };
+}
+function duration(key: "signalActivityMilliseconds" | "pollMilliseconds") {
+  return positive(image.value(key), key);
+}
+function readCatalog() {
+  const catalog = imageCatalog(image);
+  const controls = buttonConfig(catalog.features);
+  const sensor = sensorDefault();
   const encoder = section({ clk: whole, dt: whole }, true)(image.value("encoder"), "encoder");
   const { gpio, pixels, color, ...strip } = section(
     { gpio: whole, pixels: positive, color: text, maxPixels: positive, supplyVolts: numeric },
     true,
   )(image.value("strip"), "strip");
   const { referenceVolts } = section({ referenceVolts: numeric }, true)(image.value("telemetry"), "telemetry");
+
   const defaults = {
-    sensor: { enabled: false, bus, sda: pins.sda, scl: pins.scl, address },
+    sensor,
     fan: { enabled: false, pwm: whole(fan.value("gpio"), "fan.gpio"), tach: fan.int("tachGpio") },
     encoder: { enabled: false, ...encoder },
     strip: { enabled: false, data: gpio, pixels, color },
@@ -117,8 +128,7 @@ function readCatalog() {
     header: picoHeader,
     reserved,
     loggingBuses: buses,
-    buttonTargets,
-    button: { gpio: button.gpio, target },
+    ...controls,
     strip,
     vsys: section({ minVolts: numeric, maxVolts: numeric }, true)(image.value("vsys"), "vsys"),
     simulation: {
@@ -127,8 +137,8 @@ function readCatalog() {
       pwmInverted: flag(fan.value("inverted"), "fan.inverted"),
       referenceVolts,
     },
-    signalActivityMilliseconds: positive(image.value("signalActivityMilliseconds"), "signalActivityMilliseconds"),
-    pollMilliseconds: positive(image.value("pollMilliseconds"), "pollMilliseconds"),
+    signalActivityMilliseconds: duration("signalActivityMilliseconds"),
+    pollMilliseconds: duration("pollMilliseconds"),
   };
 }
 

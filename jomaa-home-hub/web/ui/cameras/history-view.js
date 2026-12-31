@@ -1,102 +1,94 @@
-import { $, element, action } from "../dom.js";
-
-function timeLabel(timestamp) {
-  const date = element("time");
-  date.title = timestamp.toLocaleString();
-  date.dateTime = timestamp.toISOString();
-  date.append(element("span", timestamp.toLocaleDateString()), element("span", timestamp.toLocaleTimeString()));
-  return date;
-}
+import { $, element, group, action } from "../dom.js";
 
 function activityRow(item, play) {
-  const { id, kind, label, clip, snapshot, start, end } = item;
-  const row = element("li", undefined, "activity-item");
-  Object.assign(row.dataset, { kind, activity: id });
-  const timestamp = timeLabel(new Date(1000 * start));
-  const info = element("div", undefined, "activity-info");
-  const actions = element("div", undefined, "activity-actions");
-  info.append(element("h3", label), timestamp);
+  const { id, kind, label, start, end, clip, snapshot } = item;
+  const timestamp = new Date(start * 1000);
+  const time = group(
+    "time",
+    "",
+    element("span", timestamp.toLocaleDateString()),
+    element("span", timestamp.toLocaleTimeString()),
+  );
+  time.dateTime = timestamp.toISOString();
+  time.title = timestamp.toLocaleString();
+  const info = group("div", "activity-info", element("h3", label), time);
   if (end === null) info.append(element("p", "In progress", "muted"));
+  const controls = group("div", "activity-actions");
+  const row = group("li", "activity-item", info, controls);
+  Object.assign(row.dataset, { kind, activity: id });
   if (clip) {
-    const duration = "Play " + Math.ceil(item.clipSeconds) + "s";
-    actions.append(action(duration, duration + " " + label + " recording", "", () => play(id, kind)));
+    const text = "Play " + Math.ceil(item.clipSeconds) + "s";
+    controls.append(action(text, text + " " + label + " recording", "", () => play(item)));
   }
   if (snapshot) {
     const image = element("img", undefined, "activity-image");
-    image.loading = "lazy";
-    image.alt = label + " at " + timestamp.title;
-    image.onerror = () => {
-      image.hidden = true;
-    };
-    image.src = snapshot;
-    row.append(image);
-    actions.append(Object.assign(element("a", "Snapshot"), { href: snapshot, rel: "noopener", target: "_blank" }));
+    image.onerror = () => (image.hidden = true);
+    Object.assign(image, { loading: "lazy", alt: label + " at " + time.title, src: snapshot });
+    row.prepend(image);
+    controls.append(Object.assign(element("a", "Snapshot"), { href: snapshot, rel: "noopener", target: "_blank" }));
   }
-  row.append(info, actions);
   return row;
 }
 
 function drawList(items, play) {
   const list = $("activity-list");
-  const focused = document.activeElement;
-  const key = focused.closest("[data-activity]")?.dataset;
-  let replacement;
-  const rows = items.map((item) => {
-    const row = activityRow(item, play);
-    if (item.id === key?.activity && item.kind === key?.kind) replacement = row.querySelector(focused.localName);
-    return row;
-  });
-  list.replaceChildren(...rows);
-  replacement?.focus({ preventScroll: true });
+  const focus = document.activeElement;
+  const selected = focus.closest("[data-activity]")?.dataset;
+  list.replaceChildren(...items.map((item) => activityRow(item, play)));
+  if (!selected) return;
+  const index = items.findIndex((item) => item.id === selected.activity && item.kind === selected.kind);
+  list.children[index]?.querySelector(focus.localName)?.focus({ preventScroll: true });
 }
 
-function setupOptions(inventory, history) {
-  const select = $("history-camera");
-  const cameras = inventory?.cameras ?? [];
-  const options = select.options;
-  if (
-    cameras.length !== options.length ||
-    cameras.some(({ id, name }, i) => options[i].value !== id || options[i].textContent !== name)
-  ) {
-    select.replaceChildren(...cameras.map(({ id, name }) => new Option(name, id)));
-  }
-  select.value = history.cameraId ?? "";
-  const length = $("recording-length");
-  const maximum = inventory?.monitoring?.maxClipSeconds;
-  if (maximum !== undefined && length.max !== String(maximum)) length.max = length.value = String(maximum);
-}
-
-function notice({ result, loading, message }, items) {
+function notice({ history, recordingError, activity }) {
+  if (recordingError || history.error) return recordingError ?? history.error;
+  const { message, result, loading } = history;
   if (!result) return loading ? "Loading activity…" : "";
   if (message) return message;
-  if (!result.items.length) return "No recorded activity in this time window.";
-  if (!items.length) return "No matching activity in this page.";
-  return "Motion and detected objects. Clips show retained footage; snapshots may expire.";
+  if (activity.length) return "Motion and detected objects. Clips show retained footage; snapshots may expire.";
+  return result.items.length ? "No matching activity in this page." : "No recorded activity in this time window.";
 }
 
 export class HistoryView {
-  #items;
+  #result;
+  #filter;
+  #inventory;
+  #play;
   constructor(playClip) {
-    this.play = playClip;
+    this.#play = playClip;
   }
-  render({ inventory, history, kind, activity: items, recordingError }) {
-    const hidden = !inventory?.monitoring?.enabled || history.cameraId === null;
-    $("history-jump").hidden = $("history-section").hidden = hidden;
-    setupOptions(inventory, history);
+  #options(inventory) {
+    if (this.#inventory === inventory) return;
+    this.#inventory = inventory;
+    const cameras = inventory?.cameras ?? [];
+    const field = $("history-camera");
+    while (field.length > cameras.length) field.remove(field.length - 1);
+    cameras.forEach(({ id, name }, index) => {
+      const current = field.options[index];
+      if (!current) field.add(new Option(name, id));
+      else if (current.value !== id || current.text !== name) current.replaceWith(new Option(name, id));
+    });
+    const length = $("recording-length");
+    const limit = inventory?.monitoring?.maxClipSeconds;
+    if (limit !== undefined && length.max !== String(limit)) Object.assign(length, { max: limit, value: limit });
+  }
+  render(state) {
+    const { history, inventory, kind, activity } = state;
+    const { cameraId, result, loading, before, next } = history;
+    const enabled = inventory?.monitoring?.enabled && cameraId !== null;
+    const waiting = loading && !result;
+    this.#options(inventory);
+    $("history-camera").value = cameraId ?? "";
     $("history-kind").value = kind;
-    const { result, before } = history;
-    const initial = history.loading && !result;
-    const latest = $("history-latest"),
-      older = $("history-older");
-    latest.disabled = older.disabled = $("activity-list").hidden = initial;
-    $("history-loading").hidden = !initial;
-    latest.hidden = before === null;
-    older.hidden = !(history.next > 0);
-    const signature = JSON.stringify(items);
-    if (signature !== this.#items) {
-      drawList(items, this.play);
-      this.#items = signature;
-    }
-    $("history-notice").textContent = recordingError ?? history.error ?? notice(history, items);
+    $("history-section").hidden = $("history-jump").hidden = !enabled;
+    Object.assign($("history-latest"), { disabled: waiting, hidden: before === null });
+    Object.assign($("history-older"), { disabled: waiting, hidden: !(next > 0) });
+    $("history-loading").hidden = !waiting;
+    $("activity-list").hidden = waiting;
+    $("history-notice").textContent = notice(state);
+    if (this.#result === result && this.#filter === kind) return;
+    drawList(activity, this.#play);
+    this.#result = result;
+    this.#filter = kind;
   }
 }

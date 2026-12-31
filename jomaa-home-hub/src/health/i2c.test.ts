@@ -95,3 +95,22 @@ test("raw history follows health retention without losing retry sequence trackin
     store.close();
   }
 });
+
+test("revoked devices cannot append captures or notify viewers until credentials rotate", () => {
+  const store = new HealthStore(":memory:");
+  try {
+    const id = "pico-test";
+    store.enroll({ id, name: "Pico" });
+    const events: number[] = [];
+    store.i2c.subscribe(id, (entry) => events.push(entry.id));
+    store.revoke(id);
+    assert.throws(() => store.i2c.record(id, empty), { status: 401 });
+    assert.equal(store.i2c.logs(id).logs.length, 0);
+    assert.equal(events.length, 0);
+    store.rotate(id);
+    assert.equal(store.i2c.record(id, empty).duplicate, false);
+    assert.equal(events.length, 1);
+  } finally {
+    store.close();
+  }
+});

@@ -1,9 +1,10 @@
 import { Rejection } from "../rejection.js";
 import { Fields, isObject, parseJson } from "../json.js";
+import { flag, positive, section, text } from "../startup/schema.js";
+
 export type CameraConfig = ReturnType<typeof parseCameraConfig>;
 export class CameraError extends Rejection {}
-
-import { flag, positive, section, text as name } from "../startup/schema.js";
+export const cameraPath = "/api/cameras";
 
 const playbackSettings = section({
   refreshSeconds: positive,
@@ -11,18 +12,23 @@ const playbackSettings = section({
   autoplay: flag,
   muted: flag,
 });
+const readCamera = section({
+  id: text,
+  name: text,
+  sourceEnv: text,
+  monitoring: section({
+    enabled: flag,
+    config(raw: unknown) {
+      if (!isObject(raw)) throw new Error("invalid camera monitoring settings");
+      return raw;
+    },
+  }),
+});
 function camera(raw: unknown) {
-  const f = new Fields(raw, "camera").exact("id", "name", "sourceEnv", "monitoring");
-  const id = f.string("id") ?? "",
-    label = f.string("name") ?? "",
-    sourceEnv = f.string("sourceEnv") ?? "";
-  if (!/^[a-z][a-z0-9_-]*$/.test(id) || !label.trim() || !/^[A-Z][A-Z0-9_]*$/.test(sourceEnv))
+  const entry = readCamera(raw, "camera");
+  if (!/^[a-z][a-z0-9_-]*$/.test(entry.id) || !entry.name.trim() || !/^[A-Z][A-Z0-9_]*$/.test(entry.sourceEnv))
     throw new Error("invalid camera id, name or sourceEnv");
-  const meta = new Fields(f.value("monitoring"), "camera.monitoring").exact("enabled", "config");
-  const config = meta.value("config"),
-    enabled = meta.bool("enabled");
-  if (!isObject(config) || enabled === null) throw new Error("invalid camera monitoring settings");
-  return { id, name: label, sourceEnv, monitoring: { enabled, config } };
+  return entry;
 }
 function httpOrigin(url: URL) {
   return (
@@ -38,16 +44,16 @@ function httpOrigin(url: URL) {
 export function parseCameraConfig(raw: string) {
   const root = new Fields(parseJson(raw), "camera config").required("server", "playback", "cameras");
   const server = new Fields(root.value("server"), "server");
-  const hlsAddress = name(server.value("hlsAddress"), "server.hlsAddress");
+  const hlsAddress = text(server.value("hlsAddress"), "server.hlsAddress");
   if (!httpOrigin(new URL("http://" + hlsAddress)))
     throw new Error("server.hlsAddress must be a host and port without credentials or a path");
   const list = root.value("cameras");
   if (!Array.isArray(list)) throw new Error("cameras must be a list");
   const cameras = list.map(camera);
-  for (const property of ["id", "sourceEnv"] as const) {
-    if (new Set(cameras.map((entry) => entry[property])).size !== cameras.length)
-      throw new Error("camera identifiers and source environment keys must be unique");
-  }
+  const ids = new Set(cameras.map((item) => item.id));
+  const sources = new Set(cameras.map((item) => item.sourceEnv));
+  if (ids.size !== cameras.length || sources.size !== cameras.length)
+    throw new Error("camera identifiers and source environment keys must be unique");
   return { server: { hlsAddress }, playback: playbackSettings(root.value("playback"), "playback"), cameras };
 }
 
@@ -60,11 +66,12 @@ const historySettings = section({
   maxMediaBytes: positive,
   requestTimeoutSeconds: positive,
 });
-export function parseMonitoringConfig(text: string) {
-  const root = new Fields(parseJson(text), "monitoring config").required("enabled", "container", "history");
-  const container = new Fields(root.value("container"), "container");
-  const ports = new Fields(container.value("ports"), "ports");
-  const origin = name(new Fields(ports.value("api"), "api port").value("origin"), "api.origin");
+const api = section({ origin: text }, true);
+const ports = section({ api }, true);
+const container = section({ ports }, true);
+export function parseMonitoringConfig(raw: string) {
+  const root = new Fields(parseJson(raw), "monitoring config").required("enabled", "container", "history");
+  const { origin } = container(root.value("container"), "container").ports.api;
   const endpoint = new URL(origin);
   const enabled = root.bool("enabled");
   if (enabled === null || !httpOrigin(endpoint) || endpoint.hostname !== "127.0.0.1")
@@ -80,17 +87,15 @@ export class CameraSources {
     private readonly config: CameraConfig,
     private readonly environment: NodeJS.ProcessEnv,
   ) {}
+  #describe({ id, name, monitoring, sourceEnv }: CameraConfig["cameras"][number]) {
+    return { id, configured: !!this.environment[sourceEnv], name, monitored: monitoring.enabled };
+  }
   lookup(id: string) {
-    const camera = this.config.cameras.find((camera) => camera.id === id);
-    if (!camera) throw new CameraError(404, "Camera not found");
-    return {
-      id,
-      configured: Boolean(this.environment[camera.sourceEnv]),
-      name: camera.name,
-      monitored: camera.monitoring.enabled,
-    };
+    const found = this.config.cameras.find((source) => source.id === id);
+    if (!found) throw new CameraError(404, "Camera not found");
+    return this.#describe(found);
   }
   inventory() {
-    return this.config.cameras.map(({ id }) => this.lookup(id));
+    return this.config.cameras.map((camera) => this.#describe(camera));
   }
 }

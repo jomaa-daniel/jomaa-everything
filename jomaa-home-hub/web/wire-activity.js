@@ -1,59 +1,66 @@
 export const Input = Object.freeze({ attribute: "in" });
 export const Output = Object.freeze({ attribute: "out" });
 
-/** Preserve unexpired observations across redraws, but keep paths only for the current frame. */
+function pulse(path, direction) {
+  const node = document.createElementNS(path.namespaceURI, "path");
+  node.setAttribute("d", path.getAttribute("d"));
+  node.setAttribute("class", "flow signal-flow");
+  node.setAttribute("aria-hidden", "true");
+  node.dataset.direction = direction.attribute;
+  path.after(node);
+  return node;
+}
+
 export function wireActivity(svg) {
-  let active = [],
-    timer;
-  const paths = new WeakMap();
+  const paths = new Map();
+  const active = new Set();
+  let timer;
   function paint() {
     clearTimeout(timer);
     const now = performance.now();
-    active = active.filter((sample) => sample.expires > now);
-    for (const path of svg.querySelectorAll("path")) {
-      const trace = paths.get(path);
-      if (!trace) continue;
-      const live = active.filter((sample) => sample.signal === trace.signal && sample.gpio === trace.gpio);
-      for (const direction of [Output, Input]) {
-        const visible = live.some((sample) => sample.direction === direction);
-        const overlay = trace.paths.get(direction);
-        if (visible === !!overlay) continue;
-        if (overlay) {
-          overlay.remove();
-          trace.paths.delete(direction);
-        } else {
-          const pulse = document.createElementNS(path.namespaceURI, "path");
-          pulse.setAttribute("d", path.getAttribute("d"));
-          pulse.setAttribute("class", "flow signal-flow");
-          pulse.dataset.direction = direction.attribute;
-          pulse.setAttribute("aria-hidden", "true");
-          path.after(pulse);
-          trace.paths.set(direction, pulse);
-        }
+    let next = Infinity;
+    for (const sample of active) {
+      if (sample.expires <= now) active.delete(sample);
+      else next = Math.min(next, sample.expires);
+    }
+    if (active.size) timer = setTimeout(paint, next - now);
+
+    for (const [path, trace] of paths) {
+      if (path.parentNode !== svg) {
+        paths.delete(path);
+        continue;
+      }
+      for (const [sample, overlay] of trace.overlays) {
+        if (active.has(sample)) continue;
+        overlay.remove();
+        trace.overlays.delete(sample);
+      }
+      for (const sample of active) {
+        if (sample.signal !== trace.signal || sample.gpio !== trace.gpio || trace.overlays.has(sample)) continue;
+        trace.overlays.set(sample, pulse(path, sample.direction));
       }
     }
-    if (active.length) timer = setTimeout(paint, Math.min(...active.map((item) => item.expires)) - now);
   }
   return {
     paint,
     bind(path, signal, gpio) {
-      if (Number.isInteger(gpio)) paths.set(path, { signal, gpio, paths: new Map() });
+      if (Number.isInteger(gpio)) paths.set(path, { signal, gpio, overlays: new Map() });
     },
     confirm(observations, duration) {
       if (duration <= 0 || !observations.length) return;
       const expires = performance.now() + duration;
       for (const [signal, gpio, direction] of observations) {
         if (!Number.isInteger(gpio)) continue;
-        const existing = active.find(
+        const sample = Array.from(active).find(
           (item) => item.signal === signal && item.gpio === gpio && item.direction === direction,
-        );
-        if (existing) existing.expires = expires;
-        else active.push({ signal, gpio, direction, expires });
+        ) ?? { signal, gpio, direction };
+        sample.expires = expires;
+        active.add(sample);
       }
       paint();
     },
     clear() {
-      active = [];
+      active.clear();
       paint();
     },
   };

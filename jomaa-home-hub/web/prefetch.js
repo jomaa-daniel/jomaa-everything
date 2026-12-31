@@ -1,12 +1,8 @@
 import { createJsonClient } from "./json-client.js";
-import { linkedPaths, prefetchQueue, warm } from "./ui/shell/links.js";
+import { pagePath, linkedPath, prefetchQueue, warm } from "./ui/shell/links.js";
 
-const here = location.pathname.replace(/(.)\/$/, "$1");
 function count(event) {
-  if (event.type === "auxclick" && event.button !== 1) return;
-  const anchor = event.target.closest?.("a[href]");
-  if (!anchor) return;
-  const [path] = linkedPaths([anchor], here);
+  const path = linkedPath(event.target.closest?.("a[href]"));
   if (!path) return;
   void fetch("/api/clicks", {
     method: "POST",
@@ -16,25 +12,28 @@ function count(event) {
     body: JSON.stringify({ path }),
   }).catch(() => {});
 }
-async function start() {
-  if (navigator.connection?.saveData) return;
-  const targets = linkedPaths(document.links, here);
-  if (!targets.size) return;
-  const { pages, concurrency } = await createJsonClient().request("/api/prefetch");
-  const seen = new Set([here]);
-  for (const resource of performance.getEntriesByType("resource")) {
-    const url = new URL(resource.name);
-    if (url.origin === location.origin) seen.add(url.pathname + url.search);
+
+async function prefetch() {
+  const linked = new Set(Array.from(document.links, linkedPath).filter(Boolean));
+  if (!linked.size) return;
+  const { pages, concurrency } = await createJsonClient().get("/api/prefetch");
+  const loaded = new Set([pagePath(location)]);
+  for (const { name } of performance.getEntriesByType("resource")) {
+    const { origin, pathname, search } = new URL(name);
+    if (origin === location.origin) loaded.add(pathname + search);
   }
-  const queue = prefetchQueue(targets, seen, pages);
-  await warm(queue, concurrency);
+  return warm(prefetchQueue(linked, loaded, pages), concurrency);
 }
+
 document.addEventListener("click", count);
-document.addEventListener("auxclick", count);
-const idle = () => {
-  const run = () => void start().catch(() => {});
-  if (window.requestIdleCallback) window.requestIdleCallback(run);
-  else queueMicrotask(run);
-};
+document.addEventListener("auxclick", (event) => {
+  if (event.button === 1) count(event);
+});
+function idle() {
+  if (navigator.connection?.saveData) return;
+  const start = () => void prefetch().catch(() => {});
+  if (window.requestIdleCallback) window.requestIdleCallback(start);
+  else queueMicrotask(start);
+}
 if (document.readyState === "complete") idle();
 else window.addEventListener("load", idle, { once: true });
