@@ -70,15 +70,18 @@ def main():
                             return value
                     except (OSError, urllib.error.URLError, ValueError):
                         pass
-                    if any(child.poll() is not None for child in children):
-                        raise RuntimeError("A Frigate fixture process exited")
+                    for child in children:
+                        if child.poll() is not None:
+                            raise RuntimeError(f"{child.args[0]} fixture process exited with status {child.returncode}")
                     if time.monotonic() >= deadline:
                         raise TimeoutError("Frigate fixture readiness timed out")
                     time.sleep(1)
 
             wait_for(lambda: opener.open(f"http://127.0.0.1:{metrics}/metrics", timeout=2).close() or True)
             children.append(subprocess.Popen([
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10",
+                *command, "run", "--rm", "--pull=never", "--network=host",
+                "--entrypoint=/usr/lib/ffmpeg/8.0/bin/ffmpeg", config["image"],
+                "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10",
                 "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "zerolatency",
                 "-g", "10", "-f", "rtsp", "-rtsp_transport", "tcp", f"rtsp://127.0.0.1:{rtsp}/camera1"], stdout=log, stderr=log))
             runtime, secrets = run.runtime_config(run.CONFIG, camera_config,

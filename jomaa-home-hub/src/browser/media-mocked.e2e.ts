@@ -204,7 +204,7 @@ test("Cameras can refresh, page history, inspect snapshots, select cameras and s
   await snapshot.locator("svg").waitFor();
   await snapshot.close();
   await page.getByRole("button", { name: "Older activity" }).click();
-  await page.getByText("Past motion", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Past motion", exact: true }).waitFor();
   await page.getByRole("combobox", { name: "Show" }).selectOption("object");
   await page.getByText("No matching activity in this page.").waitFor();
   await page.getByRole("button", { name: "Back to latest" }).click();
